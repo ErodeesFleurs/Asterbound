@@ -483,8 +483,9 @@ Projectile::destroy(std::optional<std::reference_wrapper<RenderCallback>> render
 
 void Projectile::refresh_damage_window_() {
     if (phasedDamage_)
-        set_damage_emitter(!(config_->intangibleWindup && flight_.get().elapsed < windupDuration_) &&
-                           !(config_->intangibleWinddown && flight_.lifetime() < winddownDuration_));
+        set_damage_emitter(
+            !(config_->intangibleWindup && flight_.get().elapsed < windupDuration_) &&
+            !(config_->intangibleWinddown && flight_.lifetime() < winddownDuration_));
 }
 
 void Projectile::set_lifetime_(float value) {
@@ -822,6 +823,7 @@ Projectile::collect_render_events(RenderCallback& renderCallback) {
 }
 
 std::expected<void, StarException> Projectile::render(RenderCallback& renderCallback) {
+    AssetRenderScope rendering(entity_render_context(*this, config_->renderLayer));
     float alpha = renderCallback.presentation().interpolation();
     float rotation = movementController_->rotation();
     int frame = frame_;
@@ -2467,9 +2469,8 @@ std::expected<LuaCallbacks, StarException> Projectile::make_projectile_callbacks
     });
     if (!result670)
         return std::unexpected(std::move(result670.error()));
-    auto result671 = callbacks.register_callback("die", [&self = *this]() {
-        self.set_lifetime_(0.0f);
-    });
+    auto result671 =
+        callbacks.register_callback("die", [&self = *this]() { self.set_lifetime_(0.0f); });
     if (!result671)
         return std::unexpected(std::move(result671.error()));
     auto result672 =

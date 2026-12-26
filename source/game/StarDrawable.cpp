@@ -118,7 +118,10 @@ Drawable::ImagePart::remove_directives(ImageMetadataDatabase const& imageMetadat
         image.directives.clear();
         return std::ref(*this);
     }
-    return commit_centered_directives(*this, imageMetadata, {image.basePath, image.subPath, {}});
+    AssetPath candidate{image.basePath, image.subPath, {}};
+    candidate.referrer = image.referrer;
+    candidate.render = image.render;
+    return commit_centered_directives(*this, imageMetadata, std::move(candidate));
 }
 
 Drawable Drawable::make_line(Line2F const& line, float lineWidth, Color const& color,
@@ -146,6 +149,7 @@ make_image_drawable(ImageMetadataDatabase const& imageMetadata, AssetPath&& imag
                     Color const& color) {
     if (!image.referrer)
         image.referrer = AssetReferenceScope::current();
+    AssetRenderScope::capture(image.render);
     Mat3F transformation = Mat3F::identity();
     Vec2F originalSize;
     if (centered || !processing.empty()) {
@@ -281,6 +285,7 @@ std::expected<Drawable, StarException> Drawable::create(ImageMetadataDatabase co
                     return std::unexpected(std::move(imageString.error()));
                 AssetPath imagePath(std::move(*imageString));
                 imagePath.referrer = AssetReferenceScope::current();
+                imagePath.render = AssetRenderScope::current();
                 Mat3F transformation = Mat3F::identity();
                 auto transformationConfig = json.opt("transformation");
                 if (!transformationConfig)

@@ -38,6 +38,7 @@ import star.world_geometry;
 import star.status_types;
 import star.damage;
 import star.entity;
+import star.asset_path;
 import star.interaction_types;
 import star.quest_descriptor;
 import star.interactive_entity;
@@ -1215,6 +1216,7 @@ std::expected<void, StarException> Npc::render(RenderCallback& renderCallback) {
     auto anchor = movementController_->entity_anchor();
     if (auto loungeAnchor = anchor ? as_ref<LoungeAnchor>(*anchor) : std::nullopt)
         renderLayer = loungeAnchor->get().loungeRenderLayer;
+    AssetRenderScope rendering(entity_render_context(*this, renderLayer));
 
     auto interpolation = renderCallback.presentation().interpolation();
     auto pose = humanoid();
@@ -1313,6 +1315,7 @@ DamageBarType Npc::damage_bar() const {
 }
 
 std::expected<List<Drawable>, StarException> Npc::portrait(PortraitMode mode) const {
+    AssetRenderScope rendering(entity_render_context(*this));
     auto result265 = humanoid();
     if (!result265)
         return std::unexpected(std::move(result265.error()));

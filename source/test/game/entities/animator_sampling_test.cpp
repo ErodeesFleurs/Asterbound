@@ -1066,6 +1066,78 @@ const GameTestRegistration AUTHORED_ANIMATION_GROUP_SAMPLING(
         EXPECT_NEAR(*timer, .6f, 1e-5f);
     });
 
+const GameTestRegistration ANIMATOR_IMAGE_CONSUMERS(
+    "AnimatorTest", "ImageConsumersFollowExpandedTagsAcrossCachedDraws", [](GameTest& fixture) {
+        auto config = Json::parse(R"({
+          "version":1,
+          "animatedParts":{"parts":{
+            "body":{"properties":{"image":"<sheet>","zLevel":0,"imageParts":{
+              "trim":{"image":"malehead.png","processingDirectives":"<tint>"}
+            }}},
+            "arm":{"properties":{"image":"<sheet>","zLevel":1}}
+          }}
+        })");
+        ASSERT_TRUE(config);
+        auto made =
+            NetworkedAnimator::create(fixture.root(), *config, "/humanoid/human/test.animation");
+        ASSERT_TRUE(made) << made.error().what();
+        auto& animator = **made;
+        String const sheet = "malehead.png";
+        auto armor = asset_render_part("armor", "chest", "coat");
+        auto cosmetic = asset_render_part("armor", "chestCosmetic", "jacket");
+        animator.set_global_tag("sheet", sheet);
+        animator.set_local_tag("sheet", sheet, armor);
+        animator.set_local_tag("tint", "?flipx", cosmetic);
+
+        auto check = [&](auto const& view, AssetRenderPartPtr const& source) {
+            auto drawn = view.drawables();
+            ASSERT_TRUE(drawn) << drawn.error().what();
+            ASSERT_EQ(drawn->size(), 3u);
+            auto expect = [&](std::size_t index, std::string_view name,
+                              AssetRenderPartPtr const& tag) {
+                auto const& path = (*drawn)[index].image_part().image;
+                EXPECT_EQ(path.basePath, "/humanoid/human/malehead.png");
+                ASSERT_TRUE(path.render.part);
+                EXPECT_EQ(path.render.part->name, name);
+                EXPECT_EQ(path.render.part->slot, tag ? tag->slot : "");
+                EXPECT_EQ(path.render.part->item, tag ? tag->item : "");
+            };
+            expect(0, "body", source);
+            expect(1, "body.imageParts.trim", cosmetic);
+            expect(2, "arm", source);
+        };
+        {
+            auto hand = asset_render_part("heldItem", "primary", "wand");
+            AssetRenderScope scope(hand);
+            auto held = animator.drawables();
+            ASSERT_TRUE(held);
+            ASSERT_EQ(held->size(), 3u);
+            for (auto const& drawable : *held)
+                EXPECT_EQ(drawable.image_part().image.render.part, hand);
+        }
+        {
+            AssetRenderScope scope(asset_render_part("character"));
+            check(animator, armor);
+        }
+        auto clone = NetworkedAnimator::create(animator);
+        ASSERT_TRUE(clone);
+        {
+            auto sample = animator.sample(1.f);
+            sample.set_local_tag("sheet", sheet, cosmetic);
+            check(sample, cosmetic);
+            sample.set_local_tag("sheet");
+            check(sample, {});
+        }
+        check(animator.sample(1.f), armor);
+        animator.set_local_tag("sheet", sheet);
+        check(animator, {});
+        animator.set_local_tag("sheet", sheet, cosmetic);
+        check(animator, cosmetic);
+        animator.set_local_tag("sheet");
+        check(animator, {});
+        check(**clone, armor);
+    });
+
 const GameTestRegistration ANIMATOR_IMAGE_LAYERS(
     "AnimatorTest", "ImagePartsSortInsideParentAndFollowPortraitFacing", [](GameTest& fixture) {
         auto config = Json::parse(R"({

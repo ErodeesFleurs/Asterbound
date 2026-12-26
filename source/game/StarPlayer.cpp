@@ -1280,6 +1280,7 @@ void Player::set_wire_connector(
 }
 
 std::expected<List<Drawable>, StarException> Player::portrait(PortraitMode mode) const {
+    AssetRenderScope rendering(entity_render_context(*this));
     if (is_perma_dead())
         return humanoid()->render_skull();
     if (invisible())
@@ -2684,6 +2685,7 @@ std::expected<void, StarException> Player::render(RenderCallback& renderCallback
     }
     if (loungeAnchor)
         layer = loungeAnchor->loungeRenderLayer;
+    AssetRenderScope rendering(entity_render_context(*this, layer));
     auto renderedResult = drawables_(renderCallback.presentation().interpolation());
     if (!renderedResult)
         return std::unexpected(std::move(renderedResult.error()));

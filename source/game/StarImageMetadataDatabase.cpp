@@ -398,6 +398,7 @@ std::optional<AssetPath> ImageMetadataDatabase::filter_processing_(AssetPath con
     // including group boundaries (a group's bare prefix is not a '?directive').
     AssetPath filtered{path.basePath, path.subPath, {}};
     filtered.referrer = path.referrer;
+    filtered.render = path.render;
     for (std::size_t i = 0; i < groupCount - (prefixSize != 0); ++i)
         filtered.directives.append(groups[i]);
     if (prefixSize) {
@@ -468,6 +469,9 @@ auto ImageMetadataDatabase::calculate_image_size_(Assets const& assets, AssetPat
     -> std::expected<ImageLayout, StarException> {
     // Header and frame lookups below use just the base name, not the full locator.
     AssetReferenceScope reference(path.referrer ? path.referrer : AssetReferenceScope::current());
+    auto context = path.render;
+    AssetRenderScope::capture(context);
+    AssetRenderScope rendering(std::move(context));
     auto fallback = [&]() -> std::expected<ImageLayout, StarException> {
         auto image = assets.image(path);
         if (!image)

@@ -9,6 +9,19 @@ import star.directives;
 import star.asset_path;
 
 namespace Star {
+
+AssetRenderPartPtr asset_render_part(std::string_view name, std::string_view slot,
+                                     std::string_view item) {
+    auto label = [](std::string_view text) {
+        std::string value(ExceptionSummary::prefix(text, 128));
+        for (auto& c : value)
+            if (static_cast<unsigned char>(c) < 32 || c == '\x7f')
+                c = ' ';
+        return value;
+    };
+    return std::make_shared<AssetRenderPart const>(label(name), label(slot), label(item));
+}
+
 namespace {
 struct PathParts {
     std::string_view basePath;
@@ -207,6 +220,7 @@ AssetPath::AssetPath(String const& path) : AssetPath(std::string_view(path.utf8(
 AssetPath::AssetPath(AssetPath&& path) noexcept
     : AssetPath(std::move(path.basePath), std::move(path.subPath), std::move(path.directives)) {
     referrer = std::move(path.referrer);
+    render = std::move(path.render);
 }
 
 AssetPath& AssetPath::operator=(AssetPath&& path) noexcept {
@@ -215,6 +229,7 @@ AssetPath& AssetPath::operator=(AssetPath&& path) noexcept {
         subPath = std::exchange(path.subPath, std::nullopt);
         directives = std::move(path.directives);
         referrer = std::move(path.referrer);
+        render = std::move(path.render);
     }
     return *this;
 }

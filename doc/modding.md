@@ -345,6 +345,16 @@ not proof of which patch wrote the value or which player displayed it.
 Requests without a known local definition omit these fields. A cached
 placeholder does not produce a new error for each subsequent user.
 
+For images and sounds requested while rendering, `Render entity` identifies
+the runtime entity ID and its `Master` or `Slave` role, not a player name or
+UUID. `Render layer` shows the packed world layer number and its group when
+known. Portraits and requests made before a layer is chosen may have no layer.
+`Render part` identifies the sprite or animator part. `Equipment slot` gives
+the visible slot and internal item ID when known, including cosmetics and
+held items. Two slots can display the same image. These fields describe the
+consumer, not who authored a directive, sent a packet or created the entity.
+They are local diagnostics and do not travel with serialized images.
+
 A provider identifies the source, not necessarily the cause. Check the most
 specific nested path first. For animation failures inspect the named state and
 its [frame count and cycle](json/openstarbound/animation.md#state-timing).

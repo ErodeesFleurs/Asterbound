@@ -192,7 +192,8 @@ public:
                                                                          String const& state,
                                                                          bool startNew = false,
                                                                          bool reverse = false);
-        void set_local_tag(String name, std::optional<String> value = {});
+        void set_local_tag(String name, std::optional<String> value = {},
+                           AssetRenderPartPtr source = {});
         // A provided list is borrowed until that override is replaced or the last sample copy dies.
         // No list explicitly suppresses the logical attachment for this part.
         void
@@ -329,7 +330,8 @@ public:
     void remove_global_tag(String const& tagName);
     std::optional<std::reference_wrapper<String const>> global_tag(String const& tagName) const;
     void set_part_tag(String const& partType, String tagName, std::optional<String> tagValue = {});
-    void set_local_tag(String tagName, std::optional<String> tagValue = {});
+    void set_local_tag(String tagName, std::optional<String> tagValue = {},
+                       AssetRenderPartPtr source = {});
 
     void set_part_drawables(String const& partName, List<Drawable> drawables);
     void add_part_drawables(String const& partName, List<Drawable> drawables);
@@ -551,8 +553,13 @@ private:
     query_part_point_(String const& partName, String const& propertyName, SampleView sample) const;
     [[nodiscard]] std::expected<std::optional<PolyF>, StarException>
     query_part_poly_(String const& partName, String const& propertyName, SampleView sample) const;
-    [[nodiscard]] std::expected<HashMap<String, String>, StarException>
-    animation_tags_(SampleView sample) const;
+    struct AnimationTag {
+        String value;
+        AssetRenderPartPtr source;
+    };
+    using AnimationTags = HashMap<String, AnimationTag>;
+    class PartTagContext;
+    [[nodiscard]] std::expected<AnimationTags, StarException> animation_tags_(SampleView sample) const;
     [[nodiscard]] std::expected<String, StarException>
     query_apply_part_tags_(String const& partName, String apply, SampleView sample) const;
     [[nodiscard]] std::expected<float, StarException>
@@ -740,7 +747,7 @@ private:
 
     NetElementHashMap<String, String> globalTags_;
     StableStringMap<NetElementHashMap<String, String>> partTags_;
-    HashMap<String, String> localTags_;
+    AnimationTags localTags_;
 
     HashMap<String, List<Drawable>> partDrawables_;
 
@@ -750,6 +757,8 @@ private:
         String path;
         bool centered = true;
         Drawable drawable;
+        // A source can change without changing the expanded path, and vice versa.
+        AssetRenderPartPtr renderPart;
     };
     mutable StringMap<CachedPartDrawable> cachedPartDrawables_;
 
@@ -787,6 +796,7 @@ private:
         struct Tag {
             bool active = false;
             std::optional<String> value;
+            AssetRenderPartPtr source;
         };
         struct Attachment {
             bool active = false;

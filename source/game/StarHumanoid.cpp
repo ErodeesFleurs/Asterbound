@@ -53,6 +53,7 @@ import star.root_base;
 import star.configuration;
 import star.root;
 import star.item_database;
+import star.inventory_types;
 import star.content_runtime;
 import star.item_descriptor;
 import star.celestial_coordinate;
@@ -1141,7 +1142,11 @@ namespace {
 std::expected<void, StarException> load_wearable_tags(Humanoid::WornAny& worn,
                                                       ArmorItem const& armor, std::uint8_t slot,
                                                       NetworkedAnimator const& animator,
-                                                      String const& part) {
+                                                      String const& part, std::string_view layer) {
+    auto equipment = enum_name<EQUIPMENT_SLOT_NAMES>(static_cast<EquipmentSlot>(slot));
+    if (!equipment)
+        return std::unexpected(std::move(equipment.error()));
+    worn.renderPart = asset_render_part(layer, *equipment, armor.name_ref().utf8());
     auto tags = armor.instance_value("humanoidAnimationTags", JsonObject());
     if (!tags)
         return std::unexpected(std::move(tags.error()));
@@ -1203,8 +1208,8 @@ Humanoid::set_wearable_from_head(std::uint8_t slot, HeadArmor const& head, Gende
     wornHead.animationTags.set(Star::format("headCosmetic{}Frameset", slot + 1), wornHead.frameset);
     wornHead.animationTags.set(Star::format("headCosmetic{}Directives", slot + 1),
                                wornHead.directives.string());
-    return load_wearable_tags(wornHead, head, slot, *networkedAnimator_,
-                              headArmorOffsetPoint_.first);
+    return load_wearable_tags(wornHead, head, slot, *networkedAnimator_, headArmorOffsetPoint_.first,
+                              "headArmor");
 }
 
 std::expected<void, StarException>
@@ -1234,8 +1239,16 @@ Humanoid::set_wearable_from_chest(std::uint8_t slot, ChestArmor const& chest, Ge
                                 wornChest.backSleeveFrameset);
     wornChest.animationTags.set(Star::format("chestCosmetic{}Directives", slot + 1),
                                 wornChest.directives.string());
-    return load_wearable_tags(wornChest, chest, slot, *networkedAnimator_,
-                              chestArmorOffsetPoint_.first);
+    auto loaded = load_wearable_tags(wornChest, chest, slot, *networkedAnimator_,
+                                     chestArmorOffsetPoint_.first, "chestArmor");
+    if (!loaded || useAnimation_)
+        return loaded;
+    auto const& source = *wornChest.renderPart;
+    if (!wornChest.frontSleeveFrameset.empty())
+        wornChest.frontSleevePart = asset_render_part("frontSleeve", source.slot, source.item);
+    if (!wornChest.backSleeveFrameset.empty())
+        wornChest.backSleevePart = asset_render_part("backSleeve", source.slot, source.item);
+    return {};
 }
 
 std::expected<void, StarException>
@@ -1258,8 +1271,8 @@ Humanoid::set_wearable_from_legs(std::uint8_t slot, LegsArmor const& legs, Gende
     wornLegs.animationTags.set(Star::format("legsCosmetic{}Frameset", slot + 1), wornLegs.frameset);
     wornLegs.animationTags.set(Star::format("legsCosmetic{}Directives", slot + 1),
                                wornLegs.directives.string());
-    return load_wearable_tags(wornLegs, legs, slot, *networkedAnimator_,
-                              legsArmorOffsetPoint_.first);
+    return load_wearable_tags(wornLegs, legs, slot, *networkedAnimator_, legsArmorOffsetPoint_.first,
+                              "legsArmor");
 }
 
 std::expected<void, StarException>
@@ -1289,8 +1302,8 @@ Humanoid::set_wearable_from_back(std::uint8_t slot, BackArmor const& back, Gende
     wornBack.animationTags.set(Star::format("backCosmetic{}Frameset", slot + 1), wornBack.frameset);
     wornBack.animationTags.set(Star::format("backCosmetic{}Directives", slot + 1),
                                wornBack.directives.string());
-    return load_wearable_tags(wornBack, back, slot, *networkedAnimator_,
-                              backArmorOffsetPoint_.first);
+    return load_wearable_tags(wornBack, back, slot, *networkedAnimator_, backArmorOffsetPoint_.first,
+                              "backArmor");
 }
 
 static constexpr std::array<std::uint8_t, 21> CHEST_LEGS_SORT_ORDER{255, 14, 8,  2,  0,  15, 9,
@@ -1315,10 +1328,10 @@ void Humanoid::refresh_wearables_(Fashion& fashion, Animator& animator) const {
     if (helmetMasksChanged)
         fashion.helmetMaskDirectivesGroup.clear();
 
-    auto setTags = [&](HashMap<String, String> const& tags) {
+    auto setTags = [&](WornAny const& worn) {
         if (useAnimation_)
-            for (auto const& [name, value] : tags)
-                animator.set_local_tag(name, value);
+            for (auto const& [name, value] : worn.animationTags)
+                animator.set_local_tag(name, value, worn.renderPart);
     };
 
     std::uint8_t headIndex = 0, chestsLegsIndex = 0, backsIndex = 0;
@@ -1332,22 +1345,22 @@ void Humanoid::refresh_wearables_(Fashion& fashion, Animator& animator) const {
                 fashion.helmetMaskDirectivesGroup += head.maskDirectives;
             if (wornHeadsChanged) {
                 fashion.wornHeads[headIndex++] = i + 1;
-                setTags(head.animationTags);
+                setTags(head);
             }
         } else if (std::holds_alternative<WornChest>(wearable) ||
                    std::holds_alternative<WornLegs>(wearable)) {
             if (wornChestsLegsChanged) {
                 fashion.wornChestsLegs[chestsLegsIndex++] = i + 1;
                 if (std::holds_alternative<WornChest>(wearable))
-                    setTags(std::get<WornChest>(wearable).animationTags);
+                    setTags(std::get<WornChest>(wearable));
                 else
-                    setTags(std::get<WornLegs>(wearable).animationTags);
+                    setTags(std::get<WornLegs>(wearable));
             }
 
         } else if (std::holds_alternative<WornBack>(wearable)) {
             if (wornBacksChanged) {
                 fashion.wornBacks[backsIndex++] = i + 1;
-                setTags(std::get<WornBack>(wearable).animationTags);
+                setTags(std::get<WornBack>(wearable));
             }
         }
     }
@@ -1952,6 +1965,17 @@ Humanoid::prepare_animator_pose_(Animator& animator, float interpolation, bool w
 }
 
 namespace {
+auto const HEAD_PART = asset_render_part("head");
+auto const EMOTE_PART = asset_render_part("emote");
+auto const HAIR_PART = asset_render_part("hair");
+auto const FACIAL_HAIR_PART = asset_render_part("facialHair");
+auto const FACIAL_MASK_PART = asset_render_part("facialMask");
+auto const BODY_PART = asset_render_part("body");
+auto const BODY_HEAD_PART = asset_render_part("bodyHead");
+auto const FRONT_ARM_PART = asset_render_part("frontArm");
+auto const BACK_ARM_PART = asset_render_part("backArm");
+auto const VAPOR_TRAIL_PART = asset_render_part("vaporTrail");
+
 // Keep the database alive for this draw only. Item-only and empty draws never acquire it.
 struct HumanoidImageLayers {
     Root& root;
@@ -1959,7 +1983,7 @@ struct HumanoidImageLayers {
     std::shared_ptr<ImageMetadataDatabase const> metadata = {};
 
     std::expected<Drawable, StarException>
-    make(std::string_view image, Vec2F const& position,
+    make(AssetRenderPartPtr const& part, std::string_view image, Vec2F const& position,
          std::initializer_list<std::reference_wrapper<Directives const>> directives = {},
          std::optional<std::reference_wrapper<DirectivesGroup const>> mask = {}) {
         if (!metadata) {
@@ -1971,6 +1995,7 @@ struct HumanoidImageLayers {
         // All stages keep the same center. Validate intermediate paths in order
         // but build just one owned path and center the final image once.
         AssetPath path(image);
+        path.render.part = part;
         for (auto entry : directives) {
             if (entry.get().empty())
                 continue;
@@ -2144,8 +2169,8 @@ Humanoid::render_pose_(bool withItems, bool withRotationAndScale, float interpol
         if (!back.frameset.empty()) {
             auto image =
                 bodyImage(back.frameset, back.directives, movingBackwards_ && state_ == Run);
-            auto added = addLayer(images.make(image, {}, {back.directives}), back.fullbright,
-                                  back.rotateWithHead);
+            auto added = addLayer(images.make(back.renderPart, image, {}, {back.directives}),
+                                  back.fullbright, back.rotateWithHead);
             if (!added)
                 return std::unexpected(std::move(added.error()));
         }
@@ -2153,14 +2178,15 @@ Humanoid::render_pose_(bool withItems, bool withRotationAndScale, float interpol
 
     auto drawArmAndSleeves = [&](bool front, bool holding) -> std::expected<void, StarException> {
         auto const& hand = front ? frontHand : backHand;
-        auto armLayer = [&](String const& frameset, Directives const& directives,
+        auto armLayer = [&](AssetRenderPartPtr const& part, String const& frameset,
+                            Directives const& directives,
                             bool fullbright) -> std::expected<void, StarException> {
             auto prefix = directives.prefix();
             if (holding) {
                 auto const& offset = front ? frontOffset : backOffset;
                 auto const& frame = front ? hand.frontFrame : hand.backFrame;
                 auto layer =
-                    images.make(Star::format("{}:{}{}", frameset, frame, prefix), offset,
+                    images.make(part, Star::format("{}:{}{}", frameset, frame, prefix), offset,
                                 {directives, front ? hand.frontDirectives : hand.backDirectives});
                 if (!layer)
                     return std::unexpected(std::move(layer.error()));
@@ -2186,7 +2212,7 @@ Humanoid::render_pose_(bool withItems, bool withRotationAndScale, float interpol
                 } else {
                     image = Star::format("{}:{}.{}{}", frameset, *group, *armFrame, prefix);
                 }
-                auto layer = images.make(image, position, {directives});
+                auto layer = images.make(part, image, position, {directives});
                 if (!layer)
                     return std::unexpected(std::move(layer.error()));
                 if (danceStep)
@@ -2198,7 +2224,8 @@ Humanoid::render_pose_(bool withItems, bool withRotationAndScale, float interpol
         };
         auto const& arm = front ? paths.frontArm : paths.backArm;
         if (!config_.bodyHidden && !arm.empty()) {
-            if (auto placed = armLayer(arm, get_body_directives_(), config_.bodyFullbright);
+            if (auto placed = armLayer(front ? FRONT_ARM_PART : BACK_ARM_PART, arm,
+                                       get_body_directives_(), config_.bodyFullbright);
                 !placed)
                 return placed;
         }
@@ -2211,7 +2238,8 @@ Humanoid::render_pose_(bool withItems, bool withRotationAndScale, float interpol
             auto const& chest = std::get<WornChest>(wearable);
             auto const& sleeve = front ? chest.frontSleeveFrameset : chest.backSleeveFrameset;
             if (!sleeve.empty()) {
-                if (auto placed = armLayer(sleeve, chest.directives, chest.fullbright); !placed)
+                auto const& part = front ? chest.frontSleevePart : chest.backSleevePart;
+                if (auto placed = armLayer(part, sleeve, chest.directives, chest.fullbright); !placed)
                     return placed;
             }
         }
@@ -2234,8 +2262,8 @@ Humanoid::render_pose_(bool withItems, bool withRotationAndScale, float interpol
         drawBackItem();
 
     if (!paths.head.empty() && !config_.bodyHidden) {
-        auto placed = addLayer(images.make(Star::format("{}:normal", paths.head), headPosition,
-                                           {get_body_directives_()}),
+        auto placed = addLayer(images.make(HEAD_PART, Star::format("{}:normal", paths.head),
+                                           headPosition, {get_body_directives_()}),
                                config_.bodyFullbright, true);
         if (!placed)
             return std::unexpected(std::move(placed.error()));
@@ -2248,27 +2276,28 @@ Humanoid::render_pose_(bool withItems, bool withRotationAndScale, float interpol
                                                 emoteAnimationTimer_),
                                            emoteState_);
         auto image = Star::format("{}:{}.{}{}", paths.emote, frame, sequence, directives.prefix());
-        auto placed =
-            addLayer(images.make(image, headPosition, {directives}), config_.bodyFullbright, true);
+        auto placed = addLayer(images.make(EMOTE_PART, image, headPosition, {directives}),
+                               config_.bodyFullbright, true);
         if (!placed)
             return std::unexpected(std::move(placed.error()));
     }
-    auto maskedFace = [&](String const& frameset, Directives const& directives,
+    auto maskedFace = [&](AssetRenderPartPtr const& part, String const& frameset,
+                          Directives const& directives,
                           bool fullbright) -> std::expected<void, StarException> {
         if (config_.bodyHidden || frameset.empty())
             return {};
-        return addLayer(images.make(Star::format("{}:normal", frameset), headPosition, {directives},
-                                    fashion.helmetMaskDirectivesGroup),
+        return addLayer(images.make(part, Star::format("{}:normal", frameset), headPosition,
+                                    {directives}, fashion.helmetMaskDirectivesGroup),
                         fullbright, true);
     };
-    if (auto placed = maskedFace(paths.hair, get_hair_directives_(), config_.bodyFullbright);
+    if (auto placed = maskedFace(HAIR_PART, paths.hair, get_hair_directives_(), config_.bodyFullbright);
         !placed)
         return std::unexpected(std::move(placed.error()));
 
     if (!paths.body.empty() && !config_.bodyHidden) {
         auto const& directives = get_body_directives_();
         auto image = bodyImage(paths.body, directives);
-        auto body = images.make(image, {}, {directives});
+        auto body = images.make(BODY_PART, image, {}, {directives});
         if (!body)
             return std::unexpected(std::move(body.error()));
         if (config_.useBodyMask && !paths.bodyMask.empty()) {
@@ -2282,8 +2311,8 @@ Humanoid::render_pose_(bool withItems, bool withRotationAndScale, float interpol
         if (config_.useBodyHeadMask && !paths.bodyHeadMask.empty()) {
             Directives mask{
                 String("?addmask=" + bodyImage(paths.bodyHeadMask, NULL_DIRECTIVES) + ";0;0")};
-            auto placed =
-                addLayer(images.make(image, {}, {directives, mask}), config_.bodyFullbright, true);
+            auto placed = addLayer(images.make(BODY_HEAD_PART, image, {}, {directives, mask}),
+                                   config_.bodyFullbright, true);
             if (!placed)
                 return std::unexpected(std::move(placed.error()));
         }
@@ -2295,9 +2324,10 @@ Humanoid::render_pose_(bool withItems, bool withRotationAndScale, float interpol
         if (std::holds_alternative<WornLegs>(wearable)) {
             auto const& legs = std::get<WornLegs>(wearable);
             if (!legs.frameset.empty()) {
-                auto placed = addLayer(images.make(bodyImage(legs.frameset, legs.directives), {},
-                                                   {legs.directives}),
-                                       legs.fullbright);
+                auto placed =
+                    addLayer(images.make(legs.renderPart, bodyImage(legs.frameset, legs.directives),
+                                         {}, {legs.directives}),
+                             legs.fullbright);
                 if (!placed)
                     return std::unexpected(std::move(placed.error()));
             }
@@ -2319,18 +2349,21 @@ Humanoid::render_pose_(bool withItems, bool withRotationAndScale, float interpol
             else
                 frame = "chest.1";
             auto image = Star::format("{}:{}{}", chest.frameset, frame, chest.directives.prefix());
-            auto placed = addLayer(images.make(image, Vec2F(0, state_ == Duck ? 0.f : *bob),
+            auto placed = addLayer(images.make(chest.renderPart, image,
+                                               Vec2F(0, state_ == Duck ? 0.f : *bob),
                                                {chest.directives}),
                                    chest.fullbright);
             if (!placed)
                 return std::unexpected(std::move(placed.error()));
         }
     }
-    if (auto placed =
-            maskedFace(paths.facialHair, get_facial_hair_directives_(), config_.bodyFullbright);
+    if (auto placed = maskedFace(FACIAL_HAIR_PART, paths.facialHair, get_facial_hair_directives_(),
+                                 config_.bodyFullbright);
         !placed)
         return std::unexpected(std::move(placed.error()));
-    if (auto placed = maskedFace(paths.facialMask, get_facial_mask_directives_(), false); !placed)
+    if (auto placed = maskedFace(FACIAL_MASK_PART, paths.facialMask, get_facial_mask_directives_(),
+                                 false);
+        !placed)
         return std::unexpected(std::move(placed.error()));
     for (std::uint8_t i : fashion.wornHeads) {
         if (i == 0)
@@ -2338,7 +2371,7 @@ Humanoid::render_pose_(bool withItems, bool withRotationAndScale, float interpol
         auto const& head = std::get<WornHead>(fashion.wearables[std::size_t(i) - 1]);
         if (!head.frameset.empty()) {
             auto image = Star::format("{}:normal{}", head.frameset, head.directives.prefix());
-            auto placed = addLayer(images.make(image, headPosition, {head.directives}),
+            auto placed = addLayer(images.make(head.renderPart, image, headPosition, {head.directives}),
                                    head.fullbright, true);
             if (!placed)
                 return std::unexpected(std::move(placed.error()));
@@ -2363,8 +2396,9 @@ Humanoid::render_pose_(bool withItems, bool withRotationAndScale, float interpol
     if (drawVaporTrail_ && !paths.vaporTrail.empty()) {
         auto sequence = config_.timing.generic_seq(timer, config_.vaporTrailCycle,
                                                    config_.vaporTrailFrames, true);
-        auto placed =
-            addLayer(images.make(Star::format("{}:{}", paths.vaporTrail, sequence), {}), false);
+        auto placed = addLayer(
+            images.make(VAPOR_TRAIL_PART, Star::format("{}:{}", paths.vaporTrail, sequence), {}),
+            false);
         if (!placed)
             return std::unexpected(std::move(placed.error()));
     }
@@ -2482,14 +2516,14 @@ std::expected<List<Drawable>, StarException> Humanoid::render_portrait(PortraitM
     std::optional<Directives> clip;
     if (!neutral && mode != PortraitMode::Full && mode != PortraitMode::FullNude)
         clip.emplace("addmask=/humanoid/portraitMask.png;0;0");
-    auto addLayer = [&](String const& frameset, StringView frame, Vec2F const& position,
-                        Directives const& directives,
+    auto addLayer = [&](AssetRenderPartPtr const& part, String const& frameset, StringView frame,
+                        Vec2F const& position, Directives const& directives,
                         bool helmetMask = false) -> std::expected<void, StarException> {
         if (frameset.empty())
             return {};
         auto image = Star::format("{}:{}{}", frameset, frame, directives.prefix());
         auto layer =
-            images.make(image, position, {directives},
+            images.make(part, image, position, {directives},
                         helmetMask ? std::optional(std::cref(fashion.helmetMaskDirectivesGroup))
                                    : std::nullopt);
         if (!layer)
@@ -2510,7 +2544,8 @@ std::expected<List<Drawable>, StarException> Humanoid::render_portrait(PortraitM
             if (!std::holds_alternative<WornChest>(wearable))
                 continue;
             auto const& chest = std::get<WornChest>(wearable);
-            auto placed = addLayer(front ? chest.frontSleeveFrameset : chest.backSleeveFrameset,
+            auto placed = addLayer(front ? chest.frontSleevePart : chest.backSleevePart,
+                                   front ? chest.frontSleeveFrameset : chest.backSleeveFrameset,
                                    personality.armIdle, personality.armOffset, chest.directives);
             if (!placed)
                 return placed;
@@ -2518,8 +2553,8 @@ std::expected<List<Drawable>, StarException> Humanoid::render_portrait(PortraitM
         return {};
     };
     if (mode != PortraitMode::Head) {
-        if (auto placed = addLayer(framesets_.backArm, personality.armIdle, personality.armOffset,
-                                   get_body_directives_());
+        if (auto placed = addLayer(BACK_ARM_PART, framesets_.backArm, personality.armIdle,
+                                   personality.armOffset, get_body_directives_());
             !placed)
             return std::unexpected(std::move(placed.error()));
         if (dressed) {
@@ -2530,35 +2565,36 @@ std::expected<List<Drawable>, StarException> Humanoid::render_portrait(PortraitM
                     if (i == 0)
                         break;
                     auto const& back = std::get<WornBack>(fashion.wearables[std::size_t(i) - 1]);
-                    if (auto placed =
-                            addLayer(back.frameset, personality.idle, {}, back.directives);
+                    if (auto placed = addLayer(back.renderPart, back.frameset, personality.idle, {},
+                                               back.directives);
                         !placed)
                         return std::unexpected(std::move(placed.error()));
                 }
             }
         }
     }
-    if (auto placed =
-            addLayer(framesets_.head, "normal", personality.headOffset, get_body_directives_());
+    if (auto placed = addLayer(HEAD_PART, framesets_.head, "normal", personality.headOffset,
+                               get_body_directives_());
         !placed)
         return std::unexpected(std::move(placed.error()));
     if (!framesets_.emote.empty()) {
         auto frame = EMOTE_DESCRIPTIONS[static_cast<std::size_t>(emoteState_)].frame;
         auto sequence = config_.timing.emote_state_seq(emoteAnimationTimer_, emoteState_);
         auto name = Star::format("{}.{}", frame, sequence);
-        if (auto placed =
-                addLayer(framesets_.emote, name, personality.headOffset, get_emote_directives_());
+        if (auto placed = addLayer(EMOTE_PART, framesets_.emote, name, personality.headOffset,
+                                   get_emote_directives_());
             !placed)
             return std::unexpected(std::move(placed.error()));
     }
-    if (auto placed = addLayer(framesets_.hair, "normal", personality.headOffset,
+    if (auto placed = addLayer(HAIR_PART, framesets_.hair, "normal", personality.headOffset,
                                get_hair_directives_(), true);
         !placed)
         return std::unexpected(std::move(placed.error()));
     auto addBody = [&](String const& mask, bool head) -> std::expected<void, StarException> {
         if (framesets_.body.empty() || (head && mask.empty()))
             return {};
-        auto added = addLayer(framesets_.body, personality.idle, {}, get_body_directives_());
+        auto added = addLayer(head ? BODY_HEAD_PART : BODY_PART, framesets_.body, personality.idle,
+                              {}, get_body_directives_());
         if (!added || mask.empty())
             return added;
         Directives directive{String(Star::format("?addmask={}:{};0;0", mask, personality.idle))};
@@ -2582,23 +2618,25 @@ std::expected<List<Drawable>, StarException> Humanoid::render_portrait(PortraitM
             auto const& wearable = fashion.wearables[std::size_t(i) - 1];
             if (std::holds_alternative<WornLegs>(wearable)) {
                 auto const& legs = std::get<WornLegs>(wearable);
-                if (auto placed = addLayer(legs.frameset, personality.idle, {}, legs.directives);
+                if (auto placed = addLayer(legs.renderPart, legs.frameset, personality.idle, {},
+                                           legs.directives);
                     !placed)
                     return std::unexpected(std::move(placed.error()));
             } else if (std::holds_alternative<WornChest>(wearable)) {
                 auto const& chest = std::get<WornChest>(wearable);
-                if (auto placed = addLayer(chest.frameset, personality.idle, {}, chest.directives);
+                if (auto placed = addLayer(chest.renderPart, chest.frameset, personality.idle, {},
+                                           chest.directives);
                     !placed)
                     return std::unexpected(std::move(placed.error()));
             }
         }
     }
-    if (auto placed = addLayer(framesets_.facialHair, "normal", personality.headOffset,
-                               get_facial_hair_directives_(), true);
+    if (auto placed = addLayer(FACIAL_HAIR_PART, framesets_.facialHair, "normal",
+                               personality.headOffset, get_facial_hair_directives_(), true);
         !placed)
         return std::unexpected(std::move(placed.error()));
-    if (auto placed = addLayer(framesets_.facialMask, "normal", personality.headOffset,
-                               get_facial_mask_directives_(), true);
+    if (auto placed = addLayer(FACIAL_MASK_PART, framesets_.facialMask, "normal",
+                               personality.headOffset, get_facial_mask_directives_(), true);
         !placed)
         return std::unexpected(std::move(placed.error()));
     if (dressed) {
@@ -2606,15 +2644,15 @@ std::expected<List<Drawable>, StarException> Humanoid::render_portrait(PortraitM
             if (i == 0)
                 break;
             auto const& head = std::get<WornHead>(fashion.wearables[std::size_t(i) - 1]);
-            if (auto placed =
-                    addLayer(head.frameset, "normal", personality.headOffset, head.directives);
+            if (auto placed = addLayer(head.renderPart, head.frameset, "normal",
+                                       personality.headOffset, head.directives);
                 !placed)
                 return std::unexpected(std::move(placed.error()));
         }
     }
     if (mode != PortraitMode::Head) {
-        if (auto placed = addLayer(framesets_.frontArm, personality.armIdle, personality.armOffset,
-                                   get_body_directives_());
+        if (auto placed = addLayer(FRONT_ARM_PART, framesets_.frontArm, personality.armIdle,
+                                   personality.armOffset, get_body_directives_());
             !placed)
             return std::unexpected(std::move(placed.error()));
         if (dressed) {
@@ -2635,6 +2673,8 @@ std::expected<List<Drawable>, StarException> Humanoid::render_skull() const {
     auto checked543 = std::move(*checked542)->species(identity_.species);
     if (!checked543)
         return std::unexpected(std::move(checked543.error()));
+    static auto const SKULL_PART = asset_render_part("skull");
+    AssetRenderScope scope(SKULL_PART);
     auto checked544 = Drawable::make_image(*std::move(*checked541), std::move(*checked543)->skull(),
                                            1.0f, true, Vec2F());
     if (!checked544)

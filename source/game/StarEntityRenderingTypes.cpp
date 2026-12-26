@@ -43,6 +43,11 @@ constexpr auto RENDER_LAYER_NAMES = std::to_array<std::pair<EntityRenderLayer, s
 });
 }
 
+std::string_view render_layer_group(EntityRenderLayer layer) noexcept {
+    return PerfectEnumMap<RENDER_LAYER_NAMES>::find_name(layer & ~RENDER_LAYER_LOWER_MASK)
+        .value_or("");
+}
+
 std::expected<EntityRenderLayer, StarException> parse_render_layer(StringView renderLayer) {
     auto name = renderLayer.utf8();
     // '+' has priority even when '-' appears earlier in the spelling.

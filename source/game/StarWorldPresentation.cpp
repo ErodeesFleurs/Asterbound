@@ -55,6 +55,7 @@ import star.simulation_batches;
 import star.simulation_graph;
 import star.performance;
 import star.assets;
+import star.asset_path;
 import star.asset_source;
 import star.configuration;
 import star.liquids_database;
@@ -424,6 +425,7 @@ std::expected<void, StarException> WorldClient::retire_entity_(EntityId entityId
     std::optional<StarException> projectileFailure;
     if (andDie) {
         EntityTraceScope trace(*entity, "destroy");
+        AssetRenderScope rendering(entity_render_context(*entity));
         ClientRenderCallback renderCallback(std::nullopt);
         NullRenderCallback hiddenEvents;
         auto state = worldState_.entities->registry().get<EntityPresentation>(handle);
@@ -536,6 +538,7 @@ std::expected<void, StarException> WorldClient::collect_detached_projectile_effe
                                    ? static_cast<RenderCallback&>(hidden)
                                    : static_cast<RenderCallback&>(presentation_.eventSink);
         EntityTraceScope trace(*pending.source, "destroy");
+        AssetRenderScope rendering(entity_render_context(*pending.source));
         std::expected<void, StarException> drained;
         if (pending.collectLive) {
             drained = pending.source->collect_render_events(sink);
@@ -571,6 +574,10 @@ std::expected<void, StarException> WorldClient::collect_detached_plant_effects_(
         if (!result || events.detachedStep == worldState_.current_step())
             return false;
         presentation_.eventSink.clear();
+        auto source = entity_render_context(*events.source);
+        source.id = events.id;
+        source.master = events.mode == EntityMode::Master;
+        AssetRenderScope rendering(std::move(source));
         auto collected = events.source->collect_render_events(
             events.hidden ? static_cast<RenderCallback&>(hidden)
                           : static_cast<RenderCallback&>(presentation_.eventSink));
@@ -617,6 +624,7 @@ std::expected<void, StarException> WorldClient::collect_entity_events_(
             List<std::shared_ptr<AudioInstance>> loops;
             NullRenderCallback hiddenEvents(std::ref(loops));
             presentation_.eventSink.clear();
+            AssetRenderScope rendering(entity_render_context(*entity));
             auto collected = entity->collect_render_events(
                 hidden ? static_cast<RenderCallback&>(hiddenEvents)
                        : static_cast<RenderCallback&>(presentation_.eventSink));
@@ -1357,6 +1365,7 @@ WorldClient::render(WorldRenderData& renderData, unsigned bufferTiles,
                                                 self.presentation_.timestep, sample->offset);
             renderCallback.drawableTarget = ed.layers;
 
+            AssetRenderScope rendering(entity_render_context(*entity));
             auto rendered = entity->render(renderCallback);
             if (!rendered) {
                 auto error = with_entity_context(std::move(rendered.error()), *entity, "render");
@@ -1835,6 +1844,7 @@ std::expected<void, StarException> WorldClient::WorldPresentation::prepare_light
             return {};
         lightingCallback.positionOffset = sampled->offset;
         lightingCallback.sampleContext = sampled->context;
+        AssetRenderScope rendering(entity_render_context(*entity));
         auto rendered = entity->render_light_sources(lightingCallback);
         if (!rendered)
             return std::unexpected(
@@ -2085,12 +2095,25 @@ void WorldClient::ClientRenderCallback::clear() {
     overheadBars.clear();
 }
 
+// Submission knows the final layer, including script and vehicle overrides.
+// Stamp the outgoing copy, never the shared sprite or the entity's cache.
+static AssetRenderContext submitted_render_context(EntityRenderLayer layer) {
+    auto context = AssetRenderScope::current();
+    if (context.layer != layer) {
+        context.layer = layer;
+        context.layerName = render_layer_group(layer);
+    }
+    return context;
+}
+
 std::expected<void, StarException>
 WorldClient::ClientRenderCallback::add_drawable(Drawable drawable, EntityRenderLayer renderLayer) {
     if (!drawableTarget)
         return {};
     if (positionOffset != Vec2F())
         drawable.translate(positionOffset);
+    if (drawable.is_image())
+        drawable.image_part().image.render.submit(submitted_render_context(renderLayer));
     drawableTarget->get().append(renderLayer, std::move(drawable));
     return {};
 }
@@ -2103,13 +2126,14 @@ WorldClient::ClientRenderCallback::add_drawables(List<Drawable> drawables,
 
     bool const hasTranslation = translate != Vec2F();
     bool const hasPositionOffset = positionOffset != Vec2F();
-    if (hasTranslation || hasPositionOffset) {
-        for (auto& drawable : drawables) {
-            if (hasTranslation)
-                drawable.translate(translate);
-            if (hasPositionOffset)
-                drawable.translate(positionOffset);
-        }
+    auto context = submitted_render_context(renderLayer);
+    for (auto& drawable : drawables) {
+        if (drawable.is_image())
+            drawable.image_part().image.render.submit(context);
+        if (hasTranslation)
+            drawable.translate(translate);
+        if (hasPositionOffset)
+            drawable.translate(positionOffset);
     }
     drawableTarget->get().append_range(renderLayer, std::move(drawables));
     return {};
@@ -2125,6 +2149,16 @@ WorldClient::ClientRenderCallback::add_light_source(LightSource lightSource) {
 
 std::expected<void, StarException>
 WorldClient::ClientRenderCallback::add_particle(Particle&& particle) {
+    if (particle.type == Particle::Type::Textured || particle.type == Particle::Type::Animated ||
+        particle.destructionAction == Particle::DestructionAction::Image) {
+        auto layer = particle.layer == Particle::Layer::Front  ? RENDER_LAYER_FRONT_PARTICLE
+                     : particle.layer == Particle::Layer::Back ? RENDER_LAYER_BACK_PARTICLE
+                                                               : RENDER_LAYER_MIDDLE_PARTICLE;
+        auto context = submitted_render_context(layer);
+        particle.image.render.submit(context);
+        if (particle.destructionAction == Particle::DestructionAction::Image)
+            particle.destructionImage.render.submit(context);
+    }
     particles.push_back(std::move(particle));
     return {};
 }

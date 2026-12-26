@@ -26,6 +26,7 @@ import star.lua_root;
 import star.lua_components;
 import star.world_geometry;
 import star.entity;
+import star.asset_path;
 import star.world;
 import star.movement_controller;
 
@@ -480,12 +481,13 @@ ItemDrop::tick_(float dt, std::optional<std::reference_wrapper<EntityMap const>>
                     if (auto result = native->get().combine_drop_(*this, world, bounds); !result)
                         return result;
                 } else {
-                    auto found = world.find_entity(bounds, [&](auto const& entity)
+                    auto found = world.find_entity(bounds,
+                                                   [&](auto const& entity)
                                                        -> std::expected<bool, StarException> {
-                        if (auto source = as_ref<ItemDrop>(*entity))
-                            return try_merge_(world, source->get());
-                        return false;
-                    });
+                                                       if (auto source = as_ref<ItemDrop>(*entity))
+                                                           return try_merge_(world, source->get());
+                                                       return false;
+                                                   });
                     if (!found)
                         return std::unexpected(std::move(found.error()));
                 }
@@ -647,6 +649,9 @@ std::expected<void, StarException> ItemDrop::render(RenderCallback& renderCallba
 
     if (!drawables_) {
         auto mat = as_ref<MaterialItem>(*item_);
+        AssetRenderScope rendering(entity_render_context(*this, mode_.get() == Mode::Taken || mat
+                                                                    ? RENDER_LAYER_FOREGROUND_TILE
+                                                                    : RENDER_LAYER_ITEM_DROP));
         List<Drawable> generated;
         if (mat) {
             auto preview = mat->get().generated_preview(renderCallback.tile_drawer(),

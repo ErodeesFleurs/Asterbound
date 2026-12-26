@@ -142,6 +142,16 @@ struct ExceptionSummary {
         bool operator==(MediaDetail const&) const = default;
     };
     std::shared_ptr<MediaDetail const> media;
+    struct RenderDetail {
+        std::string type;
+        std::int32_t id = 0;
+        std::string mode;
+        std::optional<std::uint32_t> layer;
+        std::string layerName;
+        std::string part, slot, item;
+        bool operator==(RenderDetail const&) const = default;
+    };
+    std::shared_ptr<RenderDetail const> render;
     struct JsonDetail {
         // Prefixes share their immutable suffix. Keep keys distinct from numeric indices
         // for provenance lookup, even when a key contains dots or brackets.
@@ -211,6 +221,35 @@ inline void append_diagnostic_details(TextBuffer& buffer, ExceptionSummary const
         if (!summary.referrerProvider.empty()) {
             buffer.append("\n  Referrer provider: ");
             buffer.append(summary.referrerProvider);
+        }
+    }
+    if (summary.render) {
+        auto const& render = *summary.render;
+        if (!render.type.empty()) {
+            buffer.append("\n  Render entity: ");
+            buffer.append(render.type);
+            if (render.id)
+                buffer.append(std::format(" #{}", render.id));
+            if (!render.mode.empty())
+                buffer.append(std::format(" ({})", render.mode));
+        }
+        if (render.layer) {
+            buffer.append("\n  Render layer: ");
+            if (!render.layerName.empty()) {
+                buffer.append(render.layerName);
+                buffer.append(" ");
+            }
+            buffer.append(std::to_string(*render.layer));
+        }
+        if (!render.part.empty()) {
+            buffer.append("\n  Render part: ");
+            buffer.append(render.part);
+        }
+        if (!render.slot.empty()) {
+            buffer.append("\n  Equipment slot: ");
+            buffer.append(render.slot);
+            if (!render.item.empty())
+                buffer.append(std::format(" ({})", render.item));
         }
     }
     if (summary.entity)

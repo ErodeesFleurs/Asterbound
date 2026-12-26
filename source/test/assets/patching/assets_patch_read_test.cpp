@@ -1010,7 +1010,16 @@ const GameTestRegistration MEDIA_REFERENCE_CACHE(
         ASSERT_TRUE(sprite) << sprite.error().what();
         sprite->update(0.85f);
         sprite->update(0);
-        auto first = sprite->drawable(1);
+        auto first = [&] {
+            AssetRenderScope renderer(
+                AssetRenderContext{.part = asset_render_part("head", "cosmetic1", "testhat"),
+                                   .type = "player",
+                                   .id = -41,
+                                   .master = false,
+                                   .layer = {},
+                                   .layerName = {}});
+            return sprite->drawable(1);
+        }();
         ASSERT_TRUE(first) << first.error().what();
         auto const& path = first->image_part().image;
         ASSERT_EQ(AssetPath::join(path), "/target.png:4");
@@ -1019,6 +1028,10 @@ const GameTestRegistration MEDIA_REFERENCE_CACHE(
         auto const& summary = *failed.error().diagnostic_summary();
         EXPECT_EQ(summary.referrer, "/sprite.animation");
         EXPECT_TRUE(summary.referrerProvider.contains("animation_owner"));
+        ASSERT_TRUE(summary.render);
+        EXPECT_EQ(summary.render->id, -41);
+        EXPECT_EQ(summary.render->slot, "cosmetic1");
+        EXPECT_TRUE(failed.error().what().contains("Render entity: player #-41 (Slave)"));
         EXPECT_TRUE(summary.assetProvider.contains("sheet_owner"));
         EXPECT_TRUE(failed.error().what().contains("Referenced by: /sprite.animation"));
 
@@ -1026,7 +1039,15 @@ const GameTestRegistration MEDIA_REFERENCE_CACHE(
         ASSERT_TRUE(animator) << animator.error().what();
         auto copy = NetworkedAnimator::create(**animator);
         ASSERT_TRUE(copy);
-        auto parts = (*copy)->drawables();
+        auto parts = [&] {
+            AssetRenderScope renderer(AssetRenderContext{.part = {},
+                                                         .type = "npc",
+                                                         .id = 42,
+                                                         .master = true,
+                                                         .layer = {},
+                                                         .layerName = {}});
+            return (*copy)->drawables();
+        }();
         ASSERT_TRUE(parts) << parts.error().what();
         ASSERT_EQ(parts->size(), 1u);
         auto const& other = parts->front().image_part().image;
@@ -1034,6 +1055,12 @@ const GameTestRegistration MEDIA_REFERENCE_CACHE(
         auto cached = (*assets)->try_image(other);
         ASSERT_FALSE(cached);
         EXPECT_EQ(cached.error().diagnostic_summary()->referrer, "/parts.animation");
+        auto const& current = cached.error().diagnostic_summary()->render;
+        ASSERT_TRUE(current);
+        EXPECT_EQ(current->type, "npc");
+        EXPECT_EQ(current->id, 42);
+        EXPECT_EQ(current->part, "body");
+        EXPECT_TRUE(current->slot.empty());
 
         auto config = (*assets)->read_json("/third.config:icon", [&](Json const& value) {
             return (*assets)->image(AssetPath::relative_to("/", value.string_ref()->get()));
@@ -1051,6 +1078,7 @@ const GameTestRegistration MEDIA_REFERENCE_CACHE(
         auto bare = (*assets)->try_image(received);
         ASSERT_FALSE(bare);
         EXPECT_TRUE(bare.error().diagnostic_summary()->referrer.empty());
+        EXPECT_FALSE(bare.error().diagnostic_summary()->render);
     });
 
 const GameTestRegistration MEDIA_REFERENCE_FALLBACK(
@@ -1097,12 +1125,22 @@ const GameTestRegistration MEDIA_REFERENCE_FALLBACK(
         EXPECT_EQ(result.error().diagnostic_summary()->referrer, "/outer.config");
         errors->messages.clear();
         auto queued = (*assets)->read_json("/queued.config", [&](Json const& config) {
+            AssetRenderScope renderer(AssetRenderContext{.part = {},
+                                                         .type = "player",
+                                                         .id = 51,
+                                                         .master = false,
+                                                         .layer = 0,
+                                                         .layerName = {}});
+            AssetRenderScope held(asset_render_part("heldItem", "alt", "probe"));
             return (*assets)->queue_images(StringList{config.get<String>("image").value()});
         });
         ASSERT_TRUE(queued);
         ASSERT_TRUE(errors->delivered.try_acquire_for(std::chrono::seconds(10)));
         EXPECT_TRUE(errors->messages.contains("Referenced by: /queued.config"));
         EXPECT_TRUE(errors->messages.contains("Referrer provider: asset source '"));
+        EXPECT_TRUE(errors->messages.contains("Render entity: player #51 (Slave)"));
+        EXPECT_TRUE(errors->messages.contains("Render layer: 0"));
+        EXPECT_TRUE(errors->messages.contains("Equipment slot: alt (probe)"));
     });
 
 const GameTestRegistration ASSETS_LUA_PATCH_PROVIDER(

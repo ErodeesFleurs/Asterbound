@@ -1190,6 +1190,7 @@ std::expected<void, StarException> Monster::collect_render_events(RenderCallback
 }
 
 std::expected<void, StarException> Monster::render(RenderCallback& renderCallback) {
+    AssetRenderScope rendering(entity_render_context(*this, monsterVariant_.renderLayer));
     auto interpolation = renderCallback.presentation().interpolation();
     auto sample = networkedAnimator_->sample(interpolation);
     auto parts = sample.drawables(position());
@@ -1755,6 +1756,7 @@ std::expected<Monster::SkillInfo, StarException> Monster::active_skill_info() co
 }
 
 std::expected<List<Drawable>, StarException> Monster::portrait(PortraitMode) const {
+    AssetRenderScope rendering(entity_render_context(*this));
     if (monsterVariant_.portraitIcon) {
         auto result241 = this->root().content().get<ImageMetadataDatabase>();
         if (!result241)

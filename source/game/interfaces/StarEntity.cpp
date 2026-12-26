@@ -19,6 +19,8 @@ import star.status_types;
 import star.damage;
 import star.light_source;
 import star.entity;
+import star.asset_path;
+import star.entity_rendering_types;
 import star.world;
 import star.world_server;
 import star.world_client;
@@ -326,6 +328,20 @@ StarException with_entity_trace(StarException error) {
         }
     }
     return error;
+}
+
+AssetRenderContext entity_render_context(Entity const& entity, std::optional<std::uint32_t> layer) {
+    AssetRenderContext context;
+    context.type =
+        PerfectEnumMap<ENTITY_TYPE_NAMES>::find_name(entity.entity_type()).value_or("unknown");
+    context.id = entity.entity_id();
+    if (auto mode = entity.entity_mode())
+        context.master = *mode == EntityMode::Master;
+    if (layer) {
+        context.layer = layer;
+        context.layerName = render_layer_group(*layer);
+    }
+    return context;
 }
 
 void add_entity_asset(ExceptionSummary::EntityDetail& detail,

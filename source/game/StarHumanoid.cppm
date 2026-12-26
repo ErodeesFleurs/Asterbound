@@ -259,6 +259,7 @@ public:
         bool bypassNude = false;
         bool fullbright = false;
         HashMap<String, String> animationTags = {};
+        AssetRenderPartPtr renderPart;
     };
 
     // Must have :normal, climb
@@ -269,6 +270,8 @@ public:
     struct WornChest : WornAny {
         String frontSleeveFrameset;
         String backSleeveFrameset;
+        AssetRenderPartPtr frontSleevePart;
+        AssetRenderPartPtr backSleevePart;
     };
     // Must have :idle, :duck, :walk[1-8], :run[1-8], :jump[1-4], :fall[1-4]
     struct WornLegs : WornAny {};

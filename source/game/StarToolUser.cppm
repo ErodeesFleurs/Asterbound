@@ -151,7 +151,7 @@ private:
 
     class NetItem : public NetElement {
     public:
-        explicit NetItem(Root& root);
+        NetItem(Root& root, ToolHand hand);
 
         void init_net_version(std::optional<std::reference_wrapper<NetElementVersion const>>
                                   version = std::nullopt) override;
@@ -176,6 +176,9 @@ private:
         blank_net_delta(float interpolationTime) override;
 
         std::shared_ptr<Item> const& get() const;
+        AssetRenderPartPtr const& render_part() const {
+            return renderPart_;
+        }
         // Pin just this hand across callbacks that can replace either slot.
         std::pair<std::shared_ptr<Item>, HandPresentation> presentation() const;
         [[nodiscard]] std::expected<void, StarException> set(std::shared_ptr<Item> item);
@@ -190,6 +193,8 @@ private:
         NetElementData<ItemDescriptor> itemDescriptor_;
         std::shared_ptr<Item> item_;
         HandPresentation presentation_;
+        ToolHand hand_;
+        AssetRenderPartPtr renderPart_;
         std::optional<std::reference_wrapper<NetElementVersion const>> netVersion_;
         bool netInterpolationEnabled_ = false;
         float netExtrapolationHint_ = 0;

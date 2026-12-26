@@ -989,7 +989,8 @@ std::expected<void, StarException> Object::tick_master_(float dt, bool native) {
         }
         // Sample before advancing. A single-frame orientation only needs a
         // running phase if another orientation can ever consume it.
-        animationTimer_ = advance_object_animation(animationTimer_, dt, orientation->animationCycle);
+        animationTimer_ =
+            advance_object_animation(animationTimer_, dt, orientation->animationCycle);
         frameClockActive_ = multiFrame_ && orientation->animationCycle > 0.0f;
     }
     if (!native) {
@@ -1104,6 +1105,7 @@ std::expected<void, StarException> Object::collect_render_events(RenderCallback&
 }
 
 std::expected<void, StarException> Object::render(RenderCallback& renderCallback) {
+    AssetRenderScope rendering(entity_render_context(*this, render_layer_()));
     auto markLightSourceSprite = [&](Drawable& drawable) {
         if (drawable.fullbright || !drawable.is_image())
             return;

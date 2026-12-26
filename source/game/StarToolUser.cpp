@@ -135,8 +135,8 @@ ToolUser::ToolUser(Root& root)
       objectPreviewInnerAlpha_(),
       objectPreviewOuterAlpha_(),
       user_(),
-      primaryHandItem_(root),
-      altHandItem_(root),
+      primaryHandItem_(root, ToolHand::Primary),
+      altHandItem_(root, ToolHand::Alt),
       fireMain_(),
       fireAlt_(),
       edgeTriggeredMain_(),
@@ -376,7 +376,9 @@ ToolUser::render_object_previews(Vec2F aimPosition, Direction walkingDirection, 
     if (suppress_.get() || !user_)
         return {};
 
-    auto generate = [&](ObjectItem const& item) -> std::expected<List<Drawable>, StarException> {
+    auto generate = [&](ObjectItem const& item,
+                        AssetRenderPartPtr part) -> std::expected<List<Drawable>, StarException> {
+        AssetRenderScope scope(part);
         auto database = root_.get().content().get<ObjectDatabase>();
         if (!database)
             return std::unexpected(std::move(database.error()));
@@ -416,6 +418,7 @@ ToolUser::render_object_previews(Vec2F aimPosition, Direction walkingDirection, 
         auto operation = image_operation_to_string(op);
         for (Drawable& drawable : preview->drawables) {
             if (drawable.is_image()) {
+                drawable.image_part().image.render.part = part;
                 auto applied =
                     drawable.image_part().add_directives(**imageMetadata, operation, true);
                 if (!applied)
@@ -427,9 +430,9 @@ ToolUser::render_object_previews(Vec2F aimPosition, Direction walkingDirection, 
     };
 
     if (auto primary = as<ObjectItem>(primaryHandItem_.get()))
-        return generate(*primary);
+        return generate(*primary, primaryHandItem_.render_part());
     if (auto alternate = as<ObjectItem>(altHandItem_.get()))
-        return generate(*alternate);
+        return generate(*alternate, altHandItem_.render_part());
     return {};
 }
 
@@ -556,7 +559,17 @@ ToolUser::setup_humanoid_hand_item_drawables(Humanoid& humanoid, float interpola
     }
 
     auto inner = [&](bool primary) -> std::expected<void, StarException> {
+        auto const& slot = primary ? primaryHandItem_ : altHandItem_;
+        auto [handItem, pose] = slot.presentation();
+        auto const part = slot.render_part();
+        AssetRenderScope scope(part);
+        auto stamp = [&](List<Drawable>& drawables) {
+            for (auto& drawable : drawables)
+                if (drawable.is_image())
+                    drawable.image_part().image.render.part = part;
+        };
         auto setRotated = [&](List<Drawable> drawables, bool twoHanded) {
+            stamp(drawables);
             if (primary || twoHanded) {
                 humanoid.set_hand_drawables(ToolHand::Primary, std::move(drawables));
             } else {
@@ -565,13 +578,12 @@ ToolUser::setup_humanoid_hand_item_drawables(Humanoid& humanoid, float interpola
         };
 
         auto setNonRotated = [&](List<Drawable> drawables) {
+            stamp(drawables);
             if (primary)
                 humanoid.set_hand_non_rotated_drawables(ToolHand::Primary, std::move(drawables));
             else
                 humanoid.set_hand_non_rotated_drawables(ToolHand::Alt, std::move(drawables));
         };
-
-        auto [handItem, pose] = (primary ? primaryHandItem_ : altHandItem_).presentation();
 
         if (auto swingItem = pose.get<SwingableItem>()) {
             auto drawables = swingItem->get().drawables();
@@ -861,9 +873,11 @@ ToolUser::render(RenderCallback& renderCallback, bool shifting, EntityRenderLaye
     if (suppress_.get())
         return {};
     auto preview = as<PreviewTileTool>(primaryHandItem_.get());
+    bool const primaryPreview = bool(preview);
     if (!preview)
         preview = as<PreviewTileTool>(altHandItem_.get());
     if (preview) {
+        AssetRenderScope scope((primaryPreview ? primaryHandItem_ : altHandItem_).render_part());
         auto tiles = preview->preview_tiles(shifting);
         if (!tiles)
             return std::unexpected(std::move(tiles.error()));
@@ -871,19 +885,26 @@ ToolUser::render(RenderCallback& renderCallback, bool shifting, EntityRenderLaye
         if (!added)
             return std::unexpected(std::move(added.error()));
     }
-    for (auto const& item : {primaryHandItem_.get(), altHandItem_.get()}) {
+    auto snapshot = [](NetItem const& slot) {
+        return std::pair{slot.get(), slot.render_part()};
+    };
+    for (auto const& [item, part] : {snapshot(primaryHandItem_), snapshot(altHandItem_)}) {
         if (auto renderable = as<RenderableItem>(item)) {
+            AssetRenderScope scope(part);
             auto rendered = renderable->render(renderCallback, renderLayer);
             if (!rendered)
                 return std::unexpected(std::move(rendered.error()));
         }
     }
-    for (auto const& item : {primaryHandItem_.get(), altHandItem_.get()}) {
+    for (auto const& [item, part] : {snapshot(primaryHandItem_), snapshot(altHandItem_)}) {
         if (auto active = as<ActiveItem>(item)) {
+            AssetRenderScope scope(part);
             auto drawables = active->entity_drawables();
             if (!drawables)
                 return std::unexpected(std::move(drawables.error()));
             for (auto& drawable : *drawables) {
+                if (drawable.first.is_image())
+                    drawable.first.image_part().image.render.part = part;
                 auto added = renderCallback.add_drawable(std::move(drawable.first),
                                                          drawable.second.value_or(renderLayer));
                 if (!added)
@@ -968,7 +989,7 @@ ToolUser::receive_message(String const& message, bool localMessage, JsonArray co
     return beamGunRadius_ + *bonus;
 }
 
-ToolUser::NetItem::NetItem(Root& root) : root_(root) {}
+ToolUser::NetItem::NetItem(Root& root, ToolHand hand) : root_(root), hand_(hand) {}
 
 void ToolUser::NetItem::init_net_version(
     std::optional<std::reference_wrapper<NetElementVersion const>> version) {
@@ -1158,8 +1179,12 @@ ToolUser::NetItem::presentation() const {
 void ToolUser::NetItem::item_changed_() {
     newItem_ = true;
     presentation_ = {};
-    if (!item_)
+    if (!item_) {
+        renderPart_.reset();
         return;
+    }
+    renderPart_ = asset_render_part("heldItem", hand_ == ToolHand::Primary ? "primary" : "alt",
+                                    item_->name_ref().utf8());
     // Match the original precedence for items implementing several interfaces.
     if (auto swing = as_ref<SwingableItem>(*item_))
         presentation_.grip = *swing;

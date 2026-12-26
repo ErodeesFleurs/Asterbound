@@ -9,6 +9,7 @@ import star.ref_ptr;
 import star.logging;
 import star.format;
 import star.assets;
+import star.asset_path;
 import star.root_base;
 import star.configuration;
 import star.root;
@@ -611,6 +612,85 @@ const GameTestRegistration VANISHED_WARP_TARGET(
         EXPECT_EQ((*universe)->current_player_world(), original)
             << "The queued return position must survive the failed join";
         EXPECT_TRUE(client->is_connected());
+    });
+
+const GameTestRegistration DEFERRED_EQUIPMENT_DIAGNOSTIC(
+    "WorldClientTest", "LateImageErrorReportsSubmittedPlayerSlotAndLayerAfterDespawn",
+    [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto settings = isolation_settings(fixture.root_settings(), *directory, "render-source");
+        ASSERT_TRUE(settings);
+        settings->assetsSettings.missingImage = {};
+        auto root = Root::create(std::move(*settings));
+        ASSERT_TRUE(root) << root.error().what();
+        AssetPath helmet;
+        EntityId id = NULL_ENTITY_ID;
+        constexpr auto LAYER = RENDER_LAYER_FOREGROUND_ENTITY + 3;
+        {
+            TestClientWorld scene(**root);
+            auto started = scene.start();
+            ASSERT_TRUE(started) << started.error().what();
+            auto& player = scene.player();
+            id = player.entity_id();
+            ASSERT_NE(id, NULL_ENTITY_ID);
+            ASSERT_TRUE(player.set_name("private-player-name"));
+            auto items = (*root)->content().get<ItemDatabase>();
+            ASSERT_TRUE(items);
+            // Icon normalization reads pixels during item construction. Keep
+            // the bad directive exclusive to the deferred worn sprite.
+            auto descriptor =
+                ItemDescriptor::create("apextier1head", 1,
+                                       JsonObject{{"inventoryIcon", JsonArray{}},
+                                                  {"directives",
+                                                   "?replace;010=373737;110=1c1d1c.2"}});
+            ASSERT_TRUE(descriptor);
+            auto item = (*items)->item(*descriptor, {}, {}, false);
+            ASSERT_TRUE(item) << item.error().what();
+            ASSERT_TRUE(*item);
+            ASSERT_EQ(player.inventory()->set_item(EquipmentSlot::HeadCosmetic, *item), true);
+            ASSERT_TRUE(player.refresh_armor());
+            ASSERT_TRUE(player.refresh_humanoid());
+            ASSERT_TRUE(player.set_render_layer(LAYER));
+            auto& world = *scene.world();
+            world.set_client_window({60, 60, 70, 70});
+            world.set_full_bright(true);
+            WorldRenderData frame;
+            auto rendered = world.render(frame, 0, std::nullopt, PresentationContext{});
+            ASSERT_TRUE(rendered) << rendered.error().what();
+            for (auto const& entity : frame.entityDrawables)
+                for (auto const& [layer, drawables] : entity.layers)
+                    for (auto const& drawable : drawables) {
+                        if (!drawable.is_image())
+                            continue;
+                        auto const& path = drawable.image_part().image;
+                        if (!AssetPath::join(path).utf8().contains("1c1d1c.2"))
+                            continue;
+                        EXPECT_EQ(layer, LAYER);
+                        helmet = path;
+                    }
+            ASSERT_FALSE(helmet.basePath.empty());
+        }
+        auto assets = (*root)->assets();
+        ASSERT_TRUE(assets);
+        auto failed = (*assets)->image(helmet);
+        ASSERT_FALSE(failed);
+        auto const& summary = *failed.error().diagnostic_summary();
+        ASSERT_TRUE(summary.render);
+        EXPECT_EQ(summary.render->id, id);
+        EXPECT_EQ(summary.render->type, "player");
+        EXPECT_EQ(summary.render->mode, "Master");
+        EXPECT_EQ(summary.render->layer, LAYER);
+        EXPECT_EQ(summary.render->layerName, "ForegroundEntity");
+        EXPECT_EQ(summary.render->slot, "headCosmetic");
+        EXPECT_EQ(summary.render->item, "apextier1head");
+        auto text = exception_summary(failed.error());
+        EXPECT_TRUE(text.contains("Invalid hex digit"));
+        EXPECT_TRUE(text.contains("Equipment slot: headCosmetic (apextier1head)"));
+        EXPECT_FALSE(text.contains("private-player-name"));
+        auto plain = (*assets)->try_image(AssetPath::join(helmet));
+        ASSERT_FALSE(plain);
+        EXPECT_FALSE(plain.error().diagnostic_summary()->render);
     });
 
 const GameTestRegistration HIGHLIGHT_SETTINGS_ASSET_INVALIDATION(

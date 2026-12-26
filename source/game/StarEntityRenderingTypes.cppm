@@ -74,6 +74,9 @@ constexpr EntityRenderLayer vehicle_layer_offset(EntityId entityId,
 [[nodiscard]] std::expected<EntityRenderLayer, StarException>
 parse_render_layer(StringView renderLayer);
 
+// Static table storage; an arbitrary packed layer may have no named group.
+std::string_view render_layer_group(EntityRenderLayer layer) noexcept;
+
 struct PreviewTile {
     PreviewTile() = default;
     PreviewTile(Vec2I const& position, bool foreground, MaterialId matId, MaterialHue hueShift,
@@ -130,6 +133,7 @@ export namespace Star {
 using ::Star::PresentationContext;
 using ::Star::EntityRenderLayer;
 using ::Star::parse_render_layer;
+using ::Star::render_layer_group;
 using ::Star::vehicle_layer_offset;
 using ::Star::PreviewTile;
 using ::Star::OverheadBar;

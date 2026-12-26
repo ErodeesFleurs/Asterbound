@@ -1,6 +1,7 @@
 module;
 import std;
 import star.type_identity;
+import star.asset_path;
 import star.string;
 import star.list;
 import star.format;
@@ -465,6 +466,9 @@ struct EntityDiagnosticBinding {
     std::optional<EntityMode> mode;
 };
 
+AssetRenderContext entity_render_context(Entity const& entity,
+                                         std::optional<std::uint32_t> layer = {});
+
 void add_entity_asset(ExceptionSummary::EntityDetail& detail,
                       std::shared_ptr<AssetOrigin const> const& origin);
 void add_entity_image(ExceptionSummary::EntityDetail& detail, Root& root, String const& basePath);
@@ -514,6 +518,7 @@ using ::Star::World;
 using ::Star::DamageNotification;
 using ::Star::Entity;
 using ::Star::with_entity_context;
+using ::Star::entity_render_context;
 using ::Star::add_entity_asset;
 using ::Star::add_entity_image;
 using ::Star::EntityDiagnosticBinding;

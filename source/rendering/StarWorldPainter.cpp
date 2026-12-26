@@ -1551,6 +1551,8 @@ WorldPainter::render_particles_(std::span<ParticleSample const> particles, Parti
         } else if (particle.type == Particle::Type::Textured ||
                    particle.type == Particle::Type::Animated) {
             bool const animated = particle.type == Particle::Type::Animated;
+            // Animated particles resolve a new frame path, not particle.image.
+            AssetRenderScope rendering(particle.image.render);
             auto drawable =
                 animated ? particle.animation->drawable(1.0f / TILE_PIXELS)
                          : Drawable::make_animation_image(*imageMetadata_, particle.image,

@@ -722,6 +722,7 @@ std::expected<void, StarException> PlantDrop::collect_render_events(RenderCallba
 }
 
 std::expected<void, StarException> PlantDrop::render(RenderCallback& callback) {
+    AssetRenderScope rendering(entity_render_context(*this, RENDER_LAYER_PLANT_DROP));
     if (time_ <= 0 || spawnedDrops_.get() || pieces_.empty())
         return {};
     float alpha = callback.presentation().interpolation();

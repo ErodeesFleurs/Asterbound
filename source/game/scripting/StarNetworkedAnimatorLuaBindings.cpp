@@ -409,11 +409,10 @@ lua_bindings::detail::register_animator_drawable_callbacks(LuaCallbacks& callbac
                                                               std::ref(networkedAnimator)));
         !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result = callbacks.register_callback_with_signature<
-                      void, String,
-                      std::optional<String>>("setLocalTag",
-                                             std::bind_front(&NetworkedAnimator::set_local_tag,
-                                                             std::ref(networkedAnimator)));
+    if (auto result = callbacks.register_callback(
+            "setLocalTag", [&networkedAnimator](String name, std::optional<String> value) {
+                networkedAnimator.set_local_tag(std::move(name), std::move(value));
+            });
         !result)
         return std::unexpected(std::move(result.error()));
     return {};

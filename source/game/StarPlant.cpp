@@ -932,7 +932,8 @@ Plant::PieceGeometry Plant::derive_piece_geometry_(List<PlantPiece> const& piece
 
 void Plant::commit_piece_geometry_(PieceGeometry&& geometry) {
     // Breaking the canopy can shrink the indexed box without moving a root.
-    if (pieceGeometry_.roots != geometry.roots || pieceGeometry_.metaBoundBox != geometry.metaBoundBox)
+    if (pieceGeometry_.roots != geometry.roots ||
+        pieceGeometry_.metaBoundBox != geometry.metaBoundBox)
         footprint_changed();
     pieceGeometry_ = std::move(geometry);
 }
@@ -1170,6 +1171,7 @@ std::expected<void, StarException> Plant::collect_render_events(RenderCallback& 
 }
 
 std::expected<void, StarException> Plant::render(RenderCallback& renderCallback) {
+    AssetRenderScope rendering(entity_render_context(*this, RENDER_LAYER_PLANT));
     constexpr float PIXEL_SIZE = 1.0f / TILE_PIXELS;
     auto worldPosition = position();
     auto baseTransform = Mat3F::scaling(PIXEL_SIZE);

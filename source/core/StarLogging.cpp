@@ -212,6 +212,8 @@ std::expected<void, StarException> Logger::log_exception(LogLevel level, std::st
                    other.asset == summary->asset && other.assetProvider == summary->assetProvider &&
                    other.referrer == summary->referrer &&
                    other.referrerProvider == summary->referrerProvider &&
+                   (other.render == summary->render ||
+                    (other.render && summary->render && *other.render == *summary->render)) &&
                    other.patch == summary->patch && other.patchProvider == summary->patchProvider &&
                    (other.entity == summary->entity ||
                     (other.entity && summary->entity &&

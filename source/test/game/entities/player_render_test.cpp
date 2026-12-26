@@ -460,6 +460,71 @@ const GameTestRegistration ARMOR_VISIBILITY_TRANSITIONS(
         EXPECT_EQ(model.load_config(overlay), false);
     });
 
+const GameTestRegistration PLAYER_WEARABLE_SOURCES(
+    "HumanoidRenderTest", "PlayerAndPortraitKeepDistinctSlotsForSharedArmorImages",
+    [](GameTest& fixture) {
+        PlayerWorldContext setup;
+        ASSERT_TRUE(setup.init(fixture.root()));
+        auto& player = *setup.player;
+        auto items = fixture.root().content().get<ItemDatabase>();
+        ASSERT_TRUE(items);
+        auto descriptor =
+            ItemDescriptor::create("apextier1head", 1, JsonObject{{"hideInVanillaSlots", false}});
+        ASSERT_TRUE(descriptor);
+        String helmet;
+        for (auto slot : {EquipmentSlot::HeadCosmetic, EquipmentSlot::Cosmetic12}) {
+            auto item = (*items)->item(*descriptor);
+            ASSERT_TRUE(item && *item);
+            auto head = as_ref<HeadArmor>(**item);
+            ASSERT_TRUE(head);
+            helmet = AssetPath::split(head->get().frameset(player.humanoid()->identity().gender))
+                         .basePath;
+            ASSERT_EQ(player.inventory()->set_item(slot, *item), true);
+            player.inventory()->set_equipment_visibility(slot, true);
+        }
+        ASSERT_TRUE(player.refresh_armor());
+        ASSERT_TRUE(player.refresh_humanoid());
+        auto body = player.humanoid()->get_body_from_identity();
+        auto check = [&](List<Drawable> const& drawables) {
+            bool sawBody = false;
+            std::vector<std::string> slots;
+            for (auto const& drawable : drawables) {
+                if (!drawable.is_image())
+                    continue;
+                auto const& image = drawable.image_part().image;
+                auto const& part = image.render.part;
+                if (image.basePath == helmet) {
+                    ASSERT_TRUE(part);
+                    EXPECT_EQ(part->item, "apextier1head");
+                    slots.push_back(part->slot);
+                } else if (image.basePath == body) {
+                    ASSERT_TRUE(part);
+                    EXPECT_EQ(part->name, "body");
+                    EXPECT_TRUE(part->slot.empty());
+                    EXPECT_TRUE(part->item.empty());
+                    sawBody = true;
+                }
+            }
+            EXPECT_TRUE(sawBody);
+            std::sort(slots.begin(), slots.end());
+            EXPECT_EQ(slots, (std::vector<std::string>{"cosmetic12", "headCosmetic"}));
+        };
+        struct Sink final : NullRenderCallback {
+            List<Drawable> drawables;
+            std::expected<void, StarException> add_drawable(Drawable drawable,
+                                                            EntityRenderLayer) override {
+                drawables.push_back(std::move(drawable));
+                return {};
+            }
+        } sink;
+        auto rendered = player.render(sink);
+        ASSERT_TRUE(rendered) << rendered.error().what();
+        check(sink.drawables);
+        auto portrait = player.portrait(PortraitMode::Full);
+        ASSERT_TRUE(portrait) << portrait.error().what();
+        check(*portrait);
+    });
+
 const GameTestRegistration SLEEVE_LIGHTING(
     "HumanoidRenderTest", "BackSleeveRetainsArmorLightingWhileHolding", [](GameTest& fixture) {
         auto assets = fixture.root().assets();
@@ -504,7 +569,9 @@ const GameTestRegistration SLEEVE_LIGHTING(
             auto chest = as_ref<ChestArmor>(**item);
             ASSERT_TRUE(chest);
             ASSERT_EQ(chest->get().fullbright(), fullbright);
-            ASSERT_TRUE((*humanoid)->set_wearable_from_chest(0, chest->get(), identity.gender));
+            ASSERT_TRUE((*humanoid)->set_wearable_from_chest(std::to_underlying(
+                                                                 EquipmentSlot::ChestCosmetic),
+                                                             chest->get(), identity.gender));
             auto sleeve =
                 AssetPath::split(chest->get().back_sleeve_frameset(identity.gender)).basePath;
             for (auto direction : {Direction::Left, Direction::Right}) {
@@ -520,6 +587,11 @@ const GameTestRegistration SLEEVE_LIGHTING(
                     for (auto const& drawable : *drawables) {
                         if (drawable.is_image() && drawable.image_part().image.basePath == sleeve) {
                             ++sleeves;
+                            auto const& part = drawable.image_part().image.render.part;
+                            ASSERT_TRUE(part);
+                            EXPECT_EQ(part->name, "backSleeve");
+                            EXPECT_EQ(part->slot, "chestCosmetic");
+                            EXPECT_EQ(part->item, chestName.utf8());
                             EXPECT_EQ(drawable.fullbright, fullbright)
                                 << "holding=" << holding << ", armor fullbright=" << fullbright;
                         }
@@ -785,12 +857,19 @@ const GameTestRegistration STATUS_EFFECT_DRAWABLE_LAYERS(
         auto& player = *setup.player;
         struct Sink final : NullRenderCallback {
             std::string order;
+            AssetRenderContext source;
             std::expected<void, StarException> add_drawable(Drawable drawable,
-                                                            EntityRenderLayer) override {
+                                                            EntityRenderLayer layer) override {
                 if (drawable.is_image()) {
-                    if (drawable.image_part().image.basePath == "/wrap.png")
+                    auto const& image = drawable.image_part().image;
+                    if (image.basePath == "/wrap.png") {
+                        EXPECT_EQ(image.render.id, source.id);
+                        EXPECT_EQ(image.render.master, source.master);
+                        EXPECT_EQ(image.render.type, source.type);
+                        EXPECT_EQ(image.render.layer, layer);
+                        EXPECT_TRUE(image.render.part);
                         order += drawable.fullbright ? 'F' : 'B';
-                    else if (order.empty() || order.back() != 'R')
+                    } else if (order.empty() || order.back() != 'R')
                         order += 'R';
                 }
                 return {};
@@ -798,6 +877,7 @@ const GameTestRegistration STATUS_EFFECT_DRAWABLE_LAYERS(
         };
         auto check = [](auto& actor, std::string_view expected) {
             Sink sink;
+            sink.source = entity_render_context(actor);
             auto rendered = actor.render(sink);
             ASSERT_TRUE(rendered) << rendered.error().what();
             EXPECT_EQ(sink.order, expected);

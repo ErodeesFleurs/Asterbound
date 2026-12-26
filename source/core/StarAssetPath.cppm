@@ -12,6 +12,60 @@ namespace Star {
 
 struct AssetOrigin;
 
+// Entity and layer labels come from static enum tables. Dynamic identifiers
+// must survive equipment changes and despawn without retaining the owner.
+struct AssetRenderPart {
+    std::string name, slot, item;
+};
+using AssetRenderPartPtr = std::shared_ptr<AssetRenderPart const>;
+AssetRenderPartPtr asset_render_part(std::string_view name, std::string_view slot = {},
+                                     std::string_view item = {});
+
+struct AssetRenderContext {
+    AssetRenderPartPtr part;
+    std::string_view type;
+    std::int32_t id = 0;
+    std::optional<bool> master;
+    std::optional<std::uint32_t> layer;
+    std::string_view layerName;
+
+    // The submitting entity supersedes a cached owner, but not the part
+    // selected while composing the sprite.
+    void submit(AssetRenderContext const& source) noexcept {
+        if (!part)
+            part = source.part;
+        type = source.type;
+        id = source.id;
+        master = source.master;
+        layer = source.layer;
+        layerName = source.layerName;
+    }
+};
+
+class AssetRenderScope {
+public:
+    explicit AssetRenderScope(AssetRenderContext context) noexcept
+        : previous_(std::exchange(gCurrent, std::move(context))) {}
+    explicit AssetRenderScope(AssetRenderPartPtr part) noexcept : previous_(gCurrent) {
+        gCurrent.part = std::move(part);
+    }
+    AssetRenderScope(AssetRenderScope const&) = delete;
+    AssetRenderScope& operator=(AssetRenderScope const&) = delete;
+    ~AssetRenderScope() {
+        gCurrent = std::move(previous_);
+    }
+    static AssetRenderContext const& current() noexcept {
+        return gCurrent;
+    }
+    static void capture(AssetRenderContext& target) noexcept {
+        if (target.type.empty() && (!gCurrent.type.empty() || gCurrent.part))
+            target.submit(gCurrent);
+    }
+private:
+    static inline constinit thread_local AssetRenderContext gCurrent;
+    AssetRenderContext previous_;
+};
+
 // Asset paths use byte delimiters, not platform filesystem separators.
 // Only '/' separates directories; Assets validates source containment.
 // Source indexing may ignore case; locator equality/hash preserve exact bytes.
@@ -83,6 +137,7 @@ struct AssetPath {
     DirectivesGroup directives;
     // Local request context only. Never part of locator equality, hash or wire bytes.
     std::shared_ptr<AssetOrigin const> referrer;
+    AssetRenderContext render;
 
     bool operator==(AssetPath const& rhs) const;
 };
@@ -113,5 +168,10 @@ struct std::formatter<Star::AssetPath> : Star::TextFormatter {};
 
 export namespace Star {
 using ::Star::AssetPath;
+using ::Star::AssetRenderContext;
+using ::Star::AssetRenderPart;
+using ::Star::AssetRenderPartPtr;
+using ::Star::asset_render_part;
+using ::Star::AssetRenderScope;
 using ::Star::write_text;
 }  // namespace Star

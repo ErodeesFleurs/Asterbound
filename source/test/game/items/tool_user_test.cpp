@@ -398,6 +398,58 @@ void with_scripted_item_owner(GameTest& fixture, String const& script,
 }
 }  // namespace
 
+const GameTestRegistration HELD_ITEM_RENDER_PART(
+    "ToolUserTest", "HeldImageTracksSlotAcrossReequipAndSuppression", [](GameTest& fixture) {
+        with_scripted_item_owner(fixture, "function init() end", [](Root& root, Player& player) {
+            auto tools = ToolUser::create(root);
+            ASSERT_TRUE(tools);
+            ASSERT_TRUE((*tools)->init(player));
+            auto cleanup = make_scope_exit([&] { EXPECT_TRUE((*tools)->uninit()); });
+            auto config = Json::parse(R"({
+              "itemName":"probe", "rarity":"common", "twoHanded":false,
+              "scripts":["/active-item-test.lua"],
+              "animation":{"animatedParts":{"parts":{"edge":{"properties":{
+                "image":"/interface/inventory/portrait.png"
+              }}}}}
+            })");
+            ASSERT_TRUE(config);
+            auto item = ActiveItem::create(root, *config, "/");
+            ASSERT_TRUE(item);
+            auto model = player.humanoid();
+            auto sample = [&](AssetRenderPartPtr& part) {
+                ASSERT_TRUE((*tools)->setup_humanoid_hand_items(*model, {}, {1, 0}));
+                ASSERT_TRUE(model->animate(1.f / 60, {}));
+                ASSERT_TRUE((*tools)->setup_humanoid_hand_item_drawables(*model));
+                auto rendered = model->render(true, true, 1.f);
+                ASSERT_TRUE(rendered);
+                for (auto const& drawable : *rendered) {
+                    if (!drawable.is_image() ||
+                        drawable.image_part().image.basePath != "/interface/inventory/portrait.png")
+                        continue;
+                    ASSERT_FALSE(part);
+                    part = drawable.image_part().image.render.part;
+                    ASSERT_TRUE(part);
+                }
+            };
+            ASSERT_TRUE((*tools)->set_items(*item, {}));
+            AssetRenderPartPtr primary, repeated, alternate, hidden;
+            sample(primary);
+            ASSERT_TRUE(primary);
+            sample(repeated);
+            EXPECT_EQ(repeated, primary);
+            ASSERT_TRUE((*tools)->set_items({}, *item));
+            sample(alternate);
+            ASSERT_TRUE(alternate);
+            EXPECT_EQ(primary->slot, "primary");
+            EXPECT_EQ(alternate->slot, "alt");
+            EXPECT_EQ(alternate->name, "heldItem");
+            EXPECT_EQ(alternate->item, "probe");
+            (*tools)->suppress_items(true);
+            sample(hidden);
+            EXPECT_FALSE(hidden);
+        });
+    });
+
 const GameTestRegistration HAND_POSE_PRESENTATION(
     "ToolUserTest", "HandAndBeamShareActionBoundaries", [](GameTest& fixture) {
         String const script = R"(
@@ -486,6 +538,10 @@ end
                     auto b = std::ranges::find_if(*endpoint, weapon);
                     ASSERT_NE(a, sampled->end());
                     ASSERT_NE(b, endpoint->end());
+                    auto const& part = a->image_part().image.render.part;
+                    ASSERT_TRUE(part);
+                    EXPECT_EQ(part->slot, "primary");
+                    EXPECT_EQ(part->item, "blade");
                     EXPECT_EQ(*a == *b, boundary);
                 }
             }
