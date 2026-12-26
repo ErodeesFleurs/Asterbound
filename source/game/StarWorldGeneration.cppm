@@ -130,7 +130,10 @@ private:
 
 class DungeonGeneratorWorld : public DungeonGeneratorWorldFacade {
 public:
-    DungeonGeneratorWorld(WorldServer& worldServer, bool markForActivation);
+    // Only initial terrestrial placement may leave actors for sector finalization.
+    enum class Actors { Immediate, OnActivation };
+    DungeonGeneratorWorld(WorldServer& worldServer, bool markForActivation,
+                          Actors actors = Actors::Immediate);
 
     [[nodiscard]] std::expected<void, StarException> mark_region(RectI const& region) override;
     [[nodiscard]] std::expected<void, StarException> mark_terrain(PolyF const& region) override;
@@ -194,6 +197,7 @@ private:
 
     WorldServer& worldServer_;
     bool markForActivation_;
+    Actors actors_;
 };
 
 class SpawnerWorld : public SpawnerFacade {

@@ -172,9 +172,14 @@ private:
     Root& root_;
     StringList scripts_;
     struct CallbackGroup {
-        LuaCallbacks callbacks;
+        // Builtins keep only the session's revocation scope. Their definitions
+        // are borrowed from the current LuaRoot during installation only.
+        std::optional<LuaCallbacks> callbacks;
         std::stop_source scope;
     };
+    [[nodiscard]] std::expected<void, StarException>
+    install_callbacks_(String groupName, LuaCallbacks const& callbacks, CallbackGroup&& group);
+    [[nodiscard]] std::expected<bool, StarException> init_(bool inherit);
     StringMap<CallbackGroup> callbacks_;
     StringMap<LuaCallbacks> threadCallbacks_;
     std::shared_ptr<LuaRoot> luaRoot_;
@@ -250,6 +255,7 @@ public:
     void destroy();
 private:
     friend class LuaActorScript;
+    friend class LuaStoredEntityScript;
     [[nodiscard]] Turn begin_turn_() {
         if (updatePeriodic_.ready())
             return Turn::Decision;
@@ -303,9 +309,12 @@ public:
     [[nodiscard]] std::expected<void, StarException> uninit();
 private:
     friend class LuaBaseComponent;
+    friend class LuaStoredEntityScript;
+    [[nodiscard]] std::expected<bool, StarException> defer_empty_(World& world);
     [[nodiscard]] std::expected<void, StarException> finish_shutdown_();
     LuaBaseComponent& host_;
     StringSet worldThreadCallbacks_;
+    bool deferred_ = false;
 };
 
 class LuaScriptMessages {
@@ -805,6 +814,12 @@ public:
     }
     template <typename Ret = LuaValue, typename... V>
     [[nodiscard]] std::expected<std::optional<Ret>, StarException> update(V&&... args) {
+        if (deferred()) {
+            // No producer or handler exists yet, but the first injected update
+            // must observe the phase it would have had since world attachment.
+            (void)update_.updatePeriodic_.tick();
+            return std::optional<Ret>{};
+        }
         return update_.template update<Ret>(std::forward<V>(args)...);
     }
     RpcPromise<Json> thread_pass_message(String const& thread, String const& message,
@@ -854,6 +869,16 @@ protected:
         return callbacks;
     }
 private:
+    // Object mediates every external script call. Other users of init() need
+    // immediate access to context(), including before their first eval.
+    friend class Object;
+    [[nodiscard]] std::expected<bool, StarException> defer_empty(World& world) {
+        return world_.defer_empty_(world);
+    }
+    bool deferred() const {
+        return world_.deferred_;
+    }
+
     LuaScriptWorld world_;
     LuaScriptUpdate update_;
     LuaScriptStorage storage_;

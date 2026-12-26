@@ -260,6 +260,32 @@ sector finalization, not successful entity spawns. Compare generated sector coun
 and successful draws before comparing timings; older candidate totals also
 included ordinary decorations.
 
+`lua_detail` rows use the same columns as `detail`. Their self times plus
+`lua_other` (lifecycle and dispatch overhead) partition `detail,...,lua` **self**
+time. Do not add this breakdown to the stage totals again. `world_bindings`
+is a separate stage detail: preparing the world's callback groups before the
+component starts, not installing them in Lua.
+
+- `context` covers environment creation, the module loader and lifetime setup.
+  `scripts` covers entry scripts and their top-level `require` calls, including
+  chunk execution. `cache` counts bytecode requests, not already-loaded modules
+  in the same context. `cache_miss` includes asset reads, compilation and cache
+  insertion. A `require` inside `init` stays in `init`.
+- `inherited` installs groups supplied by the Lua root. `world` and `explicit`
+  install the component's world and other pre-registered groups; `sb`, `root`
+  and `threads` build and install missing built-ins. `setup` covers the remaining
+  component setup, including storage, update and message support.
+- `init` measures hook calls (including failures); `absent` measures dispatch
+  with no hook. Component initialization requests can stop before either step.
+  Calls count component requests, script lists, cache operations or individual
+  callback groups as appropriate, not unique entities.
+
+`dungeon_actors` counts inhabitants deferred and activated during each phase,
+not the number still pending. `population` is the time inside sector finalization
+spent creating these entities and running their scripts. Compare both creation
+and the first visit to the same areas; deferral moves work to exploration.
+`world_bindings` and `lua` in the dungeon breakdown exclude those later calls.
+
 ### Choosing a workload
 
 | Question | Measure | Do not infer |

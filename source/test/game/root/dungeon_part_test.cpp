@@ -86,7 +86,8 @@ struct DungeonPartCapture final : DungeonGeneratorWorldFacade {
     std::expected<void, StarException> add_drop(Vec2F const&, ItemDescriptor const&) override {
         return {};
     }
-    std::expected<void, StarException> spawn_npc(Vec2F const&, Json const&) override {
+    std::expected<void, StarException> spawn_npc(Vec2F const&, Json const& definition) override {
+        spawns.push_back(definition);
         return {};
     }
     std::expected<void, StarException> spawn_stagehand(Vec2F const&, Json const&) override {
@@ -140,6 +141,7 @@ struct DungeonPartCapture final : DungeonGeneratorWorldFacade {
     List<Vec2I> dungeonChecks;
     List<Vec2I> openChecks;
     List<Vec2F> starts;
+    List<Json> spawns;
     List<Vec2I> biomeItems;
     Map<Vec2I, MaterialId> foreground;
     Map<Vec2I, ModId> foregroundMods;
@@ -216,6 +218,7 @@ const GameTestRegistration DUNGEON_TMX_PAINT_PLAN(
         auto const overlay = File::relative_to(*directory, "assets");
         settings->assetDirectories.clear();
         settings->assetSources = {overlay};
+        settings->mixRandomEntropy = false;
         auto written = write_test_assets(
             overlay,
             {{"preload.config", "[]"},
@@ -228,6 +231,24 @@ const GameTestRegistration DUNGEON_TMX_PAINT_PLAN(
         {"name":"always","rules":[],"overrideAllowAlways":true,"def":["tmx","offsets.json"]}
       ]
     })JSON"},
+             {"layouts.dungeon", R"JSON({
+      "metadata":{"name":"layouts","species":"human","anchor":["first"]},
+      "parts":[
+        {"name":"first","rules":[],"def":["tmx","seeded.json"]},
+        {"name":"shifted","rules":[],"def":["tmx","shifted.json"]},
+        {"name":"last","rules":[],"def":["tmx","seeded.json"]}
+      ]
+    })JSON"},
+             {"seeded.json", R"JSON({"width":2,"height":1,"tilewidth":8,"tileheight":8,
+      "tilesets":[{"source":"/tileset.json","firstgid":1}],"layers":[
+        {"type":"tilelayer","name":"front","width":1,"height":1,"data":[2]},
+        {"type":"objectgroup","name":"objects","objects":[
+          {"id":1,"x":8,"y":0,"width":8,"height":8,"properties":{"npc":"human","seed":"stable"}}]}
+      ]})JSON"},
+             {"shifted.json", R"JSON({"width":2,"height":1,"tilewidth":8,"tileheight":8,
+      "tilesets":[{"source":"/tileset.json","firstgid":2}],"layers":[
+        {"type":"tilelayer","name":"front","width":1,"height":1,"data":[2]}
+      ]})JSON"},
              {"tileset.json", R"JSON({"tilecount":4,"tileproperties":{
       "0":{"surface":"2","playerstart":"true","dungeonid":"11"},
       "1":{"worldGenMustContainAir":"true"},
@@ -319,6 +340,40 @@ const GameTestRegistration DUNGEON_TMX_PAINT_PLAN(
         fixture.check(capture.foregroundMods[overlap] == BIOME_MOD_ID,
                       "run Mods after the biome wall is staged");
         fixture.check(capture.ids[overlap] == 33, "the last map's DungeonId paint wins");
+
+        // The same source has different GIDs in the middle map. Repeating
+        // a map shares its layout, not its stable-seeded object instances.
+        constexpr std::uint64_t SEED = 78211;
+        (*root)->random().seed(SEED);
+        RandomSource expected(SEED);
+        auto layouts = (*definitions)->get("layouts");
+        ASSERT_TRUE(layouts) << layouts.error().what();
+        auto firstSeed = expected.next_u64();
+        auto lastSeed = expected.next_u64();
+        auto again = (*definitions)->get("layouts");
+        ASSERT_TRUE(again) << again.error().what();
+        EXPECT_EQ((*root)->random().next_u64(), expected.next_u64());
+        for (std::string_view name : {"first", "shifted", "last"}) {
+            SCOPED_TRACE(name);
+            auto entry = (*layouts)->parts().get(String(name));
+            ASSERT_TRUE(entry);
+            DungeonPartCapture placed;
+            dungeon::DungeonGeneratorWriter layoutWriter(**root, placed, {}, {});
+            ASSERT_TRUE(entry->get()->place(origin, {}, layoutWriter));
+            layoutWriter.finish_part();
+            ASSERT_TRUE(layoutWriter.flush());
+            if (name == "shifted") {
+                EXPECT_EQ(placed.ids[origin], 11);
+                EXPECT_TRUE(placed.spawns.empty());
+            } else {
+                EXPECT_TRUE(placed.ids.empty());
+                ASSERT_EQ(placed.spawns.size(), 1u);
+                EXPECT_EQ(placed.spawns[0].get<std::uint64_t>("seed"),
+                          name == "first" ? firstSeed : lastSeed);
+                expected.uniform_uint(0);
+            }
+        }
+        EXPECT_EQ((*root)->random().next_u64(), expected.next_u64());
 
         fixture.check(invalid.anchor_point() == Vec2I(2, 3),
                       "not-liquid raises the level constraint but not the anchor");

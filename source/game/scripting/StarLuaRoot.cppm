@@ -71,7 +71,17 @@ public:
     [[nodiscard]] std::expected<LuaContext, StarException>
     create_context(String const& script, std::stop_token loadLifetime = {});
     [[nodiscard]] std::expected<LuaContext, StarException>
-    create_context(StringList const& scriptPaths = {}, std::stop_token loadLifetime = {});
+    create_context(StringList const& scriptPaths = {}, std::stop_token loadLifetime = {},
+                   bool inherit = true);
+    bool has_callbacks() const {
+        return !luaCallbacks_.empty();
+    }
+    // Only the native definitions are reusable. Each component installs fresh
+    // tables and closures carrying its own cancellation token.
+    [[nodiscard]] std::expected<std::reference_wrapper<LuaCallbacks const>, StarException>
+    utility_callbacks();
+    [[nodiscard]] std::expected<std::reference_wrapper<LuaCallbacks const>, StarException>
+    root_callbacks();
 
     [[nodiscard]] std::expected<void, StarException>
     collect_garbage(std::optional<unsigned> steps = {});
@@ -116,6 +126,8 @@ private:
     LuaEnginePtr luaEngine_;
     std::uint64_t generation_ = 0;
     StringMap<LuaCallbacks> luaCallbacks_;
+    std::optional<LuaCallbacks> utilityCallbacks_;
+    std::optional<LuaCallbacks> rootCallbacks_;
     std::shared_ptr<ScriptCache> scriptCache_;
 
     String storageDirectory_;

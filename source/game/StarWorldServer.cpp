@@ -3267,6 +3267,9 @@ std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& con
             generation::Scope profile(generation::Stage::Dungeons);
             world.generatingDungeon_ = true;
             DungeonId currentDungeonId = 0;
+            auto parameters = world.worldState_.worldTemplate->world_parameters();
+            bool terrestrial =
+                parameters && parameters->type() == WorldParametersType::TerrestrialWorldParameters;
 
             auto result320 = world.worldState_.worldTemplate->dungeons();
             if (!result320)
@@ -3282,7 +3285,6 @@ std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& con
                 int retryCounter = std::move(*result322);
                 while (retryCounter > 0) {
                     --retryCounter;
-                    DungeonGeneratorWorld facade(world, true);
                     if (generation::gProfile)
                         ++generation::gProfile->attempts;
                     auto result323 = rnd.uniform_int(0, dungeon.xVariance);
@@ -3298,6 +3300,18 @@ std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& con
                                                  currentDungeonId);
                     if (!dungeonGenerator)
                         return std::unexpected(std::move(dungeonGenerator.error()));
+                    auto const& definition = dungeonGenerator->definition();
+                    using Actors = DungeonGeneratorWorld::Actors;
+                    auto actors = Actors::Immediate;
+                    if (terrestrial) {
+                        auto defer =
+                            definition.metadata().value("deferDungeonActors", true).as<bool>();
+                        if (!defer)
+                            return std::unexpected(std::move(defer.error()));
+                        if (*defer)
+                            actors = Actors::OnActivation;
+                    }
+                    DungeonGeneratorWorld facade(world, true, actors);
                     auto generated =
                         dungeonGenerator->generate(facade, position, dungeon.blendWithTerrain,
                                                    dungeon.force);
@@ -3306,7 +3320,6 @@ std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& con
                     if (auto const& result = *generated) {
                         if (generation::gProfile)
                             ++generation::gProfile->placed;
-                        auto const& definition = dungeonGenerator->definition();
                         if (definition.is_protected()) {
                             auto result326 = world.set_tile_protection(currentDungeonId, true);
                             if (!result326)

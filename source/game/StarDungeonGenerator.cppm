@@ -100,6 +100,7 @@ public:
 namespace dungeon {
 class Part;
 struct Tile;
+struct TileConnector;
 
 [[nodiscard]] std::expected<void, StarException>
 pressurize_liquids(Map<Vec2I, LiquidStore>& liquids);
@@ -450,6 +451,10 @@ enum class Phase {
     DungeonIdPhase
 };
 
+constexpr std::uint16_t phase_bit(Phase phase) {
+    return 1u << std::to_underlying(phase);
+}
+
 class Brush {
 public:
     [[nodiscard]] static std::expected<std::shared_ptr<Brush const>, StarException>
@@ -459,10 +464,23 @@ public:
 
     virtual ~Brush() = default;
 
+    // Custom, random and invalid brushes may do work or fail in any phase.
+    virtual std::uint16_t paint_phases() const {
+        return (phase_bit(Phase::DungeonIdPhase) << 1) - 1;
+    }
+
     [[nodiscard]] virtual std::expected<void, StarException>
     paint(Vec2I position, Phase phase, DungeonGeneratorWriter& writer) const = 0;
 protected:
     Brush() = default;
+};
+
+template <Phase... phases>
+class PhasedBrush : public Brush {
+public:
+    std::uint16_t paint_phases() const final {
+        return (phase_bit(phases) | ...);
+    }
 };
 
 class RandomBrush : public Brush {
@@ -478,7 +496,7 @@ private:
     std::int64_t seed_;
 };
 
-class ClearBrush : public Brush {
+class ClearBrush : public PhasedBrush<Phase::ClearPhase> {
 public:
     ClearBrush() = default;
 
@@ -486,7 +504,7 @@ public:
     paint(Vec2I position, Phase phase, DungeonGeneratorWriter& writer) const override;
 };
 
-class FrontBrush : public Brush {
+class FrontBrush : public PhasedBrush<Phase::WallPhase> {
 public:
     FrontBrush(String material, std::optional<String> mod, MaterialHue materialHue,
                MaterialHue modHue, MaterialColorVariant colorVariant);
@@ -501,7 +519,7 @@ private:
     MaterialHue modHue_;
 };
 
-class BackBrush : public Brush {
+class BackBrush : public PhasedBrush<Phase::WallPhase> {
 public:
     BackBrush(String material, std::optional<String> mod, MaterialHue materialHue,
               MaterialHue modHue, MaterialColorVariant colorVariant);
@@ -516,7 +534,7 @@ private:
     MaterialHue modHue_;
 };
 
-class ObjectBrush : public Brush {
+class ObjectBrush : public PhasedBrush<Phase::ObjectPhase> {
 public:
     ObjectBrush(String const& object, Star::Direction direction, Json const& parameters);
 
@@ -528,7 +546,7 @@ private:
     Json parameters_;
 };
 
-class VehicleBrush : public Brush {
+class VehicleBrush : public PhasedBrush<Phase::ObjectPhase> {
 public:
     VehicleBrush(String const& vehicle, Json const& parameters);
 
@@ -539,7 +557,7 @@ private:
     Json parameters_;
 };
 
-class BiomeItemsBrush : public Brush {
+class BiomeItemsBrush : public PhasedBrush<Phase::BiomeItemsPhase> {
 public:
     BiomeItemsBrush() = default;
 
@@ -547,7 +565,7 @@ public:
     paint(Vec2I position, Phase phase, DungeonGeneratorWriter& writer) const override;
 };
 
-class BiomeTreeBrush : public Brush {
+class BiomeTreeBrush : public PhasedBrush<Phase::BiomeTreesPhase> {
 public:
     BiomeTreeBrush() = default;
 
@@ -555,7 +573,7 @@ public:
     paint(Vec2I position, Phase phase, DungeonGeneratorWriter& writer) const override;
 };
 
-class ItemBrush : public Brush {
+class ItemBrush : public PhasedBrush<Phase::ItemPhase> {
 public:
     ItemBrush(ItemDescriptor const& item);
 
@@ -565,7 +583,7 @@ private:
     ItemDescriptor item_;
 };
 
-class NpcBrush : public Brush {
+class NpcBrush : public PhasedBrush<Phase::NpcPhase> {
 public:
     [[nodiscard]] static std::expected<std::shared_ptr<NpcBrush>, StarException>
     create(Root& root, Json const& brush);
@@ -577,7 +595,7 @@ private:
     Json npc_;
 };
 
-class StagehandBrush : public Brush {
+class StagehandBrush : public PhasedBrush<Phase::NpcPhase> {
 public:
     StagehandBrush(Json const& definition);
 
@@ -587,7 +605,7 @@ private:
     Json definition_;
 };
 
-class DungeonIdBrush : public Brush {
+class DungeonIdBrush : public PhasedBrush<Phase::DungeonIdPhase> {
 public:
     DungeonIdBrush(DungeonId dungeonId);
 
@@ -597,7 +615,7 @@ private:
     DungeonId dungeonId_;
 };
 
-class SurfaceBrush : public Brush {
+class SurfaceBrush : public PhasedBrush<Phase::WallPhase, Phase::ModsPhase> {
 public:
     SurfaceBrush(MaterialId material, std::optional<String> mod);
 
@@ -608,7 +626,7 @@ private:
     std::optional<String> mod_;
 };
 
-class SurfaceBackgroundBrush : public Brush {
+class SurfaceBackgroundBrush : public PhasedBrush<Phase::WallPhase, Phase::ModsPhase> {
 public:
     SurfaceBackgroundBrush(MaterialId material, std::optional<String> mod);
 
@@ -631,7 +649,7 @@ private:
     bool source_;
 };
 
-class WireBrush : public Brush {
+class WireBrush : public PhasedBrush<Phase::WirePhase> {
 public:
     WireBrush(String wireGroup, bool partLocal)
         : wireGroup_(std::move(wireGroup)),
@@ -644,7 +662,7 @@ private:
     bool partLocal_;
 };
 
-class PlayerStartBrush : public Brush {
+class PlayerStartBrush : public PhasedBrush<Phase::NpcPhase> {
 public:
     [[nodiscard]] std::expected<void, StarException>
     paint(Vec2I position, Phase phase, DungeonGeneratorWriter& writer) const override;
@@ -782,11 +800,13 @@ private:
     [[nodiscard]] std::expected<bool, StarException> tile_uses_places_(Vec2I pos) const;
     Direction pick_by_edge_(Vec2I position) const;
     [[nodiscard]] std::expected<Direction, StarException> pick_by_neighbours_(Vec2I pos) const;
-    [[nodiscard]] std::expected<void, StarException> scan_connectors_();
-    [[nodiscard]] std::expected<void, StarException> scan_anchor_();
+    [[nodiscard]] std::expected<void, StarException>
+    add_connector_(Vec2I position, TileConnector const& connector);
+    [[nodiscard]] std::expected<void, StarException> scan_tiles_();
 
     struct PaintEvent {
         std::reference_wrapper<Tile const> tile;
+        std::uint16_t phases;
         bool usesPlaces;
     };
 
@@ -808,6 +828,7 @@ private:
     List<Vec2I> modifiedOffsets_;
     // Same order and indices as modified_offsets_. reader_ owns the tiles.
     List<PaintEvent> paintEvents_;
+    std::uint16_t paintPhases_ = 0;
     RectI tileOrigins_;
     RectI paintOrigins_;
     Vec2I placementAir_;
@@ -990,6 +1011,7 @@ using ::Star::dungeon::ObjectBrush;
 using ::Star::dungeon::Part;
 using ::Star::dungeon::PartReader;
 using ::Star::dungeon::Phase;
+using ::Star::dungeon::phase_bit;
 using ::Star::dungeon::PlacementRequirement;
 using ::Star::dungeon::PlayerStartBrush;
 using ::Star::dungeon::pressurize_liquids;

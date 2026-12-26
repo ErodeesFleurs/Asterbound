@@ -953,6 +953,14 @@ private:
     [[nodiscard]] std::expected<void, StarException> handle_error_(lua_State& state, int res);
     [[nodiscard]] std::expected<void, StarException> handle_source_error_(lua_State& state, int res,
                                                                           String const& source);
+    struct WrappedFunction;
+    struct CallbackDestination {
+        int context;
+        String name;
+    };
+    [[nodiscard]] std::expected<void, StarException>
+    push_callbacks_(lua_State& state, LuaCallbacks const& callbacks, std::stop_token lifetime,
+                    std::optional<CallbackDestination> destination = {});
     void push_callback_error_(lua_State& state, StarException const& error);
     struct DiagnosticTransport;
     using DiagnosticKey = std::variant<std::string_view, std::uintptr_t>;

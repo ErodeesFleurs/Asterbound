@@ -25,6 +25,7 @@ import star.entity_rendering_types;
 import star.file;
 import star.game_test;
 import star.game_types;
+import star.generation_profile;
 import star.message_types;
 import star.humanoid;
 import star.json;
@@ -254,6 +255,74 @@ const GameTestRegistration PERSISTENT_STORAGE(
             SCOPED_TRACE("LuaActionScript");
             expect_storage_lifecycle<LuaActionScript>(fixture.root(), *world);
         }
+    });
+
+const GameTestRegistration EMPTY_OBJECT_SCRIPT(
+    "LuaComponentLifecycle", "EmptyObjectKeepsPhaseStorageAndAttachmentCapabilities",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto storage = File::ephemeral_file(root.random());
+        ASSERT_TRUE(storage);
+        auto world = WorldServer::create(root, {128, 128}, std::move(*storage));
+        ASSERT_TRUE(world) << world.error().what();
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        auto objects = root.content().get<ObjectDatabase>();
+        ASSERT_TRUE(objects);
+        auto make = [&] {
+            return (*objects)->create_object("stoneteleporter", JsonObject{{"scripts", JsonArray{}},
+                                                                           {"scriptDelta", 3}});
+        };
+        auto first = make();
+        auto second = make();
+        ASSERT_TRUE(first && second);
+        ASSERT_TRUE((*first)->init(**world, 11, EntityMode::Master));
+        auto stopFirst = make_scope_exit([&] { EXPECT_TRUE((*first)->uninit()); });
+        ASSERT_TRUE((*second)->init(**world, 12, EntityMode::Master));
+        auto stopSecond = make_scope_exit([&] { EXPECT_TRUE((*second)->uninit()); });
+        auto& object = **first;
+        expect_no_response(object.receive_message(SERVER_CONNECTION_ID, "probe"));
+        ASSERT_TRUE(object.update(0.25f, 1));
+
+        // World startup can add services after dungeon object attachment.
+        LuaCallbacks late;
+        ASSERT_TRUE(late.register_callback("read", [] { return 42; }));
+        auto lua = (*world)->lua_root();
+        lua->add_callbacks("late", late);
+        auto id = object.call_script("entity.id", {});
+        ASSERT_TRUE(id && *id);
+        ASSERT_TRUE(std::holds_alternative<LuaInt>(**id));
+        EXPECT_EQ(std::get<LuaInt>(**id), 11);
+        auto saved = object.eval_script(R"LUA(
+            assert(late == nil and script.updateDt() == 0.75)
+            assert(world.size()[1] == 128 and config.getParameter("scriptDelta") == 3)
+            storage.ticks = 0
+            function update(dt) storage.ticks = storage.ticks + dt end
+            function uninit() storage.saved = object.name() end
+            message.setHandler("probe", function() return storage.ticks end)
+            return object.name
+        )LUA");
+        ASSERT_TRUE(saved && *saved);
+        ASSERT_TRUE(std::holds_alternative<LuaFunction>(**saved));
+        auto const& name = std::get<LuaFunction>(**saved);
+        EXPECT_EQ(name.invoke<String>(), String("stoneteleporter"));
+        ASSERT_TRUE(object.update(0.25f, 2));
+        ASSERT_TRUE(object.update(0.25f, 3));
+        expect_response(object.receive_message(SERVER_CONNECTION_ID, "probe"), Json(0));
+        ASSERT_TRUE(object.update(0.25f, 4));
+        expect_response(object.receive_message(SERVER_CONNECTION_ID, "probe"), Json(0.75));
+
+        ASSERT_TRUE(lua->restart());
+        expect_no_response(object.receive_message(SERVER_CONNECTION_ID, "probe"));
+        EXPECT_FALSE(name.invoke<String>());
+        auto restored = object.eval_script(R"LUA(
+            return storage.saved == "stoneteleporter" and storage.ticks == 0.75 and late.read() == 42
+        )LUA");
+        ASSERT_TRUE(restored && *restored);
+        EXPECT_TRUE(std::holds_alternative<bool>(**restored) && std::get<bool>(**restored));
+        // First eval after a root restart sees the replacement, not the old snapshot.
+        auto fresh = (*second)->eval_script("return late.read() == 42 and storage.ticks == nil");
+        ASSERT_TRUE(fresh && *fresh);
+        EXPECT_TRUE(std::holds_alternative<bool>(**fresh) && std::get<bool>(**fresh));
     });
 
 const GameTestRegistration MESSAGE_LIFECYCLE(
@@ -2319,6 +2388,88 @@ std::expected<Root::Settings, StarException> binding_test_settings(GameTest& fix
     return settings;
 }
 
+const GameTestRegistration DUNGEON_LUA_PROFILE(
+    "LuaComponentLifecycle", "GenerationBreakdownSeparatesNestedSectorsAndSharedModuleHits",
+    [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto settings = binding_test_settings(fixture, *directory);
+        ASSERT_TRUE(settings);
+        auto put = [&](String const& path, String const& data) {
+            return File::write_file(data, File::relative_to(settings->assetSources[0], path));
+        };
+        ASSERT_TRUE(put("dependency.lua", "loads = (loads or 0) + 1"));
+        ASSERT_TRUE(put("entry.lua", R"LUA(
+            require("/dependency.lua")
+            require("/dependency.lua")
+            function init()
+              assert(loads == 1 and inherited.value() == 17)
+              self.started = host.start()
+            end
+        )LUA"));
+        auto root = Root::create(std::move(*settings));
+        ASSERT_TRUE(root);
+        auto lua = LuaRoot::create(**root);
+        ASSERT_TRUE(lua);
+        LuaCallbacks inherited;
+        ASSERT_TRUE(inherited.register_callback("value", [] { return 17; }));
+        (*lua)->add_callbacks("inherited", inherited);
+        LuaMessageScript outer(**root), inner(**root);
+        auto stop = make_scope_exit([&] {
+            EXPECT_TRUE(outer.uninit());
+            EXPECT_TRUE(inner.uninit());
+        });
+        ASSERT_TRUE(outer.set_lua_root(*lua));
+        ASSERT_TRUE(inner.set_lua_root(*lua));
+        ASSERT_TRUE(outer.set_script("/entry.lua"));
+        ASSERT_TRUE(inner.set_script("/dependency.lua"));
+        LuaCallbacks host;
+        ASSERT_TRUE(host.register_callback("start", [&] {
+            generation::Scope nested(generation::Stage::Micro);
+            return inner.init();
+        }));
+        ASSERT_TRUE(outer.add_callbacks("host", std::move(host)));
+
+        generation::gProfile.emplace();
+        auto& details = generation::gDetails.emplace();
+        auto reset = make_scope_exit([] {
+            generation::gDetails.reset();
+            generation::gProfile.reset();
+        });
+        {
+            generation::Scope stage(generation::Stage::Dungeons);
+            auto started = outer.init();
+            ASSERT_TRUE(started && *started);
+            EXPECT_EQ(outer.context()->eval<bool>("self.started"), true);
+            EXPECT_EQ(inner.context()->eval<int>("loads"), 1);
+            // A standalone builder context in the same stage is not a component.
+            ASSERT_TRUE((*lua)->create_context(String("/dependency.lua")));
+        }
+
+        using enum generation::Detail;
+        auto calls = [](auto const& timings, generation::Detail detail) {
+            return timings[std::size_t(detail)].calls;
+        };
+        EXPECT_EQ(calls(details.large, LuaInit), 1u);
+        EXPECT_EQ(calls(details.large, LuaInherited), 1u);
+        EXPECT_EQ(calls(details.large, LuaCache), 2u);
+        EXPECT_EQ(calls(details.large, LuaMiss), 2u);
+        EXPECT_EQ(calls(details.micro, LuaCache), 1u);
+        EXPECT_EQ(calls(details.micro, LuaMiss), 0u);
+        EXPECT_EQ(calls(details.micro, LuaAbsent), 1u);
+        EXPECT_EQ(calls(details.micro, LuaInit), 0u);
+        auto accounted = [](auto const& timings) {
+            generation::Clock::duration sum{};
+            for (auto const& timing : timings)
+                sum += timing.self;
+            return sum;
+        };
+        auto nested =
+            generation::gProfile->timings[std::size_t(generation::Stage::Micro)].inclusive;
+        EXPECT_EQ(accounted(details.large) + nested, details.large[std::size_t(Lua)].inclusive);
+        EXPECT_EQ(accounted(details.micro), details.micro[std::size_t(Lua)].inclusive);
+    });
+
 const GameTestRegistration LUA_CONTENT_PUBLICATION(
     "LuaComponentLifecycle", "CandidateIsolationAndNestedReloadUseOnePublication",
     [](GameTest& fixture) {
@@ -3221,6 +3372,36 @@ const GameTestRegistration REMOVED_CAPABILITY(
         EXPECT_EQ(component.eval<int>("return capability.read()"), 73);
         EXPECT_FALSE(saved->invoke<int>());
         EXPECT_EQ(oldCalls, 1);
+    });
+
+const GameTestRegistration BUILTIN_CAPABILITY(
+    "LuaComponentBindings", "SharedBuiltinDefinitionsKeepTablesAndRevocationLocal",
+    [](GameTest& fixture) {
+        auto lua = LuaRoot::create(fixture.root());
+        ASSERT_TRUE(lua);
+        LuaMessageScript first(fixture.root()), second(fixture.root());
+        auto cleanup = make_scope_exit([&] {
+            EXPECT_TRUE(first.uninit());
+            EXPECT_TRUE(second.uninit());
+        });
+        for (auto host : {std::ref(first), std::ref(second)}) {
+            ASSERT_TRUE(host.get().set_lua_root(*lua));
+            ASSERT_TRUE(host.get().init());
+        }
+        auto saved = first.context()->get_path<LuaFunction>("sb.printJson");
+        ASSERT_TRUE(saved);
+        ASSERT_TRUE(first.eval<LuaValue>("root.assetJson = nil"));
+        EXPECT_EQ(second.eval<bool>("return type(root.assetJson) == 'function'"), true);
+        ASSERT_TRUE(first.remove_callbacks("sb"));
+        EXPECT_FALSE(saved->invoke<String>(Json(1)));
+        EXPECT_EQ(second.eval<String>("return sb.printJson(1)"), String("1"));
+        LuaCallbacks override;
+        ASSERT_TRUE(override.register_callback("read", [] { return 7; }));
+        ASSERT_TRUE(first.add_callbacks("sb", std::move(override)));
+        ASSERT_TRUE((*lua)->restart());
+        EXPECT_EQ(first.eval<int>("return sb.read()"), 7);
+        EXPECT_EQ(second.eval<String>("return sb.printJson(2)"), String("2"));
+        EXPECT_FALSE(saved->invoke<String>(Json(1)));
     });
 
 const GameTestRegistration INHERITED_CAPABILITY(

@@ -734,7 +734,8 @@ DungeonException invalid_tile_position() {
 
 [[nodiscard]] std::expected<std::shared_ptr<Part const>, StarException>
 parse_part(Root& root, DungeonDefinition const& dungeon, Json const& definition,
-           std::optional<std::shared_ptr<ImageTileset const>> const& tileset) {
+           std::optional<std::shared_ptr<ImageTileset const>> const& tileset,
+           std::shared_ptr<TmxTilesets::Cache>& layouts) {
     auto def = definition.get("def");
     if (!def)
         return std::unexpected(std::move(def.error()));
@@ -748,7 +749,9 @@ parse_part(Root& root, DungeonDefinition const& dungeon, Json const& definition,
                 "Dungeon parts designed in images require the 'tiles' key in the .dungeon file"));
         reader = std::make_unique<ImagePartReader>(root, *tileset);
     } else if (*kind == "tmx") {
-        reader = std::make_unique<TmxPartReader>(root);
+        if (!layouts)
+            layouts = std::make_shared<TmxTilesets::Cache>();
+        reader = std::make_unique<TmxPartReader>(root, layouts);
     } else {
         return std::unexpected(DungeonException::format("Unknown dungeon part kind: {}", *kind));
     }
@@ -829,12 +832,9 @@ Part::create(Root& root, DungeonDefinition const& dungeon, Json const& part,
     if (!std::in_range<int>(result->size_.x()) || !std::in_range<int>(result->size_.y()))
         return std::unexpected(
             DungeonException("Dungeon part dimensions are outside the coordinate range"));
-    auto connectors = result->scan_connectors_();
-    if (!connectors)
-        return std::unexpected(std::move(connectors.error()));
-    auto anchor = result->scan_anchor_();
-    if (!anchor)
-        return std::unexpected(std::move(anchor.error()));
+    auto scanned = result->scan_tiles_();
+    if (!scanned)
+        return std::unexpected(std::move(scanned.error()));
     return result;
 }
 
@@ -1058,8 +1058,10 @@ std::expected<void, StarException> Part::place(Vec2I pos, Set<Vec2I> const& plac
     for (auto phase : {Phase::ClearPhase, Phase::WallPhase, Phase::ModsPhase, Phase::ObjectPhase,
                        Phase::BiomeTreesPhase, Phase::BiomeItemsPhase, Phase::WirePhase,
                        Phase::ItemPhase, Phase::NpcPhase, Phase::DungeonIdPhase}) {
-        // On edge origins, a prior brush can fail before an unrepresentable
-        // event is reached. Only that path checks each translated position.
+        // Edge origins still validate every offset in the first pass. An
+        // earlier brush failure takes precedence over a later overflow.
+        if (unchecked && !(paintPhases_ & phase_bit(phase)))
+            continue;
         auto painted = unchecked ? place_phase_<false>(pos, phase, places, writer)
                                  : place_phase_<true>(pos, phase, places, writer);
         if (!painted)
@@ -1078,6 +1080,9 @@ std::expected<void, StarException> Part::place_phase_(Vec2I pos, Phase phase,
                                                       DungeonGeneratorWriter& writer) const {
     for (std::size_t i = 0; i < paintEvents_.size(); ++i) {
         auto const& event = paintEvents_[i];
+        if constexpr (!checkPosition)
+            if (!(event.phases & phase_bit(phase)))
+                continue;
         auto const offset = modifiedOffsets_[i];
         Vec2I position;
         if constexpr (checkPosition) {
@@ -1167,38 +1172,27 @@ std::expected<Direction, StarException> Part::pick_by_neighbours_(Vec2I pos) con
     return Direction::Unknown;
 }
 
-std::expected<void, StarException> Part::scan_connectors_() {
-    auto visited = reader_->for_each_tile(
-        [this](Vec2I position, Tile const& tile) -> std::expected<bool, StarException> {
-            if (tile.connector) {
-                auto direction = tile.connector->direction;
-                if (direction == Direction::Unknown) {
-                    auto picked = pick_by_neighbours_(position);
-                    if (!picked)
-                        return std::unexpected(std::move(picked.error()));
-                    direction = *picked;
-                }
-                if (direction == Direction::Unknown)
-                    direction = pick_by_edge_(position);
-                auto logged =
-                    this->root().logger().debug("Found connector on {} at {} group {} direction {}",
-                                                name_, position, tile.connector->value,
-                                                static_cast<int>(direction));
-                if (!logged)
-                    return std::unexpected(std::move(logged.error()));
-                connections_.push_back(std::make_shared<Connector>(*this, tile.connector->value,
-                                                                   tile.connector->forwardOnly,
-                                                                   direction, position));
-            }
-            return false;
-        });
-    if (!visited)
-        return std::unexpected(DungeonException(Star::format("Exception in connector {}", name_),
-                                                ExceptionDiagnostic(visited.error())));
+std::expected<void, StarException> Part::add_connector_(Vec2I position,
+                                                        TileConnector const& connector) {
+    auto direction = connector.direction;
+    if (direction == Direction::Unknown) {
+        auto picked = pick_by_neighbours_(position);
+        if (!picked)
+            return std::unexpected(std::move(picked.error()));
+        direction = *picked;
+    }
+    if (direction == Direction::Unknown)
+        direction = pick_by_edge_(position);
+    auto logged = root().logger().debug("Found connector on {} at {} group {} direction {}",
+                                        name_, position, connector.value, static_cast<int>(direction));
+    if (!logged)
+        return std::unexpected(std::move(logged.error()));
+    connections_.push_back(std::make_shared<Connector>(*this, connector.value,
+                                                       connector.forwardOnly, direction, position));
     return {};
 }
 
-std::expected<void, StarException> Part::scan_anchor_() {
+std::expected<void, StarException> Part::scan_tiles_() {
     // Sum signed local coordinates exactly, including repeated or off-map
     // events, then divide once with the original truncation toward zero.
     __int128 occupiedX = 0;
@@ -1214,11 +1208,20 @@ std::expected<void, StarException> Part::scan_anchor_() {
 
     auto visited = reader_->for_each_tile(
         [&](Vec2I pos, Tile const& tile) -> std::expected<bool, StarException> {
+            if (tile.connector) {
+                auto added = add_connector_(pos, *tile.connector);
+                if (!added)
+                    return std::unexpected(std::move(added.error()));
+            }
             tileBounds.combine(pos);
             if (tile.modifies_places()) {
                 auto const usesPlaces = tile.uses_places();
+                std::uint16_t phases = 0;
+                for (auto const& brush : tile.brushes)
+                    phases |= brush->paint_phases();
+                paintPhases_ |= phases;
                 modifiedOffsets_.push_back(pos);
-                paintEvents_.push_back({std::cref(tile), usesPlaces});
+                paintEvents_.push_back({std::cref(tile), phases, usesPlaces});
                 paintBounds.combine(pos);
                 if (usesPlaces) {
                     occupiedOffsets_.push_back(pos);
@@ -1263,7 +1266,7 @@ std::expected<void, StarException> Part::scan_anchor_() {
             return false;
         });
     if (!visited)
-        return std::unexpected(DungeonException(Star::format("Exception in part {}", name_),
+        return std::unexpected(DungeonException(Star::format("Exception in connector {}", name_),
                                                 ExceptionDiagnostic(visited.error())));
 
     tileOrigins_ = valid_part_origins(tileBounds);
@@ -1897,8 +1900,11 @@ DungeonDefinition::create(Root& root, JsonObject const& definition, String const
     auto parts = partsValue->get().iterate_array();
     if (!parts)
         return std::unexpected(std::move(parts.error()));
+    // The mutable lookup table dies before publication. Each reader owns
+    // its immutable layouts independently of this definition and its peers.
+    std::shared_ptr<dungeon::TmxTilesets::Cache> layouts;
     for (auto const& partJson : *parts) {
-        auto part = parse_part(root, *result, partJson, tileset);
+        auto part = parse_part(root, *result, partJson, tileset, layouts);
         if (!part)
             return std::unexpected(std::move(part.error()));
         if (result->parts_.contains((*part)->name()))

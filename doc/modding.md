@@ -106,6 +106,22 @@ pixels each have a 64 MiB limit; embedded JSON parsing is bounded to depth 256.
 Use matching capable clients and servers: vanilla and older clients cannot
 consume these paths.
 
+## Dungeon inhabitants
+
+On newly generated terrestrial planets, ordinary persistent dungeon NPCs and
+monsters can start their scripts when their sector first finishes generating,
+rather than when the planet is created. Their variants are selected during
+placement. Buildings, wired objects, containers and stagehands are still placed
+immediately. Mission worlds, microdungeons and scripted `world.placeDungeon`
+calls keep immediate spawning.
+
+If a dungeon needs to find a resident before anyone visits it (for example, a
+quest looks up an ID assigned by `init`), set `"deferDungeonActors": false`
+in its `.dungeon` **metadata**. Per-instance overrides beyond `persistent` and
+NPCs configured with `keepAlive` already use immediate spawning. The flag
+affects new placements only. Back up worlds before opening them in older
+engines: they do not know about residents still waiting in world metadata.
+
 ## Persistent mod storage
 
 Use [`root.getModStorage`, `setModStorage`, `modStorageKeys`, `clearModStorage` and `flushModStorage`](lua/openstarbound/root.md#mod-storage) with `safeScripts` enabled. Default access follows the directly calling asset script's provider, not its Lua context; shared helpers and overrides therefore matter. Dynamically generated `loadstring` code has no default namespace. An optional mod name selects the first loaded `_metadata.name` match and errors if unknown. This is not a mod-to-mod sandbox.

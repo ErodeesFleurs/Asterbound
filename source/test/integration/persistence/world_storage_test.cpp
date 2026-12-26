@@ -58,6 +58,7 @@ import star.json_extra;
 import star.material_types;
 import star.material_database;
 import star.world_generation;
+import star.wiring;
 import star.dungeon_placement;
 import star.rect;
 import star.object;
@@ -390,6 +391,164 @@ verify_lifecycle_sector(WorldStorage& storage, LifecycleSectorPlacement const& p
         return std::unexpected(StarException("Lifecycle persistent entity identity changed"));
     return {};
 }
+
+const GameTestRegistration DUNGEON_ACTOR_LIFECYCLE(
+    "WorldGeneration", "DungeonActorScriptsFollowSectorActivationAcrossSaves",
+    [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        ASSERT_TRUE(File::write_file(String(R"({
+            "type":"sectorresident", "baseType":"villager",
+            "scripts":["/resident.lua"], "keepAlive":false
+        })"),
+                                     File::relative_to(overlay, "resident.npctype")));
+        ASSERT_TRUE(File::write_file(String(R"LUA(
+            function init()
+              local key = config.getParameter("uniqueId", "resident")
+              npc.setUniqueId(key)
+              world.setProperty(key, (world.getProperty(key) or 0) + 1)
+            end
+        )LUA"),
+                                     File::relative_to(overlay, "resident.lua")));
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
+        ASSERT_TRUE(root) << root.error().what();
+        auto path = File::relative_to(*directory, "planet.world");
+        auto file = File::create_new_read_write(path);
+        ASSERT_TRUE(file);
+        Vec2U const size{2048, 2048};
+        auto created = WorldServer::create(**root, size, std::move(*file));
+        ASSERT_TRUE(created) << created.error().what();
+        auto world = std::move(*created);
+        auto close = make_scope_exit([&] {
+            if (world)
+                EXPECT_TRUE(world->close());
+        });
+        auto& storage = WorldServerTestAccess::world_storage(*world);
+        auto sector = lifecycle_far_fresh_sector(storage, storage.tile_array()->loaded_sectors());
+        ASSERT_TRUE(sector);
+        auto pos = lifecycle_sector_probe(*sector);
+        ASSERT_TRUE(storage.load_sector(*sector));
+        JsonObject const npc{{"kind", "npc"},
+                             {"typeName", "sectorresident"},
+                             {"species", "human"},
+                             {"seed", 1923}};
+        {
+            DungeonGeneratorWorld dungeon(*world, true,
+                                          DungeonGeneratorWorld::Actors::OnActivation);
+            auto wrapped = Vec2F(pos) + Vec2F{float(size[0]), 0};
+            auto planned = dungeon.spawn_npc(wrapped, npc);
+            ASSERT_TRUE(planned) << planned.error().what();
+            ASSERT_TRUE(
+                dungeon.spawn_npc(Vec2F(pos + Vec2I{3, 0}), JsonObject{{"kind", "monster"},
+                                                                       {"typeName", "poptop"},
+                                                                       {"seed", 321}}));
+            EXPECT_EQ(world->get_property("resident"), Json());
+            EXPECT_TRUE(world->entity_ids().empty());
+            // A save copied to a profile without the mod still activates the
+            // vanilla monster following the now-unknown NPC.
+            auto snapshot = world->read_chunks();
+            ASSERT_TRUE(snapshot) << snapshot.error().what();
+            auto vanilla = WorldServer::create(fixture.root(), *snapshot);
+            ASSERT_TRUE(vanilla) << vanilla.error().what();
+            auto closeVanilla = make_scope_exit([&] { EXPECT_TRUE((*vanilla)->close()); });
+            ASSERT_TRUE((*vanilla)->generate_region(RectI::with_size(pos, {1, 1})));
+            auto ids = (*vanilla)->entity_ids();
+            ASSERT_EQ(ids.size(), 1u);
+            EXPECT_EQ((*vanilla)->entity(ids.front())->entity_type(), EntityType::Monster);
+            // A quest-specific brush must be discoverable even in the cold sector.
+            auto quest = npc;
+            quest.set("parameters",
+                      JsonObject{{"scriptConfig", JsonObject{{"uniqueId", "questgiver"}}}});
+            auto spawned = dungeon.spawn_npc(Vec2F(pos + Vec2I{-4, 0}), quest);
+            ASSERT_TRUE(spawned) << spawned.error().what();
+            EXPECT_EQ(world->get_property("questgiver"), Json(1));
+            EXPECT_NE(storage.entity_map()->unique_entity_id("questgiver"), NULL_ENTITY_ID);
+        }
+        auto reopen = [&]() -> std::expected<void, StarException> {
+            if (auto synced = world->sync(); !synced)
+                return synced;
+            if (auto closed = world->close(); !closed)
+                return closed;
+            world.reset();
+            auto saved = File::open(path, IOMode::ReadWrite);
+            if (!saved)
+                return std::unexpected(std::move(saved.error()));
+            auto opened = WorldServer::create(**root, std::move(*saved));
+            if (!opened)
+                return std::unexpected(std::move(opened.error()));
+            world = std::move(*opened);
+            return {};
+        };
+        auto restored = reopen();
+        ASSERT_TRUE(restored) << restored.error().what();
+        auto& resumed = WorldServerTestAccess::world_storage(*world);
+        ASSERT_TRUE(resumed.load_sector(*sector));
+        EXPECT_EQ(world->get_property("resident"), Json());
+        ASSERT_NE(resumed.entity_map()->unique_entity_id("questgiver"), NULL_ENTITY_ID);
+        ASSERT_TRUE(resumed.queue_sector_activation(*sector));
+        ASSERT_TRUE(resumed.queue_sector_activation(*sector));
+        auto activated = resumed.generate_queue(std::nullopt);
+        ASSERT_TRUE(activated) << activated.error().what();
+        ASSERT_TRUE(world->generate_region(RectI::with_size(pos, {1, 1})));
+        EXPECT_EQ(world->get_property("resident"), Json(1));
+        auto resident = resumed.entity_map()->unique_entity_id("resident");
+        ASSERT_NE(resident, NULL_ENTITY_ID);
+        EXPECT_EQ(world->entity(resident)->position()[0], float(pos[0]));
+        auto monsters = [&] {
+            return std::ranges::count_if(world->entity_ids(), [&](EntityId id) {
+                return world->entity(id)->entity_type() == EntityType::Monster;
+            });
+        };
+        EXPECT_EQ(monsters(), 1);
+        ASSERT_TRUE(world->remove_entity(resident, false));
+        auto revisited = reopen();
+        ASSERT_TRUE(revisited) << revisited.error().what();
+        ASSERT_TRUE(world->generate_region(RectI::with_size(pos, {1, 1})));
+        EXPECT_EQ(world->get_property("resident"), Json(1));
+        EXPECT_EQ(WorldServerTestAccess::world_storage(*world).entity_map()->unique_entity_id(
+                      "resident"),
+                  NULL_ENTITY_ID);
+        EXPECT_EQ(monsters(), 1);
+    });
+
+const GameTestRegistration DUNGEON_COLD_WIRES(
+    "WorldGeneration", "DungeonWiringIsLiveBeforeActorActivation", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto created = create_scheduling_world(root);
+        ASSERT_TRUE(created);
+        auto& world = **created;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        auto& storage = WorldServerTestAccess::world_storage(world);
+        auto sector = lifecycle_far_fresh_sector(storage, storage.tile_array()->loaded_sectors());
+        ASSERT_TRUE(sector);
+        ASSERT_TRUE(storage.load_sector(*sector));
+        auto left = lifecycle_sector_probe(*sector);
+        auto right = left + Vec2I{5, 0};
+        DungeonGeneratorWorld dungeon(world, true, DungeonGeneratorWorld::Actors::OnActivation);
+        for (auto pos : {left, right}) {
+            for (int i = -2; i <= 2; ++i) {
+                auto floor = world.modify_server_tile(pos + Vec2I{i, -1}, false);
+                ASSERT_TRUE(floor && *floor);
+                (*floor)->get().foreground = STRUCTURE_MATERIAL_ID;
+                (*floor)->get().update_collision(CollisionKind::Block);
+            }
+            JsonObject nodes{{pos == left ? String("outputNodes") : String("inputNodes"),
+                              JsonArray{JsonArray{0, 0}}}};
+            ASSERT_TRUE(dungeon.place_object(pos, "woodenchair", Direction::Left, nodes));
+        }
+        ASSERT_TRUE(dungeon.connect_wire_group({left, right}));
+        auto objects = world.query<Object>(RectF::with_center(Vec2F(left), {24, 24}));
+        ASSERT_TRUE(objects);
+        ASSERT_EQ(objects->size(), 2u);
+        for (auto const& object : *objects) {
+            auto direction =
+                object->tile_position() == left ? WireDirection::Output : WireDirection::Input;
+            EXPECT_EQ(object->node_connected({direction, 0}), true);
+        }
+        EXPECT_FALSE(storage.sector_active(*sector));
+    });
 
 const GameTestRegistration STORAGE_QUEUE_LIFECYCLE(
     "WorldStorageLifecycle", "RepeatedQueueCoalescesAndGeneratesRealSector", [](GameTest& fixture) {

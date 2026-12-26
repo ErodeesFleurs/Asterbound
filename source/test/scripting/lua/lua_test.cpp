@@ -1147,6 +1147,90 @@ TEST(LuaTest, CoroutineInstallsRetainedAndRevocableCallbacks) {
     EXPECT_EQ(context->eval<int>("6 * 7"), 42);
 }
 
+TEST(LuaTest, CallbackGroupsKeepIndependentCapturesAndCollectReplacedSiblings) {
+    auto created = LuaEngine::create();
+    ASSERT_TRUE(created);
+    auto& engine = **created;
+    auto first = engine.create_context();
+    auto second = engine.create_context();
+    ASSERT_TRUE(first);
+    ASSERT_TRUE(second);
+    std::stop_source lifetime;
+    std::weak_ptr<int> sibling;
+    {
+        LuaCallbacks callbacks;
+        ASSERT_TRUE(callbacks.register_callback("next", [count = 0]() mutable { return ++count; }));
+        auto resource = std::make_shared<int>(17);
+        sibling = resource;
+        ASSERT_TRUE(callbacks.register_callback(String(std::string_view("next\0tail", 9)),
+                                                [resource] { return *resource; }));
+        ASSERT_TRUE(first->set_callbacks("group", callbacks, lifetime.get_token()));
+        ASSERT_TRUE(second->set_callbacks("group", callbacks));
+    }
+    auto changed = first->load(R"LUA(
+        local seen = {}
+        for name, callback in pairs(group) do
+            assert(rawget(group, name) == callback)
+            seen[name] = callback()
+        end
+        assert(seen.next == 1 and seen["next\0tail"] == 17)
+        saved = group.next
+        group.next = function() return 42 end
+        group["next\0tail"] = nil
+    )LUA");
+    ASSERT_TRUE(changed) << changed.error().what();
+    EXPECT_EQ(first->eval<int>("group.next()"), 42);
+    EXPECT_EQ(second->eval<int>("group.next()"), 1);
+    ASSERT_TRUE(second->load(R"LUA(
+        assert(group["next\0tail"]() == 17)
+        group["next\0tail"] = nil
+    )LUA"));
+    ASSERT_TRUE(engine.collect_garbage());
+    EXPECT_TRUE(sibling.expired());
+    EXPECT_EQ(first->eval<int>("saved()"), 2);
+    ASSERT_TRUE(lifetime.request_stop());
+    EXPECT_FALSE(first->eval<int>("saved()"));
+    EXPECT_EQ(second->eval<int>("group.next()"), 2);
+}
+
+TEST(LuaTest, CallbackGroupLookupCanReenterAndReplaceNativeRegistration) {
+    auto created = LuaEngine::create(false);
+    ASSERT_TRUE(created);
+    auto context = (*created)->create_context();
+    ASSERT_TRUE(context);
+    LuaCallbacks group;
+    ASSERT_TRUE(group.register_callback("read", [] { return 17; }));
+    LuaCallbacks control;
+    ASSERT_TRUE(control.register_callback("replace", [&]() -> std::expected<void, StarException> {
+        group = LuaCallbacks{};
+        if (auto added = group.register_callback("read", [] { return 83; }); !added)
+            return added;
+        return context->set_callbacks("replacement", group);
+    }));
+    ASSERT_TRUE(context->set_callbacks("control", control));
+    ASSERT_TRUE(context->load(R"LUA(
+        setmetatable(_ENV, {
+            __index = function(_, name)
+                if name == "original" then control.replace() end
+                if name == "occupied" then return false end
+            end,
+            __newindex = function(env, name, value)
+                collectgarbage("collect")
+                rawset(env, name, value)
+            end
+        })
+    )LUA"));
+    std::stop_source lifetime;
+    ASSERT_TRUE(context->set_callbacks("original", group, lifetime.get_token()));
+    ASSERT_TRUE(context->set_callbacks("occupied", group));
+    EXPECT_EQ(context->eval<bool>("occupied == false and rawget(_ENV, 'occupied') == nil"), true);
+    EXPECT_EQ(context->eval<int>("original.read()"), 17);
+    EXPECT_EQ(context->eval<int>("replacement.read()"), 83);
+    ASSERT_TRUE(lifetime.request_stop());
+    EXPECT_FALSE(context->eval<int>("original.read()"));
+    EXPECT_EQ(context->eval<int>("replacement.read()"), 83);
+}
+
 TEST(LuaTest, CallbackTest) {
     auto luaEngineResult = LuaEngine::create();
     ASSERT_TRUE(luaEngineResult);

@@ -4,7 +4,17 @@ export module star.generation_profile;
 
 export namespace Star::generation {
 using Clock = std::chrono::steady_clock;
-enum class Stage { Dungeons, SpawnSearch, SpawnRegion, Base, Micro, Liquid, Finalize, Count };
+enum class Stage {
+    Dungeons,
+    SpawnSearch,
+    SpawnRegion,
+    Base,
+    Micro,
+    Liquid,
+    Finalize,
+    Population,
+    Count
+};
 struct Timing {
     Clock::duration inclusive{};
     Clock::duration self{};
@@ -45,20 +55,38 @@ enum class Detail {
     Sort,
     Trials,
     Replace,
+    WorldBindings,
+    // These nested details partition the existing Lua component self time.
+    LuaContext,
+    LuaScripts,
+    LuaCache,
+    LuaMiss,
+    LuaInherited,
+    LuaSetup,
+    LuaExplicit,
+    LuaWorld,
+    LuaUtility,
+    LuaRoot,
+    LuaThreads,
+    LuaInit,
+    LuaAbsent,
     Count
 };
 struct Details {
     using Timings = std::array<Timing, std::size_t(Detail::Count)>;
     Timings large{}, micro{};
     Stage current = Stage::Count;
+    Detail currentDetail = Detail::Count;
     Clock::duration accounted{};
     std::uint64_t candidates{}, attempts{}, placed{};
     std::uint64_t inBounds{}, filtered{}, validated{}, decorations{};
+    std::uint64_t deferredActors{}, activatedActors{};
 };
 inline thread_local constinit std::optional<Details> gDetails;
 
 class DetailScope {
     Detail detail_;
+    Detail parent_;
     Clock::time_point start_;
     Clock::duration previous_;
     bool active_;
@@ -73,11 +101,15 @@ class DetailScope {
         gDetails->accounted = previous_ + elapsed;
     }
 public:
-    explicit DetailScope(Detail detail)
+    // A shared loader can also be called by item builders and other hosts.
+    // Restrict substeps to their immediate caller, not an ambient Lua flag.
+    explicit DetailScope(Detail detail, Detail requiredParent = Detail::Count)
         : detail_(detail),
           active_(gDetails &&
-                  (gDetails->current == Stage::Dungeons || gDetails->current == Stage::Micro)) {
+                  (gDetails->current == Stage::Dungeons || gDetails->current == Stage::Micro) &&
+                  (requiredParent == Detail::Count || gDetails->currentDetail == requiredParent)) {
         if (active_) {
+            parent_ = std::exchange(gDetails->currentDetail, detail);
             previous_ = gDetails->accounted;
             start_ = Clock::now();
         }
@@ -87,14 +119,20 @@ public:
         if (active_) {
             auto now = Clock::now();
             finish_(now);
-            detail_ = detail;
+            detail_ = gDetails->currentDetail = detail;
             previous_ = gDetails->accounted;
             start_ = now;
         }
     }
-    ~DetailScope() {
+    void classify(Detail detail) {
         if (active_)
+            detail_ = gDetails->currentDetail = detail;
+    }
+    ~DetailScope() {
+        if (active_) {
             finish_(Clock::now());
+            gDetails->currentDetail = parent_;
+        }
     }
 };
 
@@ -107,6 +145,7 @@ public:
         if (gProfile) {
             if (gDetails) {
                 parent_ = std::exchange(gDetails->current, stage);
+                parentDetail_ = std::exchange(gDetails->currentDetail, Detail::Count);
                 priorDetails_ = gDetails->accounted;
             }
             previous_ = gProfile->accounted;
@@ -127,11 +166,13 @@ public:
         if (gDetails) {
             // Exclude a reentrant sector's entire duration from the enclosing detail.
             gDetails->current = parent_;
+            gDetails->currentDetail = parentDetail_;
             gDetails->accounted = priorDetails_ + elapsed;
         }
     }
 private:
     Stage parent_;
+    Detail parentDetail_;
     Clock::duration priorDetails_;
 };
 }  // namespace Star::generation

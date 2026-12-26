@@ -541,6 +541,8 @@ private:
     friend class LiquidWorld;
     friend class FallingBlocksWorld;
     friend class DungeonPlacementMap;
+    friend class DungeonGeneratorWorld;
+    friend class WorldGenerator;
 
     enum class UpdateTiming {
         Wiring,
@@ -558,6 +560,18 @@ private:
     [[nodiscard]] std::expected<void, StarException> refresh_physics_();
     void set_liquid_rates_();
 
+    struct DungeonActor {
+        Vec2F position;
+        bool npc;
+        Json variant;
+    };
+    struct DungeonPopulation {
+        std::list<DungeonActor> waiting;
+        bool activating = false;
+    };
+    [[nodiscard]] std::expected<void, StarException>
+    activate_dungeon_actors_(WorldStorage::Sector const& sector);
+
     struct Metadata {
         WorldStructure centralStructure;
         Vec2F playerStart;
@@ -567,6 +581,9 @@ private:
         HashMap<DungeonId, float> dungeonIdGravity;
         HashMap<DungeonId, bool> dungeonIdBreathable;
         StableHashSet<DungeonId> protectedDungeonIds;
+        // Ordered for replay and save snapshots; nodes stay stable across nested generation.
+        std::map<WorldStorage::Sector, DungeonPopulation> dungeonActors;
+        JsonArray stored_actors() const;
     };
 
     struct WorldPersistence {
@@ -1067,7 +1084,7 @@ struct WorldReplayAccess {
         breathable.reserve(breathablePairs.size());
         for (auto const& [id, value] : breathablePairs)
             breathable.push_back(JsonArray{Json(static_cast<unsigned>(id)), Json(value)});
-        return Json(JsonObject{
+        JsonObject snapshot{
             {"playerStart", json_from_vec2f(world.metadata_.playerStart)},
             {"respawnInWorld", world.metadata_.respawnInWorld},
             {"adjustPlayerStart", world.metadata_.adjustPlayerStart},
@@ -1078,7 +1095,10 @@ struct WorldReplayAccess {
             {"tileProtectionEnabled", tile_protection_enabled(world)},
             {"dungeonIdGravity", std::move(gravity)},
             {"dungeonIdBreathable", std::move(breathable)},
-        });
+        };
+        if (!world.metadata_.dungeonActors.empty())
+            snapshot.set("dungeonActors", world.metadata_.stored_actors());
+        return Json(std::move(snapshot));
     }
     static std::expected<Json, StarException> weather(WorldServer const& world) {
         auto describe = [](ServerWeather& weather) -> std::expected<Json, StarException> {

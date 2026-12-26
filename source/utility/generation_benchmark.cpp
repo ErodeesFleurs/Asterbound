@@ -37,7 +37,7 @@ double ms(Clock::duration elapsed) {
 std::expected<void, StarException> report(std::string_view phase, Clock::duration elapsed) {
     auto const& profile = *generation::gProfile;
     constexpr std::array NAMES{"dungeons", "spawn_search", "spawn_region", "base",
-                               "micro",    "liquid",       "finalize"};
+                               "micro",    "liquid",       "finalize",     "population"};
     static_assert(NAMES.size() == std::size_t(generation::Stage::Count));
     if (auto written = Star::print("phase,{},total_ms,{},other_ms,{},attempts,{},placed,{}\n",
                                    phase, ms(elapsed), ms(elapsed - profile.accounted),
@@ -77,21 +77,46 @@ std::expected<void, StarException> report(std::string_view phase, Clock::duratio
                                      "sample",
                                      "sort",
                                      "trials",
-                                     "replace"};
-        static_assert(DETAILS.size() == std::size_t(generation::Detail::Count));
+                                     "replace",
+                                     "world_bindings"};
+        constexpr std::array LUA_DETAILS{"context", "scripts",  "cache", "cache_miss", "inherited",
+                                         "setup",   "explicit", "world", "sb",         "root",
+                                         "threads", "init",     "absent"};
+        static_assert(DETAILS.size() == std::size_t(generation::Detail::LuaContext));
+        static_assert(DETAILS.size() + LUA_DETAILS.size() ==
+                      std::size_t(generation::Detail::Count));
         auto const& details = *generation::gDetails;
         for (auto stage : {generation::Stage::Dungeons, generation::Stage::Micro}) {
             auto const& timings = stage == generation::Stage::Micro ? details.micro : details.large;
             auto name = NAMES[std::size_t(stage)];
             auto other = profile.timings[std::size_t(stage)].self;
-            for (std::size_t i = 0; i < timings.size(); ++i) {
+            for (std::size_t i = 0; i < DETAILS.size(); ++i) {
                 auto const& timing = timings[i];
                 if (!timing.calls)
                     continue;
-                other -= timing.self;
+                auto self = timing.self;
+                if (i == std::size_t(generation::Detail::Lua)) {
+                    // Preserve the component subtotal used by existing stage reports.
+                    for (std::size_t j = 0; j < LUA_DETAILS.size(); ++j) {
+                        auto const& child = timings[DETAILS.size() + j];
+                        if (!child.calls)
+                            continue;
+                        self += child.self;
+                        if (auto written = Star::print("lua_detail,{},{},{},{},{},{}\n", phase,
+                                                       name, LUA_DETAILS[j], child.calls,
+                                                       ms(child.inclusive), ms(child.self));
+                            !written)
+                            return std::unexpected(std::move(written.error()));
+                    }
+                    if (auto written =
+                            Star::print("lua_other,{},{},{}\n", phase, name, ms(timing.self));
+                        !written)
+                        return std::unexpected(std::move(written.error()));
+                }
+                other -= self;
                 if (auto written =
                         Star::print("detail,{},{},{},{},{},{}\n", phase, name, DETAILS[i],
-                                    timing.calls, ms(timing.inclusive), ms(timing.self));
+                                    timing.calls, ms(timing.inclusive), ms(self));
                     !written)
                     return std::unexpected(std::move(written.error()));
             }
@@ -109,6 +134,10 @@ std::expected<void, StarException> report(std::string_view phase, Clock::duratio
             !written)
             return std::unexpected(std::move(written.error()));
         if (auto written = Star::print("decoration_candidates,{},{}\n", phase, details.decorations);
+            !written)
+            return std::unexpected(std::move(written.error()));
+        if (auto written = Star::print("dungeon_actors,{},deferred,{},activated,{}\n", phase,
+                                       details.deferredActors, details.activatedActors);
             !written)
             return std::unexpected(std::move(written.error()));
         generation::gDetails.reset();

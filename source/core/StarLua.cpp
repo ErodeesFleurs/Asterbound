@@ -215,38 +215,103 @@ std::expected<void, StarException> LuaStackValue::set_json_metatable(Json::Type 
         2, 0);
 }
 
+// Keep the guard in the closure's own userdata, not in a second heap-allocated
+// std::function. Saving one Lua function must not retain the rest of its group.
+struct LuaEngine::WrappedFunction {
+    lua_detail::LuaWrappedFunction function;
+    std::stop_token lifetime;
+
+    std::expected<int, StarException> operator()(LuaStack stack) const {
+        if (lifetime.stop_requested())
+            return std::unexpected(LuaException("Lua callback scope is retired"));
+        auto& engine = stack.engine();
+        if (lifetime == std::stop_token{} || engine.promise_lifetime() == lifetime)
+            return function(stack);
+        auto previous = engine.set_promise_lifetime(lifetime);
+        auto restore = make_scope_exit([&] { engine.set_promise_lifetime(std::move(previous)); });
+        return function(stack);
+    }
+
+    static int invoke(lua_State* state);
+
+    // The metatable is already rooted on this stack. Attach __gc before
+    // allocating the closure so a failed allocation still releases the capture.
+    static void push(lua_State& state, int metatable, lua_detail::LuaWrappedFunction& function,
+                     std::stop_token const& lifetime) {
+        new (lua_newuserdatauv(&state, sizeof(WrappedFunction), 0))
+            WrappedFunction{std::move(function), lifetime};
+        lua_pushvalue(&state, metatable);
+        lua_setmetatable(&state, -2);
+        lua_pushcclosure(&state, invoke, 1);
+    }
+};
+
 std::expected<void, StarException> LuaStack::push_callback_table(LuaCallbacks const& callbacks,
                                                                  std::stop_token lifetime) const {
-    LuaStackRestore restore(state());
+    return engine_.push_callbacks_(state_, callbacks, std::move(lifetime));
+}
+
+std::expected<void, StarException>
+LuaEngine::push_callbacks_(lua_State& state, LuaCallbacks const& callbacks, std::stop_token lifetime,
+                           std::optional<CallbackDestination> destination) {
+    LuaStackRestore restore(state);
     auto const& entries = callbacks.callbacks();
     if (entries.size() > static_cast<size_t>(std::numeric_limits<int>::max()))
         return std::unexpected(LuaException("Too many callbacks for a Lua table"));
-    auto table = create_table(0, static_cast<int>(entries.size()));
-    if (!table)
-        return std::unexpected(std::move(table.error()));
-    if (lifetime.stop_possible()) {
-        for (auto const& [name, callback] : entries) {
-            lua_detail::LuaWrappedFunction guarded =
-                [callback, lifetime](LuaStack stack) -> std::expected<int, StarException> {
-                if (lifetime.stop_requested())
-                    return std::unexpected(LuaException("Lua callback scope is retired"));
-                auto& engine = stack.engine();
-                if (engine.promise_lifetime() == lifetime)
-                    return callback(stack);
-                auto previous = engine.set_promise_lifetime(lifetime);
-                auto restoreLifetime =
-                    make_scope_exit([&] { engine.set_promise_lifetime(std::move(previous)); });
-                return callback(stack);
-            };
-            if (auto installed = table->set(name, std::move(guarded)); !installed)
-                return installed;
-        }
-    } else {
-        for (auto const& [name, callback] : entries) {
-            if (auto installed = table->set(name, callback); !installed)
-                return installed;
-        }
-    }
+    if (!lua_checkstack(&state, 4))
+        return std::unexpected(LuaException("Exhausted the Lua stack while installing callbacks"));
+
+    // Both a global lookup and a GC finalizer can reenter the host and replace
+    // the source group. Own one copy per target, outside the longjmp boundary.
+    struct Input {
+        std::vector<std::pair<String, lua_detail::LuaWrappedFunction>> functions;
+        std::stop_token lifetime;
+        std::optional<CallbackDestination> destination;
+    } input{{}, lifetime.stop_possible() ? std::move(lifetime) : std::stop_token{},
+            std::move(destination)};
+    input.functions.reserve(entries.size());
+    for (auto const& [name, function] : entries)
+        input.functions.emplace_back(name, function);
+
+    lua_pushlightuserdata(&state, &input);
+    if (input.destination)
+        push_handle_(state, input.destination->context);
+    LuaStack stack(*this, state);
+    auto installed = stack.call(
+        [](lua_State* state) {
+            auto& input = *static_cast<Input*>(lua_touserdata(state, 1));
+            if (input.destination) {
+                auto const& key = input.destination->name.utf8();
+                lua_pushlstring(state, key.data(), key.size());
+                lua_pushvalue(state, -1);
+                if (lua_gettable(state, 2) != LUA_TNIL)
+                    return 1;
+                lua_pop(state, 1);
+            }
+
+            lua_createtable(state, 0, static_cast<int>(input.functions.size()));
+            int table = lua_gettop(state);
+            lua_rawgeti(state, LUA_REGISTRYINDEX,
+                        lua_engine_(*state).wrappedFunctionMetatableRegistryId_);
+            int metatable = lua_gettop(state);
+            for (std::size_t i = 0; i < input.functions.size(); ++i) {
+                auto& [name, function] = input.functions[i];
+                auto const& key = name.utf8();
+                lua_pushlstring(state, key.data(), key.size());
+                WrappedFunction::push(*state, metatable, function, input.lifetime);
+                lua_rawset(state, table);
+            }
+            lua_pop(state, 1);
+            if (!input.destination)
+                return 1;
+            lua_settable(state, 2);
+            return 0;
+        },
+        input.destination ? 2 : 1, 1);
+    if (!installed)
+        return installed;
+    if (input.destination)
+        return stack.value(-1).validate();
     ++restore.top;
     return {};
 }
@@ -619,20 +684,8 @@ std::expected<void, StarException> LuaContext::set_callbacks(String const& table
                                                              std::stop_token lifetime) const {
     auto& eng = engine();
     auto invocation = eng.enter_host_();
-    LuaStack stack(eng, *eng.state_);
-    LuaStackRestore restore(stack.state());
-    if (!lua_checkstack(&stack.state(), 1))
-        return std::unexpected(LuaException("Exhausted the Lua stack while installing callbacks"));
-    eng.push_handle_(stack.state(), handle_index());
-    auto globals = stack.value(-1);
-    auto present = globals.contains(tableName);
-    if (!present)
-        return std::unexpected(std::move(present.error()));
-    if (*present)
-        return {};
-    if (auto pushed = stack.push_callback_table(callbacks, std::move(lifetime)); !pushed)
-        return pushed;
-    return globals.set(tableName, stack.value(-1));
+    return eng.push_callbacks_(*eng.state_, callbacks, std::move(lifetime),
+                               LuaEngine::CallbackDestination{handle_index(), tableName});
 }
 
 std::expected<LuaString, StarException> LuaContext::create_string(String const& str) {
@@ -848,8 +901,7 @@ std::expected<LuaEnginePtr, StarException> LuaEngine::create(bool safe) {
         // Create the common metatable for wrapped functions
         lua_newtable(state);
         lua_pushcfunction(state, [](lua_State* state) {
-            auto& func = *static_cast<lua_detail::LuaWrappedFunction*>(lua_touserdata(state, 1));
-            std::destroy_at(&func);
+            std::destroy_at(static_cast<WrappedFunction*>(lua_touserdata(state, 1)));
             return 0;
         });
         lua_detail::raw_set_field(*state, -2, "__gc");
@@ -2082,57 +2134,47 @@ void LuaEngine::push_handle_(lua_State& state, int handleIndex) {
     lua_rawgeti(&state, LUA_REGISTRYINDEX, handleIndex);
 }
 
+int LuaEngine::WrappedFunction::invoke(lua_State* state) {
+    auto& binding = *static_cast<WrappedFunction*>(lua_touserdata(state, lua_upvalueindex(1)));
+    auto& self = lua_engine_(*state);
+    {
+        performance::Span callback(performance::Metric::LuaCallback);
+        auto invoke = [&]() -> std::expected<int, StarException> {
+            if (!binding.function)
+                return std::unexpected(LuaException("Cannot invoke an empty Lua callback"));
+            for (int i = 1, count = lua_gettop(state); i <= count; ++i) {
+                if (auto valid = validate_native_lua_value(*state, i); !valid)
+                    return std::unexpected(std::move(valid.error()));
+            }
+            if (ImageScriptScope::current()) {
+                ImageScriptScope nested({});
+                return binding(LuaStack(self, *state));
+            }
+            return binding(LuaStack(self, *state));
+        };
+        auto result = invoke();
+        if (result)
+            return *result;
+        lua_settop(state, 0);
+        self.push_callback_error_(*state, result.error());
+    }
+    return lua_error(state);
+}
+
 std::expected<void, StarException>
 LuaConverter<lua_detail::LuaWrappedFunction>::from(LuaStack stack,
                                                    lua_detail::LuaWrappedFunction function) {
     auto& state = stack.state();
     if (!lua_checkstack(&state, 3))
         return std::unexpected(LuaException("Exhausted the Lua stack while creating a function"));
-
-    auto invokeFunction = [](lua_State* state) {
-        auto& function = *static_cast<lua_detail::LuaWrappedFunction*>(
-            lua_touserdata(state, lua_upvalueindex(1)));
-        auto& self = LuaEngine::lua_engine_(*state);
-        {
-            performance::Span callback(performance::Metric::LuaCallback);
-            auto invoke = [&]() -> std::expected<int, StarException> {
-                if (!function)
-                    return std::unexpected(LuaException("Cannot invoke an empty Lua callback"));
-                for (int i = 1, count = lua_gettop(state); i <= count; ++i) {
-                    if (auto valid = validate_native_lua_value(*state, i); !valid)
-                        return std::unexpected(std::move(valid.error()));
-                }
-                if (ImageScriptScope::current()) {
-                    ImageScriptScope nested({});
-                    return function(LuaStack(self, *state));
-                }
-                return function(LuaStack(self, *state));
-            };
-            auto result = invoke();
-            if (result)
-                return *result;
-            lua_settop(state, 0);
-            self.push_callback_error_(*state, result.error());
-        }
-        return lua_error(state);
-    };
-
-    struct Input {
-        std::reference_wrapper<lua_detail::LuaWrappedFunction> function;
-        int metatable;
-        lua_CFunction invoke;
-    };
-    Input input{std::ref(function), stack.engine().wrappedFunctionMetatableRegistryId_,
-                invokeFunction};
+    LuaEngine::WrappedFunction input{std::move(function), {}};
     lua_pushlightuserdata(&state, &input);
     return stack.call(
         [](lua_State* state) {
-            auto& input = *static_cast<Input*>(lua_touserdata(state, 1));
-            new (lua_newuserdatauv(state, sizeof(lua_detail::LuaWrappedFunction), 0))
-                lua_detail::LuaWrappedFunction(std::move(input.function.get()));
-            lua_rawgeti(state, LUA_REGISTRYINDEX, input.metatable);
-            lua_setmetatable(state, -2);
-            lua_pushcclosure(state, input.invoke, 1);
+            auto& input = *static_cast<LuaEngine::WrappedFunction*>(lua_touserdata(state, 1));
+            lua_rawgeti(state, LUA_REGISTRYINDEX,
+                        LuaEngine::lua_engine_(*state).wrappedFunctionMetatableRegistryId_);
+            LuaEngine::WrappedFunction::push(*state, 2, input.function, input.lifetime);
             return 1;
         },
         1, 1);

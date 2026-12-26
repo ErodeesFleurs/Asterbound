@@ -378,7 +378,8 @@ std::expected<TmxTileLayer, StarException> TmxTileLayer::create(Json const& laye
     return result;
 }
 
-std::expected<TmxMap, StarException> TmxMap::create(Root& root, Json const& tmx) {
+std::expected<TmxMap, StarException>
+TmxMap::create(Root& root, Json const& tmx, std::shared_ptr<TmxTilesets::Cache> const& cache) {
     auto tileHeight = tmx.get<std::uint64_t>("tileheight");
     if (!tileHeight)
         return std::unexpected(std::move(tileHeight.error()));
@@ -402,11 +403,26 @@ std::expected<TmxMap, StarException> TmxMap::create(Root& root, Json const& tmx)
     auto tilesetsJson = tmx.get("tilesets");
     if (!tilesetsJson)
         return std::unexpected(std::move(tilesetsJson.error()));
-    auto tilesets = TmxTilesets::create(root, *tilesetsJson);
-    if (!tilesets)
-        return std::unexpected(std::move(tilesets.error()));
-    TmxMap result(std::move(*tilesets), static_cast<unsigned>(*width),
-                  static_cast<unsigned>(*height));
+    // Resolve in author order even on a hit. TilesetDatabase owns a bounded
+    // cache, and reloading an evicted tileset can consume stable spawn seeds.
+    auto sources = TmxTilesets::resolve_(root, *tilesetsJson);
+    if (!sources)
+        return std::unexpected(std::move(sources.error()));
+    std::shared_ptr<TmxTilesets const> tilesets;
+    if (cache) {
+        auto found = cache->find(*sources);
+        if (found != cache->end())
+            tilesets = found->second;
+    }
+    if (!tilesets) {
+        auto indexed = TmxTilesets::index_(root, *sources);
+        if (!indexed)
+            return std::unexpected(std::move(indexed.error()));
+        tilesets = std::make_shared<TmxTilesets const>(std::move(*indexed));
+        if (cache)
+            cache->emplace(std::move(*sources), tilesets);
+    }
+    TmxMap result(std::move(tilesets), static_cast<unsigned>(*width), static_cast<unsigned>(*height));
     auto layerValue = tmx.get("layers");
     if (!layerValue)
         return std::unexpected(std::move(layerValue.error()));
@@ -423,7 +439,7 @@ std::expected<TmxMap, StarException> TmxMap::create(Root& root, Json const& tmx)
                 return std::unexpected(std::move(layer.error()));
             result.tileLayers_.push_back(std::move(*layer));
         } else if (*type == "objectgroup") {
-            auto group = TmxObjectGroup::create(root, tmxLayer, result.tilesets_);
+            auto group = TmxObjectGroup::create(root, tmxLayer, result.tilesets());
             if (!group)
                 return std::unexpected(std::move(group.error()));
             result.objectGroups_.push_back(std::move(*group));
@@ -466,11 +482,19 @@ TmxTileLayer::get_tile(TmxTilesets const& tilesets, Vec2I pos) const {
 }
 
 std::expected<TmxTilesets, StarException> TmxTilesets::create(Root& root, Json const& tmx) {
-    TmxTilesets result;
+    auto sources = resolve_(root, tmx);
+    if (!sources)
+        return std::unexpected(std::move(sources.error()));
+    return index_(root, *sources);
+}
+
+std::expected<TmxTilesets::Sources, StarException>
+TmxTilesets::resolve_(Root& root, Json const& tmx) {
     auto definitions = tmx.array_ref();
     if (!definitions)
         return std::unexpected(std::move(definitions.error()));
-    std::map<std::uint32_t, GidRange> ranges;
+    Sources sources;
+    sources.reserve(definitions->get().size());
     std::shared_ptr<TilesetDatabase const> database;
     for (Json const& definition : definitions->get()) {
         auto source = definition.find("source");
@@ -510,9 +534,20 @@ std::expected<TmxTilesets, StarException> TmxTilesets::create(Root& root, Json c
         auto const first = static_cast<std::uint32_t>(*firstGid);
         if (count - 1 > MAX_GID - first)
             return std::unexpected(StarException("TMX tileset GID endpoint is not representable"));
-        auto const last = first + static_cast<std::uint32_t>(count - 1);
+        sources.emplace_back(first, std::move(*tileset));
+    }
+    return sources;
+}
+
+std::expected<TmxTilesets, StarException>
+TmxTilesets::index_(Root& root, Sources const& sources) {
+    TmxTilesets result;
+    std::map<std::uint32_t, GidRange> ranges;
+    result.tilesets_.reserve(sources.size());
+    for (auto const& [first, tileset] : sources) {
+        auto const last = first + static_cast<std::uint32_t>(tileset->size() - 1);
         auto const tilesetIndex = result.tilesets_.size();
-        result.tilesets_.push_back(std::move(*tileset));
+        result.tilesets_.push_back(tileset);
 
         // Later definitions replace the entire range, including unpopulated tiles.
         auto next = ranges.lower_bound(first);
@@ -889,7 +924,7 @@ std::expected<void, StarException> TmxPartReader::read_asset(String const& asset
     auto json = (*assets)->json(asset);
     if (!json)
         return std::unexpected(std::move(json.error()));
-    auto map = TmxMap::create(root_, *json);
+    auto map = TmxMap::create(root_, *json, cache_.lock());
     if (!map)
         return std::unexpected(std::move(map.error()));
     maps_.push_back(std::move(*map));

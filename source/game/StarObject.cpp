@@ -601,40 +601,13 @@ std::expected<void, StarException> Object::init(World& world, EntityId entityId,
                 return std::unexpected(std::move(deltaResult.error()));
             auto delta = std::move(*deltaResult);
             scriptComponent.set_update_delta(delta);
-            auto objectCallbacksResult = make_object_callbacks_();
-            if (!objectCallbacksResult)
-                return std::unexpected(std::move(objectCallbacksResult.error()));
-            auto objectCallbacks = std::move(*objectCallbacksResult);
-            auto operation5 = scriptComponent.add_callbacks("object", std::move(objectCallbacks));
-            if (!operation5)
-                return std::unexpected(std::move(operation5.error()));
-            auto configCallbacksResult = lua_bindings::make_config_callbacks(
-                [this](String const& name, Json const& def) { return config_value(name, def); });
-            if (!configCallbacksResult)
-                return std::unexpected(std::move(configCallbacksResult.error()));
-            auto configCallbacks = std::move(*configCallbacksResult);
-            auto operation6 = scriptComponent.add_callbacks("config", std::move(configCallbacks));
-            if (!operation6)
-                return std::unexpected(std::move(operation6.error()));
-            auto entityCallbacksResult = lua_bindings::make_entity_callbacks(*this);
-            if (!entityCallbacksResult)
-                return std::unexpected(std::move(entityCallbacksResult.error()));
-            auto entityCallbacks = std::move(*entityCallbacksResult);
-            auto operation7 = scriptComponent.add_callbacks("entity", std::move(entityCallbacks));
-            if (!operation7)
-                return std::unexpected(std::move(operation7.error()));
-            auto animatorCallbacksResult =
-                lua_bindings::make_networked_animator_callbacks(*networkedAnimator_);
-            if (!animatorCallbacksResult)
-                return std::unexpected(std::move(animatorCallbacksResult.error()));
-            auto animatorCallbacks = std::move(*animatorCallbacksResult);
-            auto operation8 =
-                scriptComponent.add_callbacks("animator", std::move(animatorCallbacks));
-            if (!operation8)
-                return std::unexpected(std::move(operation8.error()));
-            auto operation9 = recover_lua_script_error(scriptComponent.init(world, *this));
-            if (!operation9)
-                return std::unexpected(std::move(operation9.error()));
+            auto deferred = scriptComponent.defer_empty(world);
+            if (!deferred)
+                return std::unexpected(std::move(deferred.error()));
+            if (!*deferred) {
+                if (auto started = init_master_script_(world); !started)
+                    return started;
+            }
         }
         if (world.is_client()) {
             auto operation10 = scriptedAnimator.set_scripts(config_->animationScripts);
@@ -750,6 +723,43 @@ std::expected<void, StarException> Object::init(World& world, EntityId entityId,
         return std::unexpected(std::move(initialized.error()));
     }
     return {};
+}
+
+std::expected<void, StarException> Object::init_master_script_(World& world) {
+    auto object = make_object_callbacks_();
+    if (!object)
+        return std::unexpected(std::move(object.error()));
+    auto config = lua_bindings::make_config_callbacks(
+        [this](String const& name, Json const& def) { return config_value(name, def); });
+    if (!config)
+        return std::unexpected(std::move(config.error()));
+    auto entity = lua_bindings::make_entity_callbacks(*this);
+    if (!entity)
+        return std::unexpected(std::move(entity.error()));
+    auto animator = lua_bindings::make_networked_animator_callbacks(*networkedAnimator_);
+    if (!animator)
+        return std::unexpected(std::move(animator.error()));
+    if (auto added = scriptComponent.add_callbacks("object", std::move(*object)); !added)
+        return added;
+    if (auto added = scriptComponent.add_callbacks("config", std::move(*config)); !added)
+        return added;
+    if (auto added = scriptComponent.add_callbacks("entity", std::move(*entity)); !added)
+        return added;
+    if (auto added = scriptComponent.add_callbacks("animator", std::move(*animator)); !added)
+        return added;
+    return recover_lua_script_error(scriptComponent.init(world, *this));
+}
+
+std::expected<void, StarException> Object::wake_master_script_() {
+    if (!scriptComponent.deferred())
+        return {};
+    if (root().content().validating())
+        return std::unexpected(
+            LuaComponentException("Cannot enter a live Lua session during content validation"));
+    auto current = world();
+    if (!current)
+        return std::unexpected(std::move(current.error()));
+    return init_master_script_(current->get());
 }
 
 std::expected<void, StarException> Object::uninit() {
@@ -998,8 +1008,7 @@ std::expected<void, StarException> Object::tick_master_(float dt, bool native) {
             return animated;
     }
     networkedAnimator_->set_flipped(direction() == Direction::Left, animationCenterLine_);
-    // Even an empty script list has a live context: eval, reload and worker
-    // messages must observe the original update phase.
+    // A later eval can install an update hook even on an initially empty object.
     auto script = recover_lua_script_error(scriptComponent.update(scriptComponent.update_dt(dt)));
     if (!script)
         return std::unexpected(std::move(script.error()));
@@ -2471,10 +2480,14 @@ List<Vec2I> Object::interactive_spaces() const {
 
 std::expected<std::optional<LuaValue>, StarException>
 Object::call_script(String const& func, LuaVariadic<LuaValue> const& args) {
+    if (auto started = wake_master_script_(); !started)
+        return std::unexpected(std::move(started.error()));
     return recover_lua_script_error(scriptComponent.invoke(func, args));
 }
 
 std::expected<std::optional<LuaValue>, StarException> Object::eval_script(String const& code) {
+    if (auto started = wake_master_script_(); !started)
+        return std::unexpected(std::move(started.error()));
     return recover_lua_script_error(scriptComponent.eval(code));
 }
 

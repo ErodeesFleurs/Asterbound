@@ -21,7 +21,10 @@ export namespace Star { namespace dungeon {
 class TmxMap;
 
 class TmxTilesets {
+    using Sources = std::vector<std::pair<std::uint32_t, std::shared_ptr<tiled::Tileset const>>>;
 public:
+    // A single definition load may share GID indexes, never maps or object brushes.
+    using Cache = std::map<Sources, std::shared_ptr<TmxTilesets const>>;
     [[nodiscard]] static std::expected<TmxTilesets, StarException> create(Root& root,
                                                                           Json const& tmx);
 
@@ -33,6 +36,11 @@ public:
     }
 private:
     TmxTilesets() = default;
+    friend class TmxMap;
+    [[nodiscard]] static std::expected<Sources, StarException>
+    resolve_(Root& root, Json const& tmx);
+    [[nodiscard]] static std::expected<TmxTilesets, StarException>
+    index_(Root& root, Sources const& sources);
 
     // The default empty background tile has clear=true.  (If you use the pink
     // tile in the background, clear will be false instead.) Analogous to
@@ -185,7 +193,8 @@ class TmxMap {
     // Factories report malformed maps and unavailable tilesets without publishing
     // a partially initialized map.
 public:
-    [[nodiscard]] static std::expected<TmxMap, StarException> create(Root& root, Json const& tmx);
+    [[nodiscard]] static std::expected<TmxMap, StarException>
+    create(Root& root, Json const& tmx, std::shared_ptr<TmxTilesets::Cache> const& cache = {});
 
     List<TmxTileLayer> const& tile_layers() const {
         return tileLayers_;
@@ -194,7 +203,7 @@ public:
         return objectGroups_;
     }
     TmxTilesets const& tilesets() const {
-        return tilesets_;
+        return *tilesets_;
     }
     unsigned width() const {
         return width_;
@@ -208,20 +217,21 @@ public:
     [[nodiscard]] std::expected<bool, StarException>
     for_each_tile_at(Vec2I pos, TileCallback const& callback) const;
 private:
-    TmxMap(TmxTilesets&& tilesets, unsigned width, unsigned height)
+    TmxMap(std::shared_ptr<TmxTilesets const> tilesets, unsigned width, unsigned height)
         : tilesets_(std::move(tilesets)),
           width_(width),
           height_(height) {}
     List<TmxTileLayer> tileLayers_;
     List<TmxObjectGroup> objectGroups_;
 
-    TmxTilesets tilesets_;
+    std::shared_ptr<TmxTilesets const> tilesets_;
     unsigned width_, height_;
 };
 
 class TmxPartReader : public PartReader {
 public:
-    explicit TmxPartReader(Root& root) : root_(root) {}
+    explicit TmxPartReader(Root& root, std::weak_ptr<TmxTilesets::Cache> cache = {})
+        : root_(root), cache_(std::move(cache)) {}
     [[nodiscard]] std::expected<void, StarException> read_asset(String const& asset) override;
 
     Vec2U size() const override;
@@ -232,6 +242,7 @@ public:
     for_each_tile_at(Vec2I pos, TileCallback const& callback) const override;
 private:
     Root& root_;
+    std::weak_ptr<TmxTilesets::Cache> cache_;
     List<TmxMap> maps_;
 };
 }}  // namespace Star::dungeon

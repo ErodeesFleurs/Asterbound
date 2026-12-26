@@ -37,9 +37,7 @@ import star.assets;
 import star.root_base;
 import star.configuration;
 import star.root;
-import star.utility_lua_bindings;
 import star.scriptable_thread;
-import star.root_lua_bindings;
 import star.algorithm;
 
 namespace Star {
@@ -90,6 +88,12 @@ std::expected<void, StarException> LuaBaseComponent::add_callbacks(String groupN
             LuaComponentException::format("Duplicate callbacks named '{}' in LuaBaseComponent",
                                           groupName));
     CallbackGroup group{.callbacks = std::move(callbacks), .scope = {}};
+    return install_callbacks_(std::move(groupName), *group.callbacks, std::move(group));
+}
+
+std::expected<void, StarException>
+LuaBaseComponent::install_callbacks_(String groupName, LuaCallbacks const& callbacks,
+                                     CallbackGroup&& group) {
     // Installation can run Lua metamethods; revoke escaped values on rollback or session retirement.
     auto retire = [scope = group.scope]() mutable { scope.request_stop(); };
     auto rollback = make_scope_exit([&] { retire(); });
@@ -99,8 +103,7 @@ std::expected<void, StarException> LuaBaseComponent::add_callbacks(String groupN
         // Component-owned groups override inherited root/script tables.
         if (auto result = context_->remove(groupName); !result)
             return std::unexpected(std::move(result.error()));
-        if (auto result =
-                context_->set_callbacks(groupName, group.callbacks, group.scope.get_token());
+        if (auto result = context_->set_callbacks(groupName, callbacks, group.scope.get_token());
             !result)
             return std::unexpected(std::move(result.error()));
     }
@@ -194,6 +197,10 @@ std::shared_ptr<LuaRoot> const& LuaBaseComponent::lua_root() {
 }
 
 std::expected<bool, StarException> LuaBaseComponent::init() {
+    return init_(true);
+}
+
+std::expected<bool, StarException> LuaBaseComponent::init_(bool inherit) {
     generation::DetailScope profile(generation::Detail::Lua);
     if (activeCalls_ != 0) {
         initPending_ = true;
@@ -217,8 +224,9 @@ std::expected<bool, StarException> LuaBaseComponent::init() {
                 return std::unexpected(
                     LuaException("Cannot create a context from a shut down Lua root"));
             callbackScope_ = std::stop_source{};
-            auto context =
-                script_result(luaRoot_->create_context(scripts_, callbackScope_.get_token()));
+            generation::DetailScope setupProfile(generation::Detail::LuaContext);
+            auto context = script_result(
+                luaRoot_->create_context(scripts_, callbackScope_.get_token(), inherit));
             if (!context)
                 return std::unexpected(context.error().with_context(
                     Star::format("Creating Lua context for scripts '{}'", scripts_)));
@@ -227,10 +235,15 @@ std::expected<bool, StarException> LuaBaseComponent::init() {
             auto previousLifetime = engine->set_promise_lifetime(callbackScope_.get_token());
             auto restoreLifetime =
                 make_scope_exit([&] { engine->set_promise_lifetime(previousLifetime); });
+            setupProfile.next(generation::Detail::LuaSetup);
             if (auto setup = context_setup(); !setup)
                 return std::unexpected(std::move(setup.error()));
-            if (auto invoked = invoke<LuaValue>("init"); !invoked)
+            setupProfile.next(generation::Detail::LuaInit);
+            auto invoked = invoke<LuaValue>("init");
+            if (!invoked)
                 return std::unexpected(std::move(invoked.error()));
+            if (!*invoked)
+                setupProfile.classify(generation::Detail::LuaAbsent);
             return std::optional<bool>(true);
         },
         Entry::Lifecycle);
@@ -333,30 +346,42 @@ std::expected<void, StarException> LuaBaseComponent::context_setup() {
     // Install explicit groups before adding missing builtins, so each callback
     // table is constructed once and inherited groups cannot mask fresh targets.
     for (auto&& p : callbacks_) {
+        if (!p.second.callbacks)
+            continue;
+        using enum generation::Detail;
+        generation::DetailScope group(generation::gDetails && p.first == "world" ? LuaWorld
+                                                                                 : LuaExplicit,
+                                      LuaSetup);
         p.second.scope = std::stop_source{};
         if (auto result = context_->remove(p.first); !result)
             return std::unexpected(std::move(result.error()));
         if (auto result =
-                context_->set_callbacks(p.first, p.second.callbacks, p.second.scope.get_token());
+                context_->set_callbacks(p.first, *p.second.callbacks, p.second.scope.get_token());
             !result)
             return std::unexpected(std::move(result.error()));
     }
-    if (!has_callbacks("sb")) {
-        auto callbacks =
-            lua_bindings::make_utility_callbacks(root_.random(), root_.logger(), root_.log_map());
+    auto builtin = [&](String name, generation::Detail detail,
+                       auto factory) -> std::expected<void, StarException> {
+        if (auto previous = callbacks_.find_ref(name)) {
+            if (previous->get().callbacks)
+                return {};
+            callbacks_.remove(name);
+        }
+        generation::DetailScope profile(detail, generation::Detail::LuaSetup);
+        auto source = luaRoot_;
+        auto callbacks = std::invoke(factory, *source);
         if (!callbacks)
             return std::unexpected(std::move(callbacks.error()));
-        if (auto result = add_callbacks("sb", std::move(*callbacks)); !result)
-            return std::unexpected(std::move(result.error()));
-    }
-    if (!has_callbacks("root")) {
-        auto callbacks = lua_bindings::make_root_callbacks(root_);
-        if (!callbacks)
-            return std::unexpected(std::move(callbacks.error()));
-        if (auto result = add_callbacks("root", std::move(*callbacks)); !result)
-            return std::unexpected(std::move(result.error()));
-    }
+        return install_callbacks_(std::move(name), callbacks->get(), CallbackGroup{});
+    };
+    if (auto result = builtin("sb", generation::Detail::LuaUtility, &LuaRoot::utility_callbacks);
+        !result)
+        return result;
+    if (auto result = builtin("root", generation::Detail::LuaRoot, &LuaRoot::root_callbacks);
+        !result)
+        return result;
     if (!has_callbacks("threads")) {
+        generation::DetailScope group(generation::Detail::LuaThreads, generation::Detail::LuaSetup);
         auto callbacks = make_threads_callbacks();
         if (!callbacks)
             return std::unexpected(std::move(callbacks.error()));
@@ -925,6 +950,26 @@ LuaScriptUpdate::finish_shutdown(std::expected<void, StarException> stopped,
     return shutdown;
 }
 
+std::expected<bool, StarException> LuaScriptWorld::defer_empty_(World& world) {
+    if (!host_.scripts_.empty() || host_.initialized() || host_.content().validating())
+        return false;
+    auto root = world.lua_root();
+    // Already populated worlds may have custom inherited capabilities. Bind
+    // those eagerly rather than letting their targets change before first use.
+    if (!root || &root->root() != &host_.root() || !root->available() || root->has_callbacks())
+        return false;
+    auto threads = world.lua_thread_callbacks();
+    if (!threads)
+        return std::unexpected(std::move(threads.error()));
+    if (!threads->empty())
+        return false;
+    host_.rootGeneration_ = root->generation();
+    host_.publication_ = host_.content().publication();
+    host_.luaRoot_ = std::move(root);
+    deferred_ = true;
+    return true;
+}
+
 [[nodiscard]] std::expected<void, StarException>
 LuaScriptWorld::init(World& world, LuaBaseComponent::EntityOwner owner,
                      std::optional<std::reference_wrapper<std::uint64_t>> projectileRevision) {
@@ -933,8 +978,17 @@ LuaScriptWorld::init(World& world, LuaBaseComponent::EntityOwner owner,
         if (auto result = uninit(); !result)
             return std::unexpected(std::move(result.error()));
     }
-    if (auto result = host_.set_lua_root(world.lua_root()); !result)
-        return std::unexpected(std::move(result.error()));
+    bool const deferred = std::exchange(deferred_, false);
+    if (!deferred) {
+        if (auto result = host_.set_lua_root(world.lua_root()); !result)
+            return std::unexpected(std::move(result.error()));
+    }
+    // Universe/celestial may be registered after generation. An empty session
+    // must not acquire later capabilities until a real context replacement.
+    bool const inherit = !deferred || host_.rootGeneration_ != host_.luaRoot_->generation() ||
+                         (host_.autoReinit_ && host_.publication_ != host_.content().publication());
+    // World callback factories run before the component starts creating its context.
+    generation::DetailScope bindings(generation::Detail::WorldBindings);
     auto threadWorldCallbacks =
         lua_bindings::make_world_thread_callbacks(host_.root().spatial_logger(), world);
     if (!threadWorldCallbacks)
@@ -950,15 +1004,18 @@ LuaScriptWorld::init(World& world, LuaBaseComponent::EntityOwner owner,
         if (auto added = host_.add_thread_callbacks("world", std::move(*threadWorldCallbacks));
             !added)
             return std::unexpected(std::move(added.error()));
-        auto threadCallbacks = world.lua_thread_callbacks();
-        if (!threadCallbacks)
-            return std::unexpected(std::move(threadCallbacks.error()));
-        for (auto const& p : *threadCallbacks) {
-            if (auto added = host_.add_thread_callbacks(p.first, p.second); !added)
-                return std::unexpected(std::move(added.error()));
-            worldThreadCallbacks_.add(p.first);
+        // Child services are a snapshot from world attachment, even on reload.
+        if (!deferred) {
+            auto threadCallbacks = world.lua_thread_callbacks();
+            if (!threadCallbacks)
+                return std::unexpected(std::move(threadCallbacks.error()));
+            for (auto&& p : *threadCallbacks) {
+                if (auto added = host_.add_thread_callbacks(p.first, std::move(p.second)); !added)
+                    return std::unexpected(std::move(added.error()));
+                worldThreadCallbacks_.add(p.first);
+            }
         }
-        auto initialized = host_.init();
+        auto initialized = host_.init_(inherit);
         if (!initialized)
             return std::unexpected(std::move(initialized.error()));
         return {};
@@ -974,6 +1031,10 @@ LuaScriptWorld::init(World& world, LuaBaseComponent::EntityOwner owner,
 }
 
 [[nodiscard]] std::expected<void, StarException> LuaScriptWorld::uninit() {
+    if (std::exchange(deferred_, false)) {
+        host_.luaRoot_.reset();
+        return {};
+    }
     host_.pendingWorldUninit_ = std::ref(*this);
     return host_.uninit({});
 }

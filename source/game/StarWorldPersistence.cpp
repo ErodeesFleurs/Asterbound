@@ -97,6 +97,16 @@ WorldServer::WorldPersistence::read_chunks(WorldServer const& world,
     return storage->read_chunks();
 }
 
+JsonArray WorldServer::Metadata::stored_actors() const {
+    JsonArray records;
+    for (auto const& [sector, population] : dungeonActors)
+        for (auto const& actor : population.waiting)
+            records.emplace_back(JsonObject{{"position", json_from_vec2f(actor.position)},
+                                            {"npc", actor.npc},
+                                            {"variant", actor.variant}});
+    return records;
+}
+
 std::expected<void, StarException> WorldServer::WorldPersistence::read_metadata(
     Root& root, ContentSnapshot const& content, Metadata& state,
     std::shared_ptr<WorldTemplate>& loadedTemplate, Spawner& spawner) {
@@ -132,6 +142,26 @@ std::expected<void, StarException> WorldServer::WorldPersistence::read_metadata(
     if (!fields)
         return fields;
     spawner.set_active(spawningEnabled);
+
+    // Old worlds already spawned their inhabitants. Never reconstruct a plan
+    // from the template: an absent record may also mean the actor was killed.
+    auto actors = metadata->get<JsonArray>("dungeonActors", {});
+    if (!actors)
+        return std::unexpected(std::move(actors.error()));
+    for (auto const& record : *actors) {
+        DungeonActor actor;
+        if (auto decoded =
+                read_fields(record, required("position", actor.position),
+                            required("npc", actor.npc), required("variant", actor.variant));
+            !decoded)
+            return decoded;
+        auto size = storage->tile_array()->size();
+        if (!(actor.position[0] >= 0 && actor.position[0] < size[0] && actor.position[1] >= 0 &&
+              actor.position[1] < size[1]))
+            return std::unexpected(WorldServerException("Dungeon actor outside the saved world"));
+        auto sector = storage->tile_array()->sector_for(Vec2I(actor.position));
+        state.dungeonActors[sector].waiting.push_back(std::move(actor));
+    }
 
     // Commit entries in save order, including a valid prefix before a bad pair.
     auto readDungeons =
@@ -184,32 +214,35 @@ WorldServer::WorldPersistence::write_metadata(ContentSnapshot const& content, Me
     auto result507 = json_from_set(state.protectedDungeonIds);
     if (!result507)
         return std::unexpected(std::move(result507.error()));
-    Json metadata =
-        JsonObject{{"playerStart", json_from_vec2f(state.playerStart)},
-                   {"respawnInWorld", state.respawnInWorld},
-                   {"adjustPlayerStart", state.adjustPlayerStart},
-                   {"worldTemplate", std::move(*result505)},
-                   {"centralStructure", std::move(*result506)},
-                   {"protectedDungeonIds", std::move(*result507)},
-                   {"worldProperties", state.worldProperties},
-                   {"spawningEnabled", spawner.active()},
-                   {"dungeonIdGravity",
-                    [&gravityByDungeon = state.dungeonIdGravity]() {
-                        JsonArray gravity;
-                        gravity.reserve(gravityByDungeon.size());
-                        for (auto const& p : gravityByDungeon)
-                            gravity.push_back(JsonArray{p.first, p.second});
-                        return gravity;
-                    }()},
-                   {"dungeonIdBreathable", [&breathableByDungeon = state.dungeonIdBreathable]() {
-                        JsonArray breathable;
-                        breathable.reserve(breathableByDungeon.size());
-                        for (auto const& p : breathableByDungeon)
-                            breathable.push_back(JsonArray{p.first, p.second});
-                        return breathable;
-                    }()}};
+    JsonObject metadata{{"playerStart", json_from_vec2f(state.playerStart)},
+                        {"respawnInWorld", state.respawnInWorld},
+                        {"adjustPlayerStart", state.adjustPlayerStart},
+                        {"worldTemplate", std::move(*result505)},
+                        {"centralStructure", std::move(*result506)},
+                        {"protectedDungeonIds", std::move(*result507)},
+                        {"worldProperties", state.worldProperties},
+                        {"spawningEnabled", spawner.active()},
+                        {"dungeonIdGravity",
+                         [&gravityByDungeon = state.dungeonIdGravity]() {
+                             JsonArray gravity;
+                             gravity.reserve(gravityByDungeon.size());
+                             for (auto const& p : gravityByDungeon)
+                                 gravity.push_back(JsonArray{p.first, p.second});
+                             return gravity;
+                         }()},
+                        {"dungeonIdBreathable",
+                         [&breathableByDungeon = state.dungeonIdBreathable]() {
+                             JsonArray breathable;
+                             breathable.reserve(breathableByDungeon.size());
+                             for (auto const& p : breathableByDungeon)
+                                 breathable.push_back(JsonArray{p.first, p.second});
+                             return breathable;
+                         }()}};
 
-    auto result508 = versioningDatabase->make_current_versioned_json("WorldMetadata", metadata);
+    if (!state.dungeonActors.empty())
+        metadata.set("dungeonActors", state.stored_actors());
+    auto result508 =
+        versioningDatabase->make_current_versioned_json("WorldMetadata", Json(std::move(metadata)));
     if (!result508)
         return std::unexpected(std::move(result508.error()));
     if (autosave)

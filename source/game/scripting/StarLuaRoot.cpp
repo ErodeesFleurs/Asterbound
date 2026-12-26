@@ -17,6 +17,7 @@ import star.ref_ptr;
 import star.logging;
 import star.output_proxy;
 import star.content_runtime;
+import star.generation_profile;
 import std;
 import star.time;
 import star.string;
@@ -33,6 +34,8 @@ import star.asset_dependencies;
 import star.root_base;
 import star.configuration;
 import star.root;
+import star.root_lua_bindings;
+import star.utility_lua_bindings;
 
 namespace Star {
 
@@ -218,13 +221,35 @@ std::expected<void, StarException> LuaRoot::shutdown() {
     return File::write_file(*summary, path);
 }
 
+std::expected<std::reference_wrapper<LuaCallbacks const>, StarException>
+LuaRoot::utility_callbacks() {
+    if (!utilityCallbacks_) {
+        auto callbacks =
+            lua_bindings::make_utility_callbacks(root_.random(), root_.logger(), root_.log_map());
+        if (!callbacks)
+            return std::unexpected(std::move(callbacks.error()));
+        utilityCallbacks_.emplace(std::move(*callbacks));
+    }
+    return std::cref(*utilityCallbacks_);
+}
+
+std::expected<std::reference_wrapper<LuaCallbacks const>, StarException> LuaRoot::root_callbacks() {
+    if (!rootCallbacks_) {
+        auto callbacks = lua_bindings::make_root_callbacks(root_);
+        if (!callbacks)
+            return std::unexpected(std::move(callbacks.error()));
+        rootCallbacks_.emplace(std::move(*callbacks));
+    }
+    return std::cref(*rootCallbacks_);
+}
+
 std::expected<LuaContext, StarException> LuaRoot::create_context(String const& script,
                                                                  std::stop_token loadLifetime) {
     return create_context(StringList{script}, std::move(loadLifetime));
 }
 
-std::expected<LuaContext, StarException> LuaRoot::create_context(StringList const& scriptPaths,
-                                                                 std::stop_token loadLifetime) {
+std::expected<LuaContext, StarException>
+LuaRoot::create_context(StringList const& scriptPaths, std::stop_token loadLifetime, bool inherit) {
     if (!luaEngine_)
         return std::unexpected(LuaException("Cannot create a context from a shut down Lua root"));
     auto binding = root_.content().pin();
@@ -243,27 +268,31 @@ std::expected<LuaContext, StarException> LuaRoot::create_context(StringList cons
     auto context = std::move(*created);
     if (auto required = context.set_require_function(
             [cache, publication, loaded = HashSet<String, ValueHash<String>, std::equal_to<>>{},
-             loading = std::vector<String>{}](LuaStackValue environment, StringView module) mutable
+             loading = std::vector<StringView>{}](LuaStackValue environment,
+                                                  StringView module) mutable
                 -> std::expected<void, StarException> {
                 if (loaded.contains(module))
                     return {};
-                String path(module.utf8());
-                if (std::ranges::find(loading, path) != loading.end()) {
+                if (std::ranges::find(loading, module) != loading.end()) {
                     String chain;
                     for (auto const& entry : loading) {
                         if (!chain.empty())
                             chain += " -> ";
-                        chain += entry;
+                        chain += entry.utf8();
                     }
-                    auto error = LuaException::format("Cyclic Lua require: {} -> {}", chain, path);
+                    auto error =
+                        LuaException::format("Cyclic Lua require: {} -> {}", chain, module);
                     auto summary = *error.diagnostic_summary();
                     summary.kind = ExceptionSummaryKind::ScriptRuntime;
                     return std::unexpected(std::move(error).with_summary(std::move(summary)));
                 }
+                String path(module.utf8());
                 auto script = cache->script(environment.stack().engine(), path, publication);
                 if (!script)
                     return std::unexpected(std::move(script.error()));
-                loading.push_back(path);
+                // The local path lives across recursive require calls. Only the
+                // per-environment set needs to own it after the chunk succeeds.
+                loading.emplace_back(path);
                 auto popped = make_scope_exit([&] { loading.pop_back(); });
                 if (auto result = environment.stack().load(environment, (*script)->span(), path);
                     !result)
@@ -278,10 +307,14 @@ std::expected<LuaContext, StarException> LuaRoot::create_context(StringList cons
             });
         !required)
         return std::unexpected(std::move(required.error()));
+    // Even an empty context can require its first module later. Establish its
+    // asset snapshot now, before a caller can change files and reload in Lua.
     auto assets = binding.snapshot().get<Assets>();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
     if (!scriptPaths.empty()) {
+        generation::DetailScope scripts(generation::Detail::LuaScripts,
+                                        generation::Detail::LuaContext);
         // Retain the loader while entry scripts can replace their global require.
         auto require = context.get<LuaFunction>("require");
         if (!require)
@@ -289,19 +322,30 @@ std::expected<LuaContext, StarException> LuaRoot::create_context(StringList cons
         for (auto const& path : scriptPaths) {
             if (AssetPath::is_remote(path))
                 return std::unexpected(LuaException("Embedded assets cannot be loaded as scripts"));
-            auto exists = (*assets)->asset_exists(path);
-            if (!exists)
-                return std::unexpected(std::move(exists.error()));
-            if (*exists) {
-                if (auto result = require->invoke<void>(path); !result)
-                    return std::unexpected(std::move(result.error()));
+            // A compiled entry in this publication already passed asset lookup.
+            // Dependencies still count even when require is a per-context hit.
+            if (cache->script_loaded(path)) {
+                AssetReadScope::record(path);
             } else {
-                if (auto logged = root_.logger().error("Script '{}' does not exist", path); !logged)
-                    return std::unexpected(std::move(logged.error()));
+                auto exists = (*assets)->asset_exists(path);
+                if (!exists)
+                    return std::unexpected(std::move(exists.error()));
+                if (!*exists) {
+                    if (auto logged = root_.logger().error("Script '{}' does not exist", path);
+                        !logged)
+                        return std::unexpected(std::move(logged.error()));
+                    continue;
+                }
             }
+            if (auto result = require->invoke<void>(path); !result)
+                return std::unexpected(std::move(result.error()));
         }
     }
+    if (!inherit)
+        return context;
     for (auto const& callbacks : luaCallbacks_) {
+        generation::DetailScope inherited(generation::Detail::LuaInherited,
+                                          generation::Detail::LuaContext);
         auto result = context.set_callbacks(callbacks.first, callbacks.second, loadLifetime);
         if (!result)
             return std::unexpected(std::move(result.error()));
@@ -343,6 +387,7 @@ LuaEngine& LuaRoot::lua_engine() const {
 
 std::expected<std::shared_ptr<ByteArray const>, StarException>
 LuaRoot::ScriptCache::script(LuaEngine& engine, String const& path, std::uint64_t publication) {
+    generation::DetailScope lookup(generation::Detail::LuaCache, generation::Detail::LuaScripts);
     auto stale = [&] {
         return LuaException::
             format("Lua script cache changed before loading '{}'; recreate the context", path);
@@ -356,6 +401,7 @@ LuaRoot::ScriptCache::script(LuaEngine& engine, String const& path, std::uint64_
         AssetReadScope::record(path);
         return cached->get();
     }
+    generation::DetailScope miss(generation::Detail::LuaMiss, generation::Detail::LuaCache);
     auto assets = content.get<Assets>();
     if (!assets)
         return std::unexpected(std::move(assets.error()));

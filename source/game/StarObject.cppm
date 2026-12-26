@@ -317,6 +317,8 @@ private:
     [[nodiscard]] std::expected<LuaTable, StarException> node_ids_(LuaEngine& engine,
                                                                    WireNode wireNode) const;
 
+    [[nodiscard]] std::expected<void, StarException> init_master_script_(World& world);
+    [[nodiscard]] std::expected<void, StarException> wake_master_script_();
     [[nodiscard]] std::expected<LuaCallbacks, StarException> make_object_callbacks_();
     [[nodiscard]] std::expected<LuaCallbacks, StarException> make_animator_object_callbacks_();
 
