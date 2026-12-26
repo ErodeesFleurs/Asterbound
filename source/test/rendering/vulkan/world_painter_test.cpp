@@ -18,6 +18,7 @@ import star.vector;
 import star.rect;
 import star.color;
 import star.cellular_lighting;
+import star.configuration;
 import star.content_runtime;
 import star.directives;
 import star.drawable;
@@ -664,7 +665,7 @@ TEST_F(VulkanRendererRegression, WorldBarsAndHighlightsPreserveLayerBoundaries) 
         painter->set_camera_position(frame.geometry, {64, 24});
         checked(renderer->start_frame());
         select("internal");
-        checked(painter->render(*frozen));
+        checked(painter->render(*frozen, checked(root->configuration())->snapshot()));
         EXPECT_EQ(pixels(), withoutBars);
         EXPECT_EQ(painter->camera().center_world_position(), Vec2F(64, 24));
         painter->set_camera_position(frame.geometry, {32, 24});

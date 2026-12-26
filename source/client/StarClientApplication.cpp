@@ -653,16 +653,16 @@ std::expected<void, StarException> ClientApplication::render_init() {
             renderer->set_resource_budget(root_->resource_budget(), root_->resource_ledger());
         !budget)
         return budget;
-    auto reloaded = render_reload_();
-    if (!reloaded)
-        return std::unexpected(std::move(reloaded.error()));
     auto configResult = root_->configuration();
     if (!configResult)
         return std::unexpected(std::move(configResult.error()));
     auto const& config = *configResult;
-    auto settings = config->current_configuration();
+    auto snapshot = config->snapshot();
+    loadedSurfaceEffects_.reset();
+    if (auto loaded = sync_render_effects_(snapshot); !loaded)
+        return loaded;
     guiContext_->render_preferences().reset_backend();
-    if (auto applied = apply_render_settings_(settings); !applied)
+    if (auto applied = apply_render_settings_(snapshot.value); !applied)
         return std::unexpected(std::move(applied.error()));
     auto const& preferences = guiContext_->render_preferences();
     renderer->set_size_limit_enabled(preferences.limitTextureAtlasSize);
@@ -1013,14 +1013,6 @@ std::expected<void, StarException> ClientApplication::apply_render_settings_(Jso
                 !logged)
                 return std::unexpected(std::move(logged.error()));
         }
-        auto surfaceEffects = surface_effects_(settings);
-        if (!surfaceEffects)
-            return std::unexpected(std::move(surfaceEffects.error()));
-        if (loadedSurfaceEffects_ && (*loadedSurfaceEffects_ != *surfaceEffects ||
-                                      renderPublication_ != root_->assets_generation())) {
-            if (auto reloaded = render_reload_(); !reloaded)
-                return reloaded;
-        }
     }
     if (appliedVSync_ != preferences.vsync) {
         if (auto applied = app_controller()->set_v_sync_enabled(preferences.vsync); !applied)
@@ -1064,12 +1056,14 @@ static auto compile_gameplay_composition() {
 std::expected<void, StarException> ClientApplication::render() {
     auto binding = root_->content().pin();
     preparedCamera_.reset();
-    // A publication can arrive between ticks or during presentation. Only the
-    // application owner may replace the renderer's effects and layer references.
-    if (renderPublication_ != root_->assets_generation()) {
-        if (auto reloaded = render_reload_(); !reloaded)
-            return reloaded;
-    }
+    // Apply can run between ticks. Select targets and draw from the same snapshot,
+    // even if a presentation callback changes the preferences again.
+    auto configuration = root_->configuration();
+    if (!configuration)
+        return std::unexpected(std::move(configuration.error()));
+    auto snapshot = (*configuration)->snapshot();
+    if (auto loaded = sync_render_effects_(snapshot); !loaded)
+        return loaded;
     framesSkipped_ = 0;
     if (scriptGpuTimingUntil_ && std::chrono::steady_clock::now() >= *scriptGpuTimingUntil_)
         scriptGpuTimingUntil_.reset();
@@ -1180,7 +1174,7 @@ std::expected<void, StarException> ClientApplication::render() {
             auto paintStart = std::chrono::time_point_cast<std::chrono::microseconds>(
                 std::chrono::steady_clock::now() + std::chrono::nanoseconds(500));
             auto const& frame = **rendered;
-            auto painted = worldPainter_->render(frame);
+            auto painted = worldPainter_->render(frame, snapshot);
             if (!painted)
                 return std::unexpected(std::move(painted.error()));
             root_->log_map()
@@ -1326,11 +1320,21 @@ ClientApplication::surface_effects_(Json const& settings) {
                           .bounce = *enhanced && *bounce};
 }
 
-std::expected<void, StarException> ClientApplication::render_reload_() {
-    auto binding = root_->content().pin();
+std::expected<void, StarException>
+ClientApplication::sync_render_effects_(ConfigurationSnapshot const& snapshot) {
     // A graphics preference can change the surface targets without restarting
     // Lua contexts. Keep their live overrides only within the same publication.
     bool const reconfigure = renderPublication_ == root_->assets_generation();
+    if (reconfigure && loadedSurfaceEffects_ && surfaceConfigRevision_ == snapshot.revision)
+        return {};
+    auto const& settings = snapshot.value;
+    auto surfaceEffects = surface_effects_(settings);
+    if (!surfaceEffects)
+        return std::unexpected(std::move(surfaceEffects.error()));
+    if (reconfigure && loadedSurfaceEffects_ == *surfaceEffects) {
+        surfaceConfigRevision_ = snapshot.revision;
+        return {};
+    }
     renderPublication_.reset();
     presentedWorld_.reset();
     auto assetsResult = root_->assets();
@@ -1345,13 +1349,9 @@ std::expected<void, StarException> ClientApplication::render_reload_() {
     if (!configResult)
         return std::unexpected(std::move(configResult.error()));
     auto config = *configResult;
-    auto settings = config->current_configuration();
     auto strict = settings.get<bool>("strictShaderCompatibility", false);
     if (!strict)
         return std::unexpected(std::move(strict.error()));
-    auto surfaceEffects = surface_effects_(settings);
-    if (!surfaceEffects)
-        return std::unexpected(std::move(surfaceEffects.error()));
     if (surfaceEffects->spriteMask || surfaceEffects->bounce) {
         auto surfaces = assets->json("/rendering/water.config");
         if (!surfaces)
@@ -1528,6 +1528,7 @@ std::expected<void, StarException> ClientApplication::render_reload_() {
         return loadedInterface;
     shaderFallback_ = loader.degraded();
     loadedSurfaceEffects_ = *surfaceEffects;
+    surfaceConfigRevision_ = snapshot.revision;
     renderPublication_ = root_->assets_generation();
     return {};
 }

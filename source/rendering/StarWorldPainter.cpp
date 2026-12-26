@@ -573,9 +573,10 @@ struct WorldPainter::TerrainDamage {
     }
 };
 
-std::expected<void, StarException> WorldPainter::render(WorldFrames::Frame const& frame) {
+std::expected<void, StarException> WorldPainter::render(WorldFrames::Frame const& frame,
+                                                        ConfigurationSnapshot const& settings) {
     camera_.restore_render_transform(frame.view.camera);
-    return render_(frame.data(), {});
+    return render_(frame.data(), settings, {});
 }
 
 std::expected<void, StarException>
@@ -583,11 +584,14 @@ WorldPainter::render(WorldRenderData const& renderData,
                      std::function<std::expected<bool, StarException>()> lightWaiter) {
     clientCamera_.set_screen_size(renderer_->screen_size());
     camera_.restore_render_transform(clientCamera_.render_transform());
-    return render_(renderData, lightWaiter);
+    auto configuration = root_.configuration();
+    if (!configuration)
+        return std::unexpected(std::move(configuration.error()));
+    return render_(renderData, (*configuration)->snapshot(), lightWaiter);
 }
 
 std::expected<void, StarException>
-WorldPainter::render_(WorldRenderData const& renderData,
+WorldPainter::render_(WorldRenderData const& renderData, ConfigurationSnapshot const& settings,
                       std::function<std::expected<bool, StarException>()> const& lightWaiter) {
     auto binding = root_.content().pin();
     viewport_ = RectF::with_size({}, Vec2F(camera_.screen_size()));
@@ -641,7 +645,7 @@ WorldPainter::render_(WorldRenderData const& renderData,
         invalidate_lighting_texture();
         surfaceEffectRevision_ = renderer_->surface_effect_revision();
     }
-    if (auto result = update_surface_settings_(); !result)
+    if (auto result = update_surface_settings_(settings); !result)
         return result;
     // All retained inputs below are updated in place. A failed frame must never
     // leave the next frame comparing them against an older framebuffer.
@@ -1093,11 +1097,8 @@ std::expected<void, StarException> WorldPainter::setup_lighting_(LightingPass co
     return set_parameter_("lightMapOffset", pass.offset, state.offset);
 }
 
-std::expected<void, StarException> WorldPainter::update_surface_settings_() {
-    auto configuration = root_.configuration();
-    if (!configuration)
-        return std::unexpected(std::move(configuration.error()));
-    auto snapshot = (*configuration)->snapshot();
+std::expected<void, StarException>
+WorldPainter::update_surface_settings_(ConfigurationSnapshot const& snapshot) {
     if (surfaceConfigRevision_ == snapshot.revision)
         return {};
     auto const& settings = snapshot.value;

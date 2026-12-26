@@ -860,7 +860,7 @@ TEST_F(VulkanRendererRegression, WorldWaterSurfacePreservesForegroundAndNonOpted
     settings.assetsSettings.assetTimeToLive = 600;
     settings.assetsSettings.allowRemoteAssets = false;
     settings.defaultConfiguration = json(R"({
-      "enhancedLighting": false, "waterEffects": true,
+      "enhancedLighting": false, "waterEffects": false,
       "waterReflectionStrength": 1, "waterRefractionStrength": 2,
       "waterShadowStrength": 1, "waterShadowDirection": [-0.6, 0.8]
     })");
@@ -875,8 +875,6 @@ TEST_F(VulkanRendererRegression, WorldWaterSurfacePreservesForegroundAndNonOpted
     auto configuration = checked(root->configuration());
     auto painter = checked(WorldPainter::create(*root));
     checked(painter->render_init(renderer));
-    load_water_surface_config();
-    load_water_surface_effects();
 
     WorldRenderData frame{};
     frame.geometry = WorldGeometry(128, 128);
@@ -958,11 +956,39 @@ TEST_F(VulkanRendererRegression, WorldWaterSurfacePreservesForegroundAndNonOpted
     constexpr Vec2F BOTTOM_INSIDE{12.1f, 10.1f};
     constexpr Vec2F PLATFORM_INSIDE{13.1f, 10.1f};
 
+    // A preference written after this frame chose its targets belongs to the next
+    // frame. No water effects or auxiliary targets exist for this first draw.
+    auto legacy = configuration->snapshot();
+    checked(renderer->load_config(json(R"({"frameBuffers":{"main":{"hdr":"FromSetting"}}})")));
+    bundled_effect("world", bundled_effect_config("world"));
+    bundled_effect("interface", bundled_effect_config("interface"));
+    WorldFrames frames;
+    auto frozen = checked(
+        frames.publish({}, {painter->camera().render_transform(), PresentationContext(1.f, 0)},
+                       [&](WorldRenderData& output) -> std::expected<void, StarException> {
+                           output.geometry = frame.geometry;
+                           output.isFullbright = frame.isFullbright;
+                           output.skyRenderData = frame.skyRenderData;
+                           output.tileMinPosition = frame.tileMinPosition;
+                           output.tiles = frame.tiles;
+                           output.foregroundOverlays = frame.foregroundOverlays;
+                           return {};
+                       }));
+    checked(configuration->set("waterEffects", true));
+    checked(renderer->start_frame());
+    select("world");
+    checked(painter->render(*frozen, legacy));
+    select("interface");
+    auto first = pixels();
+    load_water_surface_config();
+    load_water_surface_effects();
+
     auto overlayPixel = painter->camera().world_to_screen(OVERLAY_POSITION);
     auto enabled = paint();
     expect_pixel(enabled, WIDTH, overlayPixel.x(), overlayPixel.y(), {255, 0, 255, 255}, 0);
     checked(configuration->set("waterEffects", false));
     auto disabled = paint();
+    EXPECT_EQ(first, disabled);
     expect_pixel(disabled, WIDTH, overlayPixel.x(), overlayPixel.y(), {255, 0, 255, 255}, 0);
     EXPECT_NE(sample(enabled, WATER_SAMPLE), sample(disabled, WATER_SAMPLE));
     EXPECT_EQ(sample(enabled, LEGACY_SAMPLE), sample(disabled, LEGACY_SAMPLE));

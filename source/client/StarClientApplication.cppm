@@ -21,6 +21,7 @@ import star.renderer;
 
 namespace Star {
 
+struct ConfigurationSnapshot;
 class Input;
 class Voice;
 class MainMixer;
@@ -137,7 +138,8 @@ private:
     [[nodiscard]] static std::expected<SurfaceEffects, StarException>
     surface_effects_(Json const& settings);
 
-    [[nodiscard]] std::expected<void, StarException> render_reload_();
+    [[nodiscard]] std::expected<void, StarException>
+    sync_render_effects_(ConfigurationSnapshot const& snapshot);
     [[nodiscard]] std::expected<void, StarException> apply_render_settings_(Json const& settings);
 
     [[nodiscard]] std::expected<void, StarException> change_state_(MainAppState newState);
@@ -248,6 +250,7 @@ private:
     float appliedRenderFpsLimit_ = -1.0f;
     bool appliedVSync_ = true;
     std::optional<SurfaceEffects> loadedSurfaceEffects_;
+    std::uint64_t surfaceConfigRevision_ = 0;
     std::optional<std::uint64_t> renderPublication_;
 
     std::optional<std::chrono::steady_clock::time_point> scriptGpuTimingUntil_;

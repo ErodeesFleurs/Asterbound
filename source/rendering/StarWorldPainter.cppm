@@ -29,6 +29,7 @@ import star.set;
 
 namespace Star {
 class Assets;
+struct ConfigurationSnapshot;
 class ContentSnapshot;
 class EnvironmentPainter;
 class TilePainter;
@@ -106,13 +107,14 @@ public:
     std::optional<std::reference_wrapper<TileDrawer>> tile_drawer() const;
 
     void update(float dt);
-    [[nodiscard]] std::expected<void, StarException> render(WorldFrames::Frame const& frame);
+    [[nodiscard]] std::expected<void, StarException> render(WorldFrames::Frame const& frame,
+                                                            ConfigurationSnapshot const& settings);
     [[nodiscard]] std::expected<void, StarException>
     render(WorldRenderData const& renderData,
            std::function<std::expected<bool, StarException>()> lightWaiter);
 private:
     [[nodiscard]] std::expected<void, StarException>
-    render_(WorldRenderData const& renderData,
+    render_(WorldRenderData const& renderData, ConfigurationSnapshot const& settings,
             std::function<std::expected<bool, StarException>()> const& lightWaiter);
     [[nodiscard]] std::expected<void, StarException>
     refresh_resources_(ContentSnapshot const& content);
@@ -155,7 +157,8 @@ private:
     render_layers_(WorldRenderData const& renderData, LightingPass const& reflection,
                    LightingPass const& water, bool spriteMask, bool surfaceWater);
     [[nodiscard]] std::expected<void, StarException> setup_lighting_(LightingPass const& pass);
-    [[nodiscard]] std::expected<void, StarException> update_surface_settings_();
+    [[nodiscard]] std::expected<void, StarException>
+    update_surface_settings_(ConfigurationSnapshot const& snapshot);
     [[nodiscard]] std::expected<void, StarException> select_effect_(String const& name);
     [[nodiscard]] std::expected<void, StarException> setup_world_surface_(LightingPass const& pass,
                                                                           bool spriteMask);
