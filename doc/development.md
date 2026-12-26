@@ -67,6 +67,11 @@ side effect of native cleanup.
 - Never keep a borrow across destruction, mutation or reentry that can replace
   its owner. Reacquire it after callbacks, or retain an owning snapshot when a
   pass must observe its original membership. Avoid copies for synchronous reads.
+- For an [entity turn](architecture.md#simulation-and-scheduling), register
+  capabilities once and use the existing component as the source of truth.
+  A slot borrow pins storage, not membership. After reentry, check the original
+  registration before accessing its spatial node or publishing a result.
+  Exercise removal, same-ID replacement and the next successful turn.
 - Use `query_type<T>` for capabilities and `as_ref`/`convert_ref` for borrows.
   `as`/`convert` operate on owners. Preserve constness, adjusted aliases and the
   original owner on failed transfers. Type keys are process-local, not wire IDs.

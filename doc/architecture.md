@@ -36,6 +36,22 @@ A callback can change the map. Keep candidate membership stable for the pass
 and distinguish a candidate from an entity that is still live. First-hit
 queries stop at the first accepted candidate or error.
 
+Every entity type uses the same registration and spatial index. A registration
+selects capabilities, not a second owner. The type tag alone does not prove a
+native implementation, especially for scripted hosts.
+
+| Registrations | Ordered work |
+|---|---|
+| Player, NPC, monster | Actor movement and status bindings; player input or AI on the owner, interpolation on replicas |
+| Projectile, item drop | Script-free masters can advance directly and queue removal by handle. Scripted instances and replicas keep their callbacks. |
+| Plant, object | Tile membership and native tile operations where available; preserve script callbacks. |
+| Vehicle, plant drop, stagehand | Normal entity callback; participate in spatial, motion, damage and other views by capability. |
+
+A type-ordered pass borrows membership, not a copy of each native binding.
+The slot stays addressable across a nested update, but retirement immediately
+invalidates its spatial node. Stop at retirement even inside position or bounds
+sampling. A replacement joins a new pass, never the remainder of the old one.
+
 ### Simulation and scheduling
 
 The owner controls publication and observable callback order. Parallel work

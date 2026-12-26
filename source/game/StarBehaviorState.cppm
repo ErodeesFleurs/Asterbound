@@ -168,8 +168,10 @@ private:
     std::shared_ptr<Blackboard> ownedBoard_;
     std::weak_ptr<Blackboard> board_;
     StringMap<Function> functions_;
-    // Every key owns one subscription. Only an owned board can keep a binding here.
-    HashMap<std::uint64_t, std::optional<Binding>> bindings_;
+    // Every key owns one subscription. A child tree may cache its own function,
+    // but must not keep a borrowed board's parameter table alive.
+    using FunctionRef = std::reference_wrapper<Function const>;
+    HashMap<std::uint64_t, std::variant<std::monostate, FunctionRef, Binding>> bindings_;
 
     float lastDt_ = 0;
     bool running_ = false;

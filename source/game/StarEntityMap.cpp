@@ -71,8 +71,6 @@ import star.npc;
 import star.monster;
 import star.player;
 import star.actor_movement_controller;
-import star.mobile_entity;
-import star.movement_controller;
 import star.motion_storage;
 import star.simulation_graph;
 import star.performance;
@@ -518,7 +516,7 @@ std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity>
         // A type tag alone is not a native binding (script and test hosts).
         if (auto actor = as_ref<ActorEntity>(*slot->get().owner)) {
             using Activity = ActorEntity::Activity;
-            Activity binding{*actor, actor->get().movement_controller(),
+            Activity binding{actor->get().movement_controller(),
                              actor->get().status_controller().component()};
             // Only these concrete owners have invariant local meta bounds
             // (not their mutable collision bodies) and delegate position to
@@ -638,7 +636,7 @@ bool EntityMap::contains(EntityHandle handle, Capability required) const noexcep
 }
 
 bool EntityMap::matches(EntityHandle handle, Entity const& entity) const noexcept {
-    return contains(handle) && registry_.slots_[handle.slot].owner.get() == std::addressof(entity);
+    return registry_.matches(handle, entity);
 }
 
 std::shared_ptr<Entity> EntityMap::resolve(EntityHandle handle) const {
@@ -711,6 +709,8 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
             actor
                 ? std::bit_cast<std::uint64_t>(std::get<ActorMotion>(slot.native).get().position())
                 : object.spatial_version();
+        if (!slot.handle.generation)
+            return {};
         bool refresh = (!actor && !spatial) || publications_[index].spatial != spatial;
         if (entity->entity_id() != entityId)
             return std::unexpected(
@@ -735,7 +735,11 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
                 raw = publications_[index].bounds.translated(shot.Projectile::position());
             } else {
                 auto position = object.position();
+                if (!slot.handle.generation)
+                    return {};
                 auto boundBox = object.meta_bound_box();
+                if (!slot.handle.generation)
+                    return {};
                 if (boundBox.is_negative() || boundBox.width() > MAXIMUM_ENTITY_BOUND_BOX ||
                     boundBox.height() > MAXIMUM_ENTITY_BOUND_BOX) {
                     return std::unexpected(
@@ -746,8 +750,6 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
                 }
                 raw = boundBox.translated(position);
             }
-            if (!slot.handle.generation)
-                return {};
             if (fixed || !same_bounds(publications_[index].bounds, raw)) {
                 auto pieces = split_entity_bounds(geometry_, raw);
                 if (!pieces)
@@ -829,8 +831,7 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
         entries.clear();
         entries.reserve(spatialMap_.size());
         spatialMap_.for_each_bounds_edit([&](SpatialMap::BoundsEdit indexed) {
-            auto slot = indexed.get().value;
-            entries.push_back({slot, indexed, slot.get().native});
+            entries.push_back({indexed.get().value, indexed});
         });
     };
     auto order = [&] {
@@ -871,78 +872,63 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
                 performance::duration(Metric::EntityRefresh, end - refresh, end);
             }
         });
-        auto remaining = std::span(entries.data(), entries.size());
-        while (!remaining.empty()) {
-            // Actor bindings accelerate publication, never replace the update.
-            if (motion && motion->removals &&
-                (std::holds_alternative<std::reference_wrapper<Projectile>>(
-                     remaining.front().native) ||
-                 std::holds_alternative<std::reference_wrapper<ItemDrop>>(
-                     remaining.front().native))) {
-                // Keep the original order within each native run. A permission
-                // callback or force query may observe the preceding publication.
-                auto run = [&]<typename T>() -> std::expected<void, StarException> {
-                    do {
-                        auto const& entry = remaining.front();
-                        remaining = remaining.subspan(1);
-                        auto const& slot = entry.slot.get();
-                        if (!slot.handle.generation)
-                            continue;
-                        auto& owner = std::get<std::reference_wrapper<T>>(entry.native).get();
-                        if (ENABLED) {
-                            ++performance::gEntityWork.visited;
-                            if constexpr (std::same_as<T, ItemDrop>)
-                                ++performance::gEntityWork.drops;
-                            else
-                                ++performance::gEntityWork.native;
-                        }
-                        auto expired = [&]() -> std::expected<bool, StarException> {
-                            if constexpr (std::same_as<T, ItemDrop>) {
-                                EntityTraceScope trace(owner, "update");
-                                if (auto result = owner.tick_(motion->dt, std::cref(*this));
-                                    !result)
-                                    return std::unexpected(std::move(result.error()));
-                                return slot.handle.generation && owner.expired_();
-                            } else {
-                                return owner.tick_native_(motion->dt);
-                            }
-                        }();
-                        if (!expired)
-                            return std::unexpected(
-                                with_entity_context(std::move(expired.error()), owner, "update"));
-                        if (!slot.handle.generation)
-                            continue;
-                        if (*expired)
-                            motion->removals->get().push_back(slot.handle);
-                        mark(native);
-                        if (auto result = updateEntityInfo(entry, owner); !result)
-                            return std::unexpected(
-                                with_entity_context(std::move(result.error()), owner, "refresh"));
-                        mark(refresh);
-                    } while (!remaining.empty() &&
-                             std::holds_alternative<std::reference_wrapper<T>>(
-                                 remaining.front().native));
-                    return {};
-                };
-                auto result = std::holds_alternative<std::reference_wrapper<ItemDrop>>(
-                                  remaining.front().native)
-                                  ? run.template operator()<ItemDrop>()
-                                  : run.template operator()<Projectile>();
-                if (!result)
-                    return result;
-                continue;
-            }
-            auto const& entry = remaining.front();
-            remaining = remaining.subspan(1);
+        bool const nativeTurn = motion && motion->removals;
+        for (auto const& entry : entries) {
             auto const& slot = entry.slot.get();
             if (!slot.handle.generation)
                 continue;
             if (ENABLED)
                 ++performance::gEntityWork.visited;
+
+            // A later callback may query the preceding move. Publish each
+            // result in place, including native turns that bypass the callback.
+            auto advance = [&]<typename T>(T& owner) -> std::expected<void, StarException> {
+                auto expired = [&]() -> std::expected<bool, StarException> {
+                    if constexpr (std::same_as<T, ItemDrop>) {
+                        if (ENABLED)
+                            ++performance::gEntityWork.drops;
+                        EntityTraceScope trace(owner, "update");
+                        if (auto result = owner.tick_(motion->dt, std::cref(*this)); !result)
+                            return std::unexpected(std::move(result.error()));
+                        return slot.handle.generation && owner.expired_();
+                    } else {
+                        if (ENABLED)
+                            ++performance::gEntityWork.native;
+                        return owner.tick_native_(motion->dt);
+                    }
+                }();
+                if (!expired)
+                    return std::unexpected(
+                        with_entity_context(std::move(expired.error()), owner, "update"));
+                if (!slot.handle.generation)
+                    return {};
+                if (*expired)
+                    motion->removals->get().push_back(slot.handle);
+                mark(native);
+                if (auto result = updateEntityInfo(entry, owner); !result)
+                    return std::unexpected(
+                        with_entity_context(std::move(result.error()), owner, "refresh"));
+                mark(refresh);
+                return {};
+            };
+            if (nativeTurn) {
+                using Shot = std::reference_wrapper<Projectile>;
+                using Drop = std::reference_wrapper<ItemDrop>;
+                if (std::holds_alternative<Shot>(slot.native)) {
+                    if (auto result = advance(std::get<Shot>(slot.native).get()); !result)
+                        return result;
+                    continue;
+                }
+                if (std::holds_alternative<Drop>(slot.native)) {
+                    if (auto result = advance(std::get<Drop>(slot.native).get()); !result)
+                        return result;
+                    continue;
+                }
+            }
             if (callback) {
                 if (ENABLED) {
                     ++performance::gEntityWork.updated;
-                    if (motion && motion->removals && slot.type == EntityType::Projectile)
+                    if (nativeTurn && slot.type == EntityType::Projectile)
                         ++performance::gEntityWork.fallback;
                 }
                 EntityTraceScope trace(*slot.owner, "update");
@@ -971,39 +957,45 @@ EntityMap::update_entries_(LiveCallback const& callback, SortOrder const& sortOr
     // Workers read the same stable spatial nodes, never the owner-only LRU,
     // virtual getters or selectors. Publish cursors only after the whole join.
     enum class Job {
-        Collect, Integrate, Actors, Damage, Sample, Forces, Gather, Terrain, Order, Commit, Count
+        Collect,
+        Integrate,
+        Actors,
+        Damage,
+        Sample,
+        Forces,
+        Gather,
+        Terrain,
+        Order,
+        Commit,
+        Count
     };
     using R = TickResource;
     using G = SystemGraph<Job>;
-    static constexpr G PIPELINE{{Job::Collect, 0, RESOURCES<R::Spatial>, RESOURCES<R::Entries>,
-                                 SystemThread::Worker},
-                                {Job::Integrate, 0,
-                                 RESOURCES<R::Motion, R::FlightState, R::Classification,
-                                           R::LocalBounds>,
-                                 RESOURCES<R::Plans, R::Classification>, SystemThread::Worker},
-                                {Job::Actors, 0, RESOURCES<R::Spatial>, RESOURCES<R::ActorView>,
-                                 SystemThread::Worker},
-                                {Job::Damage, 0, RESOURCES<R::Spatial>, RESOURCES<R::DamageView>,
-                                 SystemThread::Worker},
-                                {Job::Sample, G::bit(Job::Integrate),
-                                 RESOURCES<R::Plans, R::Tiles, R::LocalBounds>,
-                                 RESOURCES<R::EnvironmentSamples, R::LocalBounds>,
-                                 SystemThread::Owner, true},
-                                {Job::Forces, G::bit(Job::Sample),
-                                 RESOURCES<R::EnvironmentSamples, R::Motion>,
-                                 RESOURCES<R::MotionResults>, SystemThread::Worker},
-                                {Job::Gather, G::bit(Job::Integrate),
-                                 RESOURCES<R::Plans, R::Motion, R::LocalBounds, R::Entities>,
-                                 RESOURCES<R::MotionInputs, R::LocalBounds>},
-                                {Job::Terrain, G::bit(Job::Gather), RESOURCES<R::MotionInputs>,
-                                 RESOURCES<R::ContactCandidates>, SystemThread::Worker},
-                                {Job::Order, 0, RESOURCES<R::Entities>, RESOURCES<R::Entries>,
-                                 SystemThread::Owner, true},
-                                {Job::Commit, G::bit(Job::Order) | G::bit(Job::Forces) |
-                                                  G::bit(Job::Terrain),
-                                 RESOURCES<R::Entries, R::MotionResults, R::Plans,
-                                           R::ContactCandidates>,
-                                 ALL_TICK_RESOURCES, SystemThread::Owner, true}};
+    static constexpr G
+        PIPELINE{{Job::Collect, 0, RESOURCES<R::Spatial>, RESOURCES<R::Entries>,
+                  SystemThread::Worker},
+                 {Job::Integrate, 0,
+                  RESOURCES<R::Motion, R::FlightState, R::Classification, R::LocalBounds>,
+                  RESOURCES<R::Plans, R::Classification>, SystemThread::Worker},
+                 {Job::Actors, 0, RESOURCES<R::Spatial>, RESOURCES<R::ActorView>,
+                  SystemThread::Worker},
+                 {Job::Damage, 0, RESOURCES<R::Spatial>, RESOURCES<R::DamageView>,
+                  SystemThread::Worker},
+                 {Job::Sample, G::bit(Job::Integrate),
+                  RESOURCES<R::Plans, R::Tiles, R::LocalBounds>,
+                  RESOURCES<R::EnvironmentSamples, R::LocalBounds>, SystemThread::Owner, true},
+                 {Job::Forces, G::bit(Job::Sample), RESOURCES<R::EnvironmentSamples, R::Motion>,
+                  RESOURCES<R::MotionResults>, SystemThread::Worker},
+                 {Job::Gather, G::bit(Job::Integrate),
+                  RESOURCES<R::Plans, R::Motion, R::LocalBounds, R::Entities>,
+                  RESOURCES<R::MotionInputs, R::LocalBounds>},
+                 {Job::Terrain, G::bit(Job::Gather), RESOURCES<R::MotionInputs>,
+                  RESOURCES<R::ContactCandidates>, SystemThread::Worker},
+                 {Job::Order, 0, RESOURCES<R::Entities>, RESOURCES<R::Entries>, SystemThread::Owner,
+                  true},
+                 {Job::Commit, G::bit(Job::Order) | G::bit(Job::Forces) | G::bit(Job::Terrain),
+                  RESOURCES<R::Entries, R::MotionResults, R::Plans, R::ContactCandidates>,
+                  ALL_TICK_RESOURCES, SystemThread::Owner, true}};
     auto& storage = registry_.motion();
     struct Preparation {
         LiveView& view;

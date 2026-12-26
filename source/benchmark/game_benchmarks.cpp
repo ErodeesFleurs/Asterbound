@@ -4161,6 +4161,7 @@ int main(int argc, char** argv) {
         ->Arg(32)
         ->Arg(64)
         ->Arg(128)
+        ->Arg(256)
         ->Iterations(120)
         ->UseRealTime()
         ->Unit(benchmark::kMicrosecond);
@@ -4196,6 +4197,8 @@ int main(int argc, char** argv) {
                                                        platformer_benchmarks::ActorPath::Mixed);
                           })
             ->Arg(32)
+            ->Arg(64)
+            ->Arg(128)
             ->Arg(256)
             ->Iterations(60)
             ->Unit(benchmark::kMicrosecond);

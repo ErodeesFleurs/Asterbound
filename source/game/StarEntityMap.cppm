@@ -162,7 +162,7 @@ public:
         SimulationBatches batches;
         WorldGeometry geometry;
         MotionStorage::Sampler sample{};
-        // Server only: native projectile and drop runs update and enqueue
+        // Server only: native projectiles and drops update and enqueue
         // destruction in traversal order. Other callers retain every callback.
         std::optional<std::reference_wrapper<std::pmr::vector<EntityHandle>>> removals{};
     };
@@ -275,10 +275,11 @@ private:
     using SlotRef = std::reference_wrapper<EntityRegistry::Slot>;
     using SpatialMap = SpatialHash2D<EntityId, float, SlotRef>;
     using EntryRef = std::reference_wrapper<SpatialMap::Entry const>;
+    // The borrow pins the slot, not the spatial node. Read the native binding
+    // from the live slot and never touch indexed after retirement.
     struct UpdateEntry {
         SlotRef slot;
         SpatialMap::BoundsEdit indexed;
-        decltype(EntityRegistry::Slot::native) native;
     };
 
     template <typename Filter>

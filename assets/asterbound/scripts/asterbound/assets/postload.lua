@@ -42,6 +42,7 @@ patchVanilla(
   "function init%(%)",
   bindAtInit([[    if npc and entity.targetSight then
       __asterboundNpc = {
+        kind = nativeType,
         exists = world.entityExists, position = world.entityPosition, magnitude = world.magnitude,
         origin = entity.position, sight = entity.entityInSight, track = entity.targetSight,
         query = world.entityQuery, queryCount = world.entityQueryCount, notify = world.notifyEntities,
@@ -52,7 +53,7 @@ patchVanilla(
   function(script)
     local result, count = script:gsub("script%.setUpdateDelta%(10%)",
       "%0; script.setUpdatePhase(entity.id() %% 10)")
-    if count == 1 then return rememberInit(result) end
+    if count == 1 then return "local nativeType = type\n" .. rememberInit(result) end
   end
 )
 
@@ -63,6 +64,7 @@ local function monsterBindings(script)
   local fast = __asterboundBehavior
   local scripts = config.getParameter("scripts")
   if scripts and #scripts == 1 and scripts[1] == "/monsters/monster.lua" then
+    fast.onGround = mcontroller.onGround
     fast.valid, fast.sight = entity.isValidTarget, entity.entityInSight
     fast.exists, fast.position = world.entityExists, world.entityPosition
     fast.magnitude, fast.query = world.magnitude, world.entityQuery
@@ -70,7 +72,7 @@ local function monsterBindings(script)
   else
     __asterboundBehavior = nil
   end]])
-  if count == 1 then return "__asterboundBehavior = {}\n" .. result end
+  if count == 1 then return "__asterboundBehavior = {kind = type}\n" .. result end
 end
 
 -- Keep custom cadences and multi-script hosts on their original schedule.
@@ -147,6 +149,49 @@ if fast then
 end
 ]])
 
+-- Nested hop/walk selectors revisit these predicates on every decision.
+-- A replaced callback or an operand with a comparison metamethod can yield.
+patchVanilla("/scripts/actions/movement.lua", 16514, 0xe34ec4fd7c252cb8, "$", [[
+
+local fast = rawget(_ENV, "__asterboundBehavior")
+if fast then
+  fast[onGround] = function()
+    if __asterboundTargetConfig and fast.kind(mcontroller) == "table"
+       and rawget(mcontroller, "onGround") == fast.onGround then
+      return fast.onGround()
+    end
+  end
+end
+]])
+
+patchVanilla("/scripts/actions/math.lua", 3268, 0x81ef47c196a50e02, "$", [[
+
+local fast = rawget(_ENV, "__asterboundBehavior")
+if fast then
+  fast[greaterThan] = function(args)
+    if not __asterboundTargetConfig then return end
+    local a, b = rawget(args, "first"), rawget(args, "second")
+    if fast.kind(a) == "number" and fast.kind(b) == "number" then return a > b end
+  end
+end
+]])
+
+-- Monster listContains and NPC friendlyTargeting both scan many numeric IDs.
+-- A number never needs deep comparison. Keep ipairs (including __index) and
+-- recheck the comparator on each visit: even the iterator can replace it.
+patchVanilla("/scripts/util.lua", 26019, 0xea91c8b93cca7fd1,
+  "function contains%(t, v1%)%s+for i,v2 in ipairs%(t%) do%s+if compare%(v1, v2%) then",
+  [[local vanillaCompare = compare
+function contains(t, v1)
+  local actor = rawget(_ENV, "__asterboundBehavior") or rawget(_ENV, "__asterboundNpc")
+  local kind = actor and actor.kind
+  local numeric = kind and kind(v1) == "number"
+  for i,v2 in ipairs(t) do
+    local equal = compare
+    if numeric and equal == vanillaCompare and type == kind then
+      if v1 == v2 then return i end
+    elseif equal(v1, v2) then]])
+
 -- Keep the two passes: a notification or a faction change can intervene
 -- between the initial nearest query and validation of the merged target list.
 patchVanilla("/scripts/actions/npc.lua", 10414, 0x90853cdeeab314ba,
@@ -197,7 +242,20 @@ patchVanilla("/scripts/actions/npc.lua", 10414, 0x90853cdeeab314ba,
         local team = entity.damageTeam()
         return team.type == "pvp" or team.team ~= 1 or not world.isNpc(entityId, team.team)
       end]])
-    if matches == 1 then return filtered end
+    if matches ~= 1 then return end
+    -- Share the team only across a native source check and a plain target
+    -- read. A Lua predicate or __index may change factions or suspend.
+    local notified, replacements = filtered:gsub(
+      "if world%.isNpc%(notification%.sourceId, entity%.damageTeam%(%)%.team%) and notification%.targetId then%s+if entity%.damageTeam%(%)%.type",
+      [[local isNpc, sourceId = world.isNpc, notification.sourceId
+      local getTeam = entity.damageTeam
+      local team = getTeam()
+      local reuse = fast and isNpc == fast.isNpc and getTeam == fast.team
+        and fast.kind(notification) == "table" and rawget(notification, "targetId")
+      if isNpc(sourceId, team.team) and notification.targetId then
+        if not reuse then team = entity.damageTeam() end
+        if team.type]])
+    if replacements == 1 then return notified end
   end
 )
 

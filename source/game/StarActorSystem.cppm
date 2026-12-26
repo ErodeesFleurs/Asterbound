@@ -2,6 +2,7 @@ module;
 import std;
 import star.format;
 import star.simulation_boundary;
+import star.actor_entity;
 import star.actor_movement_controller;
 import star.status_controller;
 
@@ -19,9 +20,20 @@ public:
     [[nodiscard]] static std::expected<void, StarException>
     update_registered(EntityRegistry const& registry, EntityHandle handle, Entity& entity, float dt,
                       std::uint64_t step);
-    [[nodiscard]] static std::expected<void, StarException> update(Npc& npc, float dt);
-    [[nodiscard]] static std::expected<void, StarException> update(Monster& monster, float dt);
-    [[nodiscard]] static std::expected<void, StarException> update(Player& player, float dt);
+
+    // Direct virtual updates have no map borrow. Keep the detached AI no-op
+    // and the player's world error (or nested inspection delivery guard).
+    template <typename Actor>
+    requires(std::same_as<Actor, Npc> || std::same_as<Actor, Monster> ||
+             std::same_as<Actor, Player>)
+    [[nodiscard]] static std::expected<void, StarException> update(Actor& actor, float dt) {
+        if constexpr (!std::same_as<Actor, Player>) {
+            if (!actor.in_world())
+                return {};
+        }
+        return advance_({actor.movement_controller(), actor.status_controller().component(), actor},
+                        dt);
+    }
 private:
     struct Registration {
         EntityRegistry const& registry;
@@ -42,6 +54,10 @@ private:
     };
     struct AiTurn;
     struct PlayerTurn;
+
+    [[nodiscard]] static std::expected<void, StarException>
+    advance_(ActorEntity::Activity const& binding, float dt,
+             std::optional<Registration> registration = {});
 };
 }  // namespace Star
 

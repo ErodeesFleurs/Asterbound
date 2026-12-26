@@ -495,8 +495,9 @@ BehaviorState::resolve_parameters_(Blackboard& board, String const& name,
     // reentry. Other behaviors may grow the board's flat map during any Lua call.
     if (ownedBoard_) {
         auto found = bindings_.find(nodeId);
-        if (found != bindings_.end() && found->second)
-            return std::cref(*found->second);
+        if (found != bindings_.end())
+            if (auto cached = std::get_if<Binding>(&found->second))
+                return std::cref(*cached);
     }
     auto table = board.parameters(inputs, nodeId);
     if (!table)
@@ -504,12 +505,19 @@ BehaviorState::resolve_parameters_(Blackboard& board, String const& name,
     auto [entry, inserted] = bindings_.try_emplace(nodeId);
     if (inserted)
         board.retain_parameters(nodeId);
+    // Builder actions such as selectorActions repeatedly run a nested tree.
+    // Resolve the name once per state, not once per visit or once per board.
+    auto& cached = entry->second;
+    if (auto function = std::get_if<FunctionRef>(&cached))
+        return std::cref(transient.emplace(Binding{std::move(*table), *function}));
     auto function = functions_.get(name);
     if (!function)
         return std::unexpected(std::move(function.error()));
-    // Never keep a borrowed board's Lua objects alive past the call.
-    auto& binding = ownedBoard_ ? entry->second : transient;
-    return std::cref(binding.emplace(Binding{std::move(*table), std::cref(function->get())}));
+    Binding binding{std::move(*table), std::cref(function->get())};
+    if (ownedBoard_)
+        return std::cref(cached.emplace<Binding>(std::move(binding)));
+    cached = binding.function;
+    return std::cref(transient.emplace(std::move(binding)));
 }
 
 std::expected<LuaThread, StarException> BehaviorState::node_thread_(LuaFunction const& function) {

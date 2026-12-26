@@ -378,36 +378,25 @@ struct ActorSystem::AiTurn : Turn {
 
 Result ActorSystem::update_registered(EntityRegistry const& registry, EntityHandle handle,
                                       Entity& entity, float dt, std::uint64_t step) {
+    // A retired turn must not fall through to a direct update, even if the
+    // same object has already rejoined the world under the same entity ID.
+    if (!registry.matches(handle, entity))
+        return {};
     if (is_actor_type(entity.entity_type())) {
-        if (auto row = registry.get<ActorEntity::Activity>(handle)) {
-            auto const& binding = row->get();
-            Turn turn{binding.movement.get(), binding.status, dt, Registration{registry, handle}};
-            if (auto player = std::get_if<std::reference_wrapper<Player>>(&binding.native))
-                return turn.advance(player->get());
-            if (auto npc = std::get_if<std::reference_wrapper<Npc>>(&binding.native))
-                return AiTurn{turn}.advance(npc->get());
-            if (auto monster = std::get_if<std::reference_wrapper<Monster>>(&binding.native))
-                return AiTurn{turn}.advance(monster->get());
-        }
+        auto row = registry.get<ActorEntity::Activity>(handle);
+        if (row && row->get().native.index())
+            return advance_(row->get(), dt, Registration{registry, handle});
     }
     return entity.update(dt, step);
 }
 
-Result ActorSystem::update(Npc& npc, float dt) {
-    if (!npc.in_world())
-        return {};
-    return AiTurn{{*npc.movementController_, npc.statusController_->component(), dt}}.advance(npc);
-}
-
-Result ActorSystem::update(Monster& monster, float dt) {
-    if (!monster.in_world())
-        return {};
-    return AiTurn{{*monster.movementController_, monster.statusController_->component(), dt}}
-        .advance(monster);
-}
-
-Result ActorSystem::update(Player& player, float dt) {
-    return Turn{player.movement_controller(), player.status_controller().component(), dt}.advance(
-        player);
+Result ActorSystem::advance_(ActorEntity::Activity const& binding, float dt,
+                             std::optional<Registration> registration) {
+    Turn turn{binding.movement.get(), binding.status, dt, registration};
+    if (auto player = std::get_if<std::reference_wrapper<Player>>(&binding.native))
+        return turn.advance(player->get());
+    if (auto npc = std::get_if<std::reference_wrapper<Npc>>(&binding.native))
+        return AiTurn{turn}.advance(npc->get());
+    return AiTurn{turn}.advance(std::get<std::reference_wrapper<Monster>>(binding.native).get());
 }
 }  // namespace Star

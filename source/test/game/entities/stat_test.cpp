@@ -38,6 +38,7 @@ import star.lua_components;
 import star.vector;
 import star.world_server;
 import star.actor_entity;
+import star.actor_system;
 import star.actor_movement_controller;
 import star.entity;
 import star.entity_map;
@@ -73,7 +74,10 @@ const GameTestRegistration ACTOR_REGISTRATION(
             EXPECT_FALSE(registry.get<Activity>(old));
             auto binding = registry.get<Activity>(handle);
             ASSERT_TRUE(binding);
-            auto& owner = binding->get().owner.get();
+            auto native = std::get_if<std::reference_wrapper<Npc>>(&binding->get().native);
+            ASSERT_TRUE(native);
+            auto& owner = native->get();
+            EXPECT_TRUE(map.matches(handle, owner));
             auto& controller = binding->get().movement.get();
             auto const& commands = controller.motion_intent().current;
             controller.control_jump(true);
@@ -101,36 +105,38 @@ const GameTestRegistration ACTOR_REGISTRATION(
         }
     });
 
-const GameTestRegistration
-    ACTOR_DECISIONS("ActorRegistration",
-                    "WorldReplaysIntentBetweenDecisionsAndClearsItOnReplacement",
-                    [](GameTest& fixture) {
-                        auto& root = fixture.root();
-                        auto file = File::ephemeral_file(root.random());
-                        ASSERT_TRUE(file);
-                        auto world = WorldServer::create(root, Vec2U(2048, 2048), std::move(*file));
-                        ASSERT_TRUE(world);
-                        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
-                        auto database = root.content().get<NpcDatabase>();
-                        ASSERT_TRUE(database);
-                        for (bool replacement : {false, true}) {
-                            auto variant = (*database)->generate_npc_variant("human", "villager", 1,
-                                                                             1234, JsonObject{});
-                            ASSERT_TRUE(variant);
-                            variant->scripts.clear();
-                            variant->initialScriptDelta = 1;
-                            auto npc = (*database)->create_npc(std::move(*variant));
-                            ASSERT_TRUE(npc);
-                            (*npc)->set_position({1024, 1024});
-                            ASSERT_TRUE((*world)->add_entity(*npc, 101));
-                            auto& movement = (*npc)->movement_controller();
-                            ActorMovementParameters parameters;
-                            parameters.frictionEnabled = false;
-                            parameters.gravityEnabled = false;
-                            parameters.collisionEnabled = false;
-                            ASSERT_TRUE(movement.update_base_parameters(parameters));
-                            if (!replacement) {
-                                ASSERT_TRUE((*npc)->eval_script(R"(
+const GameTestRegistration ACTOR_DECISIONS(
+    "ActorRegistration", "WorldReplaysIntentBetweenDecisionsAndClearsItOnReplacement",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto file = File::ephemeral_file(root.random());
+        ASSERT_TRUE(file);
+        auto world = WorldServer::create(root, Vec2U(2048, 2048), std::move(*file));
+        ASSERT_TRUE(world);
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        auto database = root.content().get<NpcDatabase>();
+        ASSERT_TRUE(database);
+        auto const& map = WorldReplayAccess::entities(**world);
+        EntityHandle previous{};
+        std::shared_ptr<Npc> previousOwner;
+        for (bool replacement : {false, true}) {
+            auto variant =
+                (*database)->generate_npc_variant("human", "villager", 1, 1234, JsonObject{});
+            ASSERT_TRUE(variant);
+            variant->scripts.clear();
+            variant->initialScriptDelta = 1;
+            auto npc = (*database)->create_npc(std::move(*variant));
+            ASSERT_TRUE(npc);
+            (*npc)->set_position({1024, 1024});
+            ASSERT_TRUE((*world)->add_entity(*npc, 101));
+            auto& movement = (*npc)->movement_controller();
+            ActorMovementParameters parameters;
+            parameters.frictionEnabled = false;
+            parameters.gravityEnabled = false;
+            parameters.collisionEnabled = false;
+            ASSERT_TRUE(movement.update_base_parameters(parameters));
+            if (!replacement) {
+                ASSERT_TRUE((*npc)->eval_script(R"(
                     script.setUpdateDelta(2)
                     script.setUpdatePhase(0)
                     local first = true
@@ -139,15 +145,29 @@ const GameTestRegistration
                       first = false
                     end
                 )"));
-                            }
-                            for (float speed : {1.f, 2.f, 2.f}) {
-                                auto result = (*world)->update(0.125f);
-                                ASSERT_TRUE(result) << result.error().what();
-                                EXPECT_FLOAT_EQ(movement.x_velocity(), replacement ? 0.f : speed);
-                            }
-                            ASSERT_TRUE((*world)->remove_entity(101, false));
-                        }
-                    });
+            }
+            if (replacement) {
+                // Neither a stale handle nor a stale owner can run the
+                // replacement, via virtual fallback or via native dispatch.
+                auto start = movement.position();
+                movement.set_velocity({8, 0});
+                ASSERT_TRUE(
+                    ActorSystem::update_registered(map.registry(), previous, **npc, 0.125f, 1));
+                ASSERT_TRUE(ActorSystem::update_registered(map.registry(), map.handle(101),
+                                                           *previousOwner, 0.125f, 1));
+                EXPECT_EQ(movement.position(), start);
+                movement.set_velocity({});
+            }
+            previous = map.handle(101);
+            previousOwner = *npc;
+            for (float speed : {1.f, 2.f, 2.f}) {
+                auto result = (*world)->update(0.125f);
+                ASSERT_TRUE(result) << result.error().what();
+                EXPECT_FLOAT_EQ(movement.x_velocity(), replacement ? 0.f : speed);
+            }
+            ASSERT_TRUE((*world)->remove_entity(101, false));
+        }
+    });
 
 const GameTestRegistration ACTOR_SLEEP(
     "ActorRegistration", "SleepingTurnReplaysIntentAndServicesReschedulingBeforeNextDecision",

@@ -36,6 +36,7 @@ std::shared_ptr<Entity> EntityRegistry::retire_(Slot& slot) {
     slot.handle = {};
     slot.native = std::monostate{};
     --liveCount_;
+    ++retiringCount_;
     if (borrowDepth_) {
         slot.next = std::exchange(retired_, index);
         return slot.owner;
@@ -51,6 +52,7 @@ void EntityRegistry::recycle_(std::uint32_t index) const {
     // retain vector iterators, or make the slot reusable until all rows are gone.
     for (auto i = pools_.size(); i != 0; --i)
         pools_[i - 1]->erase_slot(index);
+    --retiringCount_;
     auto release = std::move(slot.owner);
     slot.next = std::exchange(free_, index);
 }

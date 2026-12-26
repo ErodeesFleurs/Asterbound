@@ -158,6 +158,9 @@ class EntityRegistry {
     mutable std::deque<Slot> slots_;
     mutable std::uint32_t free_ = NONE;
     mutable std::uint32_t retired_ = NONE;
+    // Includes slots already popped from the deferred list while component
+    // destructors run. A nested scan can still see their rows in other pools.
+    mutable std::uint32_t retiringCount_ = 0;
     mutable std::size_t borrowDepth_ = 0;
     std::size_t denseDepth_ = 0;
     std::size_t liveCount_ = 0;
@@ -181,6 +184,10 @@ public:
     [[nodiscard]] bool contains(EntityHandle handle) const noexcept {
         return handle.generation && handle.slot < slots_.size() &&
                slots_[handle.slot].handle == handle;
+    }
+
+    [[nodiscard]] bool matches(EntityHandle handle, Entity const& entity) const noexcept {
+        return contains(handle) && slots_[handle.slot].owner.get() == std::addressof(entity);
     }
 
     template <entity_component T, typename Self>
@@ -242,7 +249,7 @@ public:
         if (denseDepth_)
             return std::unexpected(StarException("Cannot populate during dense traversal"));
         auto& pool = assure_<T>();
-        if (pool.handles.size() != liveCount_ || retired_ != NONE) {
+        if (pool.handles.size() != liveCount_ || retiringCount_) {
             if (liveCount_ > pool.handles.capacity()) {
                 auto capacity = std::max(liveCount_, 2 * pool.handles.capacity());
                 pool.handles.reserve(capacity);
@@ -438,7 +445,7 @@ public:
         auto& pool = found->get();
         for (std::size_t i = 0; i < pool.values.size(); ++i) {
             auto handle = pool.handles[i];
-            if (retired_ != NONE && !contains(handle))
+            if (retiringCount_ && !contains(handle))
                 continue;
             if constexpr (std::is_void_v<Result>)
                 std::invoke(visit, handle, pool.values[i]);

@@ -228,41 +228,42 @@ private:
     std::shared_ptr<ProjectileConfig const> config_;
     Json parameters_;
 
-    // used when projectiles are fired from a moving entity and should include its velocity
-    std::optional<Vec2F> referenceVelocity_;
-
-    // Individual projectile parameters.  Defaults come from config_, but can be
-    // overridden by parameters.
+    // Owner-side flight turn. Keep the common no-contact path together,
+    // separate from damage payloads, presentation and action retry state.
+    std::shared_ptr<MovementController> movementController_;
     ProjectileRow flight_;
     bool const hasEmitters_;
     bool const orientationLocked_;
     bool singleFrame_;
+    bool trackSourceEntity_;
+    bool falldown_;
+    bool hydrophobic_;
+    bool onlyHitTerrain_;
+    bool phasedDamage_ = false;
+    std::optional<Vec2F> referenceVelocity_;
+    int frame_ = 0;
+    std::uint64_t pendingCollisions_ = 0;
+    List<std::tuple<GameTimer, bool, Json>> periodicActions_;
+    NetElementEvent collisionEvent_;
+
     float initialSpeed_;
+    DamageType damageType_;
+    bool rayCheckToSource_;
+    bool periodicActionsFromConfig_ = false;
     Json damageTeam_;
     String damageKind_;
-    DamageType damageType_;
     std::optional<String> damageRepeatGroup_;
     std::optional<float> damageRepeatTimeout_;
     // Invalid instance overrides are reported only by their original consumers.
     std::expected<DamageParameters, StarException> damageParameters_;
     std::expected<bool, StarException> piercing_ = false;
 
-    bool rayCheckToSource_;
-    bool falldown_;
-    bool hydrophobic_;
-    bool onlyHitTerrain_;
-    bool phasedDamage_ = false;
-
     std::optional<String> persistentAudioFile_;
-    bool periodicActionsFromConfig_ = false;
-    List<std::tuple<GameTimer, bool, Json>> periodicActions_;
 
     NetElementTop<NetElementGroup> netGroup_;
-    std::shared_ptr<MovementController> movementController_;
     std::shared_ptr<EffectEmitter> effectEmitter_;
 
     EntityId sourceEntity_;
-    bool trackSourceEntity_;
     bool inheritedSource_ = false;
     std::weak_ptr<Entity> trackedSource_;
     EntityTrace spawnerTrace_;
@@ -270,7 +271,6 @@ private:
 
     PresentationRotation presentationRotation_;
     int previousFrame_ = 0;
-    int frame_ = 0;
     float animationCycle_;
     float timePerFrame_;
     float windupDuration_;
@@ -281,8 +281,6 @@ private:
     Directives imageDirectives_;
     String imageSuffix_;
 
-    // Network elements must not move with the dense contact state.
-    NetElementEvent collisionEvent_;
     Vec2I collisionTile_;
     Vec2I lastNonCollidingTile_;
 
@@ -347,7 +345,6 @@ private:
                               std::unique_ptr<ActionProgress>& pending);
     [[nodiscard]] std::expected<void, StarException> process_pending_collisions_();
 
-    std::uint64_t pendingCollisions_ = 0;
     std::unique_ptr<ActionProgress> collisionProgress_;
     std::unique_ptr<ActionProgress> destroyProgress_;
     std::unique_ptr<PeriodicActionRetry> periodicRetry_;

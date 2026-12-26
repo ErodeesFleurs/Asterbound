@@ -177,6 +177,85 @@ const GameTestRegistration
         EXPECT_FALSE(monsterOrigin->configProvider.empty());
     });
 
+const GameTestRegistration
+    MONSTER_SELECTOR("InteractionEntities", "MonsterSelectorKeepsLiveInputsAndYieldingOverrides",
+                     [](GameTest& fixture) {
+                         auto& root = fixture.root();
+                         auto storage = File::ephemeral_file(root.random());
+                         ASSERT_TRUE(storage);
+                         auto server = WorldServer::create(root, {128, 128}, std::move(*storage));
+                         ASSERT_TRUE(server) << server.error().what();
+                         auto& world = **server;
+                         auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+                         ASSERT_TRUE(world.generate_region({0, 60, 128, 68}));
+                         auto monsters = root.content().get<MonsterDatabase>();
+                         ASSERT_TRUE(monsters);
+                         auto variant = (*monsters)->monster_variant("poptop", 1234, JsonObject{});
+                         ASSERT_TRUE(variant);
+                         auto monster = (*monsters)->create_monster(std::move(*variant), 1);
+                         ASSERT_TRUE(monster);
+                         (*monster)->set_position({2, 64});
+                         ASSERT_TRUE(world.add_entity(*monster, 71));
+                         auto checked = (*monster)->eval_script(R"LUA(
+            require "/scripts/actions/math.lua"
+            local function make()
+              return behavior.behavior({name="probe", root={
+                type="composite", name="sequence", children={
+                  {type="action", name="greaterThan", parameters={
+                    first={key="probe"}, second={value=3}}},
+                  {type="action", name="onGround"}
+                }
+              }}, {}, _ENV, self.board)
+            end
+            local state = make()
+            self.board:setNumber("probe", 4)
+            assert(state:run(1) == mcontroller.onGround())
+            self.board:setNumber("probe", 3)
+            assert(state:run(1) == false)
+            -- A suspended override owns this invocation even if the live
+            -- dependency and the input change before the next tree tick.
+            local original = mcontroller.onGround
+            mcontroller.onGround = function()
+              return coroutine.yield() == 2
+            end
+            self.board:setNumber("probe", 4)
+            assert(state:run(1) == nil)
+            mcontroller.onGround = original
+            self.board:setNumber("probe", 2)
+            assert(state:run(2) == true and state:run(3) == false)
+            self.board:setNumber("probe", setmetatable({}, {__lt=function()
+              assert(coroutine.yield() == 5)
+              return false
+            end}))
+            assert(state:run(4) == nil and state:run(5) == false)
+            self.board:setNumber("probe", 4)
+            local expected = not original()
+            onGround = function() return expected end
+            assert(make():run(1) == expected and state:run(1) == original())
+
+            assert(contains({1, "71", 71, 71}, 71) == 3)
+            assert(contains({{id=71}}, {id=71}) == 1)
+            local originalCompare = compare
+            local ids = setmetatable({1}, {__index=function(_, i)
+              assert(i == 2)
+              compare = function(a, b)
+                assert(a == 71 and b == 72)
+                return coroutine.yield("comparison")
+              end
+              return 72
+            end})
+            local scan = coroutine.create(function() return contains(ids, 71) end)
+            local ok, stage = coroutine.resume(scan)
+            assert(ok and stage == "comparison")
+            local resumed, index = coroutine.resume(scan, true)
+            compare = originalCompare
+            return resumed and index == 2
+        )LUA");
+                         ASSERT_TRUE(checked) << checked.error().what();
+                         ASSERT_TRUE(*checked);
+                         EXPECT_EQ(**checked, LuaValue(true));
+                     });
+
 const GameTestRegistration GUARD_PERCEPTION(
     "InteractionEntities", "GuardTracksLiveSightAndBroadcastsAcrossSeam", [](GameTest& fixture) {
         auto& root = fixture.root();
@@ -242,6 +321,31 @@ const GameTestRegistration GUARD_PERCEPTION(
               range=4, entityTypes={"npc"}, target=71}))
             world.notifyEntities = notify
             assert(#self.notifications == 4 and self.notifications[4].type == "another")
+
+            -- The source predicate can suspend and change the team getter.
+            -- Do not reuse the pre-yield faction for the notification target.
+            local isNpc, team, entityType = world.isNpc, entity.damageTeam, world.entityType
+            world.isNpc = function(id, faction)
+              assert(id == 72 and faction == team().team)
+              return coroutine.yield("source")
+            end
+            self.notifications = {{sourceId=72, type="attack", targetId=71}}
+            local other = coroutine.create(friendlyTargeting)
+            local started, stage = coroutine.resume(other,
+              {trackingRange=4, queryRange=4, broadcastInterval=1, losTime=2},
+              self.board, "test", 0.1)
+            assert(started and stage == "source")
+            world.isNpc = isNpc
+            local observed = false
+            entity.damageTeam = function()
+              observed = true
+              entity.damageTeam = team
+              world.entityType = entityType
+              return {type="pvp"}
+            end
+            world.entityType = function() error("used stale faction") end
+            local resumed, status, result = coroutine.resume(other, true)
+            assert(resumed and observed and status == nil and result.target == 71)
             self.notifications = {}
             return true
         )LUA");

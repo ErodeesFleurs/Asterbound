@@ -535,6 +535,75 @@ const GameTestRegistration COMPONENT_BATCH(
         registry.each<int>([](EntityHandle, int&) { ADD_FAILURE() << "retired component"; });
     });
 
+const GameTestRegistration REGISTRY_TEARDOWN(
+    "EntityRegistry", "ReentrantTeardownSkipsRetiredRowsAndPopulatesReplacement",
+    [](GameTest& fixture) {
+        auto world = damage_world(fixture.root());
+        ASSERT_TRUE(world) << world.error().what();
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        Trace trace;
+        struct Observer {
+            std::function<void()> onRelease;
+            ~Observer() {
+                onRelease();
+            }
+        };
+        for (bool deferred : {false, true}) {
+            SCOPED_TRACE(deferred);
+            EntityMap map({2048, 2048}, 1, 1);
+            auto& registry = map.registry();
+            auto make = [&] {
+                return std::make_shared<TickEntity>(fixture.root(), trace, TeamType::Friendly);
+            };
+            auto original = make();
+            auto replacement = make();
+            ASSERT_TRUE(original->init(**world, 1, EntityMode::Master));
+            ASSERT_TRUE(replacement->init(**world, 1, EntityMode::Master));
+            auto cleanup = make_scope_exit([&] {
+                map.remove_entity(1);
+                EXPECT_TRUE(original->uninit());
+                EXPECT_TRUE(replacement->uninit());
+            });
+            ASSERT_TRUE(map.add_entity(original));
+            auto old = map.handle(1);
+            ASSERT_TRUE(registry.ensure<int>(old, 12));
+            std::vector<EntityHandle> scanned;
+            auto observer = std::make_unique<Observer>();
+            observer->onRelease = [&] {
+                ASSERT_TRUE(map.add_entity(replacement));
+                // The old int is still in its pool. Its presence must neither
+                // count as the replacement's row nor expose the retired owner.
+                registry.each<int>([&](EntityHandle handle, int&) { scanned.push_back(handle); });
+                EXPECT_TRUE(scanned.empty());
+                ASSERT_TRUE(registry.each_registered<int>(
+                    [&](EntityHandle handle, Entity& owner, int& value) {
+                        scanned.push_back(handle);
+                        EXPECT_EQ(std::addressof(owner), replacement.get());
+                        EXPECT_EQ(value, 0);
+                        value = 34;
+                    }));
+            };
+            ASSERT_TRUE(registry.ensure<std::unique_ptr<Observer>>(old, std::move(observer)));
+            if (deferred) {
+                auto failed = map.for_each_live(
+                    [&](EntityHandle handle, auto const&) -> std::expected<void, StarException> {
+                        EXPECT_EQ(map.remove_entity(handle), original);
+                        EXPECT_FALSE(map.entity(1));
+                        return std::unexpected(StarException("stop after retirement"));
+                    });
+                EXPECT_FALSE(failed);
+            } else {
+                EXPECT_EQ(map.remove_entity(old), original);
+            }
+            auto current = map.handle(1);
+            EXPECT_EQ(scanned, (std::vector<EntityHandle>{current}));
+            EXPECT_FALSE(registry.get<int>(old));
+            auto value = registry.get<int>(current);
+            ASSERT_TRUE(value);
+            EXPECT_EQ(value->get(), 34);
+        }
+    });
+
 const GameTestRegistration ENTITY_NESTED_BORROW(
     "EntityMap", "NestedRemovalDefersReleaseAndSkipsReplacementOnFailure", [](GameTest& fixture) {
         auto world = damage_world(fixture.root());
@@ -970,6 +1039,52 @@ const GameTestRegistration ACTOR_PUBLICATION(
         replacement->bounds = {-4, -4, 4, 4};
         ASSERT_TRUE(map.update_by_type({}, motion));
         probe(132, true);
+    });
+
+const GameTestRegistration RETIRED_PUBLICATION(
+    "EntityMap", "PositionReadCanRetireAndReplaceItsOwnRegistration", [](GameTest& fixture) {
+        struct Moving final : TickEntity {
+            using TickEntity::TickEntity;
+            mutable std::function<void()> onRead;
+            Vec2F position() const override {
+                if (auto retire = std::exchange(onRead, {}))
+                    retire();
+                return center;
+            }
+            RectF meta_bound_box() const override {
+                EXPECT_TRUE(in_world());
+                return bounds;
+            }
+        };
+        auto world = damage_world(fixture.root());
+        ASSERT_TRUE(world);
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        Trace trace;
+        EntityMap map({2048, 2048}, 1, 2);
+        auto cleanup = make_scope_exit([&] {
+            for (auto id : map.entity_ids())
+                EXPECT_TRUE(map.remove_entity(id)->uninit());
+        });
+        auto moving = std::make_shared<Moving>(fixture.root(), trace, TeamType::Friendly);
+        auto replacement = std::make_shared<TickEntity>(fixture.root(), trace, TeamType::Friendly);
+        replacement->center = {64, 1024};
+        ASSERT_TRUE(moving->init(**world, 1, EntityMode::Master));
+        ASSERT_TRUE(map.add_entity(moving));
+        auto original = map.handle(1);
+        moving->onRead = [&] {
+            ASSERT_EQ(map.remove_entity(original), moving);
+            ASSERT_TRUE(moving->uninit());
+            ASSERT_TRUE(replacement->init(**world, 1, EntityMode::Master));
+            ASSERT_TRUE(map.add_entity(replacement));
+        };
+        ASSERT_TRUE(map.update_by_type({}));
+        EXPECT_FALSE(map.contains(original));
+        EXPECT_EQ(map.entity(1), replacement);
+        ASSERT_TRUE(map.update_by_type({}));
+        auto hits = map.entity_query(RectF(63, 1023, 65, 1025));
+        ASSERT_TRUE(hits);
+        ASSERT_EQ(hits->size(), 1u);
+        EXPECT_EQ(hits->front(), replacement);
     });
 
 const GameTestRegistration TRACKED_PUBLICATION(
