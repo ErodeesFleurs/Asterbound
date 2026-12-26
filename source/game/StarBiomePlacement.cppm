@@ -84,7 +84,12 @@ public:
         return priority_;
     }
     std::size_t size() const;
-    [[nodiscard]] bool can_place_micro_dungeon() const;
+    [[nodiscard]] bool can_place_micro_dungeon() const {
+        return hasDungeons_;
+    }
+    [[nodiscard]] bool can_place_decoration() const {
+        return hasDecorations_;
+    }
 
     [[nodiscard]] std::optional<std::reference_wrapper<TreeVariant const>> first_tree() const&;
     std::optional<std::reference_wrapper<TreeVariant const>> first_tree() && = delete;
@@ -125,6 +130,9 @@ private:
         PerlinF weight;
     };
 
+    void classify_items_();
+    bool hasDungeons_ = false;
+    bool hasDecorations_ = false;
     BiomePlacementMode mode_ = BiomePlacementMode::Floor;
     DistributionType distribution_ = DistributionType::Random;
     float priority_ = 0.0f;

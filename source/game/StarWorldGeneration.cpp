@@ -81,6 +81,7 @@ import star.item;
 import star.item_recipe;
 
 import star.dungeon_generator;
+import star.dungeon_placement;
 import star.inspectable_entity;
 import star.plant;
 import star.lua_root;
@@ -210,6 +211,7 @@ import star.projectile_database;
 import star.liquids_database;
 import star.vehicle_database;
 import star.world_generation;
+import star.generation_profile;
 import star.micro_dungeon;
 import star.stagehand_database;
 import star.item_database;
@@ -633,6 +635,7 @@ WorldGeometry DungeonGeneratorWorld::get_world_geometry() const {
 }
 
 std::expected<void, StarException> DungeonGeneratorWorld::mark_region(RectI const& region) {
+    generation::DetailScope profile(generation::Detail::Region);
     auto const& services = worldServer_.services();
     if (!markForActivation_)
         return {};
@@ -807,11 +810,10 @@ std::expected<void, StarException> DungeonGeneratorWorld::place_vehicle(Vec2F co
 std::expected<void, StarException>
 DungeonGeneratorWorld::place_surface_biome_items(Vec2I const& pos) {
     auto binding = worldServer_.services().content.pin();
-    WorldTemplate::PotentialBiomeItems items;
-    auto sampled = worldServer_.world_template()->potential_biome_items_at(pos[0], pos[1], items);
-    if (!sampled)
-        return std::unexpected(std::move(sampled.error()));
-    return place_biome_items_(binding.snapshot(), pos, items.surfaceBiomeItems);
+    auto items = worldServer_.world_template()->surface_decorations(pos);
+    if (!items)
+        return std::unexpected(std::move(items.error()));
+    return place_biome_items_(binding.snapshot(), pos, *items);
 }
 
 std::expected<void, StarException> DungeonGeneratorWorld::place_biome_tree(Vec2I const& pos) {
@@ -1299,12 +1301,7 @@ std::expected<bool, StarException> DungeonGeneratorWorld::check_open(Vec2I const
 
 std::expected<bool, StarException>
 DungeonGeneratorWorld::check_ocean_liquid(Vec2I const& position) {
-    auto const& worldTemplate = worldServer_.world_template();
-    auto blockResult = worldTemplate->block_info(position[0], position[1]);
-    if (!blockResult)
-        return std::unexpected(std::move(blockResult.error()));
-    auto const& block = std::move((*blockResult));
-    return block.oceanLiquid != EMPTY_LIQUID_ID && position[1] < block.oceanLiquidLevel;
+    return dungeon_ocean_at(*worldServer_.world_template(), position);
 }
 
 std::expected<DungeonId, StarException>
@@ -1486,21 +1483,25 @@ WorldGenerator::generate_sector_level(WorldStorage& worldStorage, Sector const& 
     OperationScope generation(worldServer_, {});
     auto binding = worldServer_.services().content.pin();
     if (generationLevel == SectorGenerationLevel::BaseTiles) {
+        generation::Scope profile(generation::Stage::Base);
         {
             auto operationResult1 = prepare_tiles_(binding.snapshot(), worldStorage, sector);
             if (!operationResult1)
                 return std::unexpected(std::move(operationResult1.error()));
         }
     } else if (generationLevel == SectorGenerationLevel::MicroDungeons) {
+        generation::Scope profile(generation::Stage::Micro);
         if (!worldStorage.floating_dungeon_world())
             return generate_micro_dungeons_(worldStorage, sector);
     } else if (generationLevel == SectorGenerationLevel::CaveLiquid) {
+        generation::Scope profile(generation::Stage::Liquid);
         if (!worldStorage.floating_dungeon_world()) {
             auto operationResult1 = generate_cave_liquid_(binding.snapshot(), worldStorage, sector);
             if (!operationResult1)
                 return std::unexpected(std::move(operationResult1.error()));
         }
     } else if (generationLevel == SectorGenerationLevel::Finalize) {
+        generation::Scope profile(generation::Stage::Finalize);
         if (!worldStorage.floating_dungeon_world()) {
             auto operationResult1 = prepare_sector_(binding.snapshot(), worldStorage, sector);
             if (!operationResult1)
@@ -2010,32 +2011,24 @@ collect_sector_biome_placements(WorldTemplate const& worldTemplate,
         return {};
     auto const slotCount = SimulationBatches::partition_count(count, GENERATION_TILE_GRAIN);
     std::array<List<BiomeItemPlacement>, SimulationBatches::MAX_PARTITIONS> partitions;
-    auto ran =
-        batches.run(count, GENERATION_TILE_GRAIN,
-                    [&](std::size_t first, std::size_t last,
-                        std::size_t slot) -> std::expected<void, StarException> {
-                        WorldTemplate::PotentialBiomeItems scratch;
-                        auto& output = partitions[slot];
-                        output.reserve(last - first);
-                        for (std::size_t index = first; index < last; ++index) {
-                            Vec2I position = range.at(index);
-                            if (tiles.tile(position).dungeonId != NO_DUNGEON_ID)
-                                continue;
-                            auto sampled =
-                                worldTemplate.potential_biome_items_at(position[0], position[1],
-                                                                       scratch);
-                            if (!sampled)
-                                return std::unexpected(std::move(sampled.error()));
-                            auto validity =
-                                worldTemplate.biome_item_validity_at(position[0], position[1]);
-                            if (!validity)
-                                return std::unexpected(std::move(validity.error()));
-                            scratch.append_valid(*validity, [&](BiomeItemPlacement&& placement) {
-                                output.push_back(std::move(placement));
-                            });
-                        }
-                        return {};
-                    });
+    auto ran = batches.run(count, GENERATION_TILE_GRAIN,
+                           [&](std::size_t first, std::size_t last,
+                               std::size_t slot) -> std::expected<void, StarException> {
+                               auto& output = partitions[slot];
+                               for (std::size_t index = first; index < last; ++index) {
+                                   Vec2I position = range.at(index);
+                                   if (tiles.tile(position).dungeonId != NO_DUNGEON_ID)
+                                       continue;
+                                   auto sites = worldTemplate.biome_item_sites_at(position);
+                                   if (!sites)
+                                       return std::unexpected(std::move(sites.error()));
+                                   auto sampled =
+                                       worldTemplate.append_decorations(position, *sites, output);
+                                   if (!sampled)
+                                       return sampled;
+                               }
+                               return {};
+                           });
     if (!ran)
         return std::unexpected(std::move(ran.error()));
 
@@ -2155,40 +2148,30 @@ std::expected<void, StarException>
 WorldGenerator::collect_micro_dungeon_trials_(WorldTemplate const& worldTemplate,
                                               RectI const& sectorTiles,
                                               MicroDungeonProgress& progress) const {
+    generation::DetailScope profile(generation::Detail::Sample);
     progress.queue = queuedPlacements_;
 
     // Only sample immutable distributions here. Placement, callbacks, retries
     // and queue settlement stay on the owner, after the complete ordered join.
     GenerationTileRange range(sectorTiles);
-    std::array<List<MicroDungeonTrial>, SimulationBatches::MAX_PARTITIONS> partitions;
+    std::array<List<WorldTemplate::MicroDungeonItem>, SimulationBatches::MAX_PARTITIONS> partitions;
     auto sample = [&](std::size_t first, std::size_t last,
                       std::size_t slot) -> std::expected<void, StarException> {
-        WorldTemplate::PotentialMicroDungeonItems scratch;
         auto& output = partitions[slot];
         for (std::size_t i = first; i < last; ++i) {
             auto position = range.at(i);
-            int x = position[0], y = position[1];
-            auto potential = worldTemplate.potential_micro_dungeon_items_at(x, y, scratch);
-            if (!potential)
-                return std::unexpected(std::move(potential.error()));
-            auto validity = worldTemplate.biome_item_validity_at(x, y);
-            if (!validity)
-                return std::unexpected(std::move(validity.error()));
-            auto appendValid = [&](std::size_t queueOrder) {
-                scratch.append_valid(*validity, [&](WorldTemplate::MicroDungeonItem&& item) {
-                    output.push_back({std::move(item), queueOrder});
-                });
-            };
-            appendValid(0);
-
+            auto sites = worldTemplate.biome_item_sites_at(position);
+            if (!sites)
+                return std::unexpected(std::move(sites.error()));
+            auto natural = worldTemplate.append_micro_dungeons(position, *sites, output);
+            if (!natural)
+                return natural;
             for (std::size_t index = 0; index < progress.queue.size(); ++index) {
                 auto sampled =
-                    worldTemplate
-                        .add_potential_micro_dungeon_items(x, y, scratch,
-                                                           progress.queue[index]->distributions);
+                    worldTemplate.append_micro_dungeons(position, *sites, output, index + 1,
+                                                        progress.queue[index]->distributions);
                 if (!sampled)
-                    return std::unexpected(std::move(sampled.error()));
-                appendValid(index + 1);
+                    return sampled;
             }
         }
         return {};
@@ -2204,27 +2187,22 @@ WorldGenerator::collect_micro_dungeon_trials_(WorldTemplate const& worldTemplate
         for (auto& trial : part)
             progress.trials.push_back(std::move(trial));
 
-    // Non-dungeon candidates must participate in this non-stable sort: their
-    // equal keys can affect the order of otherwise indistinguishable anchors.
-    std::sort(progress.trials.begin(), progress.trials.end(),
-              [](MicroDungeonTrial const& a, MicroDungeonTrial const& b) {
-                  if (a.item.priority < b.item.priority)
-                      return true;
-                  if (b.item.priority < a.item.priority)
-                      return false;
-                  return a.queueOrder < b.queueOrder;
-              });
+    if (generation::gDetails)
+        generation::gDetails->candidates += total;
+    profile.next(generation::Detail::Sort);
+    std::sort(progress.trials.begin(), progress.trials.end(), [](auto const& a, auto const& b) {
+        return std::tie(a.priority, a.queueOrder) < std::tie(b.priority, b.queueOrder);
+    });
     return {};
 }
 
 std::expected<void, StarException>
 WorldGenerator::run_micro_dungeon_trials_(WorldTemplate const& worldTemplate, RectI const& bounds,
                                           MicroDungeonProgress& progress) {
-    DungeonGeneratorWorld facade(worldServer_, false);
+    generation::DetailScope profile(generation::Detail::Trials);
     for (; progress.nextTrial < progress.trials.size(); ++progress.nextTrial) {
-        auto const& [item, queueOrder] = progress.trials[progress.nextTrial];
-        if (!item.dungeonNames)
-            continue;
+        auto const& item = progress.trials[progress.nextTrial];
+        auto queueOrder = item.queueOrder;
 
         std::optional<std::reference_wrapper<QueuedPlacement>> queued;
         if (queueOrder != 0)
@@ -2245,8 +2223,10 @@ WorldGenerator::run_micro_dungeon_trials_(WorldTemplate const& worldTemplate, Re
             // postprocessing; another sector must not draw it at a different site.
             if (queued)
                 queued->get().state = QueuedPlacementState::Placing;
+            if (generation::gDetails)
+                ++generation::gDetails->attempts;
             auto drawn = microDungeonFactory_.generate(bounds, selected->get(), item.position, seed,
-                                                       *threat, facade);
+                                                       *threat, worldServer_);
             if (!drawn || !*drawn) {
                 if (queued)
                     queued->get().state = QueuedPlacementState::Pending;
@@ -2254,10 +2234,13 @@ WorldGenerator::run_micro_dungeon_trials_(WorldTemplate const& worldTemplate, Re
                     return std::unexpected(std::move(drawn.error()));
                 continue;
             }
+            if (generation::gDetails)
+                ++generation::gDetails->placed;
             progress.modifiedTiles.emplace(std::move((*drawn)->modifiedTiles));
             progress.painted = true;
         }
 
+        generation::DetailScope replacement(generation::Detail::Replace);
         auto const& modifiedTiles = *progress.modifiedTiles;
         auto tilePosition = modifiedTiles.begin();
         std::ranges::advance(tilePosition, progress.nextTile);
@@ -2455,6 +2438,8 @@ WorldGenerator::prepare_sector_(ContentSnapshot const& content, WorldStorage& wo
     if (!collected)
         return std::unexpected(std::move(collected.error()));
 
+    if (generation::gDetails)
+        generation::gDetails->decorations += placementQueue.size();
     std::sort(placementQueue.begin(), placementQueue.end(), std::less<BiomeItemPlacement>());
     BiomeResources resources{content};
     for (auto const& placement : placementQueue) {
@@ -2918,12 +2903,12 @@ WorldGenerator::reapply_biome_(ContentSnapshot const& content, WorldStorage& wor
         auto placeMode = [&](BiomePlaceables const& placeables,
                              BiomePlacementMode mode) -> std::expected<void, StarException> {
             for (auto const& distribution : placeables.itemDistributions) {
-                if (distribution.mode() != mode)
+                if (distribution.mode() != mode || !distribution.can_place_decoration())
                     continue;
                 auto item = distribution.item_at(position[0], position[1]);
                 if (!item)
                     return std::unexpected(std::move(item.error()));
-                if (*item) {
+                if (*item && !std::holds_alternative<MicroDungeonNames>((*item)->get())) {
                     auto placed = placeBiomeItem((*item)->get(), position);
                     if (!placed)
                         return std::unexpected(std::move(placed.error()));

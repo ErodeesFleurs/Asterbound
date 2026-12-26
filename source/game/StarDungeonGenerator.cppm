@@ -33,6 +33,7 @@ struct DungeonExceptionTag {
 using DungeonException = StarError<DungeonExceptionTag, StarException>;
 
 class DungeonDefinition;
+class DungeonPlacementMap;
 
 class DungeonGeneratorWorldFacade {
 public:
@@ -213,6 +214,34 @@ private:
     List<RectI> boundingBoxes_;
 };
 
+struct PlacementRequirement {
+    enum class Kind : std::uint8_t { Air, Solid, Liquid, Dry };
+    Kind kind;
+    TileLayer layer = TileLayer::Foreground;
+
+    template <typename Reader>
+    requires std::same_as<Reader, DungeonGeneratorWriter> ||
+             std::same_as<Reader, DungeonPlacementMap>
+    [[nodiscard]] std::expected<bool, StarException> matches(Vec2I position, Reader& reader) const {
+        switch (kind) {
+            case Kind::Air:
+                return reader.check_open(position, layer);
+            case Kind::Solid:
+                return reader.check_solid(position, layer);
+            case Kind::Liquid:
+                return reader.check_liquid(position);
+            case Kind::Dry:
+                {
+                    auto liquid = reader.check_liquid(position);
+                    if (!liquid)
+                        return std::unexpected(std::move(liquid.error()));
+                    return !*liquid;
+                }
+        }
+        std::unreachable();
+    }
+};
+
 class Rule {
 public:
     virtual void query_type(TypeQuery& query) const noexcept {
@@ -229,8 +258,9 @@ public:
 
     virtual ~Rule() = default;
 
-    [[nodiscard]] virtual std::expected<bool, StarException>
-    check_tile_can_place(Vec2I position, DungeonGeneratorWriter& writer) const;
+    virtual std::optional<PlacementRequirement> placement_requirement() const {
+        return {};
+    }
 
     virtual bool overdrawable() const;
     virtual bool ignore_part_maximum() const;
@@ -238,10 +268,6 @@ public:
 
     virtual bool does_not_connect_to_part(String const& name) const;
     virtual bool check_part_combinations_allowed(StringMap<int> const& placementCounter) const;
-
-    virtual bool requires_open() const;
-    virtual bool requires_solid() const;
-    virtual bool requires_liquid() const;
 protected:
     Rule() = default;
 };
@@ -257,11 +283,8 @@ public:
 
     WorldGenMustContainAirRule(TileLayer layer) : layer(layer) {}
 
-    [[nodiscard]] std::expected<bool, StarException>
-    check_tile_can_place(Vec2I position, DungeonGeneratorWriter& writer) const override;
-
-    bool requires_open() const override {
-        return true;
+    std::optional<PlacementRequirement> placement_requirement() const override {
+        return PlacementRequirement{PlacementRequirement::Kind::Air, layer};
     }
 
     TileLayer layer;
@@ -278,11 +301,8 @@ public:
 
     WorldGenMustContainSolidRule(TileLayer layer) : layer(layer) {}
 
-    [[nodiscard]] std::expected<bool, StarException>
-    check_tile_can_place(Vec2I position, DungeonGeneratorWriter& writer) const override;
-
-    bool requires_solid() const override {
-        return true;
+    std::optional<PlacementRequirement> placement_requirement() const override {
+        return PlacementRequirement{PlacementRequirement::Kind::Solid, layer};
     }
 
     TileLayer layer;
@@ -299,11 +319,8 @@ public:
 
     WorldGenMustContainLiquidRule() = default;
 
-    [[nodiscard]] std::expected<bool, StarException>
-    check_tile_can_place(Vec2I position, DungeonGeneratorWriter& writer) const override;
-
-    bool requires_liquid() const override {
-        return true;
+    std::optional<PlacementRequirement> placement_requirement() const override {
+        return PlacementRequirement{PlacementRequirement::Kind::Liquid};
     }
 };
 
@@ -318,8 +335,9 @@ public:
 
     WorldGenMustNotContainLiquidRule() = default;
 
-    [[nodiscard]] std::expected<bool, StarException>
-    check_tile_can_place(Vec2I position, DungeonGeneratorWriter& writer) const override;
+    std::optional<PlacementRequirement> placement_requirement() const override {
+        return PlacementRequirement{PlacementRequirement::Kind::Dry};
+    }
 };
 
 class AllowOverdrawingRule : public Rule {
@@ -741,6 +759,11 @@ public:
 
     [[nodiscard]] std::expected<bool, StarException>
     can_place(Vec2I pos, DungeonGeneratorWriter& writer) const;
+    [[nodiscard]] std::expected<bool, StarException>
+    can_place(Vec2I pos, DungeonPlacementMap& placement) const;
+    // Bit i is origin first + (0, i). Survivors still need ordered validation.
+    [[nodiscard]] std::uint32_t filter_shifts(Vec2I first, std::uint32_t candidates,
+                                              DungeonPlacementMap& placement) const;
 
     [[nodiscard]] std::expected<void, StarException> place(Vec2I pos, Set<Vec2I> const& places,
                                                            DungeonGeneratorWriter& writer) const;
@@ -749,6 +772,8 @@ public:
     for_each_tile(TileCallback const& callback) const;
 private:
     explicit Part(Root& root) : root_(root) {}
+    template <typename Reader>
+    [[nodiscard]] std::expected<bool, StarException> can_place_(Vec2I pos, Reader& reader) const;
     template <bool checkPosition>
     [[nodiscard]] std::expected<void, StarException>
     place_phase_(Vec2I pos, Phase phase, Set<Vec2I> const& places,
@@ -771,6 +796,14 @@ private:
     List<std::shared_ptr<Rule const>> rules_;
 
     List<std::shared_ptr<Connector const>> connections_;
+    // Every tile probes the dungeon ID, including duplicates and brushless layers.
+    // Only constrained events need extra storage; index by occurrence, not position.
+    struct PlacementCheck {
+        std::size_t event;
+        PlacementRequirement requirement;
+    };
+    List<Vec2I> tileOffsets_;
+    List<PlacementCheck> placementChecks_;
     List<Vec2I> occupiedOffsets_;
     List<Vec2I> modifiedOffsets_;
     // Same order and indices as modified_offsets_. reader_ owns the tiles.
@@ -796,15 +829,10 @@ struct TileConnector {
 };
 
 struct Tile {
-    [[nodiscard]] std::expected<bool, StarException>
-    can_place(Vec2I position, DungeonGeneratorWriter& writer) const;
     [[nodiscard]] std::expected<void, StarException> place(Vec2I position, Phase phase,
                                                            DungeonGeneratorWriter& writer) const;
     bool uses_places() const;
     bool modifies_places() const;
-    bool requires_open() const;
-    bool requires_solid() const;
-    bool requires_liquid() const;
 
     List<std::shared_ptr<Brush const>> brushes;
     List<std::shared_ptr<Rule const>> rules;
@@ -962,6 +990,7 @@ using ::Star::dungeon::ObjectBrush;
 using ::Star::dungeon::Part;
 using ::Star::dungeon::PartReader;
 using ::Star::dungeon::Phase;
+using ::Star::dungeon::PlacementRequirement;
 using ::Star::dungeon::PlayerStartBrush;
 using ::Star::dungeon::pressurize_liquids;
 using ::Star::dungeon::RandomBrush;

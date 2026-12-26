@@ -64,20 +64,6 @@ class CelestialDatabase;
 class WorldServer;
 struct AmbientNoisesDescription;
 
-template <typename Sink, typename... Args>
-concept biome_item_sink = requires(Sink& sink, Args&&... args) {
-    { sink(std::forward<Args>(args)...) } -> std::same_as<void>;
-};
-
-template <typename Visitor>
-concept natural_biome_distribution_visitor =
-    requires(Visitor& visit, int x, int y, List<BiomeItemDistribution> const& distributions,
-             BiomePlacementArea area, BiomePlacementMode mode) {
-        {
-            visit(x, y, distributions, area, mode)
-        } -> std::same_as<std::expected<void, StarException>>;
-    };
-
 // Reference object that describes the generation of a single world, and all
 // of the world metadata.  Meant to remain static (or relatively static)
 // throughout the life of a World.
@@ -87,9 +73,6 @@ class WorldTemplate {
     Root& get_root_() const {
         return root_;
     }
-
-    // Declaration order is the order in which valid items enter the placement sort.
-    enum class BiomeItemSite { Surface, CaveFloor, CaveCeiling, CaveBackground, Ocean, Count };
 public:
     struct WeatherDomain {
         String name;
@@ -141,63 +124,19 @@ public:
         Json to_json() const;
     };
 
-    using BiomeItemValidity = std::array<bool, static_cast<std::size_t>(BiomeItemSite::Count)>;
+    // An eligible site may lack a natural biome and still accept a queued
+    // distribution. Disengaged means the terrain itself forbids placement.
+    struct BiomeItemSites {
+        std::optional<BiomeIndex> surface, caveFloor, caveCeiling, caveBackground, ocean;
+    };
 
     struct MicroDungeonItem {
         Vec2I position;
         float priority;
-        // Null marks a non-dungeon sample that must still participate in sorting.
         std::shared_ptr<StringSet const> dungeonNames;
+        // Zero means natural; other values index the sector's queue snapshot.
+        std::size_t queueOrder;
     };
-private:
-    template <typename Item>
-    requires(std::same_as<Item, BiomeItemPlacement> || std::same_as<Item, MicroDungeonItem>)
-    struct BiomeItemBuckets {
-        // Potential items that would spawn at the given block assuming it is at
-        // the surface.
-        List<Item> surfaceBiomeItems;
-        // ... Or on a cave surface.
-        List<Item> caveSurfaceBiomeItems;
-        // ... Or on a cave ceiling.
-        List<Item> caveCeilingBiomeItems;
-        // ... Or on a cave background wall.
-        List<Item> caveBackgroundBiomeItems;
-        // ... Or in the ocean
-        List<Item> oceanItems;
-
-        template <biome_item_sink<Item> Sink>
-        void append_valid(BiomeItemValidity const& validity, Sink&& sink) {
-            for (std::size_t index = 0; index < validity.size(); ++index) {
-                auto& items = bucket(static_cast<BiomeItemSite>(index));
-                if (validity[index]) {
-                    for (auto& item : items)
-                        sink(std::move(item));
-                }
-                items.clear();
-            }
-        }
-
-        List<Item>& bucket(BiomeItemSite site) {
-            switch (site) {
-                case BiomeItemSite::Surface:
-                    return surfaceBiomeItems;
-                case BiomeItemSite::CaveFloor:
-                    return caveSurfaceBiomeItems;
-                case BiomeItemSite::CaveCeiling:
-                    return caveCeilingBiomeItems;
-                case BiomeItemSite::CaveBackground:
-                    return caveBackgroundBiomeItems;
-                case BiomeItemSite::Ocean:
-                    return oceanItems;
-                case BiomeItemSite::Count:
-                    break;
-            }
-            std::unreachable();
-        }
-    };
-public:
-    using PotentialBiomeItems = BiomeItemBuckets<BiomeItemPlacement>;
-    using PotentialMicroDungeonItems = BiomeItemBuckets<MicroDungeonItem>;
 
     // Creates a blank world with the given size
     [[nodiscard]] static std::expected<std::shared_ptr<WorldTemplate>, StarException>
@@ -316,21 +255,17 @@ public:
                                 StarException>
     weather_layer_at(Vec2I const& position) const;
 
-    // Return potential items that would spawn at the given block.
-    [[nodiscard]] std::expected<void, StarException> add_potential_biome_items(
-        int x, int y, PotentialBiomeItems& items, List<BiomeItemDistribution> const& distributions,
-        BiomePlacementArea area, std::optional<BiomePlacementMode> mode = {}) const;
+    [[nodiscard]] std::expected<BiomeItemSites, StarException>
+    biome_item_sites_at(Vec2I position) const;
     [[nodiscard]] std::expected<void, StarException>
-    potential_biome_items_at(int x, int y, PotentialBiomeItems& items) const;
-
-    // Sample before checking terrain so rejected sites still surface sampling errors.
+    append_decorations(Vec2I position, BiomeItemSites const& sites,
+                       List<BiomeItemPlacement>& output) const;
     [[nodiscard]] std::expected<void, StarException>
-    potential_micro_dungeon_items_at(int x, int y, PotentialMicroDungeonItems& items) const;
-    [[nodiscard]] std::expected<void, StarException>
-    add_potential_micro_dungeon_items(int x, int y, PotentialMicroDungeonItems& items,
-                                      List<BiomeItemDistribution> const& distributions) const;
-    [[nodiscard]] std::expected<BiomeItemValidity, StarException>
-    biome_item_validity_at(int x, int y) const;
+    append_micro_dungeons(Vec2I position, BiomeItemSites const& sites,
+                          List<MicroDungeonItem>& output, std::size_t queueOrder = 0,
+                          std::span<BiomeItemDistribution const> queued = {}) const;
+    [[nodiscard]] std::expected<List<BiomeItemPlacement>, StarException>
+    surface_decorations(Vec2I position) const;
 
     [[nodiscard]] std::expected<float, StarException> gravity() const;
     float threat_level() const;
@@ -348,21 +283,10 @@ private:
         List<WeatherLayer> weatherLayers;
     };
 
-    template <typename Sink>
-    [[nodiscard]] static std::expected<void, StarException>
-    sample_biome_items_(int x, int y, List<BiomeItemDistribution> const& distributions,
-                        BiomePlacementArea area, std::optional<BiomePlacementMode> mode,
-                        Sink&& sink)
-    requires biome_item_sink<Sink, BiomeItemSite&, Vec2I, float, BiomeItem const&>;
-
-    [[nodiscard]] static std::expected<void, StarException>
-    sample_micro_dungeon_items_(int x, int y, PotentialMicroDungeonItems& items,
-                                List<BiomeItemDistribution> const& distributions,
-                                BiomePlacementArea area, std::optional<BiomePlacementMode> mode);
-
-    template <natural_biome_distribution_visitor Visitor>
+    template <typename Item>
     [[nodiscard]] std::expected<void, StarException>
-    visit_natural_biome_distributions_(int x, int y, Visitor&& visitor) const;
+    append_items_(Vec2I position, BiomeItemSites const& sites, List<Item>& output,
+                  std::size_t queueOrder, std::span<BiomeItemDistribution const> queued) const;
 
     struct CustomTerrainRegion {
         PolyF region;
@@ -430,6 +354,4 @@ export namespace Star {
 using ::Star::WorldTemplate;
 using ::Star::CelestialDatabase;
 using ::Star::AmbientNoisesDescription;
-using ::Star::biome_item_sink;
-using ::Star::natural_biome_distribution_visitor;
 }  // namespace Star

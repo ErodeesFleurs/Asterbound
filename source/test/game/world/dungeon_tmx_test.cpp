@@ -8,6 +8,7 @@ import star.game_test;
 import star.game_types;
 import star.json;
 import star.list;
+import star.map;
 import star.material_database;
 import star.material_types;
 import star.ordered_map;
@@ -17,6 +18,7 @@ import star.root;
 import star.string;
 import star.vector;
 import star.dungeon_generator;
+import star.dungeon_placement;
 import star.dungeon_tmx_part;
 import star.micro_dungeon;
 import star.poly;
@@ -710,8 +712,11 @@ const GameTestRegistration STABLE_BRUSH_ORDER(
                 EXPECT_EQ(*clear, back ? std::optional{true} : std::optional<bool>{});
                 EXPECT_EQ(tile->get().brushes.size(), back ? 3u : 2u);
                 ASSERT_EQ(tile->get().rules.size(), 2u);
-                for (auto const& rule : tile->get().rules)
-                    EXPECT_EQ(rule->check_tile_can_place(position, writer), true);
+                for (auto const& rule : tile->get().rules) {
+                    auto requirement = rule->placement_requirement();
+                    ASSERT_TRUE(requirement);
+                    EXPECT_EQ(requirement->matches(position, writer), true);
+                }
                 ASSERT_EQ(facade.ruleChecks.size(), 2u);
                 EXPECT_EQ(facade.ruleChecks[0], std::pair(false, effective));
                 EXPECT_EQ(facade.ruleChecks[1], std::pair(true, effective));
@@ -985,6 +990,99 @@ const GameTestRegistration WRITER_EDGES(
         }
     });
 
+const GameTestRegistration MICRO_DUNGEON_MASK(
+    "DungeonTmxTest", "ShiftBandsMatchOrderedChecksAcrossSectorAndWorldSeams",
+    [](GameTest& fixture) {
+        TestDirectory dir(fixture.root().random());
+        ASSERT_TRUE(dir);
+        auto root =
+            tmx_test_root(fixture, *dir,
+                          {{"band.dungeon", R"({
+                "metadata":{"name":"band","species":"human","anchor":["shore"]},
+                "parts":[{"name":"shore","rules":[],"def":["tmx","shore.json"]},
+                         {"name":"land","rules":[],"def":["tmx","land.json"]},
+                         {"name":"always","rules":[],"overrideAllowAlways":true,
+                          "def":["tmx","land.json"]}]
+            })"},
+                           {"tiles.json", R"({"tilecount":5,"tileproperties":{
+                "0":{"worldGenMustContainLiquid":"true"},
+                "1":{"worldGenMustNotContainLiquid":"true"},
+                "2":{"worldGenMustContainSolid":"true","dungeonid":"11"},
+                "3":{"layer":"back","worldGenMustContainAir":"true"},
+                "4":{"worldGenMustContainAir":"true"}
+            }})"},
+                           {"shore.json", R"({"width":1,"height":2,"tilewidth":8,"tileheight":8,
+                "tilesets":[{"source":"/tiles.json","firstgid":1}],
+                "layers":[{"type":"tilelayer","name":"front","width":1,
+                           "height":2,"data":[2,1]}]})"},
+                           {"land.json", R"({"width":3,"height":1,"tilewidth":8,"tileheight":8,
+                "tilesets":[{"source":"/tiles.json","firstgid":1}],
+                "layers":[{"type":"tilelayer","name":"front","width":3,
+                           "height":1,"data":[3,4,5]}]})"}});
+        ASSERT_TRUE(root);
+        auto generator = DungeonGenerator::create(**root, "band", 1, 0, {});
+        ASSERT_TRUE(generator) << generator.error().what();
+        auto const& parts = generator->definition().parts();
+        auto shore = parts.get("shore"), land = parts.get("land"), always = parts.get("always");
+        ASSERT_TRUE(shore && land && always);
+        auto storage = File::ephemeral_file(fixture.root().random());
+        ASSERT_TRUE(storage);
+        auto world = WorldServer::create(fixture.root(), Vec2U{128, 128}, std::move(*storage));
+        ASSERT_TRUE(world);
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        ASSERT_TRUE((*world)->generate_region(RectI::with_size({126, 27}, {6, 12})));
+        WorldRegion region;
+        region.regionLiquids.oceanLiquid = 1;
+        region.regionLiquids.oceanLiquidLevel = 32;
+        auto layout =
+            WorldLayout::create(fixture.root(),
+                                JsonObject{{"worldSize", JsonArray{128, 128}},
+                                           {"biomes", JsonArray{}},
+                                           {"terrainSelectors", JsonArray{}},
+                                           {"layers",
+                                            JsonArray{JsonObject{{"yStart", 0},
+                                                                 {"boundaries", JsonArray{}},
+                                                                 {"cells",
+                                                                  JsonArray{region.to_json()}}}}},
+                                           {"regionBlending", 1},
+                                           {"playerStartSearchRegions", JsonArray{}}});
+        ASSERT_TRUE(layout);
+        (*world)->world_template()->set_world_layout(*layout);
+        Vec2I first{-1, 28};
+        for (int lane = 0; lane < 7; ++lane) {
+            for (int x = -1; x <= 1; ++x) {
+                auto tile = (*world)->modify_server_tile({x, 28 + lane});
+                ASSERT_TRUE(tile && *tile);
+                auto& cell = (*tile)->get();
+                cell.foreground = ((x == -1 && lane != 0) || (x == 1 && lane == 5))
+                                      ? STRUCTURE_MATERIAL_ID
+                                      : EMPTY_MATERIAL_ID;
+                cell.background = x == 0 && lane == 2 ? STRUCTURE_MATERIAL_ID : EMPTY_MATERIAL_ID;
+                cell.dungeonId = x == -1 && lane == 4 ? 42 : NO_DUNGEON_ID;
+            }
+        }
+        DungeonGeneratorWorld live(**world, false);
+        DungeonGeneratorWriter writer(fixture.root(), live, {}, {});
+        DungeonPlacementMap map(**world);
+        for (auto const& part : {shore->get(), land->get()}) {
+            auto origin = part == shore->get() ? Vec2I{0, 28} : first;
+            std::uint32_t valid = 0;
+            for (int lane = 0; lane < 7; ++lane) {
+                auto allowed = part->can_place(origin + Vec2I{0, lane}, writer);
+                ASSERT_TRUE(allowed);
+                if (*allowed)
+                    valid |= 1u << lane;
+            }
+            EXPECT_EQ(valid, part == shore->get() ? 0b0001000u : 0b1001010u);
+            for (unsigned mask = 0; mask < 128; ++mask)
+                EXPECT_EQ(part->filter_shifts(origin, mask, map), valid & mask);
+        }
+        EXPECT_EQ(always->get()->filter_shifts(first, 127, map), 0b1101111u);
+        // Overflow in a later event must be resolved by scalar short-circuiting.
+        Vec2I const edge{std::numeric_limits<int>::max(), 28};
+        EXPECT_EQ(land->get()->filter_shifts(edge, 127, map), 127u);
+    });
+
 const GameTestRegistration MICRO_DUNGEON_ANCHOR(
     "DungeonTmxTest", "MicroDungeonAnchorShiftOrderForceAndReentry", [](GameTest& fixture) {
         auto checked = [&](auto const& result, std::string_view action) {
@@ -1099,6 +1197,17 @@ const GameTestRegistration MICRO_DUNGEON_ANCHOR(
             return;
         fixture.check(facade.probes.empty(), "force does not query any candidate or tile rule");
         checkPlacement(**forced, {0, 20});
+
+        DungeonGeneratorWorld live(**world, false);
+        auto search = [&] { return factory.generate(bounds, name, position, 43, 0.0f, **world); };
+        auto full = search();
+        ASSERT_TRUE(full && !*full);
+        ASSERT_TRUE(live.set_dungeon_id_at({128, 21}, NO_DUNGEON_ID));
+        auto reopened = search();
+        ASSERT_TRUE(reopened && *reopened);
+        EXPECT_TRUE((**reopened).modifiedTiles.contains({0, 21}));
+        auto filled = search();
+        EXPECT_TRUE(filled && !*filled);
 
         facade.markedRegions.clear();
         auto overflow = factory.generate(RectI::inf(), name, {std::numeric_limits<int>::max(), 22},

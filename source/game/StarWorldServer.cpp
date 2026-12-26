@@ -102,6 +102,7 @@ import star.world;
 import star.platformer_astar;
 import star.world_client_state;
 import star.world_generation;
+import star.generation_profile;
 import star.world_geometry;
 import star.world_impl;
 import star.world_layout;
@@ -2059,6 +2060,7 @@ std::expected<void, StarException> WorldServer::for_each_actor(std::optional<Rec
 
 std::expected<void, StarException> WorldServer::add_entity(std::shared_ptr<Entity> const& entity,
                                                            EntityId entityId) {
+    generation::DetailScope profile(generation::Detail::Register);
     if (!entity)
         return {};
     auto tileEntity = as_ref<TileEntity>(*entity);
@@ -3262,6 +3264,7 @@ std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& con
         auto rnd = RandomSource(world.worldState_.worldTemplate->world_seed());
 
         if (firstTime) {
+            generation::Scope profile(generation::Stage::Dungeons);
             world.generatingDungeon_ = true;
             DungeonId currentDungeonId = 0;
 
@@ -3280,6 +3283,8 @@ std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& con
                 while (retryCounter > 0) {
                     --retryCounter;
                     DungeonGeneratorWorld facade(world, true);
+                    if (generation::gProfile)
+                        ++generation::gProfile->attempts;
                     auto result323 = rnd.uniform_int(0, dungeon.xVariance);
                     if (!result323)
                         return std::unexpected(std::move(result323.error()));
@@ -3299,6 +3304,8 @@ std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& con
                     if (!generated)
                         return std::unexpected(std::move(generated.error()));
                     if (auto const& result = *generated) {
+                        if (generation::gProfile)
+                            ++generation::gProfile->placed;
                         auto const& definition = dungeonGenerator->definition();
                         if (definition.is_protected()) {
                             auto result326 = world.set_tile_protection(currentDungeonId, true);
@@ -3336,6 +3343,7 @@ std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& con
         }
 
         if (world.metadata_.adjustPlayerStart) {
+            generation::Scope profile(generation::Stage::SpawnSearch);
             auto result328 = world.find_player_start_(firstTime ? std::optional<Vec2F>()
                                                                 : world.metadata_.playerStart);
             if (!result328)
@@ -3346,6 +3354,7 @@ std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& con
         auto result329 = world.serverConfig_.get<std::int64_t>("playerStartInitialGenRadius");
         if (!result329)
             return std::unexpected(std::move(result329.error()));
+        generation::Scope profile(generation::Stage::SpawnRegion);
         auto result330 = world.generate_region(
             RectI::integral(RectF(world.metadata_.playerStart, world.metadata_.playerStart))
                 .padded(std::move(*result329)));

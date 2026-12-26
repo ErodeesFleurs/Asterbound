@@ -6,7 +6,6 @@ import star.json_codec;
 import star.poly;
 import star.list;
 import star.bi_map;
-import star.casting;
 import star.vector;
 import star.game_types;
 import star.liquid_types;
@@ -26,6 +25,8 @@ import star.collision_block;
 import star.item_descriptor;
 import star.world_geometry;
 import star.dungeon_generator;
+import star.dungeon_placement;
+import star.generation_profile;
 import star.assets;
 import star.root;
 import star.content_runtime;
@@ -190,11 +191,6 @@ Rule::parse(Root& root, Json const& rule) {
     return std::optional<std::shared_ptr<Rule const>>();
 }
 
-std::expected<bool, StarException> Rule::check_tile_can_place(Vec2I,
-                                                              DungeonGeneratorWriter&) const {
-    return true;
-}
-
 bool Rule::overdrawable() const {
     return false;
 }
@@ -213,18 +209,6 @@ bool Rule::does_not_connect_to_part(String const&) const {
 
 bool Rule::check_part_combinations_allowed(StringMap<int> const&) const {
     return true;
-}
-
-bool Rule::requires_open() const {
-    return false;
-}
-
-bool Rule::requires_solid() const {
-    return false;
-}
-
-bool Rule::requires_liquid() const {
-    return false;
 }
 
 template <typename MaterialBrush>
@@ -704,23 +688,6 @@ std::expected<void, StarException> InvalidBrush::paint(Vec2I, Phase,
     return writer.root().logger().error("Invalid tile");
 }
 
-std::expected<bool, StarException> Tile::can_place(Vec2I position,
-                                                   DungeonGeneratorWriter& writer) const {
-    auto other = writer.other_dungeon_present(position);
-    if (!other)
-        return std::unexpected(std::move(other.error()));
-    if (*other || position[1] < 0)
-        return false;
-    for (auto const& rule : rules) {
-        auto allowed = rule->check_tile_can_place(position, writer);
-        if (!allowed)
-            return std::unexpected(std::move(allowed.error()));
-        if (!*allowed)
-            return false;
-    }
-    return true;
-}
-
 std::expected<void, StarException> Tile::place(Vec2I position, Phase phase,
                                                DungeonGeneratorWriter& writer) const {
     for (auto const& brush : brushes) {
@@ -742,27 +709,6 @@ bool Tile::uses_places() const {
 
 bool Tile::modifies_places() const {
     return !brushes.empty();
-}
-
-bool Tile::requires_open() const {
-    for (std::size_t i = 0; i < rules.size(); i++)
-        if (rules[i]->requires_open())
-            return true;
-    return false;
-}
-
-bool Tile::requires_solid() const {
-    for (std::size_t i = 0; i < rules.size(); i++)
-        if (rules[i]->requires_solid())
-            return true;
-    return false;
-}
-
-bool Tile::requires_liquid() const {
-    for (std::size_t i = 0; i < rules.size(); i++)
-        if (rules[i]->requires_liquid())
-            return true;
-    return false;
 }
 
 namespace {
@@ -982,6 +928,7 @@ std::expected<RectI, StarException> Part::placement_bounds(Vec2I origin) const {
 
 std::expected<bool, StarException> Part::collides_with_places(Vec2I pos,
                                                               Set<Vec2I> const& places) const {
+    generation::DetailScope profile(generation::Detail::Collision);
     if (overrideAllowAlways_)
         return true;
 
@@ -1018,36 +965,95 @@ std::expected<bool, StarException> Part::collides_with_places(Vec2I pos,
 
 std::expected<bool, StarException> Part::can_place(Vec2I pos,
                                                    DungeonGeneratorWriter& writer) const {
+    return can_place_(pos, writer);
+}
+
+std::expected<bool, StarException> Part::can_place(Vec2I pos,
+                                                   DungeonPlacementMap& placement) const {
+    return can_place_(pos, placement);
+}
+
+std::uint32_t Part::filter_shifts(Vec2I first, std::uint32_t candidates,
+                                  DungeonPlacementMap& placement) const {
+    if (!candidates)
+        return 0;
+
+    // An off-map event can overflow only after an earlier event rejected a
+    // lane. In that case let the scalar reader preserve short-circuit order.
+    auto last = WideTilePosition(first) + WideTilePosition{0, std::bit_width(candidates) - 1};
+    if (!tile_position_fits(last) || !tileOrigins_.contains(first) ||
+        !tileOrigins_.contains(Vec2I(last)))
+        return candidates;
+
+    // Sparse constraints usually reject a whole band before we need to walk
+    // the footprint. Brushless and repeated events remain in the exact plan.
+    for (auto const& check : placementChecks_) {
+        auto position = first + tileOffsets_[check.event];
+        auto const& rule = check.requirement;
+        using enum PlacementRequirement::Kind;
+        if (rule.kind == Liquid || rule.kind == Dry) {
+            std::uint32_t wet = 0;
+            for (auto lanes = candidates; lanes; lanes &= lanes - 1) {
+                int lane = std::countr_zero(lanes);
+                auto liquid = placement.check_liquid(position + Vec2I{0, lane});
+                // A prior collision or a winning shift may make this error
+                // unreachable. Stop filtering; retry in original reader order.
+                if (!liquid)
+                    return candidates;
+                if (*liquid)
+                    wet |= 1u << lane;
+            }
+            candidates &= rule.kind == Liquid ? wet : ~wet;
+        } else {
+            auto rows = placement.rows(position, candidates);
+            auto solid = rule.layer == TileLayer::Foreground ? rows.foreground : rows.background;
+            candidates &= ~rows.dungeon & (rule.kind == Solid ? solid : ~solid);
+        }
+        if (!candidates)
+            return 0;
+    }
+
+    // Even overrideAllowAlways parts must not overlap a previous dungeon.
+    for (auto offset : occupiedOffsets_) {
+        candidates &= ~placement.rows(first + offset, candidates).dungeon;
+        if (!candidates)
+            break;
+    }
+    return candidates;
+}
+
+template <typename Reader>
+std::expected<bool, StarException> Part::can_place_(Vec2I pos, Reader& reader) const {
+    generation::DetailScope profile(generation::Detail::Rules);
     if (overrideAllowAlways_)
         return true;
-    bool result = true;
-    auto checkTile = [&result, &writer](Vec2I position,
-                                        Tile const& tile) -> std::expected<bool, StarException> {
-        auto allowed = tile.can_place(position, writer);
-        if (!allowed)
-            return std::unexpected(std::move(allowed.error()));
-        result = *allowed;
-        return !result;
-    };
-    // Constraints and existing-dungeon checks also apply to brushless tiles.
-    auto visited =
-        tileOrigins_.contains(pos)
-            ? reader_->for_each_tile(
-                  [&](Vec2I offset, Tile const& tile) { return checkTile(pos + offset, tile); })
-            : reader_->for_each_tile(
-                  [&](Vec2I offset, Tile const& tile) -> std::expected<bool, StarException> {
-                      auto const position = WideTilePosition(pos) + WideTilePosition(offset);
-                      if (!tile_position_fits(position))
-                          return std::unexpected(invalid_tile_position());
-                      return checkTile(Vec2I(position), tile);
-                  });
-    if (!visited)
-        return std::unexpected(std::move(visited.error()));
-    return result;
+    bool const unchecked = tileOrigins_.contains(pos);
+    auto check = placementChecks_.begin();
+    for (std::size_t event = 0; event < tileOffsets_.size(); ++event) {
+        auto offset = tileOffsets_[event];
+        if (!unchecked && !tile_position_fits(WideTilePosition(pos) + WideTilePosition(offset)))
+            return std::unexpected(invalid_tile_position());
+        auto position = pos + offset;
+        auto other = reader.other_dungeon_present(position);
+        if (!other)
+            return std::unexpected(std::move(other.error()));
+        if (*other || position[1] < 0)
+            return false;
+        while (check != placementChecks_.end() && check->event == event) {
+            auto allowed = check->requirement.matches(position, reader);
+            if (!allowed)
+                return std::unexpected(std::move(allowed.error()));
+            if (!*allowed)
+                return false;
+            ++check;
+        }
+    }
+    return true;
 }
 
 std::expected<void, StarException> Part::place(Vec2I pos, Set<Vec2I> const& places,
                                                DungeonGeneratorWriter& writer) const {
+    generation::DetailScope profile(generation::Detail::Paint);
     auto const unchecked = paintOrigins_.contains(pos);
     for (auto phase : {Phase::ClearPhase, Phase::WallPhase, Phase::ModsPhase, Phase::ObjectPhase,
                        Phase::BiomeTreesPhase, Phase::BiomeItemsPhase, Phase::WirePhase,
@@ -1222,24 +1228,38 @@ std::expected<void, StarException> Part::scan_anchor_() {
             }
 
             auto const y = pos.y();
-            if (y < lowestAir && tile.requires_open())
-                lowestAir = y;
-            if (y > highestGround && (tile.requires_solid() || tile.requires_liquid()))
-                highestGround = y;
+            for (auto const& rule : tile.rules) {
+                auto requirement = rule->placement_requirement();
+                if (!requirement)
+                    continue;
+                if (!overrideAllowAlways_)
+                    placementChecks_.push_back({tileOffsets_.size(), *requirement});
 
-            // Placement level and anchor centroid have distinct rule semantics and
-            // initial extrema. Keep the first solid/air point at tied heights.
-            if (y > placementGround_.y() || y < placementAir_.y() || y > placementLiquid) {
-                for (auto const& rule : tile.rules) {
-                    if (y > placementGround_.y() && is<WorldGenMustContainSolidRule>(rule))
-                        placementGround_ = pos;
-                    if (y < placementAir_.y() && is<WorldGenMustContainAirRule>(rule))
-                        placementAir_ = pos;
-                    if (y > placementLiquid && (is<WorldGenMustContainLiquidRule>(rule) ||
-                                                is<WorldGenMustNotContainLiquidRule>(rule)))
-                        placementLiquid = y;
+                // Dry raises the placement level but never supports the anchor.
+                using enum PlacementRequirement::Kind;
+                switch (requirement->kind) {
+                    case Air:
+                        lowestAir = std::min(lowestAir, y);
+                        if (y < placementAir_.y())
+                            placementAir_ = pos;
+                        break;
+                    case Solid:
+                        if (y > highestGround)
+                            highestGround = y;
+                        if (y > placementGround_.y())
+                            placementGround_ = pos;
+                        break;
+                    case Liquid:
+                        if (y > highestGround)
+                            highestGround = y;
+                        [[fallthrough]];
+                    case Dry:
+                        placementLiquid = std::max(placementLiquid, y);
+                        break;
                 }
             }
+            if (!overrideAllowAlways_)
+                tileOffsets_.push_back(pos);
             return false;
         });
     if (!visited)
@@ -1263,33 +1283,6 @@ std::expected<void, StarException> Part::scan_anchor_() {
 
     anchorPoint_ = {x, static_cast<int>(y)};
     return {};
-}
-
-std::expected<bool, StarException>
-WorldGenMustContainSolidRule::check_tile_can_place(Vec2I position,
-                                                   DungeonGeneratorWriter& writer) const {
-    return writer.check_solid(position, layer);
-}
-
-std::expected<bool, StarException>
-WorldGenMustContainAirRule::check_tile_can_place(Vec2I position,
-                                                 DungeonGeneratorWriter& writer) const {
-    return writer.check_open(position, layer);
-}
-
-std::expected<bool, StarException>
-WorldGenMustContainLiquidRule::check_tile_can_place(Vec2I position,
-                                                    DungeonGeneratorWriter& writer) const {
-    return writer.check_liquid(position);
-}
-
-std::expected<bool, StarException>
-WorldGenMustNotContainLiquidRule::check_tile_can_place(Vec2I position,
-                                                       DungeonGeneratorWriter& writer) const {
-    auto liquid = writer.check_liquid(position);
-    if (!liquid)
-        return std::unexpected(std::move(liquid.error()));
-    return !*liquid;
 }
 
 Connector::Connector(Part const& part, String value, bool forwardOnly, Direction direction,
@@ -1581,6 +1574,7 @@ std::expected<void, StarException> DungeonGeneratorWriter::flush_liquids() {
 }
 
 std::expected<List<RectI>, StarException> DungeonGeneratorWriter::flush() {
+    generation::DetailScope profile(generation::Detail::Flush);
     auto geometry = facade_.get_world_geometry();
     auto displace = [&](Vec2I pos) -> Vec2I { return geometry.xwrap(pos); };
     auto displaceFloat = [&](Vec2F pos) -> Vec2F { return geometry.xwrap(pos); };
@@ -1615,6 +1609,7 @@ std::expected<List<RectI>, StarException> DungeonGeneratorWriter::flush() {
         }
     }
 
+    profile.next(generation::Detail::Blend);
     if (!terrainBlendingVertices.empty())
         if (auto applied =
                 facade_.mark_terrain(PolyF::convex_hull(std::move(terrainBlendingVertices)));
@@ -1625,18 +1620,21 @@ std::expected<List<RectI>, StarException> DungeonGeneratorWriter::flush() {
             !applied)
             return std::unexpected(std::move(applied.error()));
 
+    profile.next(generation::Detail::Materials);
     for (auto iter = backgroundMaterial_.begin(); iter != backgroundMaterial_.end(); iter++)
         if (auto applied =
                 facade_.set_background_material(displace(iter->first), iter->second.material,
                                                 iter->second.hueshift, iter->second.colorVariant);
             !applied)
             return std::unexpected(std::move(applied.error()));
+    profile.next(generation::Detail::Foreground);
     for (auto iter = foregroundMaterial_.begin(); iter != foregroundMaterial_.end(); iter++)
         if (auto applied =
                 facade_.set_foreground_material(displace(iter->first), iter->second.material,
                                                 iter->second.hueshift, iter->second.colorVariant);
             !applied)
             return std::unexpected(std::move(applied.error()));
+    profile.next(generation::Detail::Materials);
     for (auto iter = foregroundMod_.begin(); iter != foregroundMod_.end(); iter++)
         if (auto applied = facade_.set_foreground_mod(displace(iter->first), iter->second.mod,
                                                       iter->second.hueshift);
@@ -1648,6 +1646,7 @@ std::expected<List<RectI>, StarException> DungeonGeneratorWriter::flush() {
             !applied)
             return std::unexpected(std::move(applied.error()));
 
+    profile.next(generation::Detail::Objects);
     List<Vec2I> sortedPositions = objects_.keys();
     sort_by_key(sortedPositions, [](Vec2I pos) { return pos[1] + pos[0] / 1000.0f; });
     for (auto pos : sortedPositions) {
@@ -1658,6 +1657,7 @@ std::expected<List<RectI>, StarException> DungeonGeneratorWriter::flush() {
             return std::unexpected(std::move(applied.error()));
     }
 
+    profile.next(generation::Detail::Flush);
     for (auto const& [position, placement] : vehicles_) {
         auto const& [vehicleName, parameters] = placement;
         if (auto applied = facade_.place_vehicle(displaceFloat(position), vehicleName, parameters);
@@ -1679,11 +1679,13 @@ std::expected<List<RectI>, StarException> DungeonGeneratorWriter::flush() {
             return std::unexpected(std::move(applied.error()));
     }
 
+    profile.next(generation::Detail::Actors);
     for (auto& npc : npcs_) {
         if (auto applied = facade_.spawn_npc(displaceFloat(npc.first), npc.second); !applied)
             return std::unexpected(std::move(applied.error()));
     }
 
+    profile.next(generation::Detail::Flush);
     for (auto& stagehand : stagehands_) {
         if (auto applied =
                 facade_.spawn_stagehand(displaceFloat(stagehand.first), stagehand.second);
@@ -1714,6 +1716,7 @@ std::expected<List<RectI>, StarException> DungeonGeneratorWriter::flush() {
         if (auto applied = facade_.set_liquid(displace(iter->first), iter->second); !applied)
             return std::unexpected(std::move(applied.error()));
 
+    profile.next(generation::Detail::TileIds);
     for (auto const& [position, dungeonId] : dungeonIds_)
         if (auto applied = facade_.set_dungeon_id_at(position, dungeonId); !applied)
             return std::unexpected(std::move(applied.error()));
@@ -1802,6 +1805,7 @@ DungeonDefinitions::get_metadata(String const& name) const {
 
 std::expected<std::shared_ptr<DungeonDefinition>, StarException>
 DungeonDefinitions::read_definition_(String const& path) const {
+    generation::DetailScope profile(generation::Detail::Read);
     auto reads = root().content().observe(*this);
     auto load = [&]() -> std::expected<std::shared_ptr<DungeonDefinition>, StarException> {
         auto assets = this->root().assets();
@@ -1824,6 +1828,7 @@ DungeonDefinitions::read_definition_(String const& path) const {
 
 std::expected<std::shared_ptr<DungeonDefinition>, StarException>
 DungeonDefinition::create(Root& root, JsonObject const& definition, String const& directory) {
+    generation::DetailScope profile(generation::Detail::Parse);
     auto result = std::shared_ptr<DungeonDefinition>(new DungeonDefinition(root));
     result->directory_ = directory;
     auto metadataValue = definition.get("metadata");
@@ -1985,6 +1990,7 @@ DungeonGenerator::DungeonGenerator(Root& root, std::shared_ptr<DungeonDefinition
 std::expected<DungeonGenerator, StarException>
 DungeonGenerator::create(Root& root, String const& dungeonName, std::uint64_t seed,
                          float threatLevel, std::optional<DungeonId> dungeonId) {
+    generation::DetailScope profile(generation::Detail::Lookup);
     auto definitions = root.content().get<DungeonDefinitions>();
     if (!definitions)
         return std::unexpected(std::move(definitions.error()));
@@ -1997,6 +2003,7 @@ DungeonGenerator::create(Root& root, String const& dungeonName, std::uint64_t se
 std::expected<std::optional<DungeonBuildResult>, StarException>
 DungeonGenerator::generate(DungeonGeneratorWorldFacade& facade, Vec2I position,
                            bool markSurfaceAndTerrain, bool forcePlacement) {
+    generation::DetailScope profile(generation::Detail::Anchor);
     String name = def_->name();
     auto generate = [&]() -> std::expected<std::optional<DungeonBuildResult>, StarException> {
         dungeon::DungeonGeneratorWriter writer(root(), facade,
@@ -2079,6 +2086,7 @@ bool within_dungeon_radius(WidePosition const& delta, int radius) {
 std::expected<DungeonBuildResult, StarException>
 DungeonGenerator::build_dungeon(dungeon::Part const& anchor, Vec2I basePos,
                                 dungeon::DungeonGeneratorWriter& writer, bool forcePlacement) {
+    generation::DetailScope profile(generation::Detail::Assembly);
     writer.reset();
 
     Deque<std::pair<std::reference_wrapper<dungeon::Part const>, Vec2I>> openSet;
@@ -2092,6 +2100,7 @@ DungeonGenerator::build_dungeon(dungeon::Part const& anchor, Vec2I basePos,
 
     auto placePart = [&](dungeon::Part const& part,
                          Vec2I const& placePos) -> std::expected<void, StarException> {
+        generation::DetailScope partProfile(generation::Detail::Part);
         auto partBounds = part.placement_bounds(placePos);
         if (!partBounds)
             return std::unexpected(std::move(partBounds.error()));

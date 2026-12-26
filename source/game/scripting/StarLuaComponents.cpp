@@ -14,6 +14,7 @@ import star.ref_ptr;
 import star.logging;
 import star.output_proxy;
 import star.content_runtime;
+import star.generation_profile;
 import std;
 import star.string;
 import star.lua;
@@ -193,6 +194,7 @@ std::shared_ptr<LuaRoot> const& LuaBaseComponent::lua_root() {
 }
 
 std::expected<bool, StarException> LuaBaseComponent::init() {
+    generation::DetailScope profile(generation::Detail::Lua);
     if (activeCalls_ != 0) {
         initPending_ = true;
         pendingUninit_.reset();

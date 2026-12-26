@@ -222,6 +222,44 @@ stress_benchmarks -bootconfig "$BOOT" \
   --benchmark_filter='^Stress/(Save/ConcurrentWorlds/1|Network/Clients/4|Liquid/Cells/4096)/'
 ```
 
+### Planet generation
+
+Build `generation_benchmark` with `STAR_BUILD_BENCHMARKS=ON`. Run each case in a
+fresh process with a private boot configuration and identical assets:
+
+```sh
+generation_benchmark -bootconfig "$BOOT" -planet garden -seed 1234 -regions 16
+generation_benchmark -bootconfig "$BOOT" -planet ocean -seed 1234 -route random -regions 8
+```
+
+The small terrestrial fixture uses an ephemeral world. `-coordinate` replaces
+both planet and seed with a visitable celestial body. `creation_ms` covers
+parameter lookup, template construction and server creation, not asset startup,
+travel, client loading or shutdown. `-regions 0` measures creation alone.
+The surface route starts at x=0 at the nominal surface height, advancing one
+request width (default 32 tiles) horizontally with wrap. Random requests use
+seeded centers across the world. Requests can overlap already generated terrain;
+compare stage counts as well as latencies. `stage` rows give phase, name, calls,
+inclusive ms and self ms. Only self times plus `other_ms` sum to phase time;
+nested sector generation also appears inside the spawn and dungeon timings.
+Exploration times include only synchronous generation calls, not progress output.
+
+Add `-detail 1` for a separate diagnostic run. `detail` rows give phase, parent
+stage, operation, calls, inclusive ms and self ms. Omitted operations have zero
+calls. Sum self times and `detail_other` to recover the parent stage's **self**
+time. `lookup` includes cache misses (`read`), which include part construction
+(`parse`). `foreground` includes collision updates; `blend` measures terrain
+registration, not later terrain sampling. `objects` and `actors` are batches,
+not entity counts. `register` includes entity initialization, `lua` measures
+Lua component initialization, and `sample` includes worker joins. `micro_trials`
+counts sorted microdungeon candidates only, actual placement attempts and successful
+draws. `micro_shifts` counts in-bounds vertical offsets, offsets rejected by the
+bitmap filter, and offsets reaching full anchor validation. A winner can leave
+later offsets untested. `decoration_candidates` counts ordinary items queued for
+sector finalization, not successful entity spawns. Compare generated sector counts
+and successful draws before comparing timings; older candidate totals also
+included ordinary decorations.
+
 ### Choosing a workload
 
 | Question | Measure | Do not infer |

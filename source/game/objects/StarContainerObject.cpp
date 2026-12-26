@@ -1,4 +1,5 @@
 import star.output_proxy;
+import star.generation_profile;
 import star.json_extra;
 import star.json;
 import star.id_map;
@@ -200,6 +201,7 @@ ContainerObject::ContainerObject(ConstructionKey, Root& root)
 std::expected<std::shared_ptr<ContainerObject>, StarException>
 ContainerObject::create(Root& rootContext, std::shared_ptr<ObjectConfig const> config,
                         Json const& parameters) {
+    generation::DetailScope profile(generation::Detail::ContainerCreate);
     auto object = std::make_shared<ContainerObject>(ConstructionKey{}, rootContext);
     auto operation1 = object->initialize(std::move(config), parameters);
     if (!operation1)
@@ -234,6 +236,7 @@ ContainerObject::create(Root& rootContext, std::shared_ptr<ObjectConfig const> c
 
 std::expected<void, StarException> ContainerObject::init(World& world, EntityId entityId,
                                                          EntityMode mode) {
+    generation::DetailScope profile(generation::Detail::ContainerInit);
     if (mode == EntityMode::Master)
         interactive.set(true);
     auto operation1 = Object::init(world, entityId, mode);

@@ -58,6 +58,7 @@ import star.json_extra;
 import star.material_types;
 import star.material_database;
 import star.world_generation;
+import star.dungeon_placement;
 import star.rect;
 import star.object;
 import star.object_database;
@@ -729,6 +730,102 @@ const GameTestRegistration ENVIRONMENT_EDIT(
         auto after = (*layout)->to_json();
         ASSERT_TRUE(after);
         EXPECT_EQ(*before, *after);
+    });
+
+const GameTestRegistration DUNGEON_PLACEMENT_MAP(
+    "MicroDungeonPlacement", "AnchorMapsRespectSeamsLayerSemanticsAndInterveningEdits",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto file = File::ephemeral_file(root.random());
+        ASSERT_TRUE(file);
+        auto created = WorldServer::create(root, Vec2U{134, 99}, std::move(*file));
+        ASSERT_TRUE(created) << created.error().what();
+        auto& world = **created;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        auto& storage = WorldServerTestAccess::world_storage(world);
+        auto materials = root.content().get<MaterialDatabase>();
+        ASSERT_TRUE(materials);
+        auto dirt = (*materials)->material_id("dirt");
+        auto stone = (*materials)->material_id("cobblestone");
+        ASSERT_TRUE(dirt && stone);
+        auto chair =
+            populate_lifecycle_sector(root, world, storage, {1, 1}, "anchor-chair", *dirt, *stone);
+        ASSERT_TRUE(chair) << chair.error().what();
+        auto tiles = storage.tile_array();
+        Vec2I const last{133, 31};
+        for (Vec2I pos :
+             {last, Vec2I{0, 31}, Vec2I{31, 32}, Vec2I{32, 32}, Vec2I{5, 31}, Vec2I{133, 98}}) {
+            ASSERT_TRUE(storage.load_sector(tiles->sector_for(pos)));
+            auto& tile = tiles->modify_tile(pos)->get();
+            tile.foreground = pos == last ? *dirt : EMPTY_MATERIAL_ID;
+            tile.background = pos == last ? NULL_MATERIAL_ID : *stone;
+            tile.dungeonId = pos == last ? 33 : NO_DUNGEON_ID;
+        }
+        ASSERT_TRUE(world.set_tile_protection(33, true));
+        DungeonGeneratorWorld live(world, false);
+        {
+            DungeonPlacementMap map(world);
+            EXPECT_EQ(map.occupied(chair->position, TileLayer::Foreground), true);
+            EXPECT_EQ(map.check_open(chair->position, TileLayer::Foreground), true);
+            EXPECT_EQ(map.occupied(chair->position, TileLayer::Background), true);
+            EXPECT_EQ(map.check_open(last, TileLayer::Background), true);
+            EXPECT_TRUE(map.protected_tile({-1, 31}));
+            EXPECT_EQ(map.other_dungeon_present({267, 31}), true);
+            // Same local column in sectors 4 and 0; interleave row 31, the
+            // partial top edge and invalid rows with repeated wrapped probes.
+            for (auto pos : {last, Vec2I{5, 31}, Vec2I{-1, 31}, Vec2I{134, 31}, Vec2I{31, 32},
+                             Vec2I{32, 32}, Vec2I{-1, 98}, Vec2I{-1, 99}, Vec2I{5, -1}, last}) {
+                for (auto layer : {TileLayer::Foreground, TileLayer::Background}) {
+                    auto solid = live.check_solid(pos, layer);
+                    auto open = live.check_open(pos, layer);
+                    auto occupied = world.tile_is_occupied(pos, layer);
+                    ASSERT_TRUE(solid && open && occupied);
+                    EXPECT_EQ(map.check_solid(pos, layer), *solid);
+                    EXPECT_EQ(map.check_open(pos, layer), *open);
+                    EXPECT_EQ(map.occupied(pos, layer), *occupied);
+                }
+                EXPECT_EQ(map.other_dungeon_present(pos), world.dungeon_id(pos) != NO_DUNGEON_ID);
+                EXPECT_EQ(map.protected_tile(pos), world.is_tile_protected(pos));
+            }
+            EXPECT_EQ(map.check_liquid(last), false);
+        }
+        auto edited = world.modify_server_tile({-1, 31});
+        ASSERT_TRUE(edited && *edited);
+        (*edited)->get().foreground = EMPTY_MATERIAL_ID;
+        (*edited)->get().background = *dirt;
+        world.set_tile_protection_enabled(false);
+        WorldRegion region;
+        region.regionLiquids.oceanLiquid = 1;
+        region.regionLiquids.oceanLiquidLevel = 32;
+        auto layout =
+            WorldLayout::create(root,
+                                JsonObject{{"worldSize", JsonArray{134, 99}},
+                                           {"biomes", JsonArray{}},
+                                           {"terrainSelectors", JsonArray{}},
+                                           {"layers",
+                                            JsonArray{JsonObject{{"yStart", 0},
+                                                                 {"boundaries", JsonArray{}},
+                                                                 {"cells",
+                                                                  JsonArray{region.to_json()}}}}},
+                                           {"regionBlending", 1},
+                                           {"playerStartSearchRegions", JsonArray{}}});
+        ASSERT_TRUE(layout) << layout.error().what();
+        world.world_template()->set_world_layout(*layout);
+        {
+            DungeonPlacementMap map(world);
+            EXPECT_FALSE(map.protected_tile(last));
+            EXPECT_EQ(map.other_dungeon_present(last), true);
+            EXPECT_EQ(map.check_open(last, TileLayer::Foreground), true);
+            EXPECT_EQ(map.check_solid(last, TileLayer::Background), true);
+            EXPECT_EQ(map.check_liquid({-1, 31}), true);
+            EXPECT_EQ(map.check_liquid(last), true);
+            EXPECT_EQ(map.check_liquid({133, 32}), false);
+        }
+        world.set_tile_protection_enabled(true);
+        ASSERT_TRUE(live.set_dungeon_id_at(last, NO_DUNGEON_ID));
+        DungeonPlacementMap after(world);
+        EXPECT_EQ(after.other_dungeon_present({-1, 31}), false);
+        EXPECT_FALSE(after.protected_tile(last));
     });
 
 const GameTestRegistration FINALIZE_BIOME_LAYERS(

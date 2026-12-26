@@ -9,7 +9,8 @@ import star.vector;
 
 namespace Star {
 class Root;
-}
+class WorldServer;
+}  // namespace Star
 
 export module star.micro_dungeon;
 
@@ -26,7 +27,15 @@ public:
     generate(RectI const& bounds, String const& dungeonName, Vec2I const& position,
              std::uint64_t seed, float threatLevel, DungeonGeneratorWorldFacade& facade,
              bool forcePlacement = false);
+    [[nodiscard]] std::expected<std::optional<DungeonBuildResult>, StarException>
+    generate(RectI const& bounds, String const& dungeonName, Vec2I const& position,
+             std::uint64_t seed, float threatLevel, WorldServer& world);
 private:
+    [[nodiscard]] std::expected<std::optional<DungeonBuildResult>, StarException>
+    generate_(RectI const& bounds, String const& dungeonName, Vec2I const& position,
+              std::uint64_t seed, float threatLevel, DungeonGeneratorWorldFacade& facade,
+              bool forcePlacement,
+              std::optional<std::reference_wrapper<WorldServer const>> placementWorld);
     bool generating_ = false;
 };
 

@@ -255,6 +255,7 @@ let
     "ownership_benchmarks"
     "performance_benchmarks"
     "stress_benchmarks"
+    "generation_benchmark"
     "world_replay"
     "worker_benchmarks"
     "allocator_benchmarks"

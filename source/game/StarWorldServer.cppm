@@ -538,6 +538,7 @@ private:
     friend struct WorldServerTestAccess;
     friend class LiquidWorld;
     friend class FallingBlocksWorld;
+    friend class DungeonPlacementMap;
 
     enum class UpdateTiming {
         Wiring,

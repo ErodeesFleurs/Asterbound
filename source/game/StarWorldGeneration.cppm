@@ -264,15 +264,9 @@ private:
         QueuedPlacementState state = QueuedPlacementState::Pending;
     };
 
-    struct MicroDungeonTrial {
-        WorldTemplate::MicroDungeonItem item;
-        // Zero means natural; other values index the sector's own queue snapshot.
-        std::size_t queueOrder;
-    };
-
     struct MicroDungeonProgress {
         List<std::shared_ptr<QueuedPlacement>> queue;
-        List<MicroDungeonTrial> trials;
+        List<WorldTemplate::MicroDungeonItem> trials;
         std::size_t nextTrial = 0;
         std::optional<Set<Vec2I>> modifiedTiles;
         std::size_t nextTile = 0;

@@ -64,6 +64,7 @@ import star.plant;
 import star.celestial_types;
 import star.sky_parameters;
 import star.world_template;
+import star.generation_profile;
 import star.plant_database;
 import star.biome_placement;
 import star.spawn_type_database;
@@ -878,200 +879,140 @@ bool WorldTemplate::breathable(int, int) const {
     return true;
 }
 
-template <typename Sink>
-std::expected<void, StarException>
-WorldTemplate::sample_biome_items_(int x, int y, List<BiomeItemDistribution> const& distributions,
-                                   BiomePlacementArea area, std::optional<BiomePlacementMode> mode,
-                                   Sink&& sink)
-requires biome_item_sink<Sink, BiomeItemSite&, Vec2I, float, BiomeItem const&>
-{
-    auto siteForMode = [&](BiomePlacementMode placementMode) -> std::optional<BiomeItemSite> {
-        if (area == BiomePlacementArea::Surface) {
-            if (placementMode == BiomePlacementMode::Floor)
-                return BiomeItemSite::Surface;
-            if (placementMode == BiomePlacementMode::Ocean)
-                return BiomeItemSite::Ocean;
-        } else if (area == BiomePlacementArea::Underground) {
-            if (placementMode == BiomePlacementMode::Floor)
-                return BiomeItemSite::CaveFloor;
-            if (placementMode == BiomePlacementMode::Ceiling)
-                return BiomeItemSite::CaveCeiling;
-            if (placementMode == BiomePlacementMode::Background)
-                return BiomeItemSite::CaveBackground;
-        }
-        return std::nullopt;
-    };
-
-    for (auto const& distribution : distributions) {
-        auto placementMode = distribution.mode();
-        if (mode && placementMode != *mode)
-            continue;
-        auto site = siteForMode(placementMode);
-        if (!site)
-            continue;
-        auto item = distribution.item_at(x, y);
-        if (!item)
-            return std::unexpected(std::move(item.error()));
-        if (*item)
-            sink(*site, Vec2I(x, y), distribution.priority(), (**item).get());
-    }
-    return {};
-}
-
-std::expected<void, StarException> WorldTemplate::add_potential_biome_items(
-    int x, int y, PotentialBiomeItems& items, List<BiomeItemDistribution> const& distributions,
-    BiomePlacementArea area, std::optional<BiomePlacementMode> mode) const {
-    return sample_biome_items_(x, y, distributions, area, mode,
-                               [&](BiomeItemSite site, Vec2I const& position, float priority,
-                                   BiomeItem const& item) {
-                                   items.bucket(site).emplace_back(item, position, priority);
-                               });
-}
-
-std::expected<void, StarException>
-WorldTemplate::sample_micro_dungeon_items_(int x, int y, PotentialMicroDungeonItems& items,
-                                           List<BiomeItemDistribution> const& distributions,
-                                           BiomePlacementArea area,
-                                           std::optional<BiomePlacementMode> mode) {
-    return sample_biome_items_(x, y, distributions, area, mode,
-                               [&](BiomeItemSite site, Vec2I const& position, float priority,
-                                   BiomeItem const& item) {
-                                   std::shared_ptr<StringSet const> dungeonNames;
-                                   if (std::holds_alternative<MicroDungeonNames>(item))
-                                       dungeonNames = std::get<MicroDungeonNames>(item).names;
-                                   items.bucket(site).emplace_back(position, priority,
-                                                                   std::move(dungeonNames));
-                               });
-}
-
-std::expected<void, StarException> WorldTemplate::add_potential_micro_dungeon_items(
-    int x, int y, PotentialMicroDungeonItems& items,
-    List<BiomeItemDistribution> const& distributions) const {
-    auto surface =
-        sample_micro_dungeon_items_(x, y, items, distributions, BiomePlacementArea::Surface, {});
-    if (!surface)
-        return std::unexpected(std::move(surface.error()));
-    return sample_micro_dungeon_items_(x, y, items, distributions, BiomePlacementArea::Underground,
-                                       {});
-}
-
-template <natural_biome_distribution_visitor Visitor>
-std::expected<void, StarException>
-WorldTemplate::visit_natural_biome_distributions_(int x, int y, Visitor&& visitor) const {
+std::expected<WorldTemplate::BiomeItemSites, StarException>
+WorldTemplate::biome_item_sites_at(Vec2I position) const {
+    BiomeItemSites sites;
+    int y = position[1];
     if (!layout_ || y <= 0 || y >= static_cast<int>(geometry_.height()) - 1)
-        return {};
-    x = geometry_.xwrap(x);
-
-    auto blockBiome = [this, x](int sampleY)
-        -> std::expected<std::optional<std::reference_wrapper<Biome const>>, StarException> {
-        auto index = block_biome_index(x, sampleY);
-        if (!index)
-            return std::unexpected(std::move(index.error()));
-        if (*index == NULL_BIOME_INDEX)
-            return std::nullopt;
-        auto biome = layout_->get_biome(*index);
-        if (!biome)
-            return std::unexpected(std::move(biome.error()));
-        return std::cref(*biome->get());
-    };
-
-    auto lowerBlockBiome = blockBiome(y - 1);
-    if (!lowerBlockBiome)
-        return std::unexpected(std::move(lowerBlockBiome.error()));
-    auto upperBlockBiome = blockBiome(y + 1);
-    if (!upperBlockBiome)
-        return std::unexpected(std::move(upperBlockBiome.error()));
-    auto thisBlockBiome = blockBiome(y);
-    if (!thisBlockBiome)
-        return std::unexpected(std::move(thisBlockBiome.error()));
-
-    auto visit = [&](std::optional<std::reference_wrapper<Biome const>> const& biome,
-                     BiomePlacementArea area,
-                     BiomePlacementMode mode) -> std::expected<void, StarException> {
-        if (!biome)
-            return {};
-        auto const& placeables = area == BiomePlacementArea::Surface
-                                     ? biome->get().surfacePlaceables
-                                     : biome->get().undergroundPlaceables;
-        return visitor(x, y, placeables.itemDistributions, area, mode);
-    };
-
-    // Sampling order is distinct from the order in which valid buckets are appended.
-    auto sampled = visit(*lowerBlockBiome, BiomePlacementArea::Surface, BiomePlacementMode::Floor);
-    if (!sampled)
-        return std::unexpected(std::move(sampled.error()));
-    sampled = visit(*thisBlockBiome, BiomePlacementArea::Surface, BiomePlacementMode::Ocean);
-    if (!sampled)
-        return std::unexpected(std::move(sampled.error()));
-    sampled = visit(*lowerBlockBiome, BiomePlacementArea::Underground, BiomePlacementMode::Floor);
-    if (!sampled)
-        return std::unexpected(std::move(sampled.error()));
-    sampled = visit(*upperBlockBiome, BiomePlacementArea::Underground, BiomePlacementMode::Ceiling);
-    if (!sampled)
-        return std::unexpected(std::move(sampled.error()));
-    return visit(*thisBlockBiome, BiomePlacementArea::Underground, BiomePlacementMode::Background);
-}
-
-std::expected<void, StarException>
-WorldTemplate::potential_biome_items_at(int x, int y, PotentialBiomeItems& items) const {
-    return visit_natural_biome_distributions_(x, y,
-                                              [&](int sampleX, int sampleY,
-                                                  List<BiomeItemDistribution> const& distributions,
-                                                  BiomePlacementArea area,
-                                                  BiomePlacementMode mode) {
-                                                  return add_potential_biome_items(sampleX, sampleY,
-                                                                                   items,
-                                                                                   distributions,
-                                                                                   area, mode);
-                                              });
-}
-
-std::expected<void, StarException>
-WorldTemplate::potential_micro_dungeon_items_at(int x, int y,
-                                                PotentialMicroDungeonItems& items) const {
-    return visit_natural_biome_distributions_(x, y,
-                                              [&](int sampleX, int sampleY,
-                                                  List<BiomeItemDistribution> const& distributions,
-                                                  BiomePlacementArea area,
-                                                  BiomePlacementMode mode) {
-                                                  return sample_micro_dungeon_items_(sampleX,
-                                                                                     sampleY, items,
-                                                                                     distributions,
-                                                                                     area, mode);
-                                              });
-}
-
-std::expected<WorldTemplate::BiomeItemValidity, StarException>
-WorldTemplate::biome_item_validity_at(int x, int y) const {
-    if (y <= 0 || y >= static_cast<int>(geometry_.height()) - 1)
-        return BiomeItemValidity{};
-
-    x = geometry_.xwrap(x);
-
+        return sites;
+    auto x = geometry_.xwrap(position[0]);
     auto block = get_block_info_(x, y);
     if (!block)
         return std::unexpected(std::move(block.error()));
-
     if (block->biomeTransition)
-        return BiomeItemValidity{};
+        return sites;
 
-    auto blockAbove = get_block_info_(x, y + 1);
-    if (!blockAbove)
-        return std::unexpected(std::move(blockAbove.error()));
-    auto blockBelow = get_block_info_(x, y - 1);
-    if (!blockBelow)
-        return std::unexpected(std::move(blockBelow.error()));
+    if (block->oceanLiquid != EMPTY_LIQUID_ID && y == block->oceanLiquidLevel)
+        sites.ocean = block->blockBiomeIndex;
+    if (block->terrain && !block->foregroundCave)
+        return sites;
 
-    return BiomeItemValidity{!blockBelow->biomeTransition && blockBelow->terrain &&
-                                 !block->terrain && !blockBelow->foregroundCave,
-                             !blockBelow->biomeTransition && blockBelow->terrain &&
-                                 block->terrain && !blockBelow->foregroundCave &&
-                                 block->foregroundCave,
-                             !blockAbove->biomeTransition && blockAbove->terrain &&
-                                 block->terrain && !blockAbove->foregroundCave &&
-                                 block->foregroundCave,
-                             block->terrain && block->foregroundCave && !block->backgroundCave,
-                             block->oceanLiquid != EMPTY_LIQUID_ID && y == block->oceanLiquidLevel};
+    if (block->terrain) {
+        if (!block->backgroundCave)
+            sites.caveBackground = block->blockBiomeIndex;
+        auto above = get_block_info_(x, y + 1);
+        if (!above)
+            return std::unexpected(std::move(above.error()));
+        if (!above->biomeTransition && above->terrain && !above->foregroundCave)
+            sites.caveCeiling = above->blockBiomeIndex;
+    }
+    auto below = get_block_info_(x, y - 1);
+    if (!below)
+        return std::unexpected(std::move(below.error()));
+    if (!below->biomeTransition && below->terrain && !below->foregroundCave) {
+        if (block->terrain)
+            sites.caveFloor = below->blockBiomeIndex;
+        else
+            sites.surface = below->blockBiomeIndex;
+    }
+    return sites;
+}
+
+template <typename Item>
+std::expected<void, StarException>
+WorldTemplate::append_items_(Vec2I position, BiomeItemSites const& sites, List<Item>& output,
+                             std::size_t queueOrder,
+                             std::span<BiomeItemDistribution const> queued) const {
+    constexpr bool MICRO = std::same_as<Item, MicroDungeonItem>;
+    auto sample = [&](BiomeIndex index, BiomePlacementArea area,
+                      BiomePlacementMode mode) -> std::expected<void, StarException> {
+        auto distributions = queued;
+        if (!queueOrder) {
+            if (index == NULL_BIOME_INDEX)
+                return {};
+            auto biome = layout_->get_biome(index);
+            if (!biome)
+                return std::unexpected(std::move(biome.error()));
+            auto const& placeables = area == BiomePlacementArea::Surface
+                                         ? biome->get()->surfacePlaceables
+                                         : biome->get()->undergroundPlaceables;
+            distributions = placeables.itemDistributions;
+        }
+
+        for (auto const& distribution : distributions) {
+            if (distribution.mode() != mode)
+                continue;
+            if (MICRO ? !distribution.can_place_micro_dungeon()
+                      : !distribution.can_place_decoration())
+                continue;
+            auto item = distribution.item_at(position[0], position[1]);
+            if (!item)
+                return std::unexpected(std::move(item.error()));
+            if (!*item)
+                continue;
+            auto const& value = (**item).get();
+            if constexpr (MICRO) {
+                if (auto names = std::get_if<MicroDungeonNames>(&value))
+                    output.emplace_back(position, distribution.priority(), names->names,
+                                        queueOrder);
+            } else if (!std::holds_alternative<MicroDungeonNames>(value)) {
+                output.emplace_back(value, position, distribution.priority());
+            }
+        }
+        return {};
+    };
+
+    // Match the old bucket append order, not the old sampling order.
+    using enum BiomePlacementArea;
+    using enum BiomePlacementMode;
+    if (sites.surface)
+        if (auto result = sample(*sites.surface, Surface, Floor); !result)
+            return result;
+    if (sites.caveFloor)
+        if (auto result = sample(*sites.caveFloor, Underground, Floor); !result)
+            return result;
+    if (sites.caveCeiling)
+        if (auto result = sample(*sites.caveCeiling, Underground, Ceiling); !result)
+            return result;
+    if (sites.caveBackground)
+        if (auto result = sample(*sites.caveBackground, Underground, Background); !result)
+            return result;
+    if (sites.ocean)
+        return sample(*sites.ocean, Surface, Ocean);
+    return {};
+}
+
+std::expected<void, StarException>
+WorldTemplate::append_decorations(Vec2I position, BiomeItemSites const& sites,
+                                  List<BiomeItemPlacement>& output) const {
+    position[0] = geometry_.xwrap(position[0]);
+    return append_items_(position, sites, output, 0, {});
+}
+
+std::expected<void, StarException>
+WorldTemplate::append_micro_dungeons(Vec2I position, BiomeItemSites const& sites,
+                                     List<MicroDungeonItem>& output, std::size_t queueOrder,
+                                     std::span<BiomeItemDistribution const> queued) const {
+    if (!queueOrder)
+        position[0] = geometry_.xwrap(position[0]);
+    return append_items_(position, sites, output, queueOrder, queued);
+}
+
+std::expected<List<BiomeItemPlacement>, StarException>
+WorldTemplate::surface_decorations(Vec2I position) const {
+    // Explicit dungeon brushes request a surface even when the unmodified
+    // template would not have one at the painted tile.
+    List<BiomeItemPlacement> items;
+    if (!layout_ || position[1] <= 0 || position[1] >= static_cast<int>(geometry_.height()) - 1)
+        return items;
+    auto index = block_biome_index(position[0], position[1] - 1);
+    if (!index)
+        return std::unexpected(std::move(index.error()));
+    BiomeItemSites sites;
+    sites.surface = *index;
+    if (auto result = append_decorations(position, sites, items); !result)
+        return std::unexpected(std::move(result.error()));
+    return items;
 }
 
 std::expected<float, StarException> WorldTemplate::gravity() const {
@@ -1294,6 +1235,7 @@ WorldTemplate::custom_terrain_weighting_(int x, int y) const {
 }
 
 void WorldTemplate::clear_block_cache_() {
+    generation::DetailScope profile(generation::Detail::CacheClear);
     for (auto& cache : blockCaches_) {
         std::lock_guard lock(cache.mutex);
         cache.samples.clear();

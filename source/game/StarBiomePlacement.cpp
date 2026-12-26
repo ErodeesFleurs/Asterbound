@@ -583,6 +583,7 @@ BiomeItemDistribution::create(Root& root, Json const& config, std::uint64_t seed
             }
         }
     }
+    result.classify_items_();
     return result;
 }
 
@@ -671,16 +672,25 @@ BiomeItemDistribution::create(Assets const& assets, Json const& store) {
             return std::unexpected(std::move(weight.error()));
         result.weightedItems_.emplace_back(std::move(*item), std::move(*weight));
     }
+    result.classify_items_();
     return result;
 }
 
-bool BiomeItemDistribution::can_place_micro_dungeon() const {
-    auto isMicro = [](BiomeItem const& item) {
-        return std::holds_alternative<MicroDungeonNames>(item);
+void BiomeItemDistribution::classify_items_() {
+    // Stored distributions can mix variants. Never split their weights or
+    // change the random selection; classify only the active source list.
+    auto classify = [&](BiomeItem const& item) {
+        if (std::holds_alternative<MicroDungeonNames>(item))
+            hasDungeons_ = true;
+        else
+            hasDecorations_ = true;
     };
-    if (distribution_ == DistributionType::Random)
-        return blockProbability_ >= 0 && std::ranges::any_of(randomItems_, isMicro);
-    return std::ranges::any_of(weightedItems_, isMicro, &PeriodicWeightedItem::item);
+    if (distribution_ == DistributionType::Random) {
+        if (blockProbability_ >= 0)
+            std::ranges::for_each(randomItems_, classify);
+    } else {
+        std::ranges::for_each(weightedItems_, classify, &PeriodicWeightedItem::item);
+    }
 }
 
 std::expected<Json, StarException> BiomeItemDistribution::to_json() const {

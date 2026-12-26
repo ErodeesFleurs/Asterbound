@@ -144,6 +144,7 @@ target_sources(
         StarWorldClientThread.cppm
         StarTileSectorArray.cppm
         StarDungeonGenerator.cppm
+        StarDungeonPlacement.cppm
         StarRoot.cppm
         StarRootLoader.cppm
         scripting/StarEntityLuaBindings.cppm
@@ -196,6 +197,7 @@ target_sources(
         StarDungeonTMXPart.cppm
         StarMicroDungeon.cppm
         StarWorldGeneration.cppm
+        StarGenerationProfile.cppm
         StarDanceDatabase.cppm
         StarTechDatabase.cppm
         StarCodexDatabase.cppm
@@ -441,6 +443,7 @@ add_library(
   StarInput.cpp
   StarHumanoid.cpp
   StarDungeonGenerator.cpp
+  StarDungeonPlacement.cpp
   StarStoredFunctions.cpp
   StarTreasure.cpp
   StarNameGenerator.cpp

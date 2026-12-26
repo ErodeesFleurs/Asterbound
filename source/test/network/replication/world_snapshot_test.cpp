@@ -1645,6 +1645,105 @@ const GameTestRegistration PARALLEL_CACHED_TERRAIN_SAMPLING(
         EXPECT_EQ(offset, serial.size());
     });
 
+const GameTestRegistration BIOME_MIXED_SITES(
+    "WorldTemplate", "MixedDistributionsKeepOneWinnerAndOnlySampleEligibleSites",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto assets = root.assets();
+        ASSERT_TRUE(assets);
+        auto materials = root.content().get<MaterialDatabase>();
+        ASSERT_TRUE(materials);
+        auto dirt = (*materials)->material_id("dirt");
+        ASSERT_TRUE(dirt);
+        Biome biome;
+        biome.mainBlock = *dirt;
+        for (std::string_view mode : {"floor", "ceiling", "background"}) {
+            auto configured =
+                BiomeItemDistribution::create(root,
+                                              JsonObject{{"type", "microdungeon"},
+                                                         {"mode", String(mode)},
+                                                         {"microdungeons", JsonArray{"test"}},
+                                                         {"distribution",
+                                                          JsonObject{{"type", "random"},
+                                                                     {"blockProbability", 1}}}},
+                                              84);
+            ASSERT_TRUE(configured);
+            auto stored = configured->to_json();
+            ASSERT_TRUE(stored);
+            auto mixed =
+                stored->set("randomItems", JsonArray{JsonArray{"microDungeon", JsonArray{"test"}},
+                                                     JsonArray{"treasureBoxSet", "chest"}});
+            ASSERT_TRUE(mixed);
+            auto distribution = BiomeItemDistribution::create(**assets, *mixed);
+            ASSERT_TRUE(distribution);
+            if (distribution->mode() == BiomePlacementMode::Floor)
+                biome.surfacePlaceables.itemDistributions.push_back(*distribution);
+            biome.undergroundPlaceables.itemDistributions.push_back(std::move(*distribution));
+        }
+        auto encoded = biome.to_json();
+        ASSERT_TRUE(encoded);
+        Vec2U const size{64, 32};
+        WorldRegion region;
+        region.blockBiomeIndex = 1;
+        auto air = region.to_json();
+        region.terrainSelectorIndex = 1;
+        auto rock = region.to_json();
+        region.foregroundCaveSelectorIndex = 1;
+        auto cave = region.to_json();
+        auto layout =
+            WorldLayout::create(root,
+                                weighting_layout_store(size, 0,
+                                                       {weighting_layer(0, {rock}, {}),
+                                                        weighting_layer(8, {cave}, {}),
+                                                        weighting_layer(11, {rock}, {}),
+                                                        weighting_layer(16, {air}, {})},
+                                                       {*encoded},
+                                                       {weighting_selector(size, "constant",
+                                                                           {{"value", 1000}})}));
+        ASSERT_TRUE(layout) << layout.error().what();
+        auto world = WorldTemplate::create(root, size);
+        ASSERT_TRUE(world);
+        (*world)->set_world_layout(*layout);
+
+        unsigned dungeons = 0, decorations = 0;
+        for (int x = 0; x < 64; ++x) {
+            for (int y : {0, 7, 8, 9, 10, 11, 15, 16, 17, 31}) {
+                Vec2I pos{x, y};
+                auto sites = (*world)->biome_item_sites_at(pos);
+                ASSERT_TRUE(sites);
+                EXPECT_EQ(bool(sites->surface), y == 16);
+                EXPECT_EQ(bool(sites->caveFloor), y == 8);
+                EXPECT_EQ(bool(sites->caveBackground), y >= 8 && y <= 10);
+                EXPECT_EQ(bool(sites->caveCeiling), y == 10);
+                List<WorldTemplate::MicroDungeonItem> anchors;
+                List<BiomeItemPlacement> ordinary;
+                ASSERT_TRUE((*world)->append_micro_dungeons(pos, *sites, anchors));
+                ASSERT_TRUE((*world)->append_decorations(pos, *sites, ordinary));
+                // Compare each split pass to selection from the intact mixed pool.
+                unsigned expectedAnchors = 0, expectedOrdinary = 0;
+                for (auto const& distribution : biome.undergroundPlaceables.itemDistributions) {
+                    auto mode = distribution.mode();
+                    if (!((mode == BiomePlacementMode::Floor && (y == 8 || y == 16)) ||
+                          (mode == BiomePlacementMode::Ceiling && y == 10) ||
+                          (mode == BiomePlacementMode::Background && y >= 8 && y <= 10)))
+                        continue;
+                    auto selected = distribution.item_at(x, y);
+                    ASSERT_TRUE(selected && *selected);
+                    if (std::holds_alternative<MicroDungeonNames>((*selected)->get()))
+                        ++expectedAnchors;
+                    else
+                        ++expectedOrdinary;
+                }
+                EXPECT_EQ(anchors.size(), expectedAnchors);
+                EXPECT_EQ(ordinary.size(), expectedOrdinary);
+                dungeons += expectedAnchors;
+                decorations += expectedOrdinary;
+            }
+        }
+        EXPECT_GT(dungeons, 0u);
+        EXPECT_GT(decorations, 0u);
+    });
+
 const GameTestRegistration COMPACT_CANDIDATES_RETAIN_NAMES(
     "WorldTemplate", "CompactCandidatesRetainNamesAcrossSourceReplacement", [](GameTest& fixture) {
         auto& root = fixture.root();
@@ -1725,27 +1824,25 @@ const GameTestRegistration COMPACT_CANDIDATES_RETAIN_NAMES(
 
         List<BiomeItemDistribution> distributions;
         distributions.push_back(std::move(*queued));
-        WorldTemplate::PotentialMicroDungeonItems scratch;
-        if (!fixture.check((*world)->potential_micro_dungeon_items_at(-4, 5, scratch).has_value(),
-                           "sample the natural biome across the seam"))
-            return;
-        auto validity = (*world)->biome_item_validity_at(-4, 5);
-        if (!fixture.check(validity.has_value(), "evaluate terrain once for both sources"))
-            return;
-        std::vector<WorldTemplate::MicroDungeonItem> candidates;
-        auto append = [&](WorldTemplate::MicroDungeonItem&& item) {
-            candidates.push_back(std::move(item));
-        };
-        scratch.append_valid(*validity, append);
-        if (!fixture.check((*world)
-                               ->add_potential_micro_dungeon_items(-4, 5, scratch, distributions)
-                               .has_value(),
-                           "sample the queued distributions"))
-            return;
-        scratch.append_valid(*validity, append);
-        if (!fixture.check(candidates.size() == 3,
-                           "emit exactly two natural samples and one queued sample"))
-            return;
+        Vec2I const position{-4, 5};
+        auto sites = (*world)->biome_item_sites_at(position);
+        ASSERT_TRUE(sites && sites->ocean);
+        List<WorldTemplate::MicroDungeonItem> candidates;
+        ASSERT_TRUE((*world)->append_micro_dungeons(position, *sites, candidates));
+        ASSERT_TRUE(
+            (*world)->append_micro_dungeons(position, *sites, candidates, 1, distributions));
+        ASSERT_EQ(candidates.size(), 2u);
+        List<BiomeItemPlacement> decorations;
+        ASSERT_TRUE((*world)->append_decorations(position, *sites, decorations));
+        ASSERT_EQ(decorations.size(), 1u);
+        EXPECT_TRUE(std::holds_alternative<TreasureBoxSet>(decorations[0].item));
+        EXPECT_EQ(decorations[0].position, Vec2I(12, 5));
+        auto above = (*world)->biome_item_sites_at({-4, 6});
+        ASSERT_TRUE(above);
+        ASSERT_TRUE((*world)->append_micro_dungeons({-4, 6}, *above, candidates, 1, distributions));
+        ASSERT_TRUE((*world)->append_decorations({-4, 6}, *above, decorations));
+        EXPECT_EQ(candidates.size(), 2u);
+        EXPECT_EQ(decorations.size(), 1u);
 
         (*world)->set_world_layout({});
         distributions.clear();
@@ -1754,13 +1851,12 @@ const GameTestRegistration COMPACT_CANDIDATES_RETAIN_NAMES(
                         "retained candidates keep their name sets, not the original distributions"))
             return;
         fixture.check(candidates[0].position == Vec2I(12, 5) && candidates[0].priority == 0.5f &&
-                          !candidates[0].dungeonNames,
-                      "natural non-dungeon sample retains its priority and first append position");
-        fixture.check(candidates[1].position == Vec2I(12, 5) && candidates[1].dungeonNames &&
-                          candidates[1].dungeonNames->contains("natural-anchor"),
+                          candidates[0].queueOrder == 0 && candidates[0].dungeonNames &&
+                          candidates[0].dungeonNames->contains("natural-anchor"),
                       "natural candidate uses wrapped coordinates and keeps its original names");
-        fixture.check(candidates[2].position == Vec2I(-4, 5) && candidates[2].dungeonNames &&
-                          candidates[2].dungeonNames->contains("queued-anchor"),
+        fixture.check(candidates[1].position == Vec2I(-4, 5) && candidates[1].queueOrder == 1 &&
+                          candidates[1].dungeonNames &&
+                          candidates[1].dungeonNames->contains("queued-anchor"),
                       "queued candidate keeps its raw sampling coordinates and original names");
         candidates.clear();
         fixture.check(naturalNames.expired() && queuedNames.expired(),
@@ -3360,7 +3456,8 @@ const GameTestRegistration ACTOR_REPLICA_PRESENTATION(
                     EXPECT_EQ((*body)->emote_state(),
                               flying ? HumanoidEmote::Sad : HumanoidEmote::Happy);
                 } else {
-                    EXPECT_EQ(actor.animation_global_tag("stance"), String(flying ? "soar" : "rest"));
+                    EXPECT_EQ(actor.animation_global_tag("stance"),
+                              String(flying ? "soar" : "rest"));
                 }
             };
             auto present = [&](Actor& actor, int step, int frame) {
@@ -3369,7 +3466,8 @@ const GameTestRegistration ACTOR_REPLICA_PRESENTATION(
                 ASSERT_NO_FATAL_FAILURE(checkPose(actor, step == 2));
                 if constexpr (std::same_as<Actor, Monster>) {
                     struct Lights : NullRenderCallback {
-                        std::expected<void, StarException> add_light_source(LightSource light) override {
+                        std::expected<void, StarException>
+                        add_light_source(LightSource light) override {
                             positions.push_back(light.position);
                             return {};
                         }
@@ -3392,8 +3490,8 @@ const GameTestRegistration ACTOR_REPLICA_PRESENTATION(
                     if (step == 1) {
                         auto store = master->net_store(peer.rules);
                         ASSERT_TRUE(store) << store.error().what();
-                        auto entity = (*factory)->net_load_entity(master->entity_type(), *store,
-                                                                  peer.rules);
+                        auto entity =
+                            (*factory)->net_load_entity(master->entity_type(), *store, peer.rules);
                         ASSERT_TRUE(entity) << entity.error().what();
                         peer.actor = as<Actor>(*entity);
                         ASSERT_TRUE(peer.actor);
@@ -3434,7 +3532,8 @@ const GameTestRegistration ACTOR_REPLICA_PRESENTATION(
             ASSERT_TRUE(server.remove_entity(ID, false));
         };
 
-        JsonObject parameters{{"scripts", JsonArray{"/actor-decision.lua"}}, {"initialScriptDelta", 1}};
+        JsonObject parameters{{"scripts", JsonArray{"/actor-decision.lua"}},
+                              {"initialScriptDelta", 1}};
         auto npcs = (*root)->content().get<NpcDatabase>();
         ASSERT_TRUE(npcs);
         auto human = (*npcs)->generate_npc_variant("human", "villager", 1, 1234, parameters);

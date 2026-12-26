@@ -101,15 +101,17 @@ struct DungeonPartCapture final : DungeonGeneratorWorldFacade {
     std::expected<void, StarException> set_tile_protection(DungeonId, bool) override {
         return {};
     }
-    std::expected<bool, StarException> check_solid(Vec2I const&, TileLayer) override {
-        return true;
+    std::expected<bool, StarException> check_solid(Vec2I const&, TileLayer layer) override {
+        return !solidLayer || layer == *solidLayer;
     }
-    std::expected<bool, StarException> check_open(Vec2I const& pos, TileLayer) override {
+    std::expected<bool, StarException> check_open(Vec2I const& pos, TileLayer layer) override {
         openChecks.push_back(pos);
-        return true;
+        return !solidLayer || layer != *solidLayer;
     }
-    std::expected<bool, StarException> check_ocean_liquid(Vec2I const&) override {
-        return false;
+    std::expected<bool, StarException> check_ocean_liquid(Vec2I const& pos) override {
+        if (liquidError == pos)
+            return std::unexpected(StarException("ocean probe failed"));
+        return wet == pos || flood;
     }
     std::expected<DungeonId, StarException> get_dungeon_id_at(Vec2I const& pos) override {
         dungeonChecks.push_back(pos);
@@ -132,6 +134,9 @@ struct DungeonPartCapture final : DungeonGeneratorWorldFacade {
     }
 
     std::optional<Vec2I> blocked;
+    std::optional<TileLayer> solidLayer;
+    std::optional<Vec2I> wet, liquidError;
+    bool flood = false;
     List<Vec2I> dungeonChecks;
     List<Vec2I> openChecks;
     List<Vec2F> starts;
@@ -721,7 +726,8 @@ const GameTestRegistration DUNGEON_IMAGE_PAINT_PLAN(
         auto root = create_dungeon_image_root(fixture, *directory, "image-paint-plan",
                                               {{"first.png", 2, {red, green}},
                                                {"second.png", 2, {green, red}},
-                                               {"empty-random.png", 2, {blue, red}}});
+                                               {"empty-random.png", 2, {blue, red}},
+                                               {"shore.png", 2, {{1, 2, 3, 255}, {4, 5, 6, 255}}}});
         if (!check_dungeon_part_result(fixture, root, "create isolated image root"))
             return;
         (*root)->random().seed(781);
@@ -730,11 +736,15 @@ const GameTestRegistration DUNGEON_IMAGE_PAINT_PLAN(
     "tiles":[
       {"value":[255,0,0,255],"brush":[["random",[["playerstart"],["biomeitems"]]]]},
       {"value":[0,255,0,255],"brush":[],"rules":[["worldGenMustContainAirForeground"]]},
-      {"value":[0,0,255,255],"brush":[["random",[]]]}
+      {"value":[0,0,255,255],"brush":[["random",[]]]},
+      {"value":[1,2,3,255],"brush":[],"rules":[["worldGenMustContainSolidBackground"],
+        ["worldGenMustContainAirForeground"],["worldGenMustContainLiquid"]]},
+      {"value":[4,5,6,255],"brush":[],"rules":[["worldGenMustNotContainLiquid"]]}
     ],
     "parts":[
       {"name":"ordered","rules":[],"def":["image",["first.png","second.png"]]},
-      {"name":"empty-random","rules":[],"def":["image","empty-random.png"]}
+      {"name":"empty-random","rules":[],"def":["image","empty-random.png"]},
+      {"name":"shore","rules":[],"def":["image","shore.png"]}
     ]
   })JSON");
         if (!check_dungeon_part_result(fixture, config, "parse image dungeon definition"))
@@ -752,7 +762,29 @@ const GameTestRegistration DUNGEON_IMAGE_PAINT_PLAN(
             return;
         auto ordered = orderedEntry->get();
         auto emptyRandom = emptyEntry->get();
+        auto shoreEntry = (*definition)->parts().get("shore");
+        ASSERT_TRUE(shoreEntry);
+        auto shore = shoreEntry->get();
         definition->reset();  // Keep just the parts and their readers alive.
+
+        DungeonPartCapture coast;
+        dungeon::DungeonGeneratorWriter coastWriter(**root, coast, {}, {});
+        coast.solidLayer = TileLayer::Background;
+        coast.wet = Vec2I{10, 20};
+        EXPECT_EQ(shore->can_place({10, 20}, coastWriter), true);
+        EXPECT_EQ(shore->can_place({11, 20}, coastWriter), false);
+        coast.flood = true;
+        EXPECT_EQ(shore->can_place({10, 20}, coastWriter), false);
+        coast.flood = false;
+        coast.liquidError = Vec2I{11, 20};
+        check_dungeon_part_error(fixture, shore->can_place({10, 20}, coastWriter),
+                                 "ocean probe failed");
+        coast.liquidError = coast.wet;
+        coast.solidLayer = TileLayer::Foreground;
+        EXPECT_EQ(shore->can_place({10, 20}, coastWriter), false);
+        coast.solidLayer = TileLayer::Background;
+        check_dungeon_part_error(fixture, shore->can_place({10, 20}, coastWriter),
+                                 "ocean probe failed");
 
         DungeonPartCapture placement;
         dungeon::DungeonGeneratorWriter placementWriter(**root, placement, {}, {});

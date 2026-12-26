@@ -3,8 +3,12 @@ module;
 import std;
 import star.algorithm;
 import star.dungeon_generator;
+import star.dungeon_placement;
+import star.world_generation;
+import star.world_server;
 import star.format;
 import star.game_types;
+import star.generation_profile;
 import star.logging;
 import star.rect;
 import star.root;
@@ -21,6 +25,21 @@ std::expected<std::optional<DungeonBuildResult>, StarException>
 MicroDungeonFactory::generate(RectI const& bounds, String const& dungeonName, Vec2I const& position,
                               std::uint64_t seed, float threatLevel,
                               DungeonGeneratorWorldFacade& facade, bool forcePlacement) {
+    return generate_(bounds, dungeonName, position, seed, threatLevel, facade, forcePlacement, {});
+}
+
+std::expected<std::optional<DungeonBuildResult>, StarException>
+MicroDungeonFactory::generate(RectI const& bounds, String const& dungeonName, Vec2I const& position,
+                              std::uint64_t seed, float threatLevel, WorldServer& world) {
+    DungeonGeneratorWorld facade(world, false);
+    return generate_(bounds, dungeonName, position, seed, threatLevel, facade, false,
+                     std::cref(world));
+}
+
+std::expected<std::optional<DungeonBuildResult>, StarException> MicroDungeonFactory::generate_(
+    RectI const& bounds, String const& dungeonName, Vec2I const& position, std::uint64_t seed,
+    float threatLevel, DungeonGeneratorWorldFacade& facade, bool forcePlacement,
+    std::optional<std::reference_wrapper<WorldServer const>> placementWorld) {
     if (generating_)
         return std::unexpected(DungeonException("Not reentrant."));
     generating_ = true;
@@ -31,6 +50,7 @@ MicroDungeonFactory::generate(RectI const& bounds, String const& dungeonName, Ve
         return std::unexpected(std::move(generator.error()));
 
     auto generate = [&]() -> std::expected<std::optional<DungeonBuildResult>, StarException> {
+        generation::DetailScope profile(generation::Detail::Anchor);
         auto picked = generator->pick_anchor();
         if (!picked)
             return std::unexpected(std::move(picked.error()));
@@ -54,39 +74,74 @@ MicroDungeonFactory::generate(RectI const& bounds, String const& dungeonName, Ve
                     DungeonException("Dungeon anchor position is outside the coordinate range"));
             placement.emplace(anchorBase);
         } else {
-            static constexpr std::array PLACEMENT_SHIFTS{0, 1, 2, 3, -1, -2, -3};
-            Rect<std::int64_t> const wideBounds(bounds);
-            auto const anchorLastTile =
-                anchorBase + WidePosition(anchor.size()) - WidePosition{1, 1};
-            for (int dy : PLACEMENT_SHIFTS) {
-                WidePosition const shift{0, dy};
-                auto const shifted = anchorBase + shift;
-                if (!wideBounds.contains(shifted) || !wideBounds.contains(anchorLastTile + shift))
-                    continue;
-                Vec2I const pos(shifted);
-                bool collision = false;
-                for (auto offset : anchor.occupied_offsets()) {
-                    auto const occupied = shifted + WidePosition(offset);
-                    if (!std::in_range<int>(occupied[0]) || !std::in_range<int>(occupied[1]))
-                        return std::unexpected(DungeonException(
-                            "Dungeon tile position is outside the coordinate range"));
-                    auto dungeonId = facade.get_dungeon_id_at(Vec2I(occupied));
-                    if (!dungeonId)
-                        return std::unexpected(std::move(dungeonId.error()));
-                    if (*dungeonId != NO_DUNGEON_ID) {
-                        collision = true;
+            auto search = [&](auto& reader) -> std::expected<void, StarException> {
+                static constexpr std::array PLACEMENT_SHIFTS{0, 1, 2, 3, -1, -2, -3};
+                Rect<std::int64_t> const wideBounds(bounds);
+                auto const anchorLastTile =
+                    anchorBase + WidePosition(anchor.size()) - WidePosition{1, 1};
+                auto lane = [](int dy) { return 1u << (dy + 3); };
+                std::uint32_t candidates = 0;
+                for (int dy : PLACEMENT_SHIFTS) {
+                    WidePosition const shift{0, dy};
+                    if (wideBounds.contains(anchorBase + shift) &&
+                        wideBounds.contains(anchorLastTile + shift))
+                        candidates |= lane(dy);
+                }
+                if (!candidates)
+                    return {};
+                if constexpr (std::same_as<decltype(reader), DungeonPlacementMap&>) {
+                    auto const before = candidates;
+                    auto const first = anchorBase - WidePosition{0, 3};
+                    if (std::in_range<int>(first[1]))
+                        candidates = anchor.filter_shifts(Vec2I(first), candidates, reader);
+                    if (generation::gDetails) {
+                        generation::gDetails->inBounds += std::popcount(before);
+                        generation::gDetails->filtered += std::popcount(before ^ candidates);
+                    }
+                }
+                for (int dy : PLACEMENT_SHIFTS) {
+                    if (!(candidates & lane(dy)))
+                        continue;
+                    auto const shifted = anchorBase + WidePosition{0, dy};
+                    Vec2I const pos(shifted);
+                    bool collision = false;
+                    for (auto offset : anchor.occupied_offsets()) {
+                        auto const occupied = shifted + WidePosition(offset);
+                        if (!std::in_range<int>(occupied[0]) || !std::in_range<int>(occupied[1]))
+                            return std::unexpected(DungeonException(
+                                "Dungeon tile position is outside the coordinate range"));
+                        auto blocked = reader.other_dungeon_present(Vec2I(occupied));
+                        if (!blocked)
+                            return std::unexpected(std::move(blocked.error()));
+                        if (*blocked) {
+                            collision = true;
+                            break;
+                        }
+                    }
+                    if (collision)
+                        continue;
+                    if constexpr (std::same_as<decltype(reader), DungeonPlacementMap&>) {
+                        if (generation::gDetails)
+                            ++generation::gDetails->validated;
+                    }
+                    auto canPlace = anchor.can_place(pos, reader);
+                    if (!canPlace)
+                        return std::unexpected(std::move(canPlace.error()));
+                    if (*canPlace) {
+                        placement = pos;
                         break;
                     }
                 }
-                if (collision)
-                    continue;
-                auto canPlace = anchor.can_place(pos, writer);
-                if (!canPlace)
-                    return std::unexpected(std::move(canPlace.error()));
-                if (*canPlace) {
-                    placement = pos;
-                    break;
-                }
+                return {};
+            };
+            // Only the server's pure probes can share a view. Arbitrary facades
+            // may mutate on reads. End the view before any part can write.
+            if (placementWorld) {
+                DungeonPlacementMap map(placementWorld->get());
+                if (auto result = search(map); !result)
+                    return std::unexpected(std::move(result.error()));
+            } else if (auto result = search(writer); !result) {
+                return std::unexpected(std::move(result.error()));
             }
         }
         if (!placement)
