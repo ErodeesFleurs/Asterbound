@@ -463,6 +463,14 @@ UniverseClient::connect(UniverseConnection connection, bool allowAssetsMismatch,
                 if (*offered) {
                     info.try_emplace(CompressedPacketSocket::WORLD_START_FRAGMENTS_CAPABILITY, true);
                     transport->get().enable_world_start_receive();
+                    auto delta = protocolResponse->info.get<bool>(
+                        CompressedPacketSocket::WORLD_PROPERTY_DELTA_CAPABILITY, false);
+                    if (!delta)
+                        return std::unexpected(std::move(delta.error()));
+                    if (*delta) {
+                        info.try_emplace(CompressedPacketSocket::WORLD_PROPERTY_DELTA_CAPABILITY, true);
+                        transport->get().enable_property_deltas();
+                    }
                 }
             }
             request->info = std::move(info);

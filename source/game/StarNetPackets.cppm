@@ -562,6 +562,8 @@ struct WorldStartPacket : TypedPacket<WorldStartPacket, PacketType::WorldStart> 
     HashMap<DungeonId, bool> dungeonIdBreathable;
     StableHashSet<DungeonId> protectedDungeonIds;
     Json worldProperties;
+    // Server-side identity for per-connection property snapshots, not a wire field.
+    String propertyWorld;
     ConnectionId clientId;
     bool localInterpolationMode;
     WorldPermissions permissions;

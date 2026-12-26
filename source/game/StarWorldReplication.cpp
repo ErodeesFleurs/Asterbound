@@ -355,6 +355,7 @@ std::expected<bool, StarException> WorldServer::WorldReplication::admit(
     worldStartPacket->playerRespawn = world.metadata_.playerStart;
     worldStartPacket->respawnInWorld = world.metadata_.respawnInWorld;
     worldStartPacket->worldProperties = world.metadata_.worldProperties;
+    worldStartPacket->propertyWorld = world.world_id();
     worldStartPacket->dungeonIdGravity = world.metadata_.dungeonIdGravity;
     worldStartPacket->dungeonIdBreathable = world.metadata_.dungeonIdBreathable;
     worldStartPacket->protectedDungeonIds = world.metadata_.protectedDungeonIds;

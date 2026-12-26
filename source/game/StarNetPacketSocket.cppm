@@ -229,6 +229,11 @@ public:
 
     // Directional transport negotiation, independent of the packet layout.
     static constexpr char WORLD_START_FRAGMENTS_CAPABILITY[] = "asterboundWorldStartFragmentsV2";
+    static constexpr char WORLD_PROPERTY_DELTA_CAPABILITY[] = "asterboundWorldPropertyDeltaV1";
+    void enable_property_deltas();
+    // Only the server's ordered queue may advance a baseline at admission.
+    [[nodiscard]] std::expected<PreparedPacketBatch, StarException>
+    prepare_ordered(List<std::shared_ptr<Packet>> packets);
     void enable_world_start_send() noexcept {
         worldStartSend_ = true;
     }
@@ -244,6 +249,8 @@ private:
     bool useCompressionStream_ = false;
     bool worldStartSend_ = false;
     bool worldStartReceive_ = false;
+    struct PropertyHistory;
+    std::shared_ptr<PropertyHistory> propertyHistory_;
     struct IncomingWorld {
         ~IncomingWorld();
         [[nodiscard]] std::expected<void, StarException>
@@ -277,6 +284,7 @@ protected:
     bool world_start_expired() const {
         return incomingWorld_ && std::chrono::steady_clock::now() >= incomingWorld_->deadline;
     }
+    [[nodiscard]] std::expected<void, StarException> restore_properties(Packet& packet);
     [[nodiscard]] std::expected<void, StarException> check_world_frame(PacketType type);
     [[nodiscard]] std::expected<void, StarException>
     receive_world_fragment(std::span<char const> payload, List<std::shared_ptr<Packet>>& packets);

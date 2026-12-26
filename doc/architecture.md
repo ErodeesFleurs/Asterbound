@@ -198,6 +198,11 @@ origins are local to the running world, not part of saves or replication.
   scripts on these clients may initially see incomplete properties. The
   world template and each indivisible legacy property must still fit their
   respective 64 MiB frames. Local single-player entry does not use fragments.
+- Peers that also negotiate `asterboundWorldPropertyDeltaV1` retain the last
+  entry properties for the three most recently visited main worlds on this
+  connection. Revisiting one sends changed keys and explicit removals, not the
+  entire property map. Live updates do not change the entry baseline. Cache
+  misses and reconnects use full properties; templates still travel in full.
 - Decoders borrow packet bytes synchronously. Decoded fields own their data.
   Missing deltas still deliver an empty update to each entity owned by that
   connection. Do not suppress empty forwarding packets as redundant.

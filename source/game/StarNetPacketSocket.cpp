@@ -2,6 +2,7 @@ import std;
 import star.performance;
 import star.thread;
 import star.string;
+import star.json;
 import star.algorithm;
 import star.byte_array;
 import star.casting;
@@ -335,6 +336,178 @@ prepare_packet_batch(PacketList packets, PacketGrouping grouping, bool streaming
     return batch;
 }
 }  // namespace
+
+namespace {
+// Json equality allows 1 == 1.0. A property cache must preserve the actual
+// Lua number types, including in nested objects, and the sign of zero.
+bool same_property(Json const& a, Json const& b) {
+    if (a.type() != b.type())
+        return false;
+    switch (a.type()) {
+        case Json::Type::Float:
+            return std::bit_cast<std::uint64_t>(*a.as<double>()) ==
+                   std::bit_cast<std::uint64_t>(*b.as<double>());
+        case Json::Type::Array: {
+            auto const& left = a.array_ref()->get();
+            auto const& right = b.array_ref()->get();
+            return std::addressof(left) == std::addressof(right) ||
+                   std::ranges::equal(left, right, same_property);
+        }
+        case Json::Type::Object: {
+            auto const& left = a.object_ref()->get();
+            auto const& right = b.object_ref()->get();
+            if (std::addressof(left) == std::addressof(right))
+                return true;
+            if (left.size() != right.size())
+                return false;
+            for (auto const& [key, value] : left) {
+                auto found = right.find(key);
+                if (found == right.end() || !same_property(value, found->second))
+                    return false;
+            }
+            return true;
+        }
+        case Json::Type::String: {
+            auto const& left = a.string_ref()->get();
+            auto const& right = b.string_ref()->get();
+            return std::addressof(left) == std::addressof(right) || left == right;
+        }
+        default:
+            return a == b;
+    }
+}
+}  // namespace
+
+// Reliable FIFO transports make the preceding entry snapshot a shared
+// baseline. Live property updates do not mutate either endpoint's copy.
+struct CompressedPacketSocket::PropertyHistory {
+    struct Entry {
+        String world;
+        Json properties;
+        std::int64_t generation = 0;
+    };
+    std::array<Entry, 3> entries;
+    std::int64_t serial = 0;
+
+    auto lookup(String const& world) {
+        return std::ranges::find(entries, world, &Entry::world);
+    }
+
+    void remember(String world, Json properties) {
+        auto found = lookup(world);
+        if (found == entries.end())
+            found = std::prev(entries.end());
+        std::move_backward(entries.begin(), found, std::next(found));
+        entries.front() = {std::move(world), std::move(properties), ++serial};
+    }
+
+    Json encode(String const& world, Json const& properties) {
+        auto found = lookup(world);
+        Json changes = properties;
+        JsonArray removed;
+        std::int64_t base = 0;
+        if (found != entries.end()) {
+            base = found->generation;
+            auto const& before = found->properties.object_ref()->get();
+            auto const& after = properties.object_ref()->get();
+            JsonObject updated;
+            if (std::addressof(before) != std::addressof(after)) {
+                for (auto const& [key, value] : after) {
+                    auto old = before.find(key);
+                    if (old == before.end() || !same_property(old->second, value))
+                        updated.try_emplace(key, value);
+                }
+                for (auto const& [key, value] : before)
+                    if (!after.contains(key))
+                        removed.emplace_back(key);
+            }
+            changes = std::move(updated);
+        }
+        remember(world, properties);
+        return JsonArray{world, base, std::move(changes), Json(std::move(removed))};
+    }
+
+    std::expected<void, StarException> decode(Json& properties) {
+        auto const& fields = properties.array_ref()->get();
+        if (fields.size() != 4 || !fields[0].is_type(Json::Type::String) ||
+            !fields[1].is_type(Json::Type::Int) || !fields[2].is_type(Json::Type::Object) ||
+            !fields[3].is_type(Json::Type::Array))
+            return std::unexpected(IOException("Malformed world property delta"));
+        auto const& world = fields[0].string_ref()->get();
+        auto base = *fields[1].as<std::int64_t>();
+        auto const& removed = fields[3].array_ref()->get();
+        auto found = lookup(world);
+        if (world.empty() || (base && (found == entries.end() || found->generation != base)) ||
+            (!base && !removed.empty()))
+            return std::unexpected(IOException("Invalid world property baseline"));
+        Json restored = fields[2];
+        if (base) {
+            auto const& changes = fields[2].object_ref()->get();
+            restored = found->properties;
+            if (!changes.empty() || !removed.empty()) {
+                auto merged = restored.as<JsonObject>();
+                if (!merged)
+                    return std::unexpected(std::move(merged.error()));
+                for (auto const& item : removed) {
+                    auto key = item.string_ref();
+                    if (!key || changes.contains(key->get()) || !merged->contains(key->get()))
+                        return std::unexpected(IOException("Invalid world property removal"));
+                    merged->erase(key->get());
+                }
+                for (auto const& [key, value] : changes)
+                    (*merged)[key] = value;
+                restored = std::move(*merged);
+            }
+        }
+        remember(world, restored);
+        properties = std::move(restored);
+        return {};
+    }
+};
+
+void CompressedPacketSocket::enable_property_deltas() {
+    propertyHistory_ = std::make_shared<PropertyHistory>();
+}
+
+std::expected<PreparedPacketBatch, StarException>
+CompressedPacketSocket::prepare_ordered(PacketList packets) {
+    if (!propertyHistory_)
+        return prepare_packets(std::move(packets));
+    std::optional<PropertyHistory> staged;
+    for (auto& packet : packets) {
+        if (packet->type() != PacketType::WorldStart)
+            continue;
+        auto start = as_ref<WorldStartPacket>(*packet);
+        if (!start || start->get().propertyWorld.empty() ||
+            !start->get().worldProperties.is_type(Json::Type::Object))
+            continue;
+        if (!staged)
+            staged.emplace(*propertyHistory_);
+        auto encoded = staged->encode(start->get().propertyWorld, start->get().worldProperties);
+        if (packet.use_count() == 1) {
+            start->get().worldProperties = std::move(encoded);
+        } else {
+            auto copy = std::make_shared<WorldStartPacket>(start->get());
+            copy->worldProperties = std::move(encoded);
+            packet = std::move(copy);
+        }
+    }
+    auto batch = prepare_packets(std::move(packets));
+    // A failed serialization publishes nothing. Any subsequent admission
+    // failure closes the connection, retiring both histories.
+    if (batch && staged)
+        *propertyHistory_ = std::move(*staged);
+    return batch;
+}
+
+std::expected<void, StarException> CompressedPacketSocket::restore_properties(Packet& packet) {
+    if (propertyHistory_ && worldStartReceive_ && packet.type() == PacketType::WorldStart) {
+        auto& properties = as_ref<WorldStartPacket>(packet)->get().worldProperties;
+        if (properties.is_type(Json::Type::Array))
+            return propertyHistory_->decode(properties);
+    }
+    return {};
+}
 
 PacketStatCollector::PacketStatCollector() : PacketStatCollector(1.0f) {}
 
@@ -787,6 +960,8 @@ CompressedPacketSocket::receive_world_fragment(std::span<char const> payload, Pa
     if (auto consumed = transfer.consume(chunk, *final != 0, net_rules()); !consumed)
         return consumed;
     if (*final) {
+        if (auto restored = restore_properties(*transfer.packet); !restored)
+            return restored;
         packets.push_back(std::move(transfer.packet));
         incomingWorld_.reset();
     } else {
@@ -897,6 +1072,8 @@ std::expected<List<std::shared_ptr<Packet>>, StarException> TcpPacketSocket::rec
                 auto read = packet->read(packetStream);
                 if (!read)
                     return std::unexpected(std::move(read.error()));
+                if (auto restored = restore_properties(*packet); !restored)
+                    return restored;
                 packets.push_back(std::move(packet));
                 auto ended = packetStream.at_end();
                 if (!ended)
@@ -1238,6 +1415,8 @@ std::expected<List<std::shared_ptr<Packet>>, StarException> P2PPacketSocket::rec
                 auto read = packet->read(packetStream);
                 if (!read)
                     return std::unexpected(std::move(read.error()));
+                if (auto restored = restore_properties(*packet); !restored)
+                    return restored;
                 packets.push_back(std::move(packet));
                 auto ended = packetStream.at_end();
                 if (!ended)

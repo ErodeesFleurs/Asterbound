@@ -818,7 +818,10 @@ UniverseConnectionServer::submit_packets_(ConnectionId clientId, Connection& con
     }
     if (packets.empty())
         return {};
-    auto batch = socket->prepare_packets(std::move(packets));
+    auto transport = as_ref<CompressedPacketSocket>(*socket);
+    auto batch = transport && transport->get().world_start_send_enabled()
+                     ? transport->get().prepare_ordered(std::move(packets))
+                     : socket->prepare_packets(std::move(packets));
     if (!batch) {
         if (!batch.error().is<PreparedPacketBatch::EntryError>())
             return std::unexpected(std::move(batch.error()));

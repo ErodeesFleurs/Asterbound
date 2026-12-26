@@ -523,9 +523,14 @@ TEST(UniverseConnections, FragmentedEntryFencesLaterPacketsAndRestoresLegacyProp
         (*rx)->set_net_rules(version);
         (*tx)->set_compression_stream_enabled(stream);
         (*rx)->set_compression_stream_enabled(stream);
+        start->propertyWorld = "planet";
         if (native) {
             (*tx)->enable_world_start_send();
             (*rx)->enable_world_start_receive();
+            if (stream) {
+                (*tx)->enable_property_deltas();
+                (*rx)->enable_property_deltas();
+            }
         }
         ASSERT_TRUE((*server)->add_connection(1, UniverseConnection(std::move(*tx))));
         UniverseConnection client(std::move(*rx));
@@ -714,6 +719,76 @@ TEST(UniverseConnections, DirectWorldStreamRetainsTheAcceptedSnapshotAndBoundsWi
         }
         EXPECT_TRUE(Json(std::move(*restored)) == expected);
     }
+}
+
+TEST(UniverseConnections, ReentryTransmitsOnlyChangedPropertiesAndEvictsOldWorlds) {
+    Logger logger;
+    PacketDatagramWire wire;
+    wire.sendLimit = 100;
+    auto tx = P2PPacketSocket::open(logger, std::make_unique<DatagramLoopback>(wire));
+    auto rx = P2PPacketSocket::open(logger, std::make_unique<DatagramLoopback>(wire));
+    ASSERT_TRUE(tx && rx);
+    (*tx)->enable_world_start_send();
+    (*rx)->enable_world_start_receive();
+    (*tx)->enable_property_deltas();
+    (*rx)->enable_property_deltas();
+    auto start = std::make_shared<WorldStartPacket>();
+    start->respawnInWorld = false;
+    start->set_compression_mode(PacketCompressionMode::Disabled);
+    JsonObject properties{{"map", std::string(800000, 'm')}, {"old", 1},
+                          {"nested", JsonArray{1}}, {"flag", true}};
+    auto visit = [&](String world, bool full) {
+        start->propertyWorld = world;
+        start->worldProperties = properties;
+        auto batch = (*tx)->prepare_ordered({start});
+        ASSERT_TRUE(batch);
+        std::size_t bytes = 0;
+        for (;;) {
+            auto sent = batch->send_next(**tx);
+            ASSERT_TRUE(sent);
+            bytes += (*tx)->pending_send_bytes();
+            ASSERT_EQ((*tx)->write_data(), true);
+            ASSERT_EQ((*rx)->read_data(), true);
+            auto packets = (*rx)->receive_packets();
+            ASSERT_TRUE(packets);
+            if (!*sent) {
+                ASSERT_TRUE(packets->empty());
+                continue;
+            }
+            ASSERT_EQ(packets->size(), 1u);
+            auto received = as<WorldStartPacket>(packets->front());
+            ASSERT_TRUE(received);
+            EXPECT_TRUE(received->worldProperties == Json(properties));
+            auto values = received->worldProperties.as<JsonObject>();
+            ASSERT_TRUE(values);
+            EXPECT_EQ((*values)["nested"].array_ref()->get().front().type(),
+                      properties["nested"].array_ref()->get().front().type());
+            break;
+        }
+        if (full)
+            EXPECT_GT(bytes, 800000u);
+        else
+            EXPECT_LT(bytes, 512u);
+    };
+    visit("planet", true);
+    visit("ship", true);
+    properties.erase("old");
+    properties["new"] = 7;
+    properties["flag"] = Json();
+    properties["nested"] = JsonArray{1.0};
+    visit("planet", false);
+    visit("planet", false);
+    start->worldProperties = JsonObject{{"bad", true}};
+    // Two large starts cannot occupy the same FIFO position. The rejected
+    // batch must not replace the last accepted property baseline.
+    start->skyData = ByteArray(PreparedPacketBatch::WORLD_CHUNK_BYTES, 's');
+    ASSERT_FALSE((*tx)->prepare_ordered({start, start}));
+    start->skyData.reset();
+    visit("planet", false);
+    visit("b", true);
+    visit("c", true);
+    visit("d", true);
+    visit("planet", true);
 }
 
 TEST(UniverseConnections, ExpiredWorldTransferClosesOnlyItsOwnConnection) {

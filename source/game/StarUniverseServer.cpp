@@ -4426,8 +4426,10 @@ UniverseServer::accept_connection_(ContentSnapshot const& content, UniverseConne
                             {SUB_WORLD_RETIREMENT_CAPABILITY, true}};
             if (offerMainWorldBatch)
                 info.try_emplace(MAIN_WORLD_BATCH_CAPABILITY, true);
-            if (transport)
+            if (transport) {
                 info.try_emplace(CompressedPacketSocket::WORLD_START_FRAGMENTS_CAPABILITY, true);
+                info.try_emplace(CompressedPacketSocket::WORLD_PROPERTY_DELTA_CAPABILITY, true);
+            }
             response->info = std::move(info);
         }
         if (auto pushed = connection.push_single(response); !pushed)
@@ -4629,8 +4631,15 @@ UniverseServer::accept_connection_(ContentSnapshot const& content, UniverseConne
                     CompressedPacketSocket::WORLD_START_FRAGMENTS_CAPABILITY, false);
                 if (!echo)
                     return std::unexpected(std::move(echo.error()));
-                if (*echo)
+                if (*echo) {
                     transport->get().enable_world_start_send();
+                    auto delta = connect->info.get<bool>(
+                        CompressedPacketSocket::WORLD_PROPERTY_DELTA_CAPABILITY, false);
+                    if (!delta)
+                        return std::unexpected(std::move(delta.error()));
+                    if (*delta)
+                        transport->get().enable_property_deltas();
+                }
             }
         }
         socket->get().set_net_rules(rules);
