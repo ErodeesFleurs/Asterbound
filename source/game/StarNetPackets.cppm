@@ -534,6 +534,14 @@ struct ClientContextUpdatePacket
     ByteArray updateData;
 };
 
+struct LegacyWorldEntry {
+    ByteArray first;
+    std::size_t largestUpdate = 0;
+    // Absent for a single WorldStart. Otherwise pull one UpdateWorldProperties
+    // payload per call, stopping when the returned final flag is true.
+    std::function<std::expected<std::pair<ByteArray, bool>, StarException>()> next;
+};
+
 // Sent when a client should initialize themselves on a new world
 struct WorldStartPacket : TypedPacket<WorldStartPacket, PacketType::WorldStart> {
     WorldStartPacket();
@@ -541,11 +549,8 @@ struct WorldStartPacket : TypedPacket<WorldStartPacket, PacketType::WorldStart> 
     [[nodiscard]] std::expected<void, StarException> read(DataStream& ds) override;
     [[nodiscard]] std::expected<void, StarException> write(DataStream& ds) const override;
 
-    // One ordinary WorldStart, or native fragments (u32 total, u32 offset, bytes),
-    // or a WorldStart followed by complete UpdateWorldProperties payloads.
-    [[nodiscard]] std::expected<List<ByteArray>, StarException>
-    entry_frames(NetCompatibilityRules rules, bool native, std::size_t chunkBytes,
-                 std::size_t totalLimit, std::size_t frameLimit) const;
+    [[nodiscard]] std::expected<LegacyWorldEntry, StarException>
+    legacy_entry(NetCompatibilityRules rules, std::size_t chunkBytes, std::size_t frameLimit) const;
 
     Json templateData;
     ByteArray skyData;
@@ -1337,6 +1342,7 @@ using ::Star::FlyShipPacket;
 using ::Star::ChatSendPacket;
 using ::Star::CelestialRequestPacket;
 using ::Star::ClientContextUpdatePacket;
+using ::Star::LegacyWorldEntry;
 using ::Star::WorldStartPacket;
 using ::Star::WorldStopPacket;
 using ::Star::WorldLayoutUpdatePacket;

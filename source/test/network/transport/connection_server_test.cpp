@@ -584,7 +584,7 @@ TEST(UniverseConnections, WorldTransferBudgetFollowsPausedDatagramsThroughHandof
         limits.lowWatermarkBytes = 0;
         limits.highWatermarkBytes = 1;
         limits.maxWorldTransfers = countLimit ? 1 : 2;
-        limits.maxWorldTransferBytes = countLimit ? 4u << 20 : 1600u << 10;
+        limits.maxWorldTransferBytes = countLimit ? 4u << 20 : 800u << 10;
         auto server = UniverseConnectionServer::create(
             logger,
             [](UniverseConnectionServer&, ConnectionId,
@@ -632,6 +632,87 @@ TEST(UniverseConnections, WorldTransferBudgetFollowsPausedDatagramsThroughHandof
         wire.nextReceive = 0;
         ASSERT_TRUE((*server)->enqueue_packet(3, start));
         ASSERT_TRUE((*server)->close());
+    }
+}
+
+TEST(UniverseConnections, DirectWorldStreamRetainsTheAcceptedSnapshotAndBoundsWireBacklog) {
+    Logger logger;
+    constexpr auto chunk = PreparedPacketBatch::WORLD_CHUNK_BYTES;
+    for (bool native : {true, false}) {
+        PacketDatagramWire wire;
+        wire.sendLimit = 32;
+        auto socket = P2PPacketSocket::open(logger, std::make_unique<DatagramLoopback>(wire));
+        ASSERT_TRUE(socket);
+        if (native) {
+            (*socket)->enable_world_start_send();
+            (*socket)->enable_world_start_receive();
+        }
+        auto start = std::make_shared<WorldStartPacket>();
+        start->respawnInWorld = false;
+        start->set_compression_mode(PacketCompressionMode::Disabled);
+        JsonObject properties;
+        for (unsigned i = 0; i < 25; ++i)
+            properties[String(std::to_string(i))] = std::string(chunk / 4, 'a' + i);
+        if (native) {
+            properties["key"] = "";
+            start->worldProperties = properties;
+            DataStreamBuffer size;
+            size.set_stream_compatibility_version((*socket)->net_rules());
+            ASSERT_TRUE(start->write(size));
+            // A multi-frame value ending the entire packet exactly on a
+            // chunk boundary must not require an empty trailing fragment.
+            auto padding = 11 * chunk - size.size() - 3;
+            properties["key"] = std::string(padding, 'z');
+        }
+        auto expected = Json(std::move(properties));
+        start->worldProperties = expected;
+        ASSERT_TRUE((*socket)->send_packets({start}));
+        start->worldProperties = JsonObject{};
+        ASSERT_TRUE((*socket)->send_packets({std::make_shared<ProtocolRequestPacket>(23)}));
+        {
+            auto transfer = SocketTestAccess::direct_transfer(**socket);
+            ASSERT_TRUE(transfer);
+            transfer->deadline -= transfer->timeout / 2;
+            auto previous = transfer->deadline;
+            wire.sendLimit = 0;
+            ASSERT_EQ((*socket)->write_data(), false);
+            EXPECT_EQ(transfer->deadline, previous);
+            wire.sendLimit = 32;
+            ASSERT_EQ((*socket)->write_data(), true);
+            EXPECT_GT(transfer->deadline, previous);
+        }
+        while ((*socket)->sent_packets_pending()) {
+            EXPECT_LE((*socket)->pending_send_bytes(),
+                      chunk + PreparedPacketBatch::WORLD_HEADER_BYTES + 2);
+            ASSERT_EQ((*socket)->write_data(), true);
+        }
+        if (native) {
+            ASSERT_EQ(wire.messages.size(), 12u);
+            EXPECT_EQ(wire.messages[10].size(), chunk + PreparedPacketBatch::WORLD_HEADER_BYTES + 2);
+        }
+        UniverseConnection client(std::move(*socket));
+        ASSERT_EQ(client.receive_any(5000), true);
+        auto first = client.pull_single();
+        ASSERT_TRUE(first);
+        auto entry = as<WorldStartPacket>(*first);
+        ASSERT_TRUE(entry);
+        auto restored = entry->worldProperties.as<JsonObject>();
+        ASSERT_TRUE(restored);
+        for (;;) {
+            ASSERT_EQ(client.receive_any(5000), true);
+            auto packet = client.pull_single();
+            ASSERT_TRUE(packet);
+            if (auto end = as<ProtocolRequestPacket>(*packet)) {
+                EXPECT_EQ(end->requestProtocolVersion, 23u);
+                break;
+            }
+            ASSERT_FALSE(native);
+            auto update = as<UpdateWorldPropertiesPacket>(*packet);
+            ASSERT_TRUE(update);
+            for (auto const& [key, value] : update->updatedProperties)
+                ASSERT_TRUE(restored->try_emplace(key, value).second);
+        }
+        EXPECT_TRUE(Json(std::move(*restored)) == expected);
     }
 }
 

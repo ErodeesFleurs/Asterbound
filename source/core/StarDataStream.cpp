@@ -36,12 +36,26 @@ void DataStream::set_stream_compatibility_version(NetCompatibilityRules const& r
     streamCompatibilityVersion_ = rules.version();
 }
 
+namespace {
+// A wire length is not proof that any of the payload exists. Grow the
+// destination only as reads succeed, including on streams with no known end.
+std::expected<void, StarException> read_payload(DataStream& stream, auto& output, std::size_t len) {
+    constexpr std::size_t BLOCK = 64u << 10;
+    do {
+        auto offset = output.size();
+        output.resize(offset + std::min(BLOCK, len - offset));
+        if (auto read = stream.read_data(std::span<char>(output).subspan(offset)); !read)
+            return read;
+    } while (output.size() != len);
+    return {};
+}
+}  // namespace
+
 std::expected<ByteArray, StarException> DataStream::read_bytes(std::size_t len) {
     if (len > std::size_t(std::numeric_limits<std::ptrdiff_t>::max()))
         return std::unexpected(DataStreamException("Byte stream request exceeds addressable size"));
     ByteArray bytes;
-    bytes.resize(len);
-    auto result = read_data(bytes.span());
+    auto result = read_payload(*this, bytes, len);
     if (!result)
         return std::unexpected(std::move(result.error()));
     return bytes;
@@ -294,8 +308,7 @@ DataStream::operator>>(std::string& value) {
         if (*length > decoded.max_size())
             return std::unexpected(
                 DataStreamException("Serialized string exceeds addressable size"));
-        decoded.resize(std::size_t(*length));
-        auto result = read_data({decoded.data(), decoded.size()});
+        auto result = read_payload(*this, decoded, std::size_t(*length));
         if (!result)
             return std::unexpected(std::move(result.error()));
     }

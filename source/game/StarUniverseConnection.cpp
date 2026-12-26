@@ -231,10 +231,10 @@ std::expected<void, StarException> UniverseConnection::flush_prepared_(PacketSoc
             if (socket.sent_packets_pending())
                 break;
         }
-        auto queued = socket.send_prepared(batch, true);
-        if (!queued)
-            return std::unexpected(std::move(queued.error()));
-        if (batch.consume_sent())
+        auto complete = batch.send_next(socket);
+        if (!complete)
+            return std::unexpected(std::move(complete.error()));
+        if (*complete)
             preparedSendQueue_.pop_front();
     }
     return {};
@@ -252,7 +252,16 @@ std::expected<bool, StarException> UniverseConnection::send() {
         if (!queued)
             return std::unexpected(std::move(queued.error()));
     }
-    return packetSocket_->write_data();
+    return write_pending_();
+}
+
+std::expected<bool, StarException> UniverseConnection::write_pending_() {
+    auto written = packetSocket_->write_data();
+    if (written && *written && !preparedSendQueue_.empty()) {
+        if (auto const& transfer = preparedSendQueue_.front().transfer)
+            transfer->progress();
+    }
+    return written;
 }
 
 std::expected<bool, StarException> UniverseConnection::send_all(unsigned timeout,
@@ -272,7 +281,7 @@ std::expected<bool, StarException> UniverseConnection::send_all(unsigned timeout
             if (!queued)
                 return std::unexpected(std::move(queued.error()));
         }
-        auto written = packetSocket_->write_data();
+        auto written = write_pending_();
         if (!written)
             return std::unexpected(std::move(written.error()));
         if (!packetSocket_->sent_packets_pending() && preparedSendQueue_.empty())
@@ -320,6 +329,9 @@ std::expected<bool, StarException> UniverseConnection::receive_any(unsigned time
             return true;
         if (std::chrono::steady_clock::now() >= deadline || !packetSocket_->is_open())
             return false;
+        // Another complete fragment may still be buffered in the codec.
+        if (*received)
+            continue;
 
         auto& socket = *packetSocket_;
         locker.unlock();
@@ -464,14 +476,9 @@ UniverseConnectionServer::process_connections_(std::size_t i, std::stop_token st
                     return std::unexpected(std::move(error));
                 }
                 if (connection.transfer &&
-                    std::chrono::steady_clock::now() >= connection.transfer->deadline) {
-                    connection.preparedQueue.clear();
-                    connection.preparedBytes = 0;
-                    connection.preparedWorldStart = 0;
-                    connection.transfer.reset();
+                    std::chrono::steady_clock::now() >= connection.transfer->deadline)
                     return std::unexpected(
                         UniverseConnectionException("WorldStart transfer timed out"));
-                }
                 auto& socket = *connection.packetSocket;
                 bool prepared = socket.supports_prepared_send();
                 if (prepared) {
@@ -484,6 +491,12 @@ UniverseConnectionServer::process_connections_(std::size_t i, std::stop_token st
                         auto written = socket.write_data_bounded(sendLimits_.writeBudgetBytes);
                         if (!written)
                             return std::unexpected(std::move(written.error()));
+                        if (*written && connection.transfer) {
+                            connection.transfer->progress();
+                            connection.lastActivityTime =
+                                std::chrono::time_point_cast<std::chrono::milliseconds>(
+                                    std::chrono::steady_clock::now());
+                        }
                         if (connection.wireWorldStart) {
                             auto drained = before - socket.pending_send_bytes();
                             connection.wireWorldStart -= std::min(connection.wireWorldStart, drained);
@@ -526,7 +539,8 @@ UniverseConnectionServer::process_connections_(std::size_t i, std::stop_token st
                 }
                 if (prepared && !connection.pausedForWatermark &&
                     connection.encoder != Connection::Encoder::Scheduled &&
-                    !connection.preparedQueue.empty() && socket.is_open()) {
+                    !connection.preparedQueue.empty() && socket.is_open() &&
+                    (!connection.preparedQueue.front().transfer || !socket.sent_packets_pending())) {
                     // Small control packets need not wait for another peer's
                     // compression job. Only the queue head may ever commit.
                     if (encodeScope_ && connection.encoder == Connection::Encoder::Ready &&
@@ -545,6 +559,12 @@ UniverseConnectionServer::process_connections_(std::size_t i, std::stop_token st
             auto transmitted = transmit();
             if (!transmitted) {
                 connection.packetSocket->close();
+                if (connection.transfer) {
+                    connection.preparedQueue.clear();
+                    connection.preparedBytes = 0;
+                    connection.preparedWorldStart = 0;
+                    connection.transfer.reset();
+                }
                 connectionLocker.unlock();
                 auto logged =
                     logger_.error_exception(Star::format("Network error, disconnecting client '{}'",
@@ -582,18 +602,18 @@ std::expected<void, StarException> UniverseConnectionServer::commit_head_(Connec
     auto& batch = connection.preparedQueue.front();
     auto& socket = *connection.packetSocket;
     auto before = batch.worldStartBytes ? socket.pending_send_bytes() : 0;
-    auto sent = socket.send_prepared(batch, true);
-    if (!sent)
-        return std::unexpected(std::move(sent.error()));
     auto reserved = batch.reservedBytes;
     auto world = batch.worldStartBytes;
-    auto complete = batch.consume_sent();
+    auto streaming = batch.transfer && batch.transfer->next == batch.transfer->first;
+    auto complete = batch.send_next(socket);
+    if (!complete)
+        return std::unexpected(std::move(complete.error()));
     reserved -= batch.reservedBytes;
     world -= batch.worldStartBytes;
     connection.preparedBytes -= reserved;
-    if (world) {
-        // Convert only the committed part to wire credit. Charge any other
-        // groups in full and retire credit first on writes.
+    if (world || streaming) {
+        // The entry window stays reserved until the final frame. Wire
+        // credit also applies to intermediate frames while they drain.
         auto ordinary = before + (reserved - world);
         auto pending = socket.pending_send_bytes();
         connection.wireWorldStart += pending > ordinary ? pending - ordinary : 0;
@@ -601,7 +621,7 @@ std::expected<void, StarException> UniverseConnectionServer::commit_head_(Connec
         if (!connection.wireWorldStart && !connection.preparedWorldStart)
             connection.transfer.reset();
     }
-    if (complete)
+    if (*complete)
         connection.preparedQueue.pop_front();
     return {};
 }
@@ -753,7 +773,8 @@ std::string_view UniverseConnectionServer::Connection::reserve(
             entry->charge = batch.worldStartBytes;
             ++budget->active;
             budget->bytes += entry->charge;
-            entry->deadline = std::chrono::steady_clock::now() + limits.worldTransferTimeout;
+            entry->timeout = limits.worldTransferTimeout;
+            entry->progress();
         }
         if (batch.worldStartBytes)
             transfer = entry;

@@ -387,46 +387,24 @@ TEST(PacketWire, WorldStartAppendsPermissionsOnlyFromProtocol20) {
     EXPECT_FALSE(decoded.read(legacy));
 }
 
-TEST(PacketWire, NativeWorldEntryFragmentsPreserveOneIndivisibleValue) {
+TEST(PacketWire, ProgressiveWorldEntryPreflightsEveryIndivisibleProperty) {
     WorldStartPacket start;
     start.respawnInWorld = false;
-    start.clientId = 7;
-    start.permissions = {false, true, false};
-    start.worldProperties = JsonObject{{"one", std::string(411, 'a')}};
-    NetCompatibilityRules rules(21u);
-    DataStreamBuffer wire;
-    wire.set_stream_compatibility_version(rules);
-    ASSERT_TRUE(start.write(wire));
-    auto size = wire.size();
-    auto legacy = start.entry_frames(rules, false, 64, size + 16, 128);
-    ASSERT_FALSE(legacy);
-    EXPECT_TRUE(legacy.error().is<StarPacketException>());
-    EXPECT_FALSE(start.entry_frames(rules, true, 64, size - 1, 128));
-
-    auto single = start.entry_frames(rules, true, size, size, size);
-    ASSERT_TRUE(single);
-    ASSERT_EQ(single->size(), 1u);
-    EXPECT_EQ(single->front(), wire.data());
-
-    for (auto chunk : {1u, 64u}) {
-        SCOPED_TRACE(chunk);
-        auto frames = start.entry_frames(rules, true, chunk, size, 128);
-        ASSERT_TRUE(frames) << frames.error().what();
-        ASSERT_EQ(frames->size(), (size + chunk - 1) / chunk);
-        ByteArray joined;
-        for (auto const& frame : *frames) {
-            auto offset = joined.size();
-            DataStreamReader input(frame.span());
-            std::uint32_t total, position;
-            ASSERT_TRUE(input.read(total));
-            ASSERT_TRUE(input.read(position));
-            EXPECT_EQ(total, size);
-            EXPECT_EQ(position, offset);
-            ASSERT_EQ(frame.size(), 8 + std::min<std::size_t>(chunk, size - offset));
-            joined.append(frame.span().subspan(8));
-        }
-        EXPECT_EQ(joined, wire.data());
-    }
+    start.worldProperties = JsonObject{{"one", std::string(411, 'a')}, {"small", true}};
+    DataStreamBuffer update;
+    ASSERT_TRUE(UpdateWorldPropertiesPacket(JsonObject{{"one", std::string(411, 'a')}}).write(update));
+    auto rejected = start.legacy_entry({}, 64, update.size() - 1);
+    ASSERT_FALSE(rejected);
+    EXPECT_TRUE(rejected.error().is<StarPacketException>());
+    auto entry = start.legacy_entry({}, 64, update.size());
+    ASSERT_TRUE(entry) << entry.error().what();
+    ASSERT_TRUE(entry->next);
+    EXPECT_EQ(entry->largestUpdate, update.size());
+    start.worldProperties = JsonObject{};
+    auto frame = entry->next();
+    ASSERT_TRUE(frame) << frame.error().what();
+    EXPECT_TRUE(frame->second);
+    EXPECT_EQ(frame->first, update.data());
 }
 
 TEST(PacketWire, ProgressiveWorldEntryRetainsNullAndSmallPropertiesAtStartup) {
@@ -450,15 +428,17 @@ TEST(PacketWire, ProgressiveWorldEntryRetainsNullAndSmallPropertiesAtStartup) {
         wire.set_stream_compatibility_version(rules);
         ASSERT_TRUE(start.write(wire));
         auto size = wire.size();
-        auto single = start.entry_frames(rules, false, size, size, size);
+        auto single = start.legacy_entry(rules, size, size);
         ASSERT_TRUE(single);
-        ASSERT_EQ(single->size(), 1u);
-        EXPECT_EQ(single->front(), wire.data());
+        EXPECT_FALSE(single->next);
+        EXPECT_EQ(single->largestUpdate, 0u);
+        EXPECT_EQ(single->first, wire.data());
 
-        auto frames = start.entry_frames(rules, false, 104, 1024, 256);
+        auto frames = start.legacy_entry(rules, 104, 256);
         ASSERT_TRUE(frames) << frames.error().what();
-        ASSERT_GT(frames->size(), 1u);
-        auto const& first = frames->front();
+        ASSERT_TRUE(frames->next);
+        EXPECT_LE(frames->largestUpdate, 256u);
+        auto const& first = frames->first;
         EXPECT_LE(first.size(), 104u);
         DataStreamReader input(first.span());
         input.set_stream_compatibility_version(rules);
@@ -475,11 +455,12 @@ TEST(PacketWire, ProgressiveWorldEntryRetainsNullAndSmallPropertiesAtStartup) {
                                                           {"state", JsonArray{12, Json()}}}));
         auto combined = initial.worldProperties.as<JsonObject>();
         ASSERT_TRUE(combined);
-        auto total = first.size();
-        for (std::size_t i = 1; i < frames->size(); ++i) {
-            auto const& bytes = (*frames)[i];
-            total += bytes.size();
-            EXPECT_LE(bytes.size(), 256u);
+        for (int i = 0; i < 3; ++i) {
+            auto frame = frames->next();
+            ASSERT_TRUE(frame) << frame.error().what();
+            ASSERT_EQ(frame->second, i == 2);
+            auto const& bytes = frame->first;
+            EXPECT_LE(bytes.size(), frames->largestUpdate);
             DataStreamReader update(bytes.span());
             update.set_stream_compatibility_version(rules);
             UpdateWorldPropertiesPacket decoded;
@@ -495,8 +476,6 @@ TEST(PacketWire, ProgressiveWorldEntryRetainsNullAndSmallPropertiesAtStartup) {
             }
         }
         EXPECT_EQ(Json(std::move(*combined)), start.worldProperties);
-        EXPECT_TRUE(start.entry_frames(rules, false, 104, total, 256));
-        EXPECT_FALSE(start.entry_frames(rules, false, 104, total - 1, 256));
     }
 }
 
@@ -507,18 +486,22 @@ TEST(PacketWire, ProgressiveWorldEntryPacksVariableWidthMapCounts) {
     for (int i = 10000; i < 10300; ++i)
         properties[String(std::to_string(i))] = true;
     start.worldProperties = std::move(properties);
-    auto frames = start.entry_frames({}, false, 1300, 3000, 1500);
+    auto frames = start.legacy_entry({}, 1300, 1500);
     ASSERT_TRUE(frames) << frames.error().what();
-    ASSERT_EQ(frames->size(), 2u);
+    ASSERT_TRUE(frames->next);
     WorldStartPacket initial;
-    DataStreamReader input(frames->front().span());
+    DataStreamReader input(frames->first.span());
     ASSERT_TRUE(initial.read(input));
     EXPECT_EQ(input.remaining(), 0u);
     auto combined = initial.worldProperties.as<JsonObject>();
     ASSERT_TRUE(combined);
     EXPECT_GE(combined->size(), 128u);
     UpdateWorldPropertiesPacket update;
-    DataStreamReader tail(frames->back().span());
+    auto frame = frames->next();
+    ASSERT_TRUE(frame) << frame.error().what();
+    ASSERT_TRUE(frame->second);
+    EXPECT_LE(frame->first.size(), frames->largestUpdate);
+    DataStreamReader tail(frame->first.span());
     ASSERT_TRUE(update.read(tail));
     EXPECT_EQ(tail.remaining(), 0u);
     EXPECT_GE(update.updatedProperties.size(), 128u);
@@ -532,23 +515,24 @@ TEST(PacketWire, ProgressiveWorldEntryCannotDeferTemplateOrNulls) {
     start.respawnInWorld = false;
     start.templateData = std::string(120, 't');
     start.worldProperties = JsonObject{{"null", Json()}, {"late", 42}};
-    EXPECT_FALSE(start.entry_frames({}, false, 64, 1024, 120));
-    auto frames = start.entry_frames({}, false, 64, 1024, 256);
+    EXPECT_FALSE(start.legacy_entry({}, 64, 120));
+    auto frames = start.legacy_entry({}, 64, 256);
     ASSERT_TRUE(frames) << frames.error().what();
-    auto firstSize = frames->front().size();
+    EXPECT_FALSE(frames->next);
+    auto firstSize = frames->first.size();
     ASSERT_GT(firstSize, 120u);
     WorldStartPacket initial;
-    DataStreamReader input(frames->front().span());
+    DataStreamReader input(frames->first.span());
     ASSERT_TRUE(initial.read(input));
     EXPECT_EQ(initial.templateData, start.templateData);
     EXPECT_EQ(initial.worldProperties, start.worldProperties);
-    auto constrained = start.entry_frames({}, false, 64, 1024, firstSize - 1);
+    auto constrained = start.legacy_entry({}, 64, firstSize - 1);
     ASSERT_TRUE(constrained);
-    ASSERT_EQ(constrained->size(), 2u);
-    DataStreamReader smaller(constrained->front().span());
+    ASSERT_TRUE(constrained->next);
+    DataStreamReader smaller(constrained->first.span());
     ASSERT_TRUE(initial.read(smaller));
     EXPECT_EQ(initial.worldProperties, Json(JsonObject{{"null", Json()}}));
-    EXPECT_FALSE(start.entry_frames({}, false, 64, 1024, constrained->front().size() - 1));
+    EXPECT_FALSE(start.legacy_entry({}, 64, constrained->first.size() - 1));
 }
 
 TEST(PacketWire, WorldPermissionsUpdateUsesOrderedByteIdsInSubworlds) {

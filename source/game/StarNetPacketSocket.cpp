@@ -1,5 +1,7 @@
 import std;
 import star.performance;
+import star.thread;
+import star.string;
 import star.algorithm;
 import star.byte_array;
 import star.casting;
@@ -31,24 +33,43 @@ PreparedPacketBatch::Transfer::~Transfer() {
     }
 }
 
-bool PreparedPacketBatch::consume_sent() {
+std::expected<bool, StarException> PreparedPacketBatch::send_next(PacketSocket& socket) {
+    bool entry = transfer && transfer->next == transfer->first;
+    if (entry && groups[transfer->first].bytes().empty()) {
+        auto frame = transfer->produce();
+        if (!frame)
+            return std::unexpected(std::move(frame.error()));
+        groups[transfer->first].payload = std::move(frame->first);
+        if (frame->second)
+            transfer->produce = {};
+    }
+    if (auto sent = socket.send_prepared(*this, true); !sent)
+        return std::unexpected(std::move(sent.error()));
     if (!transfer) {
         reservedBytes = 0;
         worldStartBytes = 0;
         return true;
     }
-    auto index = transfer->next++;
-    auto& group = groups[index];
-    auto bytes = reservation(group, transfer->headerCapacity);
-    reservedBytes -= bytes;
-    if (index >= transfer->first && index < transfer->end)
-        worldStartBytes -= bytes;
-    group.payload = ByteArray{};
-    return transfer->next == groups.size();
+
+    auto& group = groups[transfer->next];
+    if (entry) {
+        group.payload = ByteArray{};
+        if (transfer->produce) {
+            if (group.type == PacketType::WorldStart)
+                group.type = PacketType::UpdateWorldProperties;
+            return false;
+        }
+        reservedBytes -= std::exchange(worldStartBytes, 0);
+    } else {
+        reservedBytes -= reservation(group, transfer->headerCapacity, 0);
+        group.payload = ByteArray{};
+    }
+    return ++transfer->next == groups.size();
 }
 
-std::size_t PreparedPacketBatch::reservation(Group const& group, std::size_t headerCapacity) const {
-    auto size = group.bytes().size();
+std::size_t PreparedPacketBatch::reservation(Group const& group, std::size_t headerCapacity,
+                                              std::size_t minimum) const {
+    auto size = std::max(group.bytes().size(), minimum);
     auto bytes = headerCapacity + size;
     if (streamCompression || group.compressionMode != PacketCompressionMode::Disabled)
         bytes += size / 64 + 256;
@@ -127,6 +148,117 @@ select_wire_payload(std::span<char const> payload, PacketCompressionMode mode, B
     return WirePayload{payload, false};
 }
 
+// Suspend the normal, versioned writer at a full frame. A single slot
+// rendezvous lets even a single write of a huge string span many turns.
+// The writer never touches the socket, world or connection locks.
+class WorldWriter {
+    using Batch = PreparedPacketBatch;
+    using Frame = Batch::Transfer::Frame;
+    static constexpr auto HEADER = Batch::WORLD_HEADER_BYTES;
+    static constexpr auto SIZE = HEADER + Batch::WORLD_CHUNK_BYTES;
+
+    std::binary_semaphore request_{0};
+    std::binary_semaphore ready_{0};
+    bool stopped_ = false;
+    std::expected<Frame, StarException> result_;
+    // Destroy first: joins before either semaphore or the result goes away.
+    ThreadFunction<void> worker_;
+
+    std::expected<void, StarException> encode_(Packet const& packet, NetCompatibilityRules rules) {
+        std::uint64_t offset = 0;
+        ByteArray frame;
+        auto begin = [&] {
+            frame.reserve(SIZE);
+            frame.resize(HEADER);
+            auto network = offset;
+            if constexpr (std::endian::native == std::endian::little)
+                network = std::byteswap(network);
+            std::memcpy(frame.span().data(), &network, sizeof(network));
+            frame[HEADER - 1] = 0;
+        };
+        begin();
+        DataStreamFunctions stream({}, [&](std::span<char const> bytes)
+                                       -> std::expected<std::size_t, StarException> {
+            auto size = bytes.size();
+            while (!bytes.empty()) {
+                // Wait for the following byte so an exact multiple ends
+                // with a full final frame, not an empty terminator.
+                if (frame.size() == SIZE) {
+                    result_ = Frame{std::move(frame), false};
+                    ready_.release();
+                    request_.acquire();
+                    if (stopped_)
+                        return std::unexpected(StarPacketException("World entry cancelled"));
+                    offset += Batch::WORLD_CHUNK_BYTES;
+                    begin();
+                }
+                auto n = std::min(bytes.size(), SIZE - frame.size());
+                frame.append(bytes.first(n));
+                bytes = bytes.subspan(n);
+            }
+            return size;
+        });
+        stream.set_stream_compatibility_version(rules);
+        auto written = packet.write(stream);
+        if (!written) {
+            if (stopped_)
+                return {};
+            result_ = std::unexpected(std::move(written.error()));
+        } else {
+            frame[HEADER - 1] = 1;
+            result_ = Frame{std::move(frame), true};
+        }
+        ready_.release();
+        return {};
+    }
+
+public:
+    ~WorldWriter() {
+        stopped_ = true;
+        request_.release();
+    }
+
+    std::expected<Frame, StarException> pull(std::shared_ptr<Packet const> const& packet,
+                                             NetCompatibilityRules rules) {
+        if (!worker_) {
+            auto started = Thread::invoke("WorldStart writer", [this, packet, rules] {
+                return encode_(*packet, rules);
+            });
+            if (!started)
+                return std::unexpected(std::move(started.error()));
+            worker_ = std::move(*started);
+        } else {
+            request_.release();
+        }
+        ready_.acquire();
+        return std::move(result_);
+    }
+};
+
+// Ordinary worlds keep the normal packet type without starting a worker.
+// Stop the probe on the first crossing, including a very large single write.
+std::expected<ByteArray, StarException> small_world(Packet const& packet,
+                                                   NetCompatibilityRules rules) {
+    ByteArray data;
+    bool large = false;
+    DataStreamFunctions stream({}, [&](std::span<char const> bytes)
+                                   -> std::expected<std::size_t, StarException> {
+        if (bytes.size() > PreparedPacketBatch::WORLD_CHUNK_BYTES - data.size()) {
+            large = true;
+            return std::unexpected(StarPacketException("World entry needs streaming"));
+        }
+        data.append(bytes);
+        return bytes.size();
+    });
+    stream.set_stream_compatibility_version(rules);
+    auto written = packet.write(stream);
+    if (large)
+        return ByteArray{};
+    if (!written)
+        return std::unexpected(std::move(written.error()));
+    return data;
+}
+
 std::expected<PreparedPacketBatch, StarException>
 prepare_packet_batch(PacketList packets, PacketGrouping grouping, bool streaming,
                      NetCompatibilityRules rules, std::size_t headerCapacity, bool fragments) {
@@ -141,41 +273,63 @@ prepare_packet_batch(PacketList packets, PacketGrouping grouping, bool streaming
             auto start = as_ref<WorldStartPacket>(**next);
             if (!start)
                 return std::unexpected(StarPacketException("Invalid WorldStart packet"));
-            auto frames = start->get().entry_frames(rules, fragments,
-                                                    PreparedPacketBatch::WORLD_CHUNK_BYTES,
-                                                    PreparedPacketBatch::WORLD_TRANSFER_LIMIT,
-                                                    PACKET_SIZE_LIMIT);
-            if (!frames)
-                return std::unexpected(
-                    PreparedPacketBatch::EntryError::format("WorldStart: {}", frames.error().what()));
-            auto first = batch.groups.size();
-            bool divided = frames->size() > 1;
-            bool large = divided || frames->front().size() > PreparedPacketBatch::WORLD_CHUNK_BYTES;
-            if (large) {
-                if (batch.transfer)
-                    return std::unexpected(
-                        PreparedPacketBatch::EntryError("Multiple large WorldStart packets in one batch"));
-                batch.transfer = std::make_shared<PreparedPacketBatch::Transfer>(
-                    first, first + frames->size(), headerCapacity);
-            }
+            using Batch = PreparedPacketBatch;
             auto mode = streaming ? PacketCompressionMode::Disabled : (*next)->compression_mode();
-            auto before = batch.reservedBytes;
-            for (auto& frame : *frames) {
-                auto type = divided && fragments ? PreparedPacketBatch::WORLD_FRAGMENT
-                            : batch.groups.size() == first ? PacketType::WorldStart
-                                                          : PacketType::UpdateWorldProperties;
-                auto& group = batch.groups.emplace_back(type, mode, std::move(frame));
-                batch.reservedBytes += batch.reservation(group, headerCapacity);
+            auto index = batch.groups.size();
+            auto& group = batch.groups.emplace_back(PacketType::WorldStart, mode, ByteArray{});
+            std::size_t window = 0;
+            if (fragments) {
+                auto small = small_world(**next, rules);
+                if (!small)
+                    return std::unexpected(std::move(small.error()));
+                group.payload = std::move(*small);
+                if (group.bytes().empty()) {
+                    if (batch.transfer)
+                        return std::unexpected(Batch::EntryError("Overlapping world entries"));
+                    group.type = Batch::WORLD_FRAGMENT;
+                    window = Batch::WORLD_CHUNK_BYTES + Batch::WORLD_HEADER_BYTES;
+                    // External aliases may edit or reuse the packet after
+                    // admission. Json roots are immutable and shared.
+                    std::shared_ptr<Packet const> frozen;
+                    if (next->use_count() == 1)
+                        frozen = *next;
+                    else
+                        frozen = std::make_shared<WorldStartPacket>(start->get());
+                    batch.transfer = std::make_shared<Batch::Transfer>(index, headerCapacity);
+                    batch.transfer->produce = [packet = std::move(frozen), rules,
+                                               writer = std::make_shared<WorldWriter>()] {
+                        return writer->pull(packet, rules);
+                    };
+                }
+            } else {
+                auto plan = start->get().legacy_entry(rules, Batch::WORLD_CHUNK_BYTES,
+                                                       PACKET_SIZE_LIMIT);
+                if (!plan)
+                    return std::unexpected(Batch::EntryError::format("WorldStart: {}",
+                                                                     plan.error().what()));
+                group.payload = std::move(plan->first);
+                if (plan->next || group.bytes().size() > Batch::WORLD_CHUNK_BYTES) {
+                    if (batch.transfer)
+                        return std::unexpected(Batch::EntryError("Overlapping world entries"));
+                    window = plan->largestUpdate;
+                    batch.transfer = std::make_shared<Batch::Transfer>(index, headerCapacity);
+                    batch.transfer->produce = std::move(plan->next);
+                }
             }
-            if (large || !batch.worldStartBytes)
-                batch.worldStartBytes = batch.reservedBytes - before;
+            // Incompressible data must never expand beyond the frame cap.
+            if (group.compressionMode == PacketCompressionMode::Enabled)
+                group.compressionMode = PacketCompressionMode::Automatic;
+            auto bytes = batch.reservation(group, headerCapacity, window);
+            batch.reservedBytes += bytes;
+            if (!batch.worldStartBytes || (batch.transfer && batch.transfer->first == index))
+                batch.worldStartBytes = bytes;
             ++next;
             continue;
         }
         auto group = encode_packet_group(next, end, grouping, rules);
         if (!group)
             return std::unexpected(std::move(group.error()));
-        batch.reservedBytes += batch.reservation(*group, headerCapacity);
+        batch.reservedBytes += batch.reservation(*group, headerCapacity, 0);
         batch.groups.push_back(std::move(*group));
     }
     return batch;
@@ -405,6 +559,43 @@ LocalPacketSocket::LocalPacketSocket(ConstructionKey, std::shared_ptr<Pipe> inco
     : incomingPipe_(std::move(incomingPipe)),
       outgoingPipe_(std::move(outgoingPipe)) {}
 
+std::expected<void, StarException>
+CompressedPacketSocket::queue_direct_(PreparedPacketBatch batch) {
+    if (!batch.transfer && directQueue_.empty())
+        return send_prepared(batch, false);
+    if (batch.transfer && !directQueue_.empty())
+        return std::unexpected(PreparedPacketBatch::EntryError("Overlapping world entries"));
+    directQueue_.push_back(std::move(batch));
+    return pump_direct_();
+}
+
+std::expected<void, StarException> CompressedPacketSocket::pump_direct_() {
+    if (directQueue_.empty())
+        return {};
+    auto& batch = directQueue_.front();
+    if (batch.transfer && std::chrono::steady_clock::now() >= batch.transfer->deadline) {
+        directQueue_.clear();
+        close();
+        return std::unexpected(IOException("WorldStart transfer timed out"));
+    }
+    if (pending_send_bytes())
+        return {};
+    auto done = batch.send_next(*this);
+    if (!done) {
+        directQueue_.clear();
+        close();
+        return std::unexpected(std::move(done.error()));
+    }
+    if (*done)
+        directQueue_.pop_front();
+    return {};
+}
+
+void CompressedPacketSocket::note_direct_write_() {
+    if (!directQueue_.empty() && directQueue_.front().transfer)
+        directQueue_.front().transfer->progress();
+}
+
 bool TcpPacketSocket::supports_prepared_send() const noexcept {
     return true;
 }
@@ -482,6 +673,7 @@ bool TcpPacketSocket::is_open() const {
 }
 
 void TcpPacketSocket::close() {
+    incomingWorld_.reset();
     socket_->close();
 }
 
@@ -491,7 +683,73 @@ std::expected<void, StarException> TcpPacketSocket::send_packets(PacketList pack
     auto batch = prepare_packets(std::move(packets));
     if (!batch)
         return std::unexpected(std::move(batch.error()));
-    return send_prepared(*batch, false);
+    return queue_direct_(std::move(*batch));
+}
+
+CompressedPacketSocket::IncomingWorld::~IncomingWorld() {
+    // Between frames the decoder is suspended in read_ with no live input.
+    // A timeout, protocol error or disconnect supplies EOF before joining it.
+    if (reader_ && decoded_ && !final_) {
+        final_ = true;
+        ready_.release();
+    }
+}
+
+std::expected<std::size_t, StarException>
+CompressedPacketSocket::IncomingWorld::read_(std::span<char> output) {
+    auto size = output.size();
+    while (!output.empty()) {
+        if (input_.empty()) {
+            if (final_)
+                break;
+            consumed_.release();
+            ready_.acquire();
+            continue;
+        }
+        auto count = std::min(input_.size(), output.size());
+        std::memcpy(output.data(), input_.data(), count);
+        input_ = input_.subspan(count);
+        output = output.subspan(count);
+    }
+    return size - output.size();
+}
+
+std::expected<void, StarException>
+CompressedPacketSocket::IncomingWorld::consume(std::span<char const> chunk, bool last,
+                                                NetCompatibilityRules rules) {
+    // Keep the ordinary packet decoder's continuation on its own stack. The
+    // transport lends one span until the next read blocks or the decoder exits.
+    input_ = chunk;
+    final_ = last;
+    if (!reader_) {
+        auto started = Thread::invoke("WorldStart reader", [this, rules]()
+                                          -> std::expected<void, StarException> {
+            DataStreamFunctions stream([this](std::span<char> data) { return read_(data); }, {});
+            stream.set_stream_compatibility_version(rules);
+            auto world = std::make_shared<WorldStartPacket>();
+            world->set_compression_mode(PacketCompressionMode::Disabled);
+            decoded_ = world->read(stream);
+            if (decoded_) {
+                if (!final_ || !input_.empty())
+                    decoded_ = std::unexpected(IOException("Trailing data in WorldStart transfer"));
+                else
+                    packet = std::move(world);
+            }
+            consumed_.release();
+            return {};
+        });
+        if (!started)
+            return std::unexpected(std::move(started.error()));
+        reader_ = std::move(*started);
+    } else {
+        ready_.release();
+    }
+    consumed_.acquire();
+    input_ = {};
+    if (!decoded_)
+        return std::unexpected(IOException::format("Invalid WorldStart transfer: {}",
+                                                  decoded_.error().what()));
+    return {};
 }
 
 std::expected<void, StarException> CompressedPacketSocket::check_world_frame(PacketType type) {
@@ -499,10 +757,10 @@ std::expected<void, StarException> CompressedPacketSocket::check_world_frame(Pac
         return std::unexpected(IOException("Interrupted WorldStart transfer"));
     if (!worldStartReceive_)
         return std::unexpected(IOException("Unnegotiated WorldStart fragment"));
-    // Even a stalled first frame is timed, starting with the type byte. Later
-    // fragments cannot extend the deadline.
+    // Time even a stalled first header. Repeated polls of the same bytes
+    // cannot renew the deadline.
     if (!incomingWorld_)
-        incomingWorld_.emplace();
+        incomingWorld_ = std::make_unique<IncomingWorld>();
     return {};
 }
 
@@ -513,39 +771,39 @@ CompressedPacketSocket::receive_world_fragment(std::span<char const> payload, Pa
     if (payload.size() <= WORLD_FRAGMENT_HEADER)
         return std::unexpected(IOException("Truncated WorldStart fragment"));
     DataStreamReader header(payload.first(WORLD_FRAGMENT_HEADER));
-    auto total = header.read<std::uint32_t>();
-    auto offset = header.read<std::uint32_t>();
+    auto offset = header.read<std::uint64_t>();
+    auto final = header.read<std::uint8_t>();
     auto& transfer = *incomingWorld_;
-    if (!total || !offset || *total <= PreparedPacketBatch::WORLD_CHUNK_BYTES ||
-        *total > PreparedPacketBatch::WORLD_TRANSFER_LIMIT ||
-        (transfer.total && transfer.total != *total) || *offset != transfer.bytes.size() ||
-        *offset >= *total)
-        return std::unexpected(IOException("Invalid WorldStart fragment total or offset"));
     auto chunk = payload.subspan(WORLD_FRAGMENT_HEADER);
-    if (chunk.size() != std::min(PreparedPacketBatch::WORLD_CHUNK_BYTES,
-                                 std::size_t(*total - *offset)))
+    if (!offset || *offset != transfer.offset ||
+        chunk.size() > std::numeric_limits<std::uint64_t>::max() - transfer.offset)
+        return std::unexpected(IOException("Invalid WorldStart fragment offset"));
+    if (!final || *final > 1 || (*final && !*offset))
+        return std::unexpected(IOException("Invalid WorldStart fragment final flag"));
+    if (chunk.size() > PreparedPacketBatch::WORLD_CHUNK_BYTES ||
+        (!*final && chunk.size() != PreparedPacketBatch::WORLD_CHUNK_BYTES))
         return std::unexpected(IOException("Invalid WorldStart fragment length"));
 
-    // Grow only with validated bytes, never from the peer's advertised total.
-    transfer.total = *total;
-    transfer.bytes.append(chunk);
-    if (transfer.bytes.size() != *total)
-        return {};
-
-    DataStreamReader stream(transfer.bytes.span());
-    stream.set_stream_compatibility_version(net_rules());
-    auto world = std::make_shared<WorldStartPacket>();
-    world->set_compression_mode(PacketCompressionMode::Disabled);
-    if (auto read = world->read(stream); !read)
-        return std::unexpected(IOException::format("Invalid WorldStart transfer: {}",
-                                                  read.error().what()));
-    auto ended = stream.at_end();
-    if (!ended || !*ended)
-        return std::unexpected(IOException("Trailing data in WorldStart transfer"));
-    incomingWorld_.reset();
-    packets.push_back(std::move(world));
+    if (auto consumed = transfer.consume(chunk, *final != 0, net_rules()); !consumed)
+        return consumed;
+    if (*final) {
+        packets.push_back(std::move(transfer.packet));
+        incomingWorld_.reset();
+    } else {
+        transfer.offset += chunk.size();
+        transfer.deadline =
+            std::chrono::steady_clock::now() + PreparedPacketBatch::WORLD_TRANSFER_TIMEOUT;
+    }
     return {};
 }
+
+namespace {
+// Avoid negating INT64_MIN while rejecting oversized frames normally.
+std::uint64_t tcp_payload_size(std::int64_t length) {
+    return length < 0 ? static_cast<std::uint64_t>(-(length + 1)) + 1
+                      : static_cast<std::uint64_t>(length);
+}
+}  // namespace
 
 std::expected<List<std::shared_ptr<Packet>>, StarException> TcpPacketSocket::receive_packets() {
     constexpr std::size_t PACKET_BATCH_LIMIT = 131072;
@@ -579,10 +837,7 @@ std::expected<List<std::shared_ptr<Packet>>, StarException> TcpPacketSocket::rec
                 return std::unexpected(std::move(length.error()));
             }
             bool packetCompressed = *length < 0;
-            // Avoid negating INT64_MIN while rejecting oversized frames normally.
-            std::uint64_t packetSize = packetCompressed
-                                           ? static_cast<std::uint64_t>(-(*length + 1)) + 1
-                                           : static_cast<std::uint64_t>(*length);
+            auto packetSize = tcp_payload_size(*length);
             if (fragment && packetSize > WORLD_FRAGMENT_LIMIT)
                 return std::unexpected(IOException("WorldStart fragment exceeds size limit"));
             if (packetSize > PACKET_SIZE_LIMIT) {
@@ -672,7 +927,7 @@ std::expected<List<std::shared_ptr<Packet>>, StarException> TcpPacketSocket::rec
 }
 
 bool TcpPacketSocket::sent_packets_pending() const {
-    return pending_send_bytes() != 0;
+    return pending_send_bytes() != 0 || !directQueue_.empty();
 }
 
 std::expected<bool, StarException> TcpPacketSocket::write_data() {
@@ -680,9 +935,16 @@ std::expected<bool, StarException> TcpPacketSocket::write_data() {
 }
 
 std::expected<bool, StarException> TcpPacketSocket::write_data_bounded(std::size_t byteBudget) {
-    return write_data_([](TcpSocket& socket,
-                          std::span<char const> bytes) { return socket.send(bytes); },
-                       byteBudget);
+    if (byteBudget && !directQueue_.empty()) {
+        if (auto pumped = pump_direct_(); !pumped)
+            return std::unexpected(std::move(pumped.error()));
+    }
+    auto written = write_data_([](TcpSocket& socket,
+                                  std::span<char const> bytes) { return socket.send(bytes); },
+                               byteBudget);
+    if (written && *written)
+        note_direct_write_();
+    return written;
 }
 
 std::expected<void, StarException> TcpPacketSocket::prepare_write_() {
@@ -736,12 +998,30 @@ std::expected<bool, StarException> TcpPacketSocket::read_data() {
             return std::unexpected(IOException("WorldStart transfer timed out"));
         }
         std::array<char, 1024> readBuffer;
+        // Bound read-ahead even when a short ordinary packet precedes a long
+        // stream of fragments in the same Zstd block. Only an incomplete
+        // ordinary first frame can require a larger buffer.
+        auto limit = WORLD_FRAGMENT_LIMIT + TCP_HEADER_CAPACITY;
         for (;;) {
-            if (inputBuffer_.size() == INPUT_BUFFER_LIMIT)
-                break;  // receive_packets() must drain complete frames before more input.
+            auto committed = inputBuffer_.size();
+            if (committed >= limit) {
+                if (limit == INPUT_BUFFER_LIMIT || incomingWorld_ ||
+                    static_cast<PacketType>(inputBuffer_[0]) == PreparedPacketBatch::WORLD_FRAGMENT)
+                    break;
+                if (!world_start_receive_enabled()) {
+                    limit = INPUT_BUFFER_LIMIT;
+                    continue;
+                }
+                std::int64_t length;
+                auto count = read_vlq_i(length, inputBuffer_.span().subspan(1));
+                if (count > MAX_VLQ_BYTES || tcp_payload_size(length) > PACKET_SIZE_LIMIT)
+                    break;
+                limit = 1 + count + tcp_payload_size(length);
+                if (committed >= limit)
+                    break;
+            }
             if (decompressionPending_ || !compressedInput_.empty()) {
-                auto committed = inputBuffer_.size();
-                auto chunkSize = std::min(std::size_t(32768), INPUT_BUFFER_LIMIT - committed);
+                auto chunkSize = std::min(std::size_t(32768), limit - committed);
                 inputBuffer_.reserve(committed + chunkSize);
                 auto decoded =
                     decompressionStream->decompress(compressedInput_.span(),
@@ -759,7 +1039,7 @@ std::expected<bool, StarException> TcpPacketSocket::read_data() {
             }
             auto amount = socket_->receive(
                 std::span(readBuffer)
-                    .first(std::min(readBuffer.size(), INPUT_BUFFER_LIMIT - inputBuffer_.size())));
+                    .first(std::min(readBuffer.size(), limit - committed)));
             if (!amount)
                 return std::unexpected(std::move(amount.error()));
             if (!*amount)
@@ -825,6 +1105,7 @@ bool P2PPacketSocket::is_open() const {
 }
 
 void P2PPacketSocket::close() {
+    incomingWorld_.reset();
     {
         std::lock_guard locker(waitMutex_);
         closed_ = true;
@@ -901,7 +1182,7 @@ std::expected<void, StarException> P2PPacketSocket::send_packets(PacketList pack
     auto batch = prepare_packets(std::move(packets));
     if (!batch)
         return std::unexpected(std::move(batch.error()));
-    return send_prepared(*batch, false);
+    return queue_direct_(std::move(*batch));
 }
 
 std::expected<List<std::shared_ptr<Packet>>, StarException> P2PPacketSocket::receive_packets() {
@@ -985,7 +1266,7 @@ std::expected<List<std::shared_ptr<Packet>>, StarException> P2PPacketSocket::rec
 }
 
 bool P2PPacketSocket::sent_packets_pending() const {
-    return !outputMessages_.empty();
+    return !outputMessages_.empty() || !directQueue_.empty();
 }
 
 std::expected<bool, StarException> P2PPacketSocket::write_data() {
@@ -993,6 +1274,10 @@ std::expected<bool, StarException> P2PPacketSocket::write_data() {
 }
 
 std::expected<bool, StarException> P2PPacketSocket::write_data_bounded(std::size_t byteBudget) {
+    if (byteBudget && !directQueue_.empty()) {
+        if (auto pumped = pump_direct_(); !pumped)
+            return std::unexpected(std::move(pumped.error()));
+    }
     bool workDone = false;
     while (byteBudget && socket_ && !outputMessages_.empty()) {
         auto front = outputMessages_.first();
@@ -1021,6 +1306,8 @@ std::expected<bool, StarException> P2PPacketSocket::write_data_bounded(std::size
             return std::unexpected(std::move(removed.error()));
         workDone = true;
     }
+    if (workDone)
+        note_direct_write_();
     return workDone;
 }
 

@@ -896,8 +896,9 @@ std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(Data
     return std::ref(ds);
 }
 
-std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds,
-                                                                            Json& value) {
+namespace {
+std::expected<std::reference_wrapper<DataStream>, StarException>
+read_binary_json(DataStream& ds, Json& value, unsigned depth) {
     auto header = ds.read<std::uint8_t>();
     if (!header)
         return std::unexpected(std::move(header.error()));
@@ -905,6 +906,10 @@ std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(Data
     if (typeIndex > 0)
         --typeIndex;
     auto type = static_cast<Json::Type>(typeIndex);
+    // Bound recursion both while reading and when releasing the decoded tree.
+    constexpr unsigned MAX_DEPTH = 256;
+    if (depth == MAX_DEPTH && (type == Json::Type::Array || type == Json::Type::Object))
+        return std::unexpected(JsonException("Binary JSON exceeds nesting depth 256"));
     switch (type) {
         case Json::Type::Float:
             {
@@ -945,10 +950,10 @@ std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(Data
                     return std::unexpected(std::move(count.error()));
                 JsonArray items;
                 for (std::uint64_t index = 0; index < *count; ++index) {
-                    auto item = ds.read<Json>();
-                    if (!item)
-                        return std::unexpected(std::move(item.error()));
-                    items.push_back(std::move(*item));
+                    Json item;
+                    if (auto read = read_binary_json(ds, item, depth + 1); !read)
+                        return read;
+                    items.push_back(std::move(item));
                 }
                 value = Json(std::move(items));
                 break;
@@ -963,10 +968,10 @@ std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(Data
                     auto key = ds.read<String>();
                     if (!key)
                         return std::unexpected(std::move(key.error()));
-                    auto item = ds.read<Json>();
-                    if (!item)
-                        return std::unexpected(std::move(item.error()));
-                    items[std::move(*key)] = std::move(*item);
+                    Json item;
+                    if (auto read = read_binary_json(ds, item, depth + 1); !read)
+                        return read;
+                    items[std::move(*key)] = std::move(item);
                 }
                 value = Json(std::move(items));
                 break;
@@ -975,6 +980,13 @@ std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(Data
             break;
     }
     return std::ref(ds);
+}
+
+}  // namespace
+
+std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds,
+                                                                            Json& value) {
+    return read_binary_json(ds, value, 0);
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>

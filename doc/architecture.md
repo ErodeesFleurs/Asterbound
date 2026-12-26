@@ -186,11 +186,14 @@ origins are local to the running world, not part of saves or replication.
   packets immediately; smoothing and distance limits run on the next update.
 - Remote world entry has its own budget, separate from the 16 MiB ordinary
   backlog. A server can have eight large entries in flight, with a combined
-  reservation of 512 MiB. Each entry is limited to 256 MiB before compression
-  and 120 seconds. Exceeding a limit disconnects the affected peer.
-- Asterbound peers that negotiate `asterboundWorldStartFragmentsV1` receive
-  large entries in 512 KiB pieces. The client initializes the world only after
-  receiving the entire ordered snapshot. Other clients receive an ordinary
+  send window budget of 512 MiB. The window limits buffered frames, not total
+  entry size. Progress renews the 120-second idle timeout. Exceeding a limit
+  disconnects the affected peer.
+- Asterbound peers that negotiate `asterboundWorldStartFragmentsV2` stream
+  large entries in 512 KiB pieces. The client decodes the ordered stream as
+  it arrives and initializes the world only after the final piece. Both ends
+  still need enough memory for the world data itself. Peers without this
+  capability (including V1-only peers) receive an ordinary
   world start followed by property updates. Small properties take priority;
   scripts on these clients may initially see incomplete properties. The
   world template and each indivisible legacy property must still fit their

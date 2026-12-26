@@ -25,6 +25,7 @@ import star.tcp;
 import star.thread;
 import star.universe_connection;
 import star.version;
+import star.zstd_compression;
 
 namespace Star {
 // Only this real-socket fixture changes native buffer sizes; production sockets
@@ -75,12 +76,34 @@ struct SocketTestAccess {
         std::unique_lock locker(socket.mutex, std::try_to_lock);
         return !locker.owns_lock();
     }
+    static auto direct_transfer(CompressedPacketSocket& socket) {
+        return socket.directQueue_.front().transfer;
+    }
     static void append_input(TcpPacketSocket& socket, std::span<char const> wire) {
         socket.inputBuffer_.append(wire);
     }
-    static void expire_world_start(CompressedPacketSocket& socket) {
+    static void compress_input(TcpPacketSocket& socket) {
+        auto stream = CompressionStream::create();
+        ASSERT_TRUE(stream);
+        auto compressed = stream->compress(socket.inputBuffer_.span());
+        ASSERT_TRUE(compressed);
+        socket.compressedInput_ = std::move(*compressed);
+        socket.inputBuffer_.reset();
+        socket.set_compression_stream_enabled(true);
+    }
+    static std::size_t pending_input(TcpPacketSocket const& socket) {
+        return socket.inputBuffer_.size();
+    }
+    static void age_world_start(CompressedPacketSocket& socket,
+                                std::chrono::steady_clock::duration elapsed) {
         ASSERT_TRUE(socket.incomingWorld_);
-        socket.incomingWorld_->deadline -= PreparedPacketBatch::WORLD_TRANSFER_TIMEOUT;
+        socket.incomingWorld_->deadline -= elapsed;
+    }
+    static std::optional<std::chrono::steady_clock::time_point>
+    world_start_deadline(CompressedPacketSocket const& socket) {
+        if (!socket.incomingWorld_)
+            return {};
+        return socket.incomingWorld_->deadline;
     }
     static std::span<char const> pending_plain(TcpPacketSocket const& socket) {
         return socket.outputBuffer_.span();

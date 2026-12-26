@@ -119,6 +119,7 @@ private:
     friend class UniverseConnectionServer;
 
     UniverseConnection() = default;
+    [[nodiscard]] std::expected<bool, StarException> write_pending_();
     [[nodiscard]] std::expected<void, StarException> flush_prepared_(PacketSocket& socket,
                                                                      std::stop_token stop = {});
 
@@ -144,7 +145,7 @@ public:
 
     // High and low watermarks bound the socket's unsent wire tail feeding from
     // prepared batches. The hard limit bounds ordinary backlog independently
-    // of a single bounded world initialization snapshot on each connection.
+    // of a single world initialization window on each connection.
     struct SendLimits {
         constexpr SendLimits()
             : lowWatermarkBytes(1u << 20),
