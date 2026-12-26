@@ -188,6 +188,9 @@ public:
     remove_client(ConnectionId clientId);
 
     List<ConnectionId> client_ids() const;
+    bool has_clients() const {
+        return !replication_.clients.empty();
+    }
     [[nodiscard]] std::uint64_t membership_revision() const {
         return replication_.membershipRevision;
     }
@@ -828,8 +831,8 @@ private:
 
     [[nodiscard]] std::expected<void, StarException>
     update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove);
-    [[nodiscard]] std::expected<void, StarException>
-    commit_removal_(EntityHandle handle, bool andDie);
+    [[nodiscard]] std::expected<void, StarException> commit_removal_(EntityHandle handle,
+                                                                     bool andDie);
     [[nodiscard]] std::expected<void, StarException> update_damage_and_wiring_(float dt);
     [[nodiscard]] std::expected<void, StarException> update_environment_(float dt);
     [[nodiscard]] std::expected<void, StarException> update_blocks_(ContentSnapshot const& content,

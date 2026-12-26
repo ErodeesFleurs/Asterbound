@@ -278,8 +278,7 @@ public:
     [[nodiscard]] std::expected<void, StarException>
     tick(float dt, std::optional<std::reference_wrapper<String const>> worldId = std::nullopt);
 
-    // Unload all sectors that can be unloaded (if force is specified, ALWAYS
-    // unloads all sectors)
+    // Force ignores master keep-alive, but replicas pin their sector until detached.
     [[nodiscard]] std::expected<void, StarException> unload_all(bool force = false);
 
     // Owner-only. Requests arriving during a save collapse to one fresh capture.

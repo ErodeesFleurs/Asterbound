@@ -174,12 +174,15 @@ snapshot_client_world(WorldServerThread& world, ClientWorldSample phase) {
     std::optional<WorldChunks> snapshot;
     auto sampled = world.execute_action(
         [&snapshot, phase](WorldServerThread& thread,
-                           WorldServer&) -> std::expected<void, StarException> {
-            // Only the idle-world retirement path may sample a joined world. It
-            // removes the registry entry before closing the underlying storage.
-            if (phase != ClientWorldSample::AfterStop && thread.is_joined())
+                           WorldServer& server) -> std::expected<void, StarException> {
+            // Never replace the last good chunks with a failed world's state.
+            // A failed export marks the worker too; retirement must not retry it.
+            if (thread.server_error_occurred() ||
+                (phase != ClientWorldSample::AfterStop && thread.is_joined()))
                 return {};
-            if (phase != ClientWorldSample::Live) {
+            // Stopping the worker does not detach guests. Their pending packets
+            // still need the live world until remove_client sends WorldStop.
+            if (phase != ClientWorldSample::Live && !server.has_clients()) {
                 if (auto unloaded = thread.unload_all(true); !unloaded)
                     return std::unexpected(std::move(unloaded.error()));
             }

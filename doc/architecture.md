@@ -170,6 +170,12 @@ origins are local to the running world, not part of saves or replication.
   inventory, quests or script storage. Check authority and completeness before
   treating it as a save.
 
+When a ship or custom world loses its owner, a stopped worker can still have
+guests. Export the live world without unloading their sectors. Only persistent
+masters enter the save. Guests keep their replicas and final packet queues until
+departure; the world closes after the last registration leaves. A failed world
+does not replace the owner's last good snapshot.
+
 ### Headless client subworlds
 
 A subworld samples timing once per step. Pause or zero time scale stops

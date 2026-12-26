@@ -610,6 +610,77 @@ const GameTestRegistration STORAGE_SAVE_REOPEN_LIFECYCLE(
         ASSERT_TRUE(verified) << verified.error().what();
     });
 
+const GameTestRegistration STORAGE_INVALIDATION_LIFECYCLE(
+    "WorldStorageLifecycle", "RepeatedFailureRollsBackOnlyOnceAndPreservesCommittedMetadata",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        WorldServices services(root);
+        Vec2U const size{128, 128};
+        auto worldFile = File::ephemeral_file(root.random());
+        ASSERT_TRUE(worldFile) << worldFile.error().what();
+        auto world = WorldServer::create(root, size, std::move(*worldFile));
+        ASSERT_TRUE(world) << world.error().what();
+        auto closeWorld = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        auto generator = std::make_shared<WorldGenerator>(**world);
+
+        TestDirectory directory(root.random());
+        ASSERT_TRUE(directory);
+        auto path = File::relative_to(*directory, "world");
+        auto reopen = [&] {
+            return File::open(path, IOMode::ReadWrite).and_then([&](auto file) {
+                return WorldStorage::create(services, std::move(file), generator);
+            });
+        };
+        VersionedJson metadata{"test", 1, Json("committed"), {}};
+        {
+            auto file = File::create_new_read_write(path);
+            ASSERT_TRUE(file) << file.error().what();
+            auto seed = WorldStorage::create(services, size, std::move(*file), generator);
+            ASSERT_TRUE(seed) << seed.error().what();
+            ASSERT_TRUE((*seed)->set_world_metadata(metadata));
+            ASSERT_TRUE((*seed)->close());
+        }
+
+        // A valid database with one corrupt tile record fails on demand, not during open.
+        DataStreamBuffer key;
+        ASSERT_TRUE(key << std::uint8_t{1} << std::uint16_t{1} << std::uint16_t{1});
+        WorldChunks corruptTiles{{key.take_data(), ByteArray::from_string("not compressed")}};
+        auto corrupt =
+            WorldStorage::apply_world_chunks_update_to_file(root.logger(), path, corruptTiles);
+        ASSERT_TRUE(corrupt) << corrupt.error().what();
+        {
+            auto opened = reopen();
+            ASSERT_TRUE(opened) << opened.error().what();
+            auto& storage = **opened;
+            metadata.content = Json("uncommitted");
+            ASSERT_TRUE(storage.set_world_metadata(metadata));
+            auto staged = storage.world_metadata();
+            ASSERT_TRUE(staged) << staged.error().what();
+            ASSERT_EQ(staged->content, metadata.content);
+
+            auto first = storage.load_sector({1, 1});
+            ASSERT_FALSE(first);
+            auto const& cause = first.error().what();
+            EXPECT_TRUE(cause.contains("Decompression error")) << cause;
+            auto expectFailure = [&](auto const& result) {
+                ASSERT_FALSE(result);
+                EXPECT_EQ(result.error().what(), cause);
+            };
+            expectFailure(storage.load_sector({1, 1}));
+            expectFailure(storage.sync());
+            expectFailure(storage.unload_all(true));
+            expectFailure(storage.read_chunks());
+            ASSERT_TRUE(storage.close());
+        }
+
+        auto restored = reopen();
+        ASSERT_TRUE(restored) << restored.error().what();
+        auto saved = (*restored)->world_metadata();
+        ASSERT_TRUE(saved) << saved.error().what();
+        EXPECT_EQ(saved->content, Json("committed"));
+        EXPECT_TRUE((*restored)->close());
+    });
+
 const GameTestRegistration ENVIRONMENT_EDIT(
     "WorldLayout", "EnvironmentEditInvalidatesWarmBlocksAndRejectsNullBiome",
     [](GameTest& fixture) {

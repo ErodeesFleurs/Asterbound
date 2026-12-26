@@ -266,6 +266,12 @@ std::expected<void, StarException> WorldServer::close() {
         else
             error = std::move(next);
     };
+    // A directly owned world has no thread to drain connections for it.
+    // Replicas must leave through replication, before scripts and storage close.
+    for (auto client : client_ids()) {
+        if (auto removed = remove_client(client); !removed)
+            recordError(std::move(removed.error()));
+    }
     scripts_.uninit([&](std::expected<void, StarException> result) {
         if (!result)
             recordError(std::move(result.error()));
@@ -665,22 +671,27 @@ WorldServer::remove_client(ConnectionId clientId) {
     auto result63 = replication_.clients.get(clientId);
     if (!result63)
         return std::unexpected(std::move(result63.error()));
-    auto const& info = result63->get();
+    auto info = result63->get();
 
     for (auto&& p : scripts_.contexts) {
         auto result64 = recover_lua_script_error(p.second->invoke("removeClient", clientId));
         if (!result64)
             return std::unexpected(std::move(result64.error()));
+        if (info->detached)
+            return List<std::shared_ptr<Packet>>{};
     }
 
-    for (auto const& entityId : worldState_.entities->entity_ids()) {
-        if (connection_for_entity(entityId) == clientId) {
-            auto result65 = remove_entity(entityId, false);
-            if (!result65)
-                return std::unexpected(std::move(result65.error()));
-        }
-    }
-
+    // An uninit hook can retire another registration or replace the admission.
+    auto removed = worldState_.entities->for_each_live(
+        [&](EntityHandle handle, auto const&) -> std::expected<void, StarException> {
+            if (info->detached || connection_for_entity(handle.id) != clientId)
+                return {};
+            return commit_removal_(handle, false);
+        });
+    if (!removed)
+        return std::unexpected(std::move(removed.error()));
+    if (info->detached)
+        return List<std::shared_ptr<Packet>>{};
     return replication_.disconnect(clientId, *info);
 }
 

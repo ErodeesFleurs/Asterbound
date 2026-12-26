@@ -177,7 +177,7 @@ void WorldServerThread::publish_(WorldServer const& world, bool registrationChan
         return;
 
     // Registration may outlive a failed client or omit an attached subworld.
-    bool live = roster && !world.client_ids().empty();
+    bool live = roster && world.has_clients();
     // A failed turn can commit a disconnect, but never advances the published clock.
     auto state = tickExpiry ? world.snapshot() : WorldSnapshot{};
     std::shared_ptr<Roster const> retired;

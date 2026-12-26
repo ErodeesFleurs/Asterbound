@@ -13,6 +13,7 @@ import star.configuration;
 import star.data_stream;
 import star.data_stream_devices;
 import star.damage_types;
+import star.entity;
 import star.file;
 import star.format;
 import star.game_test;
@@ -1079,6 +1080,76 @@ const GameTestRegistration
                                  ASSERT_TRUE(finalIndex) << finalIndex.error().what();
                                  EXPECT_EQ(finalIndex->content, Json(JsonObject{}));
                              });
+
+const GameTestRegistration SHIP_OWNER_DEPARTURE(
+    "ContextSession", "ShipOwnerExportsLiveWorldBeforeGuestDetaches", [](GameTest& fixture) {
+        using Access = UniverseServerPersistenceTestAccess;
+        auto& root = fixture.root();
+        TestDirectory directory(root.random());
+        ASSERT_TRUE(directory);
+        auto universe = UniverseServer::create(root, *directory);
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto& server = **universe;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(server.close()); });
+        Uuid ownerId(root.random());
+        auto owner = connect_local_peer(server, ownerId, "Owner");
+        auto guest = connect_local_peer(server, Uuid(root.random()), "Guest");
+        ASSERT_TRUE(owner) << owner.error().what();
+        ASSERT_TRUE(guest) << guest.error().what();
+        auto context = Access::context(server, owner->id);
+        auto ship = Access::create_world(server, ClientShipWorldId(ownerId));
+        ASSERT_TRUE(ship && *ship);
+        auto& thread = **ship;
+        Vec2F const position{1024, 1024};
+        ASSERT_EQ(thread.add_client(guest->id, SpawnTargetPosition(position), true), true);
+        Access::context(server, guest->id)->set_player_world(*ship);
+        auto player = root.content().get<PlayerFactory>().value()->create().value();
+        ASSERT_TRUE(player->finalize_creation());
+        ASSERT_TRUE(player->move_to(position));
+        auto id = connection_entity_space(guest->id).value().first;
+        auto create =
+            std::make_shared<EntityCreatePacket>(EntityType::Player, player->net_store({}).value(),
+                                                 player->write_net_state(0, {}).value().first, id);
+        std::shared_ptr<Entity> replica;
+        auto attached = thread.execute_action([&](WorldServerThread&, WorldServer& world)
+                                                  -> std::expected<void, StarException> {
+            if (auto received =
+                    world.handle_incoming_packets(guest->id,
+                                                  {std::make_shared<WorldStartAcknowledgePacket>(),
+                                                   create});
+                !received)
+                return received;
+            replica = world.entity(id);
+            return world.set_property("shipDeparture", Json(42));
+        });
+        ASSERT_TRUE(attached) << attached.error().what();
+        ASSERT_TRUE(replica);
+        auto disconnected = Access::disconnect(server, owner->id);
+        ASSERT_TRUE(disconnected) << disconnected.error().what();
+        ASSERT_TRUE(thread.is_joined());
+        ASSERT_FALSE(thread.server_error_occurred());
+        EXPECT_FALSE(Access::context(server, owner->id));
+        ASSERT_TRUE(Access::retire_worlds(server));
+        EXPECT_TRUE(thread.has_client(guest->id));
+        EXPECT_TRUE(replica->in_world());
+        EXPECT_TRUE(replica->is_slave());
+
+        auto restored = WorldServer::create(root, context->ship_chunks());
+        ASSERT_TRUE(restored) << restored.error().what();
+        EXPECT_EQ((*restored)->get_property("shipDeparture"), Json(42));
+        EXPECT_FALSE((*restored)->entity(id));
+        ASSERT_TRUE((*restored)->close());
+
+        auto final = thread.remove_client(guest->id);
+        ASSERT_TRUE(final) << final.error().what();
+        ASSERT_FALSE(final->empty());
+        EXPECT_TRUE(as<WorldStopPacket>(final->back()));
+        EXPECT_FALSE(replica->in_world());
+        Access::context(server, guest->id)->clear_player_world();
+        ASSERT_TRUE(Access::retire_worlds(server));
+        EXPECT_TRUE(thread.snapshot().roster->registered.empty());
+        EXPECT_FALSE(thread.server_error_occurred());
+    });
 
 const GameTestRegistration STALE_CONTEXT_STORAGE(
     "ContextSession", "SameUuidReplacementFencesOldSavesAndStoppedShip", [](GameTest& fixture) {

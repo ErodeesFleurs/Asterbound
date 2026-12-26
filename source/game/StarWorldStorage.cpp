@@ -101,6 +101,7 @@ import star.material_database;
 import star.entity_factory;
 
 import star.entity_map;
+import star.simulation_boundary;
 
 import star.byte_array;
 import star.algorithm;
@@ -285,6 +286,7 @@ struct WorldStorage::SaveState {
     std::uint64_t revision = 0;
     bool again = false;
     std::optional<VersionedJson> nextMetadata;
+    std::optional<StarException> failure;
 
     void forget(ByteArray const& key) {
         auto previous = baseline.find(key);
@@ -684,6 +686,8 @@ WorldStorage::~WorldStorage() {
 }
 
 std::expected<void, StarException> WorldStorage::close() {
+    if (saves_->failure)
+        return {};
     if (auto drained = await_save_(); !drained)
         return std::unexpected(invalidate_(std::move(drained.error()), "Autosave before close"));
     if (saves_->nextMetadata) {
@@ -693,7 +697,7 @@ std::expected<void, StarException> WorldStorage::close() {
     }
     saves_->again = false;
     if (auto drained = drain_prefetches_(); !drained)
-        return std::unexpected(std::move(drained.error()));
+        return std::unexpected(invalidate_(std::move(drained.error()), "Prefetch before close"));
     if (db_.is_open()) {
         if (auto flushed = flush_pending_saves_(); !flushed)
             return std::unexpected(
@@ -705,7 +709,8 @@ std::expected<void, StarException> WorldStorage::close() {
             return std::unexpected(
                 invalidate_(std::move(flushed.error()), "WorldStorage flush failed after unload"));
         saves_->clear_cache();
-        return db_.close(true);
+        if (auto closed = db_.close(true); !closed)
+            return std::unexpected(invalidate_(std::move(closed.error()), "WorldStorage close"));
     }
     return {};
 }
@@ -1266,9 +1271,10 @@ WorldStorage::tick(float dt, std::optional<std::reference_wrapper<String const>>
             bool const needsUnload = metadata.timeToLive <= 0.0f;
 
             bool keepAlive = false;
-            List<std::shared_ptr<Entity>> zombieEntities;
+            List<EntityHandle> zombieEntities;
             auto inspect =
-                [&](std::shared_ptr<Entity> const& entity) -> std::expected<void, StarException> {
+                [&](EntityHandle handle,
+                    std::shared_ptr<Entity> const& entity) -> std::expected<void, StarException> {
                 if (!belongs_in_sector_(sector, entity->position()))
                     return {};
                 if (!keepAlive) {
@@ -1281,13 +1287,13 @@ WorldStorage::tick(float dt, std::optional<std::reference_wrapper<String const>>
                     }
                 }
                 if (metadata.loadLevel < SectorLoadLevel::Entities)
-                    zombieEntities.push_back(entity);
+                    zombieEntities.push_back(handle);
                 return {};
             };
             // The synchronous scan borrows the closure, including for empty
             // sectors. Owning its captures allocates once per candidate.
-            auto scanned = entityMap_->for_each_entity(RectF(tileArray_->sector_region(sector)),
-                                                       std::ref(inspect));
+            auto scanned = entityMap_->for_each_live_in(RectF(tileArray_->sector_region(sector)),
+                                                        std::ref(inspect));
             if (!scanned)
                 return std::unexpected(std::move(scanned.error()));
 
@@ -1305,26 +1311,24 @@ WorldStorage::tick(float dt, std::optional<std::reference_wrapper<String const>>
                 auto didUnload = std::move((*autodidUnloadResult1));
                 (didUnload ? unloaded : skipped)++;
             } else if (!zombieEntities.empty()) {
-                List<std::shared_ptr<Entity>> zombiesToStore;
-                List<std::shared_ptr<Entity>> zombiesToRemove;
-                for (auto const& entity : zombieEntities) {
-                    auto autopersistentResult1 = generatorFacade_->entity_persistent(*this, entity);
-                    if (!autopersistentResult1)
-                        return std::unexpected(std::move(autopersistentResult1.error()));
-                    auto persistent = std::move((*autopersistentResult1));
-                    if (persistent)
-                        zombiesToStore.push_back(entity);
-                    else
-                        zombiesToRemove.push_back(entity);
+                List<EntityHandle> zombiesToStore;
+                List<EntityHandle> zombiesToRemove;
+                for (auto handle : zombieEntities) {
+                    auto entity = entityMap_->resolve(handle);
+                    if (!entity)
+                        continue;
+                    auto persistent = generatorFacade_->entity_persistent(*this, entity);
+                    if (!persistent)
+                        return std::unexpected(std::move(persistent.error()));
+                    (*persistent ? zombiesToStore : zombiesToRemove).push_back(handle);
                 }
 
-                for (auto const& entity : zombiesToRemove) {
-                    entityMap_->remove_entity(entity->entity_id());
-                    {
-                        auto operationResult1 = generatorFacade_->destruct_entity(*this, entity);
-                        if (!operationResult1)
-                            return std::unexpected(std::move(operationResult1.error()));
-                    }
+                for (auto handle : zombiesToRemove) {
+                    auto entity = entityMap_->remove_entity(handle);
+                    if (!entity)
+                        continue;
+                    if (auto retired = generatorFacade_->destruct_entity(*this, entity); !retired)
+                        return retired;
                 }
 
                 if (!zombiesToStore.empty()) {
@@ -1347,14 +1351,13 @@ WorldStorage::tick(float dt, std::optional<std::reference_wrapper<String const>>
                     }
 
                     UniqueIndexStore storedUniques;
-                    for (auto const& entity : zombiesToStore) {
-                        entityMap_->remove_entity(entity->entity_id());
-                        {
-                            auto operationResult1 =
-                                generatorFacade_->destruct_entity(*this, entity);
-                            if (!operationResult1)
-                                return std::unexpected(std::move(operationResult1.error()));
-                        }
+                    for (auto handle : zombiesToStore) {
+                        auto entity = entityMap_->remove_entity(handle);
+                        if (!entity)
+                            continue;
+                        if (auto retired = generatorFacade_->destruct_entity(*this, entity);
+                            !retired)
+                            return retired;
                         if (auto uniqueId = entity->unique_id()) {
                             auto added = storedUniques.add(*uniqueId, {sector, entity->position()});
                             if (!added)
@@ -1401,6 +1404,8 @@ WorldStorage::tick(float dt, std::optional<std::reference_wrapper<String const>>
 }
 
 std::expected<void, StarException> WorldStorage::unload_all(bool force) {
+    if (saves_->failure)
+        return std::unexpected(*saves_->failure);
     auto binding = services_.content.pin();
     SectorResources resources{binding.snapshot()};
     auto result = [&]() -> std::expected<void, StarException> {
@@ -1457,6 +1462,8 @@ std::expected<void, StarException> WorldStorage::unload_all(bool force) {
 }
 
 std::expected<void, StarException> WorldStorage::await_save_() {
+    if (saves_->failure)
+        return std::unexpected(*saves_->failure);
     if (!saves_->active)
         return {};
     performance::Span wait(performance::Metric::SaveWait);
@@ -2312,19 +2319,20 @@ std::expected<void, StarException> WorldStorage::initialize_() {
 }
 
 StarException WorldStorage::invalidate_(StarException error, std::string context) {
-    (void)drain_prefetches_();
+    // Nested operations and subsequent teardown share one failed transaction.
+    if (saves_->failure)
+        return *saves_->failure;
+    if (auto drained = drain_prefetches_(); !drained)
+        error = error.with_related(drained.error(), "Draining world prefetches failed");
     discard_pending_saves_();
-    auto rollback = db_.rollback();
-    if (!rollback) {
-        error =
-            rollback.error().with_context(Star::format("Rollback failed after {}", error.what()));
-    } else {
-        auto closed = db_.close();
-        if (!closed)
-            error =
-                closed.error().with_context(Star::format("Close failed after {}", error.what()));
+    if (db_.is_open()) {
+        if (auto rollback = db_.rollback(); !rollback)
+            error = error.with_related(rollback.error(), "WorldStorage rollback failed");
+        else if (auto closed = db_.close(); !closed)
+            error = error.with_related(closed.error(), "WorldStorage close after rollback failed");
     }
-    return WorldStorageException(std::move(context), ExceptionDiagnostic(error));
+    return saves_->failure.emplace(
+        WorldStorageException(std::move(context), ExceptionDiagnostic(error)));
 }
 
 bool WorldStorage::belongs_in_sector_(Sector const& sector, Vec2F const& position) const {
@@ -2606,51 +2614,57 @@ WorldStorage::unload_sector_to_level_(SectorResources& resources, Sector const& 
     if (entityMap_) {
         if (auto loaded = resources.load_factory(); !loaded)
             return std::unexpected(std::move(loaded.error()));
-        List<std::shared_ptr<Entity>> entitiesToStore;
-        List<std::shared_ptr<Entity>> entitiesToRemove;
-        auto autosectorEntitiesResult1 =
-            entityMap_->entity_query(RectF(tileArray_->sector_region(sector)));
-        if (!autosectorEntitiesResult1)
-            return std::unexpected(std::move(autosectorEntitiesResult1.error()));
-        auto sectorEntities = std::move((*autosectorEntitiesResult1));
-
-        for (auto& entity : sectorEntities) {
-            // Only store / remove entities who belong to this sector.  If an entity
-            // overlaps with this sector but does not belong to it, we may not want to
-            // completely unload it.
+        List<EntityHandle> entitiesToStore;
+        List<EntityHandle> entitiesToRemove;
+        bool pinned = false;
+        auto inspect =
+            [&](EntityHandle handle,
+                std::shared_ptr<Entity> const& entity) -> std::expected<void, StarException> {
+            if (pinned)
+                return {};
             auto position = entity->position();
             if (!belongs_in_sector_(sector, position)) {
                 if (auto entitySector = sector_for_position(Vec2I(position))) {
                     if (auto p = sectorMetadata_.find_ref(*entitySector))
                         entitiesOverlap |= p->get().timeToLive > 0.0f;
                 }
+                return {};
+            }
+
+            // Force overrides a master's TTL, never replication ownership.
+            if (entity->is_slave()) {
+                pinned = true;
+                return {};
+            }
+            if (!force) {
+                auto keep = generatorFacade_->entity_keep_alive(*this, entity);
+                if (!keep)
+                    return std::unexpected(std::move(keep.error()));
+                if (*keep) {
+                    pinned = true;
+                    return {};
+                }
+            }
+            auto persistent = generatorFacade_->entity_persistent(*this, entity);
+            if (!persistent)
+                return std::unexpected(std::move(persistent.error()));
+            (*persistent ? entitiesToStore : entitiesToRemove).push_back(handle);
+            return {};
+        };
+        auto scanned = entityMap_->for_each_live_in(RectF(tileArray_->sector_region(sector)),
+                                                    std::ref(inspect));
+        if (!scanned)
+            return std::unexpected(std::move(scanned.error()));
+        if (pinned)
+            return false;
+
+        // Earlier uninit hooks may have removed or replaced a later candidate.
+        for (auto handle : entitiesToRemove) {
+            auto entity = entityMap_->remove_entity(handle);
+            if (!entity)
                 continue;
-            }
-
-            auto boolkeepAliveResult1 = generatorFacade_->entity_keep_alive(*this, entity);
-            if (!boolkeepAliveResult1)
-                return std::unexpected(std::move(boolkeepAliveResult1.error()));
-            bool keepAlive = std::move((*boolkeepAliveResult1));
-            if (keepAlive && !force)
-                return false;
-            auto autopersistentResult1 = generatorFacade_->entity_persistent(*this, entity);
-            if (!autopersistentResult1)
-                return std::unexpected(std::move(autopersistentResult1.error()));
-            auto persistent = std::move((*autopersistentResult1));
-
-            if (persistent)
-                entitiesToStore.push_back(std::move(entity));
-            else
-                entitiesToRemove.push_back(std::move(entity));
-        }
-
-        for (auto const& entity : entitiesToRemove) {
-            entityMap_->remove_entity(entity->entity_id());
-            {
-                auto operationResult1 = generatorFacade_->destruct_entity(*this, entity);
-                if (!operationResult1)
-                    return std::unexpected(std::move(operationResult1.error()));
-            }
+            if (auto retired = generatorFacade_->destruct_entity(*this, entity); !retired)
+                return std::unexpected(std::move(retired.error()));
         }
 
         if (metadata.loadLevel == SectorLoadLevel::Entities || !entitiesToStore.empty()) {
@@ -2675,13 +2689,12 @@ WorldStorage::unload_sector_to_level_(SectorResources& resources, Sector const& 
             }
 
             UniqueIndexStore storedUniques;
-            for (auto const& entity : entitiesToStore) {
-                entityMap_->remove_entity(entity->entity_id());
-                {
-                    auto operationResult1 = generatorFacade_->destruct_entity(*this, entity);
-                    if (!operationResult1)
-                        return std::unexpected(std::move(operationResult1.error()));
-                }
+            for (auto handle : entitiesToStore) {
+                auto entity = entityMap_->remove_entity(handle);
+                if (!entity)
+                    continue;
+                if (auto retired = generatorFacade_->destruct_entity(*this, entity); !retired)
+                    return std::unexpected(std::move(retired.error()));
                 auto position = entity->position();
                 if (auto uniqueId = entity->unique_id()) {
                     auto added = storedUniques.add(*uniqueId, {sector, position});

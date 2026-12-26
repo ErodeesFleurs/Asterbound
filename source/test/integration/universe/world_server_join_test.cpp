@@ -438,6 +438,97 @@ const GameTestRegistration WORLD_JOIN_PACKET_RETRY(
         EXPECT_EQ(central->structureData, *expectedStructure);
     });
 
+const GameTestRegistration WORLD_REPLICA_CLOSE(
+    "WorldServerJoin", "ForcedPagingLeavesReplicasForDirectWorldClose", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto created = create_scheduling_world(root);
+        ASSERT_TRUE(created) << created.error().what();
+        auto& world = **created;
+        constexpr ConnectionId CLIENT = MIN_CLIENT_CONNECTION_ID;
+        Vec2F const position{1024, 1024};
+        ASSERT_EQ(world.add_client(CLIENT, SpawnTargetPosition(position), true), true);
+        auto player = root.content().get<PlayerFactory>().value()->create().value();
+        ASSERT_TRUE(player->finalize_creation());
+        ASSERT_TRUE(player->move_to(position));
+        auto id = connection_entity_space(CLIENT).value().first;
+        auto create =
+            std::make_shared<EntityCreatePacket>(EntityType::Player, player->net_store({}).value(),
+                                                 player->write_net_state(0, {}).value().first, id);
+        ASSERT_TRUE(
+            world.handle_incoming_packets(CLIENT, {std::make_shared<WorldStartAcknowledgePacket>(),
+                                                   create}));
+        auto replica = world.entity(id);
+        ASSERT_TRUE(replica && replica->is_slave());
+        auto& storage = WorldServerTestAccess::world_storage(world);
+        auto sector = storage.sector_for_position(Vec2I(replica->position()));
+        ASSERT_TRUE(sector);
+        ASSERT_TRUE(storage.load_sector(*sector));
+        ASSERT_TRUE(world.unload_all(true));
+        EXPECT_TRUE(storage.tile_array()->is_sector_loaded(*sector));
+        EXPECT_EQ(world.entity(id), replica);
+        EXPECT_TRUE(replica->in_world());
+        ASSERT_TRUE(world.close());
+        EXPECT_FALSE(replica->in_world());
+        EXPECT_FALSE(world.has_client(CLIENT));
+        EXPECT_FALSE(world.entity(id));
+        ASSERT_TRUE(world.close());
+    });
+
+const GameTestRegistration WORLD_REENTRANT_UNLOAD(
+    "WorldStorageLifecycle", "UninitCannotRetireANewRegistrationOfTheSameObject",
+    [](GameTest& fixture) {
+        // Whichever entity unloads first re-registers its neighbour with the
+        // same ID and address. Only the new registration requests keep-alive.
+        struct Neighbour final : Entity {
+            explicit Neighbour(WorldServer& server) : Entity(server.root()), server(server) {}
+            EntityType entity_type() const override {
+                return EntityType::Stagehand;
+            }
+            Vec2F position() const override {
+                return {1026, 1026};
+            }
+            RectF meta_bound_box() const override {
+                return RectF::with_size({}, {1, 1});
+            }
+            std::expected<void, StarException> uninit() override {
+                ++exits;
+                if (auto other = neighbour.lock(); other && server.entity(other->entity_id())) {
+                    auto id = other->entity_id();
+                    if (auto removed = server.remove_entity(id, false); !removed)
+                        return removed;
+                    other->set_keep_alive(true);
+                    if (auto added = server.add_entity(other, id); !added)
+                        return added;
+                }
+                return Entity::uninit();
+            }
+            WorldServer& server;
+            std::weak_ptr<Neighbour> neighbour;
+            unsigned exits = 0;
+        };
+        auto created = create_scheduling_world(fixture.root());
+        ASSERT_TRUE(created) << created.error().what();
+        auto& world = **created;
+        auto first = std::make_shared<Neighbour>(world);
+        auto second = std::make_shared<Neighbour>(world);
+        first->neighbour = second;
+        second->neighbour = first;
+        auto& storage = WorldServerTestAccess::world_storage(world);
+        auto sector = storage.sector_for_position(Vec2I(first->position()));
+        ASSERT_TRUE(sector);
+        ASSERT_TRUE(storage.load_sector(*sector));
+        ASSERT_TRUE(world.add_entity(first));
+        ASSERT_TRUE(world.add_entity(second));
+        ASSERT_TRUE(world.unload_all(false));
+        EXPECT_EQ(first->exits, 1u);
+        EXPECT_EQ(second->exits, 1u);
+        ASSERT_NE(first->in_world(), second->in_world());
+        auto survivor = first->in_world() ? first : second;
+        EXPECT_EQ(world.entity(survivor->entity_id()), survivor);
+        ASSERT_TRUE(world.close());
+        EXPECT_EQ(survivor->exits, 2u);
+    });
+
 const GameTestRegistration PACKET_OPERATION_ORIGIN(
     "WorldServerJoin", "PacketOriginsFollowOwnedActorsAndExpireWithTheAdmission",
     [](GameTest& fixture) {
