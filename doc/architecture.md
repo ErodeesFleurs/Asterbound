@@ -58,6 +58,15 @@ use the new footprint after contact resolution. Path steps replace integration
 but still sample liquids and force regions. The spatial index publishes the
 final pose, including a moving seat, before the next entity's turn.
 
+The same actor registration borrows the status controller's resource rows.
+Named Lua writes, regeneration, damage and replication read one balance, not
+copies synchronized at the end of a tick. Independent rows can advance together
+within a turn, never ahead of another actor's scripts. A modifier edit replays
+only affected stats in group order, then updates dependent caps and rates.
+Static effects without work can sleep; timers still subtract each step and
+expiry callbacks see the live results of earlier callbacks. Area sources use
+the spatial index, with current geometry sampled at the normal environment poll.
+
 World admission is shared within one execution runtime. Under contention,
 three foreground admissions give way to a waiting background world. Parked
 worlds keep fixed simulation steps and can wake for clients or messages.

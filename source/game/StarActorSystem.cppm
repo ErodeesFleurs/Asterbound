@@ -15,7 +15,8 @@ class ActorSystem {
 public:
     template <typename Actor, typename Live>
     [[nodiscard]] static std::expected<void, StarException>
-    tick_master(Actor& actor, ActorMovementController& movement, float dt, Live live) {
+    tick_master(Actor& actor, ActorMovementController& movement, StatusController::Component status,
+                float dt, Live live) {
         movement.set_timestep(dt);
         // Lua producers replay their own ActorIntent even between decisions.
         // Don't skip message delivery or clear/re-sample the merged controls.
@@ -48,7 +49,7 @@ public:
             if (auto result = movement.tick_master(dt); !result || !live())
                 return result;
         }
-        if (auto result = actor.status_controller().tick_master(dt); !result || !live())
+        if (auto result = status.tick_master(dt); !result || !live())
             return result;
         return actor.finish_master_(dt);
     }

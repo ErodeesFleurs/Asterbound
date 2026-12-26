@@ -200,6 +200,12 @@ inline thread_local constinit EntityWork gEntityWork;
 struct MetricTotals {
     std::array<std::int64_t, std::size_t(Metric::Count)> values{};
     std::array<std::uint32_t, std::size_t(Metric::Count)> calls{};
+    // Per-turn diagnostics, not trace-ring events for every resource and effect.
+    struct StatusWork {
+        std::uint64_t rows{}, awake{}, batched{}, effects{}, timers{}, scripts{}, sleepingEffects{};
+        std::uint64_t environmentPolls{}, sources{}, allocations{}, environmentAllocations{},
+            primaryAllocations{}, effectAllocations{};
+    } status;
 };
 inline thread_local constinit std::optional<MetricTotals> gMetricTotals;
 inline thread_local constinit std::uint64_t gAllocations = 0;

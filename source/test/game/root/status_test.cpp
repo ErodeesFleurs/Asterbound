@@ -562,8 +562,31 @@ const GameTestRegistration STATUS_LIFECYCLE(
              {"release-a.statuseffect", R"({"name":"release-a","scripts":["release.lua"]})"},
              {"release-b.statuseffect", R"({"name":"release-b","scripts":["release.lua"]})"},
              {"release.lua", R"LUA(
+      function init()
+        message.setHandler("retireEarlier", function()
+          if status.statusProperty("earlier") == effect.name() then
+            status.setStatusProperty("afterCountdown", effect.duration())
+            effect.modifyDuration(-effect.duration())
+          end
+        end)
+      end
+      function update()
+        if not status.statusProperty("observeCountdown") then return end
+        local earlier = status.statusProperty("earlier")
+        if not earlier then
+          status.setStatusProperty("earlier", effect.name())
+          status.setStatusProperty("beforeCountdown", effect.duration())
+        elseif earlier ~= effect.name() then
+          world.sendEntityMessage(entity.id(), "retireEarlier")
+        end
+      end
       function onExpire()
         status.clearPersistentEffects("temporary-immunity")
+        if status.statusProperty("rescuePeer") then
+          local peer = effect.name() == "release-a" and "release-b" or "release-a"
+          status.setStatusProperty("rescued", peer)
+          status.addEphemeralEffect(peer, 3)
+        end
       end
     )LUA"},
              {"sample-retry.statuseffect",
@@ -777,6 +800,42 @@ const GameTestRegistration STATUS_LIFECYCLE(
         ASSERT_TRUE(status.tick_master(0.5f));
         EXPECT_FALSE(status.unique_status_effect_active("sample-a"));
 
+        // Replacing ten float steps with one absolute deadline loses the
+        // positive remainder. Renewing a peer must not reset this clock.
+        ASSERT_TRUE(status.add_ephemeral_effects({{"sample-a", 0.1f}, {"sample-b", 0.1f}}));
+        for (int i = 0; i < 10; ++i) {
+            if (i == 5) {
+                ASSERT_TRUE(status.add_ephemeral_effect({"sample-b", 0.25f}));
+            }
+            ASSERT_TRUE(status.tick_master(0.01f));
+        }
+        ASSERT_TRUE(status.unique_status_effect_active("sample-a"));
+        auto named = NetCompatibilityRules(OPEN_PROTOCOL_VERSION).with_status_effect_names(true);
+        DataStreamBuffer countdowns;
+        countdowns.set_stream_compatibility_version(named);
+        ASSERT_TRUE(status.net_store(countdowns, named));
+        ASSERT_TRUE(countdowns.seek(0));
+        ASSERT_TRUE((*receiver)->net_load(countdowns, named));
+        auto clocks = (*receiver)->active_unique_status_effect_summary();
+        auto extended = std::ranges::find_if(clocks, [](auto const& entry) {
+            return entry.first == "sample-b";
+        });
+        ASSERT_NE(extended, clocks.end());
+        ASSERT_TRUE(extended->second);
+        EXPECT_FLOAT_EQ(*extended->second, 0.8f);
+        ASSERT_EQ(status.remove_ephemeral_effect("sample-b"), true);
+        auto stored = status.disk_store();
+        ASSERT_TRUE(stored);
+        constexpr float REMAINDER = [] {
+            float remaining = 0.1f;
+            for (int i = 0; i < 10; ++i)
+                remaining -= 0.01f;
+            return remaining;
+        }();
+        EXPECT_EQ(stored->query("ephemeralEffects[0].duration"), Json(REMAINDER));
+        ASSERT_TRUE(status.tick_master(REMAINDER));
+        EXPECT_FALSE(status.unique_status_effect_active("sample-a"));
+
         // Promotion keeps the same identity but leaves only the blocking
         // stat able to retire it.
         ASSERT_TRUE(status.add_ephemeral_effect({"sample-ward", 2.0f}));
@@ -785,6 +844,7 @@ const GameTestRegistration STATUS_LIFECYCLE(
         ASSERT_EQ(halfway.size(), 1u);
         EXPECT_EQ(halfway.front().second, 0.5f);
         ASSERT_TRUE(status.add_persistent_effect("promoted", String("sample-ward")));
+        ASSERT_TRUE(status.tick_master(2.0f));
         ASSERT_TRUE(status.tick_master(2.0f));
         EXPECT_TRUE(status.unique_status_effect_active("sample-ward"));
         ASSERT_TRUE(
@@ -804,6 +864,20 @@ const GameTestRegistration STATUS_LIFECYCLE(
         auto survivor = status.active_unique_status_effect_summary();
         ASSERT_EQ(survivor.size(), 1u);
         EXPECT_EQ(survivor.front().second, 0.75f);
+        ASSERT_TRUE(status.tick_master(3.0f));
+        EXPECT_TRUE(status.active_unique_status_effect_summary().empty());
+
+        // Both timers cross zero together. The first expiry renews the
+        // second, which must not be removed by a precomputed victim list.
+        status.set_status_property("rescuePeer", true);
+        ASSERT_TRUE(status.add_ephemeral_effects({{"release-a", 1.0f}, {"release-b", 1.0f}}));
+        ASSERT_TRUE(status.tick_master(0.5f));
+        ASSERT_TRUE(status.tick_master(0.5f));
+        auto rescued = status.active_unique_status_effect_summary();
+        ASSERT_EQ(rescued.size(), 1u);
+        EXPECT_EQ(Json(rescued.front().first), status.status_property("rescued"));
+        EXPECT_EQ(rescued.front().second, 1.0f);
+        status.set_status_property("rescuePeer", {});
         ASSERT_TRUE(status.tick_master(3.0f));
         EXPECT_TRUE(status.active_unique_status_effect_summary().empty());
 
@@ -841,6 +915,20 @@ const GameTestRegistration STATUS_LIFECYCLE(
                       "the same consumable applies its effect when no blocker matches");
         auto cleared = npcStatus.remove_ephemeral_effect("probe-a");
         fixture.check(cleared && *cleared, "remove the effect applied by the consumable");
+
+        // Use the actual owner so a local message from the later update
+        // synchronously shortens an already counted-down effect.
+        ASSERT_TRUE(npcStatus.add_ephemeral_effects({{"release-a", 4.0f}, {"release-b", 4.0f}}));
+        ASSERT_TRUE(npcStatus.tick_master(0.5f));
+        npcStatus.set_status_property("observeCountdown", true);
+        ASSERT_TRUE(npcStatus.tick_master(0.5f));
+        EXPECT_EQ(npcStatus.status_property("beforeCountdown"), Json(3.5f));
+        EXPECT_EQ(npcStatus.status_property("afterCountdown"), Json(3.0f));
+        auto earlier = npcStatus.status_property("earlier").as<String>();
+        ASSERT_TRUE(earlier);
+        EXPECT_FALSE(npcStatus.unique_status_effect_active(*earlier));
+        String later = *earlier == "release-a" ? "release-b" : "release-a";
+        EXPECT_EQ(npcStatus.remove_ephemeral_effect(later), true);
 
         auto sampled =
             StatusController::create(**root, JsonObject{{"minimumLiquidStatusEffectPercentage", 1},

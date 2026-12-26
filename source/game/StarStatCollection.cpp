@@ -267,19 +267,19 @@ std::expected<StatModifierGroupId, StarException>
 StatCollection::add_stat_modifier_group(List<StatModifier> modifiers) {
     auto added = stats_.add_stat_modifier_group(std::move(modifiers));
     if (added)
-        statModifiersDirty_ = true;
+        modifiers_changed_();
     return added;
 }
 
 void StatCollection::remove_stat_modifier_group(StatModifierGroupId modifierGroupId) {
     if (stats_.remove_stat_modifier_group(modifierGroupId))
-        statModifiersDirty_ = true;
+        modifiers_changed_();
 }
 
 void StatCollection::clear_stat_modifiers() {
     if (!stats_.all_stat_modifier_groups().empty()) {
         stats_.clear_stat_modifiers();
-        statModifiersDirty_ = true;
+        modifiers_changed_();
     }
 }
 
@@ -296,6 +296,7 @@ std::expected<void, StarException> StatCollection::net_elements_need_load(bool) 
                 return std::unexpected(std::move(added.error()));
         }
         stats_.set_all_stat_modifier_groups(std::move(modifiers));
+        ++modifierRevision_;
         statModifiersDirty_ = false;
     }
     // Applying modifiers can rescale resources. Restore the authoritative value

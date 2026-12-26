@@ -182,6 +182,7 @@ public:
 
     virtual std::shared_ptr<ObjectOrientation> current_orientation() const;
 
+    bool can_apply_status_effects() const override;
     [[nodiscard]] std::expected<List<PersistentStatusEffect>, StarException>
     status_effects() const override;
     PolyF status_effect_area() const override;

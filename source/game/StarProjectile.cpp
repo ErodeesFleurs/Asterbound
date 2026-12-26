@@ -985,6 +985,10 @@ EntityId Projectile::source_entity() const {
     return sourceEntity_;
 }
 
+bool Projectile::can_apply_status_effects() const {
+    return !config_->persistentStatusEffects.empty();
+}
+
 std::expected<List<PersistentStatusEffect>, StarException> Projectile::status_effects() const {
     return config_->persistentStatusEffects;
 }

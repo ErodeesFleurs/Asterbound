@@ -186,6 +186,12 @@ public:
     for_each_physics_candidate(RectF const& bounds, EntityCallback callback) const {
         return for_each_entity(bounds, std::move(callback));
     }
+    // Same traversal and failure order as for_each_entity; no live effect
+    // list or area is cached across environmental samples.
+    [[nodiscard]] virtual std::expected<void, StarException>
+    for_each_status_source(RectF const& bounds, EntityCallback callback) const {
+        return for_each_entity(bounds, std::move(callback));
+    }
     // Fuzzy meta_bound_box query for intersecting the given line.
     [[nodiscard]] virtual std::expected<void, StarException>
     for_each_entity_line(Vec2F const& begin, Vec2F const& end,

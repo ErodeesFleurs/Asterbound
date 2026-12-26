@@ -8,20 +8,46 @@ import star.data_stream;
 import star.id_map;
 import star.status_types;
 import star.math_common;
+import star.performance;
 
 import star.stat_set;
 
 namespace Star {
+namespace {
+
+// Whole-map equality is the public no-op rule. Once a different map is
+// installed even an otherwise equal entry can switch a multiplier from +0
+// to -0, so the index must match the actual operands in the installed map.
+bool same_modifier_input(StatModifier const& a, StatModifier const& b) {
+    if (a.index() != b.index())
+        return false;
+    auto same = [&]<typename T>(float T::* field) {
+        auto const& left = std::get<T>(a);
+        auto const& right = std::get<T>(b);
+        return std::bit_cast<std::uint32_t>(left.*field) ==
+                   std::bit_cast<std::uint32_t>(right.*field) &&
+               left.statName == right.statName;
+    };
+    if (std::holds_alternative<StatValueModifier>(a))
+        return same(&StatValueModifier::value);
+    if (std::holds_alternative<StatBaseMultiplier>(a))
+        return same(&StatBaseMultiplier::baseMultiplier);
+    if (std::holds_alternative<StatEffectiveMultiplier>(a))
+        return same(&StatEffectiveMultiplier::effectiveMultiplier);
+    return true;
+}
+
+}  // namespace
 
 std::expected<void, StarException> StatSet::add_stat(String statName, float baseValue) {
     auto [entry, inserted] = baseStats_.try_emplace(std::move(statName), baseValue);
     if (!inserted)
         return std::unexpected(
             StatusException::format("Added duplicate stat named '{}' in StatSet", entry->first));
-    if (statModifierGroups_.empty() && resources_.empty())
-        effectiveStats_.try_emplace(entry->first, baseValue, baseValue);
+    if (modifiersByStat_.empty() && resourceDependencies_.empty())
+        effectiveStats_.try_emplace(entry->first, baseValue);
     else
-        recompute_();
+        recompute_(entry->first, baseValue);
     return {};
 }
 
@@ -29,7 +55,7 @@ std::expected<void, StarException> StatSet::remove_stat(String const& statName) 
     if (!baseStats_.remove(statName))
         return std::unexpected(
             StatusException::format("No such base stat '{}' in StatSet", statName));
-    recompute_();
+    recompute_(statName, std::nullopt);
     return {};
 }
 
@@ -52,7 +78,7 @@ std::expected<void, StarException> StatSet::set_stat_base_value(String const& st
     if (auto stat = baseStats_.find_ref(statName)) {
         if (stat->get() != value) {
             stat->get() = value;
-            recompute_();
+            recompute_(statName, value);
         }
         return {};
     }
@@ -66,7 +92,7 @@ StatSet::add_stat_modifier_group(List<StatModifier> modifiers) {
     if (!id)
         return std::unexpected(std::move(id.error()));
     if (!empty)
-        recompute_();
+        change_modifiers_(*id, {}, statModifierGroups_.find_ref(*id)->get());
     return *id;
 }
 
@@ -89,7 +115,7 @@ std::expected<void, StarException> StatSet::add_stat_modifier_group(StatModifier
     if (!added)
         return std::unexpected(std::move(added.error()));
     if (!empty)
-        recompute_();
+        change_modifiers_(groupId, {}, statModifierGroups_.find_ref(groupId)->get());
     return {};
 }
 
@@ -98,15 +124,17 @@ bool StatSet::remove_stat_modifier_group(StatModifierGroupId groupId) {
     if (!removed)
         return false;
     if (!removed->empty())
-        recompute_();
+        change_modifiers_(groupId, *removed, {});
     return true;
 }
 
 void StatSet::clear_stat_modifiers() {
-    if (!statModifierGroups_.empty()) {
-        statModifierGroups_.clear();
-        recompute_();
-    }
+    if (statModifierGroups_.empty())
+        return;
+    for (auto const& [name, sequence] : modifiersByStat_)
+        publish_stat_(name, baseStats_.maybe(name));
+    modifiersByStat_.clear();
+    statModifierGroups_.clear();
 }
 
 StatModifierGroupMap const& StatSet::all_stat_modifier_groups() const {
@@ -114,10 +142,32 @@ StatModifierGroupMap const& StatSet::all_stat_modifier_groups() const {
 }
 
 void StatSet::set_all_stat_modifier_groups(StatModifierGroupMap map) {
-    if (statModifierGroups_ != map) {
-        statModifierGroups_ = std::move(map);
-        recompute_();
+    if (statModifierGroups_ == map)
+        return;
+
+    // Merge the two ordered ID streams. A replacement can move a cap between
+    // groups; publishing the intermediate removal would erase its balance.
+    ChangedStats changed;
+    auto old = statModifierGroups_.begin();
+    auto next = map.begin();
+    while (old != statModifierGroups_.end() || next != map.end()) {
+        if (next == map.end() || (old != statModifierGroups_.end() && old->first < next->first)) {
+            index_modifiers_(changed, old->first, old->second, false);
+            ++old;
+        } else if (old == statModifierGroups_.end() || next->first < old->first) {
+            index_modifiers_(changed, next->first, next->second, true);
+            ++next;
+        } else {
+            if (!std::ranges::equal(old->second, next->second, same_modifier_input)) {
+                index_modifiers_(changed, old->first, old->second, false);
+                index_modifiers_(changed, next->first, next->second, true);
+            }
+            ++old;
+            ++next;
+        }
     }
+    recompute_changed_(changed);
+    statModifierGroups_ = std::move(map);
 }
 
 StringList StatSet::effective_stat_names() const {
@@ -129,9 +179,7 @@ bool StatSet::is_effective_stat(String const& statName) const {
 }
 
 float StatSet::stat_effective_value(String const& statName) const {
-    if (auto stat = effectiveStats_.find_ref(statName))
-        return stat->get().value;
-    return 0.0f;
+    return effectiveStats_.value(statName);
 }
 
 std::expected<void, StarException> StatSet::add_resource(String resourceName, ResourceStat max,
@@ -145,7 +193,9 @@ std::expected<void, StarException> StatSet::add_resource(String resourceName, Re
     if (balances_.rows.size() % 64 == 0)
         balances_.active.push_back(0);
     balances_.rows.emplace_back();
-    refresh_resource_(entry->second);
+    auto const& definition = entry->second;
+    bind_resource_({definition.row, ResourceDependency::Field::Maximum}, definition.max);
+    bind_resource_({definition.row, ResourceDependency::Field::Rate}, definition.delta);
     return {};
 }
 
@@ -154,12 +204,14 @@ std::expected<void, StarException> StatSet::remove_resource(String const& resour
     if (!removed)
         return std::unexpected(
             StatusException::format("No such resource named '{}' in StatSet", resourceName));
+    remap_resource_(*removed, std::nullopt);
     auto last = balances_.rows.size() - 1;
     if (removed->row != last) {
         balances_.rows[removed->row] = balances_.rows.back();
         balances_.wake(removed->row);
         for (auto& definition : resources_.value_view()) {
             if (definition.row == last) {
+                remap_resource_(definition, removed->row);
                 definition.row = removed->row;
                 break;
             }
@@ -318,6 +370,8 @@ float StatSet::ResourceBalances::set(Resource& resource, float value) {
 }
 
 void StatSet::ResourceBalances::advance(float dt) {
+    if (performance::ENABLED && performance::gMetricTotals)
+        performance::gMetricTotals->status.rows += rows.size();
     if (dt == 0.0f)
         return;
     bool forward = dt > 0.0f && dt <= std::numeric_limits<float>::max();
@@ -328,98 +382,194 @@ void StatSet::ResourceBalances::advance(float dt) {
             auto count = std::min<std::size_t>(64, rows.size() - word * 64);
             bits = ~std::uint64_t{0} >> (64 - count);
         }
+        if (!bits)
+            continue;
+        if (performance::ENABLED && performance::gMetricTotals)
+            performance::gMetricTotals->status.awake += std::popcount(bits);
+
+        // Batch independent native balances inside the owner's turn. Earlier
+        // actors and the host's decision can still change any rate or bound.
         auto pending = bits;
-        while (bits) {
-            auto lane = std::countr_zero(bits);
-            bits &= bits - 1;
-            auto& resource = rows[word * 64 + lane];
-            float rate = resource.regenRate;
+        auto publish = [&](Resource& resource, int lane, float value) {
             auto before = std::bit_cast<std::uint32_t>(resource.value);
-            resource.set_value(resource.value + rate * dt);
+            resource.set_value(value);
             mirrorDirty |= before != std::bit_cast<std::uint32_t>(resource.value);
             // A small step can round away without reaching a bound.
+            auto rate = resource.regenRate;
             if (forward && (rate == 0.f || (rate > 0.f && resource.maxValue == resource.value) ||
                             (rate < 0.f && resource.value == 0.f)))
                 pending &= ~(std::uint64_t{1} << lane);
+        };
+        while (bits) {
+            auto lane = std::countr_zero(bits);
+            auto first = word * 64 + lane;
+            if (((bits >> lane) & 15u) != 15u) {
+                auto& row = rows[first];
+                publish(row, lane, row.value + row.regenRate * dt);
+                bits &= bits - 1;
+                continue;
+            }
+            std::array<float, 4> next;
+            for (int i = 0; i < 4; ++i) {
+                auto const& row = rows[first + i];
+                next[i] = row.value + row.regenRate * dt;
+            }
+            for (int i = 0; i < 4; ++i)
+                publish(rows[first + i], lane + i, next[i]);
+            bits &= ~(std::uint64_t{15} << lane);
+            if (performance::ENABLED && performance::gMetricTotals)
+                performance::gMetricTotals->status.batched += 4;
         }
         active[word] = pending;
     }
 }
 
-void StatSet::recompute_() {
-    // Drop stats supplied only by modifiers that may no longer be present.
-    effectiveStats_.clear();
-    for (auto const& [name, value] : baseStats_)
-        effectiveStats_.try_emplace(name, value, value);
-
-    // Preserve group and list order. Base multipliers are relative to the
-    // original base value; effective multipliers stack on the combined result.
-    bool hasEffectiveMultiplier = false;
-    for (auto const& [id, modifiers] : statModifierGroups_) {
-        for (auto const& modifier : modifiers) {
-            if (std::holds_alternative<StatBaseMultiplier>(modifier)) {
-                auto const& multiplier = std::get<StatBaseMultiplier>(modifier);
-                auto& stat = effectiveStats_[multiplier.statName];
-                stat.value += (multiplier.baseMultiplier - 1.0f) * stat.baseValue;
-            } else if (std::holds_alternative<StatValueModifier>(modifier)) {
-                auto const& addition = std::get<StatValueModifier>(modifier);
-                effectiveStats_[addition.statName].value += addition.value;
-            } else if (std::holds_alternative<StatEffectiveMultiplier>(modifier)) {
-                hasEffectiveMultiplier = true;
-            }
-        }
-    }
-
-    if (hasEffectiveMultiplier) {
-        for (auto const& [id, modifiers] : statModifierGroups_) {
-            for (auto const& modifier : modifiers) {
-                if (std::holds_alternative<StatEffectiveMultiplier>(modifier)) {
-                    auto const& multiplier = std::get<StatEffectiveMultiplier>(modifier);
-                    effectiveStats_[multiplier.statName].value *= multiplier.effectiveMultiplier;
-                }
-            }
-        }
-    }
-
-    for (auto const& definition : resources_.value_view())
-        refresh_resource_(definition);
+void StatSet::change_modifiers_(StatModifierGroupId group, List<StatModifier> const& before,
+                                List<StatModifier> const& after) {
+    ChangedStats changed;
+    index_modifiers_(changed, group, before, false);
+    index_modifiers_(changed, group, after, true);
+    recompute_changed_(changed);
 }
 
-std::optional<float> StatSet::resolve_resource_stat_(ResourceStat const& stat) const {
-    if (std::holds_alternative<String>(stat))
-        return stat_effective_value(std::get<String>(stat));
-    if (std::holds_alternative<float>(stat))
-        return std::get<float>(stat);
-    return std::nullopt;
+void StatSet::index_modifiers_(ChangedStats& changed, StatModifierGroupId group,
+                               List<StatModifier> const& modifiers, bool adding) {
+    using Kind = ModifierInput::Kind;
+    auto update = [&](String const& name, Kind kind, float amount) {
+        auto& sequence = modifiersByStat_[name];
+        // Borrow names from the two lists until publication, never from a
+        // hash bucket that insertion or removal could relocate.
+        if (!std::exchange(sequence.queued, true))
+            changed.emplace_back(std::cref(name));
+        auto& inputs = sequence.inputs;
+        if (adding) {
+            auto position = std::ranges::upper_bound(inputs, group, {}, &ModifierInput::group);
+            inputs.insert(position, ModifierInput{group, kind, amount});
+        } else {
+            auto range = std::ranges::equal_range(inputs, group, {}, &ModifierInput::group);
+            if (!range.empty())
+                inputs.erase(range.begin(), range.end());
+        }
+    };
+    for (auto const& modifier : modifiers) {
+        if (std::holds_alternative<StatValueModifier>(modifier)) {
+            auto const& addition = std::get<StatValueModifier>(modifier);
+            update(addition.statName, Kind::Add, addition.value);
+        } else if (std::holds_alternative<StatBaseMultiplier>(modifier)) {
+            auto const& multiplier = std::get<StatBaseMultiplier>(modifier);
+            update(multiplier.statName, Kind::Base, multiplier.baseMultiplier);
+        } else if (std::holds_alternative<StatEffectiveMultiplier>(modifier)) {
+            auto const& multiplier = std::get<StatEffectiveMultiplier>(modifier);
+            update(multiplier.statName, Kind::Effective, multiplier.effectiveMultiplier);
+        }
+    }
 }
 
-void StatSet::refresh_resource_(ResourceDefinition const& definition) {
-    auto& resource = balances_.rows[definition.row];
-    auto newMax = resolve_resource_stat_(definition.max);
-    if (newMax && *newMax < 0.0f)
-        newMax = 0.0f;
+void StatSet::recompute_changed_(ChangedStats const& changed) {
+    for (auto name : changed)
+        recompute_(name.get(), baseStats_.maybe(name.get()));
+}
+
+void StatSet::recompute_(String const& name, std::optional<float> base) {
+    auto sequence = modifiersByStat_.find(name);
+    if (sequence == modifiersByStat_.end() || sequence->second.inputs.empty()) {
+        if (sequence != modifiersByStat_.end())
+            modifiersByStat_.erase(sequence);
+        publish_stat_(name, base);
+        return;
+    }
+
+    sequence->second.queued = false;
+    auto const& inputs = sequence->second.inputs;
+    float initial = base.value_or(0.0f);
+    float value = initial;
+    bool multiply = false;
+    for (auto const& input : inputs) {
+        if (input.kind == ModifierInput::Kind::Add)
+            value += input.amount;
+        else if (input.kind == ModifierInput::Kind::Base)
+            value += (input.amount - 1.0f) * initial;
+        else
+            multiply = true;
+    }
+    if (multiply) {
+        for (auto const& input : inputs) {
+            if (input.kind == ModifierInput::Kind::Effective)
+                value *= input.amount;
+        }
+    }
+    publish_stat_(name, value);
+}
+
+void StatSet::publish_stat_(String const& name, std::optional<float> value) {
+    // An absent stat still supplies zero to existing resource definitions.
+    float previous = value ? std::exchange(effectiveStats_[name], *value)
+                           : effectiveStats_.try_extract_value(name).value_or(0.0f);
+    float current = value.value_or(0.0f);
+    if (std::bit_cast<std::uint32_t>(previous) == std::bit_cast<std::uint32_t>(current))
+        return;
+    if (auto dependencies = resourceDependencies_.find_ref(name)) {
+        for (auto dependency : dependencies->get())
+            refresh_resource_(dependency, current);
+    }
+}
+
+void StatSet::bind_resource_(ResourceDependency dependency, ResourceStat const& stat) {
+    if (std::holds_alternative<String>(stat)) {
+        auto const& name = std::get<String>(stat);
+        resourceDependencies_[name].emplace_back(dependency);
+        refresh_resource_(dependency, stat_effective_value(name));
+    } else if (std::holds_alternative<float>(stat)) {
+        refresh_resource_(dependency, std::get<float>(stat));
+    }
+}
+
+void StatSet::remap_resource_(ResourceDefinition const& definition,
+                              std::optional<std::size_t> newRow) {
+    auto remap = [&](ResourceStat const& stat, ResourceDependency::Field field) {
+        if (!std::holds_alternative<String>(stat))
+            return;
+        auto entry = resourceDependencies_.find(std::get<String>(stat));
+        auto& links = entry->second;
+        auto link = std::ranges::find(links, ResourceDependency{definition.row, field});
+        if (newRow) {
+            link->row = *newRow;
+        } else {
+            links.erase(link);
+            if (links.empty())
+                resourceDependencies_.erase(entry);
+        }
+    };
+    remap(definition.max, ResourceDependency::Field::Maximum);
+    remap(definition.delta, ResourceDependency::Field::Rate);
+}
+
+void StatSet::refresh_resource_(ResourceDependency dependency, float value) {
+    auto& resource = balances_.rows[dependency.row];
+    if (dependency.field == ResourceDependency::Field::Rate) {
+        if (value != resource.regenRate)
+            balances_.wake(dependency.row);
+        resource.regenRate = value;
+        return;
+    }
+    float newMax = value < 0.0f ? 0.0f : value;
     if (newMax != resource.maxValue) {
-        balances_.wake(definition.row);
+        balances_.wake(dependency.row);
         balances_.mirrorDirty = true;
-        if (newMax && *newMax > 0.0f && resource.maxValue && *resource.maxValue > 0.0f) {
+        if (newMax > 0.0f && resource.maxValue && *resource.maxValue > 0.0f) {
             // Round ordinary ratios to float as before. Extreme ratios must not
             // overflow or lose their significant bits before multiplying the value.
-            double ratio = static_cast<double>(*newMax) / *resource.maxValue;
+            double ratio = static_cast<double>(newMax) / *resource.maxValue;
             if (ratio >= std::numeric_limits<float>::min() &&
                 ratio <= std::numeric_limits<float>::max() &&
-                *newMax != std::numeric_limits<float>::max())
+                newMax != std::numeric_limits<float>::max())
                 resource.value *= static_cast<float>(ratio);
             else
                 resource.value = static_cast<float>(resource.value * ratio);
         }
         resource.maxValue = newMax;
-        if (newMax)
-            resource.set_value(resource.value);
+        resource.set_value(resource.value);
     }
-    float rate = resolve_resource_stat_(definition.delta).value_or(0.0f);
-    if (rate != resource.regenRate)
-        balances_.wake(definition.row);
-    resource.regenRate = rate;
 }
 
 void StatSet::Resource::set_value(float v) {

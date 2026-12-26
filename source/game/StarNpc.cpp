@@ -1134,7 +1134,8 @@ std::expected<void, StarException> Npc::update(float dt, std::uint64_t) {
     if (!in_world())
         return {};
     if (is_master()) {
-        if (auto result = ActorSystem::tick_master(*this, *movementController_, dt,
+        if (auto result = ActorSystem::tick_master(*this, *movementController_,
+                                                   statusController_->component(), dt,
                                                    [this] { return in_world(); });
             !result)
             return result;

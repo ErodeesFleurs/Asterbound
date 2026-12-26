@@ -77,6 +77,8 @@ import star.algorithm;
 import star.actor_movement_controller;
 import star.actor_entity;
 import star.status_controller;
+import star.stat_collection;
+import star.stat_set;
 import star.status_types;
 import star.casting;
 import star.collision_block;
@@ -1301,6 +1303,58 @@ void benchmark_motion(benchmark::State& state, BenchmarkSession& session, Motion
     state.SetItemsProcessed(state.iterations() * count);
 }
 
+// Fixed steps keep every nonzero delta active. Setup, the initial sleep
+// pass and final balance validation are outside the measured interval.
+void benchmark_status(benchmark::State& state, BenchmarkSession& session, bool edit) {
+    StatSet stats;
+    constexpr int ROWS = 128;
+    int active = int(state.range(0));
+    for (int i = 0; i < ROWS; ++i) {
+        String name(std::to_string(i));
+        if (auto result = stats.add_stat(name, i < active ? 1.f : 0.f); !result)
+            return session.fail(state, result.error());
+        if (auto result = stats.add_resource(name, {}, name); !result)
+            return session.fail(state, result.error());
+    }
+    stats.advance_resources(0.125f);
+    auto group = stats.add_stat_modifier_group();
+    if (!group)
+        return session.fail(state, group.error());
+    List<StatModifier> choices[] = {{StatValueModifier{"0", 1.f}}, {StatValueModifier{"0", 3.f}}};
+    unsigned step = 0;
+    auto before = performance::gAllocations;
+    if (performance::ENABLED)
+        performance::gMetricTotals.emplace();
+    for (auto _ : state) {
+        if (edit) {
+            auto changed = stats.set_stat_modifier_group(*group, choices[step++ % 2]);
+            if (!changed || !*changed) {
+                session.fail(state, "Status edit was not applied");
+                break;
+            }
+        }
+        stats.advance_resources(0.125f);
+    }
+    if (performance::ENABLED) {
+        auto allocations = performance::gAllocations - before;
+        auto const& work = performance::gMetricTotals->status;
+        state.counters["active_rows"] = double(work.awake);
+        state.counters["batched_rows"] = double(work.batched);
+        state.counters["allocations"] = double(allocations);
+        performance::gMetricTotals.reset();
+    }
+    if (state.skipped())
+        return;
+    for (int i = 0; i < ROWS; ++i) {
+        auto increments = i < active ? state.iterations() + 1 : 0;
+        if (i == 0 && edit)
+            increments += 4 * (step / 2) + step % 2;
+        if (stats.resource_value(String(std::to_string(i))) != float(increments) * 0.125f)
+            return session.fail(state, "Status balance diverged from the cumulative rate");
+    }
+    state.SetItemsProcessed(state.iterations() * active);
+}
+
 namespace platformer_benchmarks {
 
 struct Fixture {
@@ -1645,7 +1699,8 @@ void benchmark_npc_wave(benchmark::State& state, BenchmarkSession& session, Fixt
                 auto binding = entities->registry().get<ActorEntity::Activity>(handle);
                 if (!binding)
                     return session.fail(state, "Guard battle lost an actor during warmup");
-                before.push_back(binding->get().owner.get().status_controller().resource("health"));
+                before.push_back(binding->get().status.resources().actor_resource(
+                    StatCollection::ActorResource::Health));
             }
         }
         std::vector<double> ticks;
@@ -1714,7 +1769,10 @@ void benchmark_npc_wave(benchmark::State& state, BenchmarkSession& session, Fixt
                          "action_us,decorator_us,parameters_us,thread_us,resume_us,validation_us,"
                          "motion_us,gc_step_us,gc_full_us,timers_us,entities_us,scripts_us,"
                          "damage_us,environment_us,blocks_us,storage_us,removal_us,replies_us,"
-                         "replication_us,finish_us\n");
+                         "replication_us,finish_us,status_rows,status_awake,status_batched,"
+                         "status_effects,status_timers,status_scripts,status_sleeping_effects,"
+                         "status_polls,status_sources,status_allocations,status_env_allocations,"
+                         "status_primary_allocations,status_effect_allocations\n");
             for (std::size_t i = 0; i < samples.size(); ++i) {
                 auto const& sample = samples[i];
                 std::fprintf(stderr, "actor_tick,%zu,%.3f,%u,%u", i, ticks[i],
@@ -1772,6 +1830,12 @@ void benchmark_npc_wave(benchmark::State& state, BenchmarkSession& session, Fixt
                                     Replication,
                                     Finish})
                     std::fprintf(stderr, ",%.3f", value(metric) / 1000.);
+                auto const& work = sample.status;
+                for (auto n :
+                     {work.rows, work.awake, work.batched, work.effects, work.timers, work.scripts,
+                      work.sleepingEffects, work.environmentPolls, work.sources, work.allocations,
+                      work.environmentAllocations, work.primaryAllocations, work.effectAllocations})
+                    std::fprintf(stderr, ",%llu", static_cast<unsigned long long>(n));
                 std::fputc('\n', stderr);
             }
         }
@@ -4060,6 +4124,14 @@ int main(int argc, char** argv) {
             ->Iterations(120)
             ->Unit(benchmark::kMicrosecond);
     }
+    for (bool edit : {false, true})
+        benchmark::RegisterBenchmark(edit ? "Game/Status/EditRate" : "Game/Status/Regenerate",
+                                     [&, edit](benchmark::State& state) {
+                                         benchmark_status(state, session, edit);
+                                     })
+            ->Arg(1)
+            ->Arg(128)
+            ->Iterations(4096);
     benchmark::RegisterBenchmark("Game/ActorTick/GuardBattle",
                                  [&](benchmark::State& state) {
                                      platformer_benchmarks::

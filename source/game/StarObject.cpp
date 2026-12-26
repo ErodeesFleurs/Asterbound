@@ -2031,8 +2031,9 @@ std::expected<LuaCallbacks, StarException> Object::make_object_callbacks_() {
     });
     if (!operation12)
         return std::unexpected(std::move(operation12.error()));
-    auto operation13 = callbacks.register_image_callback(
-        "setProcessingDirectives", [this](String const& directives) {
+    auto operation13 =
+        callbacks.register_image_callback("setProcessingDirectives", [this](
+                                                                         String const& directives) {
             networkedAnimator_->set_processing_directives(directives);
         });
     if (!operation13)
@@ -2350,6 +2351,10 @@ std::expected<List<DamageSource>, StarException> Object::damage_sources() const 
     source.sourceEntityId = entity_id();
     source.team = get_team();
     return sources;
+}
+
+bool Object::can_apply_status_effects() const {
+    return !config_->statusEffects.empty();
 }
 
 std::expected<List<PersistentStatusEffect>, StarException> Object::status_effects() const {

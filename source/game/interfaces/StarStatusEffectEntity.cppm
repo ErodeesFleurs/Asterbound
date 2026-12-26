@@ -32,6 +32,10 @@ public:
         return Star::type_name<StatusEffectEntity>();
     }
 
+    // Fixed for a registration. Dynamic providers stay eligible even while empty.
+    virtual bool can_apply_status_effects() const {
+        return true;
+    }
     [[nodiscard]] virtual std::expected<List<PersistentStatusEffect>, StarException>
     status_effects() const = 0;
     virtual PolyF status_effect_area() const = 0;

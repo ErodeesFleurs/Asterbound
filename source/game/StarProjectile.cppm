@@ -175,6 +175,7 @@ public:
     void set_source_entity(EntityId source, bool trackSource);
     EntityId source_entity() const;
 
+    bool can_apply_status_effects() const override;
     [[nodiscard]] std::expected<List<PersistentStatusEffect>, StarException>
     status_effects() const override;
     PolyF status_effect_area() const override;

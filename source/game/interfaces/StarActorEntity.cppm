@@ -14,10 +14,10 @@ import star.rpc_promise;
 
 import star.mobile_entity;
 import star.actor_movement_controller;
+import star.status_controller;
 
 namespace Star {
 
-class StatusController;
 class ActorMovementController;
 class Npc;
 class Monster;
@@ -29,6 +29,7 @@ public:
     struct Activity {
         std::reference_wrapper<ActorEntity> owner;
         std::reference_wrapper<ActorMovementController> movement;
+        StatusController::Component status;
         std::variant<std::monostate, std::reference_wrapper<Npc>, std::reference_wrapper<Monster>>
             master{};
     };

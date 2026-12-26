@@ -90,14 +90,23 @@ public:
         if (!changed)
             return std::unexpected(std::move(changed.error()));
         if (*changed)
-            statModifiersDirty_ = true;
+            modifiers_changed_();
         return {};
     }
     void remove_stat_modifier_group(StatModifierGroupId modifierGroupId);
     void clear_stat_modifiers();
 
+    // Independent of network publication: a delta write must not put a
+    // still-pending immunity or blocking-stat check back to sleep.
+    std::uint64_t modifier_revision() const noexcept {
+        return modifierRevision_;
+    }
     void tick_master(float dt);
 private:
+    void modifiers_changed_() {
+        statModifiersDirty_ = true;
+        ++modifierRevision_;
+    }
     struct AbsoluteResourceValue {
         float value;
     };
@@ -134,6 +143,7 @@ private:
     NetElementMap<StatModifierGroupId, List<StatModifier>> statModifiersNetState_;
     // Clearing this marks the mirror current, not any peer's send version.
     bool statModifiersDirty_ = false;
+    std::uint64_t modifierRevision_ = 1;
     ResourceBindings resourceBindings_;
     std::array<std::size_t, 3> actorRows_{std::dynamic_extent, std::dynamic_extent,
                                           std::dynamic_extent};

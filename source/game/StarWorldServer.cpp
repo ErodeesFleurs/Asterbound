@@ -1770,9 +1770,10 @@ WorldServer::update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove
                         auto binding = actor->get();
                         auto advance = [&](auto& host) {
                             performance::counter(performance::Metric::ActorMasters, 1);
-                            return ActorSystem::tick_master(host, binding.movement.get(), dt, [&] {
-                                return registry.contains(handle);
-                            });
+                            return ActorSystem::tick_master(host, binding.movement.get(),
+                                                            binding.status, dt, [&] {
+                                                                return registry.contains(handle);
+                                                            });
                         };
                         if (auto npc = std::get_if<std::reference_wrapper<Npc>>(&binding.master))
                             return advance(npc->get());
@@ -2130,6 +2131,12 @@ std::expected<void, StarException> WorldServer::for_each_entity(RectF const& bou
     if (!result202)
         return std::unexpected(std::move(result202.error()));
     return {};
+}
+
+std::expected<void, StarException>
+WorldServer::for_each_status_source(RectF const& bounds, EntityCallback callback) const {
+    return worldState_.entities->for_each_entity(bounds, callback,
+                                                 EntityMap::Capability::StatusSource);
 }
 
 std::expected<void, StarException>

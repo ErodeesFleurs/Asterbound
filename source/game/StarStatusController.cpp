@@ -1022,15 +1022,30 @@ std::expected<void, StarException> StatusController::blank_net_delta(float inter
     return netGroup_.blank_net_delta(interpolationTime);
 }
 
-std::expected<void, StarException> StatusController::tick_master(float dt) {
+std::expected<void, StarException> StatusController::Component::tick_master(float dt) const {
     performance::Span statusTiming(performance::Metric::StatusUpdate);
-    statCollection_->tick_master(dt);
+    auto before = performance::ENABLED ? performance::gAllocations : 0;
+    resources().tick_master(dt);
+    auto result = owner_.get().tick_effects_(dt);
+    if (performance::ENABLED && performance::gMetricTotals)
+        performance::gMetricTotals->status.allocations += performance::gAllocations - before;
+    return result;
+}
+
+std::expected<void, StarException> StatusController::tick_effects_(float dt) {
     recentHitsGiven_.tick();
     recentDamageGiven_.tick();
     recentDamageTaken_.tick();
-    bool statusImmune = stat_positive("statusImmunity");
-    if (!statusImmune &&
-        movementController_->get().liquid_percentage() > minimumLiquidStatusEffectPercentage_) {
+    auto checkpoint = performance::ENABLED ? performance::gAllocations : 0;
+    auto account = [&](auto field) {
+        if (performance::ENABLED && performance::gMetricTotals)
+            performance::gMetricTotals->status.*field +=
+                performance::gAllocations - std::exchange(checkpoint, performance::gAllocations);
+    };
+    bool immersed =
+        movementController_->get().liquid_percentage() > minimumLiquidStatusEffectPercentage_;
+    bool statusImmune = immersed && stat_positive("statusImmunity");
+    if (immersed && !statusImmune) {
         auto database = root_.content().get<LiquidsDatabase>();
         if (!database)
             return std::unexpected(std::move(database.error()));
@@ -1045,38 +1060,40 @@ std::expected<void, StarException> StatusController::tick_master(float dt) {
         }
     }
     if (environmentStatusEffectUpdateTimer_.wrap_tick(root_.timing().time_step())) {
+        if (performance::ENABLED && performance::gMetricTotals)
+            ++performance::gMetricTotals->status.environmentPolls;
+        // Liquid application may have changed immunity. On a wet tick retain
+        // the pre-application decision shared by all environmental sources.
+        if (!immersed)
+            statusImmune = stat_positive("statusImmunity");
         auto world = parentEntity_->get().world();
         if (!world)
             return std::unexpected(std::move(world.error()));
         List<PersistentStatusEffect> entityEffects;
         if (!statusImmune) {
             auto collisionBody = movementController_->get().collision_body();
-            auto visited =
-                world->get()
-                    .for_each_entity(collisionBody.bounding_box(),
-                                     [world = *world, &collisionBody,
-                                      &entityEffects](std::shared_ptr<Entity> const& entity)
-                                         -> std::expected<void, StarException> {
-                                         if (auto effectEntity = as<StatusEffectEntity>(entity)) {
-                                             auto area = effectEntity->status_effect_area();
-                                             area.translate(effectEntity->position());
-                                             auto intersects =
-                                                 world.get()
-                                                     .geometry()
-                                                     .poly_intersects_poly(area, collisionBody);
-                                             if (!intersects)
-                                                 return std::unexpected(
-                                                     std::move(intersects.error()));
-                                             if (*intersects) {
-                                                 auto effects = effectEntity->status_effects();
-                                                 if (!effects)
-                                                     return std::unexpected(
-                                                         std::move(effects.error()));
-                                                 entityEffects.append_range(std::move(*effects));
-                                             }
-                                         }
-                                         return {};
-                                     });
+            auto collect =
+                [&](std::shared_ptr<Entity> const& entity) -> std::expected<void, StarException> {
+                auto source = as_ref<StatusEffectEntity>(*entity);
+                if (!source)
+                    return {};
+                if (performance::ENABLED && performance::gMetricTotals)
+                    ++performance::gMetricTotals->status.sources;
+                auto area = source->get().status_effect_area();
+                area.translate(source->get().position());
+                auto intersects = world->get().geometry().poly_intersects_poly(area, collisionBody);
+                if (!intersects)
+                    return std::unexpected(std::move(intersects.error()));
+                if (*intersects) {
+                    auto effects = source->get().status_effects();
+                    if (!effects)
+                        return std::unexpected(std::move(effects.error()));
+                    entityEffects.append_range(std::move(*effects));
+                }
+                return {};
+            };
+            auto visited = world->get().for_each_status_source(collisionBody.bounding_box(),
+                                                               std::ref(collect));
             if (!visited)
                 return std::unexpected(std::move(visited.error()));
         }
@@ -1101,16 +1118,32 @@ std::expected<void, StarException> StatusController::tick_master(float dt) {
             }
         }
     }
+    using Work = performance::MetricTotals::StatusWork;
+    account(&Work::environmentAllocations);
     if (!primaryScript_.scripts().empty()) {
         auto primary = primaryScript_.update(primaryScript_.update_dt(dt));
         if (!primary && !primary.error().is<LuaScriptError>())
             return std::unexpected(std::move(primary.error()));
     }
+    account(&Work::primaryAllocations);
     if (!uniqueEffects_.empty()) {
-        auto effects = effect_snapshot_();
-        if (auto updated = effects->tick(*this, dt); !updated)
-            return updated;
+        auto const& schedule = effect_snapshot_();
+        bool sleeping = schedule->sleeping(statCollection_->modifier_revision());
+        if (performance::ENABLED && performance::gMetricTotals) {
+            auto& work = performance::gMetricTotals->status;
+            work.effects += schedule->members.size();
+            work.timers += schedule->timerCount;
+            work.scripts += schedule->scriptCount;
+            if (sleeping)
+                work.sleepingEffects += schedule->members.size();
+        }
+        if (!sleeping) {
+            auto effects = schedule;
+            if (auto updated = effects->tick(*this, dt); !updated)
+                return updated;
+        }
     }
+    account(&Work::effectAllocations);
     if (parentDirectivesDirty_) {
         DirectivesGroup directives;
         directives.append(primaryDirectives_);
@@ -1130,49 +1163,75 @@ std::expected<void, StarException> StatusController::tick_master(float dt) {
 
 std::expected<void, StarException> StatusController::EffectSnapshot::tick(StatusController& owner,
                                                                           float dt) const {
-    bool expired = false;
-    for (auto index : updates) {
-        auto const& instance = members[index];
-        if (!instance->active)
-            continue;
-        if (instance->script) {
-            auto updated = owner.dispatch_effect_(*instance, [&] {
-                auto& script = *instance->script;
-                return script.update(script.update_dt(dt));
-            });
-            // The script component has already logged and disabled a failing script.
-            if (!updated && !updated.error().is<LuaScriptError>())
-                return std::unexpected(std::move(updated.error()));
-        }
-        auto& duration = instance->metadata->duration;
-        if (instance->active && duration) {
-            *duration -= dt;
-            expired |= *duration <= 0.0f;
+    // Keep the actual float subtraction at its original point. An absolute
+    // deadline would change both rounding and what the next script observes.
+    auto firstDue = members.size();
+    auto advance = [&](Update const& update) {
+        auto& remaining = *update.timer.get();
+        remaining -= dt;
+        if (remaining <= 0.0f)
+            firstDue = std::min(firstDue, update.member);
+    };
+    if (!scriptCount) {
+        // Every update is an armed timer. No callback can change membership
+        // or disarm one before the expiry pass.
+        for (auto const& update : updates)
+            advance(update);
+    } else {
+        for (auto const& update : updates) {
+            auto const& instance = members[update.member];
+            if (!instance->active)
+                continue;
+            if (instance->script) {
+                auto updated = owner.dispatch_effect_(*instance, [&] {
+                    auto& script = *instance->script;
+                    return script.update(script.update_dt(dt));
+                });
+                // The component has already logged and disabled a failing script.
+                if (!updated && !updated.error().is<LuaScriptError>())
+                    return std::unexpected(std::move(updated.error()));
+            }
+            if (instance->active && update.timer.get())
+                advance(update);
         }
     }
 
-    // A later script may have changed an earlier timer through a message.
-    // Only a scriptless turn can prove expiry from the countdown alone.
     if (expiry.empty())
         return {};
-    bool immune = hasTimers && owner.stat_positive("statusImmunity");
-    if (!hasBlockers && !immune && !expired && !hasScripts)
+    auto revision = owner.statCollection_->modifier_revision();
+    bool checkStats = checkedModifiers != revision;
+    if (std::exchange(owner.expiryRequested_, false) || checkStats)
+        firstDue = 0;
+    if (firstDue == members.size())
         return {};
-    for (auto index : expiry) {
-        auto const& instance = members[index];
+
+    // The first expiry can change every later decision. Start at the first
+    // candidate, then re-read live timers and blockers in snapshot order.
+    bool immune = checkStats && timerCount && owner.stat_positive("statusImmunity");
+    auto next = firstDue ? std::ranges::lower_bound(expiry, firstDue) : expiry.begin();
+    for (; next != expiry.end(); ++next) {
+        auto const& instance = members[*next];
         if (!instance->active)
             continue;
         auto duration = instance->metadata->duration;
         auto const& blocker = instance->definition.blockingStat;
         if ((duration && (*duration <= 0.0f || immune)) ||
-            (blocker && owner.stat_positive(*blocker))) {
+            (checkStats && blocker && owner.stat_positive(*blocker))) {
             if (auto result = owner.remove_unique_effect_(instance); !result)
                 return result;
-            // onExpire, uninit and group teardown can change the next decision.
-            if (hasTimers && instance->script)
-                immune = owner.stat_positive("statusImmunity");
+            if (instance->script) {
+                auto current = owner.statCollection_->modifier_revision();
+                if (current != revision) {
+                    revision = current;
+                    checkStats = true;
+                    immune = timerCount && owner.stat_positive("statusImmunity");
+                }
+            }
         }
     }
+    // Any removal invalidated the owner's snapshot; only an unchanged
+    // membership can reuse this negative immunity/blocker check.
+    checkedModifiers = revision;
     return {};
 }
 
@@ -1519,7 +1578,8 @@ std::expected<void, StarException> StatusController::update_persistent_unique_ef
     return {};
 }
 
-std::shared_ptr<StatusController::EffectSnapshot const> StatusController::effect_snapshot_() {
+std::shared_ptr<StatusController::EffectSnapshot const> const&
+StatusController::effect_snapshot_() {
     if (uniqueEffects_.empty()) {
         static auto const empty = std::make_shared<EffectSnapshot const>();
         return empty;
@@ -1533,12 +1593,11 @@ std::shared_ptr<StatusController::EffectSnapshot const> StatusController::effect
             bool timed = instance->metadata->duration.has_value();
             bool blocked = instance->definition.blockingStat.has_value();
             if (timed || instance->script)
-                snapshot->updates.push_back(index);
+                snapshot->updates.push_back({std::ref(instance->metadata->duration), index});
             if (timed || blocked)
                 snapshot->expiry.push_back(index);
-            snapshot->hasScripts |= instance->script.has_value();
-            snapshot->hasTimers |= timed;
-            snapshot->hasBlockers |= blocked;
+            snapshot->scriptCount += instance->script.has_value();
+            snapshot->timerCount += timed;
         }
         effectSnapshot_ = std::move(snapshot);
     }
@@ -1862,6 +1921,8 @@ StatusController::make_unique_effect_callbacks_(UniqueEffectInstance& uniqueEffe
             return std::unexpected(std::move(checked.error()));
         if (*checked) {
             metadata.duration = *checked;
+            if (**checked <= 0.0f && uniqueEffect.active)
+                expiryRequested_ = true;
             if (duration_range(value) > 0)
                 metadata.maxDuration.set(**checked);
         }
@@ -1880,9 +1941,12 @@ StatusController::make_unique_effect_callbacks_(UniqueEffectInstance& uniqueEffe
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = callbacks.register_callback("expire",
-                                                  [&uniqueEffect]() -> void {
-                                                      if (uniqueEffect.metadata->duration)
+                                                  [this, &uniqueEffect]() {
+                                                      if (uniqueEffect.metadata->duration) {
                                                           uniqueEffect.metadata->duration = 0.0f;
+                                                          if (uniqueEffect.active)
+                                                              expiryRequested_ = true;
+                                                      }
                                                   });
         !result)
         return std::unexpected(std::move(result.error()));

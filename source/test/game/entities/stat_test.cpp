@@ -5,7 +5,12 @@ import star.string;
 import star.strong_typedef;
 import star.status_types;
 import star.status_controller;
+import star.stat_collection;
+import star.projectile;
+import star.projectile_database;
 import star.game_test;
+import star.game_types;
+import star.format;
 import star.root;
 import star.player;
 import star.player_factory;
@@ -65,8 +70,18 @@ const GameTestRegistration ACTOR_REGISTRATION(
             controller.clear_controls();
             EXPECT_FALSE(commands.jump || commands.forceJump || commands.down);
             EXPECT_EQ(std::addressof(owner), npc->get());
+            auto& resources = binding->get().status.resources();
+            auto hp = (*npc)->health();
+            ASSERT_GT(hp, 0.f);
+            ASSERT_TRUE(resources.set_resource("health", hp * 0.5f));
+            EXPECT_EQ(owner.status_controller().resource("health"), hp * 0.5f);
+            auto snapshot = owner.status_controller().disk_store();
+            ASSERT_TRUE(snapshot);
             ASSERT_TRUE(owner.status_controller().set_resource("health", 0.f));
+            EXPECT_EQ(resources.actor_resource(StatCollection::ActorResource::Health), 0.f);
             EXPECT_EQ((*npc)->health(), 0.f);
+            ASSERT_TRUE(owner.status_controller().disk_load(*snapshot));
+            EXPECT_EQ(resources.actor_resource(StatCollection::ActorResource::Health), hp * 0.5f);
             ASSERT_TRUE((*world)->remove_entity(101, false));
             EXPECT_FALSE(registry.get<Activity>(handle));
             old = handle;
@@ -120,6 +135,77 @@ const GameTestRegistration
                             ASSERT_TRUE((*world)->remove_entity(101, false));
                         }
                     });
+
+const GameTestRegistration STATUS_AREA_SOURCES(
+    "StatusControllerTest", "AreaSamplingWakesOnBirthAndClearsOnRemovalOrImmunity",
+    [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        ASSERT_TRUE(
+            write_test_assets(overlay,
+                              {{"_metadata", R"({"name":"status_area_sources"})"},
+                               {"aura.projectile", R"({
+                "projectileName":"statusAreaProbe","image":"unused.png",
+                "statusEffectArea":[[-3,-3],[3,-3],[3,3],[-3,3]],
+                "persistentStatusEffects":[{"stat":"areaPower","amount":7}]
+            })"},
+                               {"inert.projectile",
+                                R"({"projectileName":"noAuraProbe","image":"unused.png"})"}}));
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
+        ASSERT_TRUE(root) << root.error().what();
+        auto file = File::ephemeral_file((*root)->random());
+        ASSERT_TRUE(file);
+        auto world = WorldServer::create(**root, Vec2U(2048, 2048), std::move(*file));
+        ASSERT_TRUE(world);
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        auto npcs = (*root)->content().get<NpcDatabase>();
+        auto shots = (*root)->content().get<ProjectileDatabase>();
+        ASSERT_TRUE(npcs && shots);
+        auto variant = (*npcs)->generate_npc_variant("human", "villager", 1, 1234, JsonObject{});
+        ASSERT_TRUE(variant);
+        variant->scripts.clear();
+        auto npc = (*npcs)->create_npc(std::move(*variant));
+        ASSERT_TRUE(npc);
+        Vec2F center(1024, 1024);
+        (*npc)->set_position(center);
+        ASSERT_TRUE((*world)->add_entity(*npc, 71));
+        auto sampled =
+            StatusController::create(**root, JsonObject{{"minimumLiquidStatusEffectPercentage", 1},
+                                                        {"appliesEnvironmentStatusEffects", false},
+                                                        {"appliesWeatherStatusEffects", false},
+                                                        {"environmentStatusEffectUpdateTimer", 0}});
+        ASSERT_TRUE(sampled);
+        auto& status = **sampled;
+        ASSERT_TRUE(status.init(**npc, (*npc)->movement_controller()));
+        auto stop = make_scope_exit([&] { EXPECT_TRUE(status.uninit()); });
+        auto sample = [&](float expected) {
+            auto result = status.tick_master(0.f);
+            ASSERT_TRUE(result) << result.error().what();
+            EXPECT_EQ(status.stat("areaPower"), expected);
+        };
+        auto spawn = [&](String const& name, EntityId id) {
+            auto shot = (*shots)->create_projectile(name);
+            ASSERT_TRUE(shot) << shot.error().what();
+            (*shot)->set_initial_position(center);
+            ASSERT_TRUE((*world)->add_entity(*shot, id));
+        };
+        spawn("noAuraProbe", 72);
+        sample(0);
+        spawn("statusAreaProbe", 73);
+        sample(7);
+        ASSERT_TRUE(
+            status.add_persistent_effect("ward",
+                                         StatModifier{StatValueModifier{"statusImmunity", 1}}));
+        sample(0);
+        ASSERT_TRUE(status.clear_persistent_effects("ward"));
+        sample(7);
+        ASSERT_TRUE((*world)->remove_entity(73, false));
+        sample(0);
+        spawn("statusAreaProbe", 73);
+        sample(7);
+    });
 
 const GameTestRegistration ZERO_MAXIMUM_PLAYER_AND_LUA(
     "StatPlayerTest", "ZeroMaximumIsNumericThroughPlayerAndLua", [](GameTest& fixture) {

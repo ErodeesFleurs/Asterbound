@@ -1119,8 +1119,8 @@ std::expected<void, StarException> Monster::update(float dt, std::uint64_t) {
     if (!in_world())
         return {};
     if (is_master())
-        return ActorSystem::tick_master(*this, *movementController_, dt,
-                                        [this] { return in_world(); });
+        return ActorSystem::tick_master(*this, *movementController_, statusController_->component(),
+                                        dt, [this] { return in_world(); });
     movementController_->set_timestep(dt);
     if (auto result = netGroup_.tick_net_interpolation(dt); !result)
         return result;

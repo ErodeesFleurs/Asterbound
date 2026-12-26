@@ -158,6 +158,149 @@ TEST(StatTest, Set) {
     EXPECT_FALSE(stats.is_effective_stat("TempStat"));
 }
 
+TEST(StatTest, ModifierEditsMatchOrderedRebuildAndScaleOnlyFinalCaps) {
+    StatSet stats;
+    ASSERT_TRUE(stats.add_stat("speed", 12.f));
+    ASSERT_TRUE(stats.add_resource("charge", String("cap"), String("rate")));
+    float charge = 0.f;
+    float cap = 0.f;
+
+    // Independent full fold over the public source lists after each edit.
+    auto compare = [&] {
+        std::map<String, float> bases;
+        for (auto const& name : stats.base_stat_names())
+            bases[name] = *stats.stat_base_value(name);
+        auto expected = bases;
+        for (auto const& [id, group] : stats.all_stat_modifier_groups()) {
+            for (auto const& modifier : group) {
+                if (std::holds_alternative<StatValueModifier>(modifier)) {
+                    auto const& add = std::get<StatValueModifier>(modifier);
+                    expected[add.statName] += add.value;
+                } else if (std::holds_alternative<StatBaseMultiplier>(modifier)) {
+                    auto const& mul = std::get<StatBaseMultiplier>(modifier);
+                    expected[mul.statName] += (mul.baseMultiplier - 1.f) * bases[mul.statName];
+                } else if (std::holds_alternative<StatEffectiveMultiplier>(modifier)) {
+                    // Materialize multiplier-only stats before the second pass.
+                    // Otherwise fast-math can fold a newly inserted 0 * x to +0.
+                    expected.try_emplace(std::get<StatEffectiveMultiplier>(modifier).statName, 0.f);
+                }
+            }
+        }
+        for (auto const& [id, group] : stats.all_stat_modifier_groups()) {
+            for (auto const& modifier : group) {
+                if (std::holds_alternative<StatEffectiveMultiplier>(modifier)) {
+                    auto const& mul = std::get<StatEffectiveMultiplier>(modifier);
+                    expected.find(mul.statName)->second *= mul.effectiveMultiplier;
+                }
+            }
+        }
+        auto names = stats.effective_stat_names();
+        ASSERT_EQ(names.size(), expected.size());
+        for (auto const& [name, value] : expected) {
+            EXPECT_NE(std::ranges::find(names, name), names.end());
+            EXPECT_TRUE(stats.is_effective_stat(name));
+            EXPECT_EQ(std::bit_cast<std::uint32_t>(stats.stat_effective_value(name)),
+                      std::bit_cast<std::uint32_t>(value))
+                << name.utf8();
+        }
+        float next = std::max(0.f, expected["cap"]);
+        if (cap > 0.f && next > 0.f)
+            charge *= next / cap;
+        cap = next;
+        charge = std::clamp(charge, 0.f, cap);
+        EXPECT_EQ(stats.resource_max_value("charge"), cap);
+        EXPECT_EQ(stats.resource_value("charge"), charge);
+        EXPECT_EQ(stats.resource_percentage("charge"), cap == 0.f ? 0.f : charge / cap);
+        stats.advance_resources(0.25f);
+        charge = std::clamp(charge + expected["rate"] * 0.25f, 0.f, cap);
+        EXPECT_EQ(stats.resource_value("charge"), charge);
+    };
+
+    ASSERT_TRUE(stats.add_stat_modifier_group(30, {StatEffectiveMultiplier{"speed", 1.125f},
+                                                   StatValueModifier{"round", 1.f},
+                                                   StatValueModifier{"speed", 2.f},
+                                                   StatEffectiveMultiplier{"zero", -1.f}}));
+    ASSERT_TRUE(stats.add_stat_modifier_group(10, {StatValueModifier{"round", 0x1p24f},
+                                                   StatBaseMultiplier{"speed", 1.5f},
+                                                   StatEffectiveMultiplier{"speed", 1.2f},
+                                                   StatValueModifier{"rate", 4.f}}));
+    ASSERT_TRUE(stats.add_stat_modifier_group(20, {StatValueModifier{"round", -0x1p24f},
+                                                   StatValueModifier{"cap", 100.f},
+                                                   StatBaseMultiplier{"speed", 1.25f},
+                                                   StatValueModifier{"speed", 3.f}}));
+    ASSERT_NO_FATAL_FAILURE(compare());
+    EXPECT_EQ(stats.stat_effective_value("round"), 1.f);
+    ASSERT_TRUE(stats.set_stat_base_value("speed", 17.f));
+    ASSERT_NO_FATAL_FAILURE(compare());
+    ASSERT_TRUE(stats.remove_stat("speed"));
+    ASSERT_NO_FATAL_FAILURE(compare());
+    ASSERT_TRUE(stats.add_stat("speed", 31.f));
+    ASSERT_NO_FATAL_FAILURE(compare());
+
+    ASSERT_EQ(stats.set_stat_modifier_group(20, {StatValueModifier{"cap", 50.f},
+                                                 StatValueModifier{"cap", 25.f}, std::monostate{},
+                                                 StatEffectiveMultiplier{"rate", -0.25f}}),
+              true);
+    ASSERT_NO_FATAL_FAILURE(compare());
+    ASSERT_TRUE(stats.add_stat_modifier_group(50, {StatEffectiveMultiplier{"sign", 0.f}}));
+    auto replacement = stats.all_stat_modifier_groups();
+    ASSERT_TRUE(replacement.remove(50));
+    ASSERT_TRUE(
+        replacement.try_emplace(50, List<StatModifier>{StatEffectiveMultiplier{"sign", -0.f}}));
+    ASSERT_TRUE(replacement.remove(20));
+    ASSERT_TRUE(replacement.remove(30));
+    ASSERT_TRUE(
+        replacement.try_emplace(40, List<StatModifier>{StatValueModifier{"cap", 150.f},
+                                                       StatBaseMultiplier{"missing", 2.f},
+                                                       StatEffectiveMultiplier{"speed", 0.375f}}));
+    ASSERT_TRUE(replacement.try_emplace(30, List<StatModifier>{StatValueModifier{"rate", 3.f}}));
+    stats.set_all_stat_modifier_groups(std::move(replacement));
+    ASSERT_NO_FATAL_FAILURE(compare());
+    EXPECT_FALSE(stats.is_effective_stat("zero"));
+    ASSERT_TRUE(stats.remove_stat_modifier_group(10));
+    ASSERT_NO_FATAL_FAILURE(compare());
+    auto added = stats.add_stat_modifier_group(
+        {StatValueModifier{"speed", 5.f}, StatEffectiveMultiplier{"cap", 0.5f}});
+    ASSERT_TRUE(added);
+    ASSERT_NO_FATAL_FAILURE(compare());
+    stats.clear_stat_modifiers();
+    ASSERT_NO_FATAL_FAILURE(compare());
+    EXPECT_FALSE(stats.is_effective_stat("cap"));
+}
+
+TEST(StatTest, ResourceDependenciesFollowSwappedRowsAndMissingStats) {
+    StatSet stats;
+    ASSERT_TRUE(stats.add_resource("discard", String("shared"), String("shared")));
+    ASSERT_TRUE(stats.add_resource("other", String("shared"), String("drain")));
+    ASSERT_TRUE(stats.add_resource("moved", String("shared"), String("shared")));
+    stats.advance_resources(1.f);
+    ASSERT_TRUE(stats.add_stat("shared", 12.f));
+    ASSERT_TRUE(stats.set_resource_value("other", 6.f));
+    ASSERT_TRUE(stats.remove_resource("discard"));
+    ASSERT_TRUE(stats.add_resource("reuse", 40.f, 2.f));
+    stats.advance_resources(0.25f);
+    EXPECT_EQ(stats.resource_value("moved"), 3.f);
+    ASSERT_TRUE(stats.add_stat("drain", -2.f));
+    ASSERT_TRUE(stats.set_stat_base_value("shared", 20.f));
+    EXPECT_EQ(stats.resource_value("moved"), 5.f);
+    EXPECT_EQ(stats.resource_value("other"), 10.f);
+    stats.advance_resources(0.25f);
+    EXPECT_EQ(stats.resource_value("moved"), 10.f);
+    EXPECT_EQ(stats.resource_value("other"), 9.5f);
+    EXPECT_EQ(stats.resource_value("reuse"), 1.f);
+    ASSERT_TRUE(stats.remove_stat("shared"));
+    ASSERT_TRUE(stats.remove_stat("drain"));
+    EXPECT_EQ(stats.resource_value("moved"), 0.f);
+    EXPECT_EQ(stats.resource_value("other"), 0.f);
+    ASSERT_TRUE(stats.add_stat("shared", 16.f));
+    ASSERT_TRUE(stats.set_resource_value("other", 8.f));
+    stats.advance_resources(0.5f);
+    EXPECT_EQ(stats.resource_value("moved"), 8.f);
+    EXPECT_EQ(stats.resource_value("other"), 8.f);
+    EXPECT_EQ(stats.resource_max_value("reuse"), 40.f);
+    EXPECT_EQ(stats.resource_value("reuse"), 2.f);
+}
+
 TEST(StatTest, CollectionDefaultsPreserveAbsoluteValuesAndMaximumFractions) {
     auto config = Json::parse(R"({
     "stats": {"maximum": {"baseValue": 100}},
@@ -231,6 +374,41 @@ TEST(StatTest, SleepingResourcesWakeAcrossWordBoundariesAndSwapRemoval) {
     stats.advance_resources(1.f);
     EXPECT_EQ(stats.resource_value("1"), 10.f);
     EXPECT_EQ(stats.resource_value("drain"), 8.f);
+}
+
+TEST(StatTest, DenseAndSparseRegenerationMatchSeparateBalancesAcrossWakeups) {
+    StatSet packed;
+    std::array<StatSet, 71> separate;
+    for (std::size_t i = 0; i < separate.size(); ++i) {
+        String name(std::to_string(i));
+        auto rate = float(int(i % 7) - 3) * 0.75f;
+        for (auto& set : {std::ref(packed), std::ref(separate[i])}) {
+            auto& stats = set.get();
+            StatSet::ResourceStat cap;
+            if (i % 5)
+                cap = 15.f;
+            ASSERT_TRUE(stats.add_resource(name, cap, rate));
+            ASSERT_TRUE(stats.set_resource_value(name, float(i % 4)));
+            ASSERT_TRUE(stats.set_resource_locked(name, i % 2));
+        }
+    }
+    for (float dt : {0.1f, 13.f, 0.f, 1.f, -0.125f, 0.25f, 0.007f}) {
+        if (dt == 1.f) {
+            for (std::size_t i = 60; i < 70; ++i) {
+                String name(std::to_string(i));
+                ASSERT_TRUE(packed.set_resource_value(name, 7.f));
+                ASSERT_TRUE(separate[i].set_resource_value(name, 7.f));
+            }
+        }
+        packed.advance_resources(dt);
+        for (std::size_t i = 0; i < separate.size(); ++i) {
+            separate[i].advance_resources(dt);
+            String name(std::to_string(i));
+            EXPECT_EQ(std::bit_cast<std::uint32_t>(packed.resource_value(name)),
+                      std::bit_cast<std::uint32_t>(separate[i].resource_value(name)))
+                << i;
+        }
+    }
 }
 
 TEST(StatTest, ActorRowsFollowNamedWritesRegenerationAndLockOnlyDeltas) {

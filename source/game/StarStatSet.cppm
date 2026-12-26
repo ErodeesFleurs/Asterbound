@@ -75,8 +75,8 @@ public:
             return std::unexpected(std::move(group.error()));
         if (group->get() == modifiers)
             return false;
+        change_modifiers_(groupId, group->get(), modifiers);
         group->get() = std::forward<Modifiers>(modifiers);
-        recompute_();
         return true;
     }
     bool remove_stat_modifier_group(StatModifierGroupId groupId);
@@ -159,10 +159,19 @@ public:
     // Stat mutations eagerly refresh effective values and resource bounds/rates.
     void advance_resources(float dt);
 private:
-    struct EffectiveStat {
-        float baseValue = 0.0f;
-        float value = 0.0f;
+    // Keep the arithmetic inputs in group and list order, not a pre-summed
+    // contribution: both base changes and float rounding depend on that order.
+    struct ModifierInput {
+        enum class Kind { Add, Base, Effective };
+        StatModifierGroupId group;
+        Kind kind;
+        float amount;
     };
+    struct ModifierSequence {
+        SmallList<ModifierInput, 1> inputs;
+        bool queued = false;
+    };
+    using ChangedStats = SmallList<std::reference_wrapper<String const>, 8>;
 
     // The collection fixes its resource layout before registering wire fields.
     friend class StatCollection;
@@ -171,6 +180,14 @@ private:
         ResourceStat max;
         ResourceStat delta;
         std::size_t row;
+    };
+
+    struct ResourceDependency {
+        enum class Field { Maximum, Rate };
+        std::size_t row;
+        Field field;
+
+        bool operator==(ResourceDependency const&) const = default;
     };
 
     struct Resource {
@@ -206,13 +223,22 @@ private:
     [[nodiscard]] std::expected<bool, StarException>
     consume_resource_value_(String const& resourceName, float amount, bool allowOverConsume);
 
-    void recompute_();
-    void refresh_resource_(ResourceDefinition const& definition);
-    std::optional<float> resolve_resource_stat_(ResourceStat const& stat) const;
+    void change_modifiers_(StatModifierGroupId group, List<StatModifier> const& before,
+                           List<StatModifier> const& after);
+    void index_modifiers_(ChangedStats& changed, StatModifierGroupId group,
+                          List<StatModifier> const& modifiers, bool adding);
+    void recompute_changed_(ChangedStats const& changed);
+    void recompute_(String const& name, std::optional<float> base);
+    void publish_stat_(String const& name, std::optional<float> value);
+    void bind_resource_(ResourceDependency dependency, ResourceStat const& stat);
+    void remap_resource_(ResourceDefinition const& definition, std::optional<std::size_t> newRow);
+    void refresh_resource_(ResourceDependency dependency, float value);
 
     StringMap<float> baseStats_;
-    StringMap<EffectiveStat> effectiveStats_;
+    StringMap<float> effectiveStats_;
     StatModifierGroupMap statModifierGroups_;
+    StringMap<ModifierSequence> modifiersByStat_;
+    StringMap<SmallList<ResourceDependency, 1>> resourceDependencies_;
     StringMap<ResourceDefinition> resources_;
     ResourceBalances balances_;
 };

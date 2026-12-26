@@ -53,6 +53,7 @@ import star.physics_entity;
 import star.mobile_entity;
 import star.scripted_entity;
 import star.status_effect_entity;
+import star.status_controller;
 import star.movement_controller;
 import star.animation;
 import star.particle;
@@ -464,6 +465,9 @@ std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity>
     bool source = physics && physics->get().can_affect_motion();
     std::uint16_t mask = source ? std::to_underlying(Capability::Physics) : 0;
     auto const type = entity->entity_type();
+    if (auto provider = as_ref<StatusEffectEntity>(*entity);
+        provider && provider->get().can_apply_status_effects())
+        mask |= std::to_underlying(Capability::StatusSource);
     if (type == EntityType::ItemDrop && entity->is_master() && as_ref<ItemDrop>(*entity))
         mask |= std::to_underlying(Capability::Drop);
     if (is_actor_type(type))
@@ -494,7 +498,8 @@ std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity>
         // A type tag alone is not a native binding (script and test hosts).
         if (auto actor = as_ref<ActorEntity>(*slot->get().owner)) {
             using Activity = ActorEntity::Activity;
-            Activity binding{*actor, actor->get().movement_controller()};
+            Activity binding{*actor, actor->get().movement_controller(),
+                             actor->get().status_controller().component()};
             // Only these concrete owners have invariant local meta bounds
             // (not their mutable collision bodies) and delegate position to
             // this controller. Actor-tagged hosts still need both live getters.
@@ -548,6 +553,8 @@ std::expected<void, StarException> EntityMap::add_entity(std::shared_ptr<Entity>
         }
     }
     membership_.mark();
+    if (matches_capability(mask, Capability::StatusSource))
+        ++statusSources_;
     if (matches_capability(mask, Capability::Master))
         masterBirths_.mark();
     spatial_change_(mask, {}, *rects);
@@ -632,6 +639,8 @@ std::shared_ptr<Entity> EntityMap::remove_entity(EntityId entityId) {
         return {};
     uniqueMap_.erase_right(entityId);
     membership_.mark();
+    if (matches_capability(removed->get().capabilities, Capability::StatusSource))
+        --statusSources_;
     if (matches_capability(removed->get().capabilities, Capability::Drop) &&
         !removed->get().native.index())
         --scriptedDrops_;
@@ -1409,7 +1418,8 @@ std::expected<bool, StarException>
 EntityMap::visit_region_(RectF const& bounds, Filter const& filter, Capability required) const {
     if (bounds.is_null())
         return false;
-    if (required == Capability::Physics && !physicsMap_.size()) {
+    if ((required == Capability::Physics && !physicsMap_.size()) ||
+        (required == Capability::StatusSource && !statusSources_)) {
         // Preserve query errors even when no spatial scan is necessary.
         if (!valid_spatial_bounds(bounds))
             return std::unexpected(EntityMapException("Invalid spatial bounds"));

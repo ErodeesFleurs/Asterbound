@@ -497,6 +497,14 @@ std::expected<void, StarException> WorldClient::for_each_entity(RectF const& bou
 }
 
 std::expected<void, StarException>
+WorldClient::for_each_status_source(RectF const& bounds, EntityCallback callback) const {
+    if (!in_world())
+        return {};
+    return worldState_.entities->for_each_entity(bounds, callback,
+                                                 EntityMap::Capability::StatusSource);
+}
+
+std::expected<void, StarException>
 WorldClient::for_each_entity_line(Vec2F const& begin, Vec2F const& end,
                                   EntityCallback callback) const {
     if (!in_world()) {

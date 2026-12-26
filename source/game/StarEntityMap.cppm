@@ -68,7 +68,8 @@ public:
         Drawables = 128,
         Actor = 256,
         Master = 512,
-        Drop = 1024
+        Drop = 1024,
+        StatusSource = 2048
     };
 
     // begin_id_space and end_id_space is the *inclusive* range for new entity IDs.
@@ -368,7 +369,9 @@ private:
     [[nodiscard]] std::expected<void, StarException> combine_drop_(ItemDrop& receiver, World& world,
                                                                    RectF const& bounds) const;
     // Index zero is the exhaustive view. Only queried capabilities allocate rows.
-    static constexpr auto VIEW_COUNT = 1 + std::bit_width(std::to_underlying(Capability::Drop));
+    static constexpr auto VIEW_COUNT =
+        1 + std::bit_width(std::to_underlying(Capability::StatusSource));
+    std::size_t statusSources_ = 0;
     mutable std::array<LiveView, VIEW_COUNT> liveViews_;
     mutable EntityChanges::Cursor damageRevision_;
     mutable Entity::ActivityWords damageWords_;

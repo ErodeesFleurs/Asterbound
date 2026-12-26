@@ -224,7 +224,27 @@ public:
     [[nodiscard]] std::expected<void, StarException>
     blank_net_delta(float interpolationTime) override;
 
-    [[nodiscard]] std::expected<void, StarException> tick_master(float dt);
+    // Copy the registration binding before entering Lua. Both references
+    // belong to the pinned owner; neither is a reference into a dense pool.
+    class Component {
+        friend class StatusController;
+        Component(StatCollection& resources, StatusController& owner)
+            : resources_(resources),
+              owner_(owner) {}
+        std::reference_wrapper<StatCollection> resources_;
+        std::reference_wrapper<StatusController> owner_;
+    public:
+        StatCollection& resources() const {
+            return resources_.get();
+        }
+        [[nodiscard]] std::expected<void, StarException> tick_master(float dt) const;
+    };
+    Component component() {
+        return {*statCollection_, *this};
+    }
+    [[nodiscard]] std::expected<void, StarException> tick_master(float dt) {
+        return component().tick_master(dt);
+    }
     [[nodiscard]] std::expected<void, StarException> tick_slave(float dt);
 
     const DirectivesGroup& parent_directives() const;
@@ -243,6 +263,7 @@ public:
                                                         JsonArray const& args = {});
 private:
     [[nodiscard]] std::expected<void, StarException> configure_(Json const& config);
+    [[nodiscard]] std::expected<void, StarException> tick_effects_(float dt);
     Root& root_;
     using StatScript = LuaStatusScript;
 
@@ -355,13 +376,21 @@ private:
     // member or promote its timer to a persistent effect during either pass.
     struct EffectSnapshot {
         List<std::shared_ptr<UniqueEffectInstance>> members;
-        // Indices preserve member order without extending individual lifetimes.
-        SmallList<std::size_t, 4> updates;
+        // Borrow the optional, not its value: promotion can disarm it in Lua.
+        // The metadata stays alive through both passes via members.
+        struct Update {
+            std::reference_wrapper<std::optional<float>> timer;
+            std::size_t member;
+        };
+        SmallList<Update, 4> updates;
         SmallList<std::size_t, 4> expiry;
-        bool hasScripts = false;
-        bool hasTimers = false;
-        bool hasBlockers = false;
+        std::size_t scriptCount = 0;
+        std::size_t timerCount = 0;
+        mutable std::uint64_t checkedModifiers = 0;
 
+        bool sleeping(std::uint64_t revision) const {
+            return updates.empty() && (expiry.empty() || checkedModifiers == revision);
+        }
         [[nodiscard]] std::expected<void, StarException> tick(StatusController& owner,
                                                               float dt) const;
     };
@@ -385,7 +414,8 @@ private:
              std::same_as<EffectsType, List<PersistentStatusEffect>> ||
              std::same_as<EffectsType, SinglePersistentEffect>);
 
-    [[nodiscard]] std::shared_ptr<EffectSnapshot const> effect_snapshot_();
+    // Borrow for scheduling only. Pin by value before any callback or removal.
+    [[nodiscard]] std::shared_ptr<EffectSnapshot const> const& effect_snapshot_();
     template <status_effect_call CallType>
     [[nodiscard]] std::invoke_result_t<CallType&> dispatch_effect_(UniqueEffectInstance& instance,
                                                                    CallType&& call);
@@ -427,6 +457,8 @@ private:
     StringMap<PersistentEffectCategory> persistentEffects_;
     StableHashMap<UniqueStatusEffect, std::shared_ptr<UniqueEffectInstance>> uniqueEffects_;
     std::shared_ptr<EffectSnapshot const> effectSnapshot_;
+    // A message can shorten a timer whose update slot has already passed.
+    bool expiryRequested_ = false;
     std::vector<DurationWarning> durationWarnings_;
     std::uint64_t persistentRevision_ = 0;
     bool persistentEffectsCurrent_ = true;
