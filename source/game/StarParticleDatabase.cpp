@@ -87,6 +87,8 @@ ParticleDatabase::create(ResourceInputs<ParticleDatabase> const& inputs, Root& r
             auto json = assets.json(file.string());
             if (!json)
                 return std::unexpected(std::move(json.error()));
+            // Keep the legacy base for relative particle paths independent of attribution.
+            AssetReferenceScope scope(assets.origin(file.string()));
             auto config = ParticleConfig::create(root, *json);
             if (!config)
                 return std::unexpected(std::move(config.error()));

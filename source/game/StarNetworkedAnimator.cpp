@@ -635,10 +635,14 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
         auto loaded = (*assets)->json(animationAssetPath);
         if (!loaded)
             return std::unexpected(std::move(loaded.error()));
+        animationOrigin_ = (*assets)->origin(animationAssetPath);
         config = std::move(*loaded);
-    } else if (relativePath.empty()) {
-        relativePath = "/";
+    } else {
+        animationOrigin_ = AssetReferenceScope::current();
+        if (relativePath.empty())
+            relativePath = "/";
     }
+    AssetReferenceScope reference(animationOrigin_);
     auto versionValue = config.get<std::uint64_t>("version", 0);
     if (!versionValue)
         return std::unexpected(std::move(versionValue.error()));
@@ -1058,6 +1062,7 @@ std::expected<std::shared_ptr<NetworkedAnimator>, StarException>
 NetworkedAnimator::create(NetworkedAnimator const& animator) {
     auto result = std::make_shared<NetworkedAnimator>(ConstructionKey{}, animator.root_.get());
     result->relativePath_ = animator.relativePath_;
+    result->animationOrigin_ = animator.animationOrigin_;
     result->animatedParts_ = animator.animatedParts_;
     result->stateInfo_ = animator.stateInfo_;
     result->transformationGroups_ = animator.transformationGroups_;
@@ -2410,7 +2415,9 @@ std::expected<void, StarException> NetworkedAnimator::collect_drawables_(
                     resolved = AssetPath::relative_to(relativePath_, path.get());
                     path = std::cref(resolved);
                 }
-                auto created = Drawable::make_image(*metadata, path.get(), 1.0f / TILE_PIXELS,
+                AssetPath image(path.get());
+                image.referrer = animationOrigin_;
+                auto created = Drawable::make_image(*metadata, std::move(image), 1.0f / TILE_PIXELS,
                                                     centered, Vec2F());
                 if (!created)
                     return std::unexpected(std::move(created.error()));
@@ -2561,6 +2568,7 @@ NetworkedAnimator::load_sound_(String const& path) const {
     auto assets = root_.get().assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
+    AssetReferenceScope reference(animationOrigin_);
     auto audio = (*assets)->audio(path);
     if (!audio)
         return std::unexpected(std::move(audio.error()));

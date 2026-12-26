@@ -47,6 +47,8 @@ class Root;
 class World;
 class RenderCallback;
 struct ProjectileConfig;
+class Assets;
+struct AssetOrigin;
 class AudioInstance;
 
 class Projectile : public virtual MobileEntity,
@@ -250,8 +252,8 @@ private:
     bool onlyHitTerrain_;
     bool phasedDamage_ = false;
 
-    String persistentAudioFile_;
-
+    std::optional<String> persistentAudioFile_;
+    bool periodicActionsFromConfig_ = false;
     List<std::tuple<GameTimer, bool, Json>> periodicActions_;
 
     NetElementTop<NetElementGroup> netGroup_;
@@ -316,9 +318,14 @@ private:
         String const& file;
         AssetPath const& path;
         std::shared_ptr<JsonObject const> const& object;
+        Assets const& assets;
+        std::shared_ptr<AssetOrigin const> origin;
     };
 
-    using ActionStack = SmallList<ActionReference, 4>;
+    struct ActionStack {
+        bool fromConfig = false;
+        SmallList<ActionReference, 4> files;
+    };
 
     struct PeriodicActionRetry {
         std::size_t index;

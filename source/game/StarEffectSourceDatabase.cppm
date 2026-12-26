@@ -11,6 +11,7 @@ import star.vector;
 namespace Star {
 class Root;
 
+struct AssetOrigin;
 class AudioInstance;
 struct Particle;
 
@@ -59,6 +60,7 @@ private:
 
     Root& root_;
     Json const config_;
+    std::shared_ptr<AssetOrigin const> referrer_;
     bool loops_;
     float loopDuration_;
     float durationVariance_;
@@ -97,8 +99,12 @@ private:
     create_source_(CanonicalKind const& key, String const& spelling,
                    String const& suggestedSpawnLocation) const;
 
+    struct SourceConfig {
+        Json config;
+        std::shared_ptr<AssetOrigin const> origin;
+    };
     Root& root_;
-    StringMap<Json> sourceConfigs_;
+    StringMap<SourceConfig> sourceConfigs_;
 };
 
 [[nodiscard]] std::expected<List<Particle>, StarException>

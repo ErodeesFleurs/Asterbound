@@ -397,6 +397,7 @@ std::optional<AssetPath> ImageMetadataDatabase::filter_processing_(AssetPath con
     // Earlier colors can feed a later replace. Retain all prefix operations,
     // including group boundaries (a group's bare prefix is not a '?directive').
     AssetPath filtered{path.basePath, path.subPath, {}};
+    filtered.referrer = path.referrer;
     for (std::size_t i = 0; i < groupCount - (prefixSize != 0); ++i)
         filtered.directives.append(groups[i]);
     if (prefixSize) {
@@ -465,6 +466,8 @@ struct ImageLayoutAdjust {
 
 auto ImageMetadataDatabase::calculate_image_size_(Assets const& assets, AssetPath const& path) const
     -> std::expected<ImageLayout, StarException> {
+    // Header and frame lookups below use just the base name, not the full locator.
+    AssetReferenceScope reference(path.referrer ? path.referrer : AssetReferenceScope::current());
     auto fallback = [&]() -> std::expected<ImageLayout, StarException> {
         auto image = assets.image(path);
         if (!image)

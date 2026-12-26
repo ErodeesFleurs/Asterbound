@@ -234,6 +234,7 @@ std::expected<void, StarException> Object::initialize(std::shared_ptr<ObjectConf
     direction_.set(Direction::Left);
     health_.set(config_->health);
     if (config_->animationConfig) {
+        AssetReferenceScope reference(config_->animationOrigin);
         auto animatorResult =
             NetworkedAnimator::create(root(), config_->animationConfig, config_->path);
         if (!animatorResult)
@@ -1331,7 +1332,10 @@ Object::destroy(std::optional<std::reference_wrapper<RenderCallback>> renderCall
         if (!soundResult)
             return std::unexpected(std::move(soundResult.error()));
         auto const& sound = soundResult->get();
-        auto audioResult = assets->audio(sound);
+        auto audioResult = [&] {
+            AssetReferenceScope reference(config_->origin);
+            return assets->audio(sound);
+        }();
         if (!audioResult)
             return std::unexpected(std::move(audioResult.error()));
         auto audio = std::move(*audioResult);
@@ -1355,6 +1359,7 @@ Object::destroy(std::optional<std::reference_wrapper<RenderCallback>> renderCall
             if (!particleConfigResult)
                 return std::unexpected(std::move(particleConfigResult.error()));
             auto particleConfig = std::move(*particleConfigResult);
+            AssetReferenceScope reference(config_->origin);
             auto creatorResult = particlesDatabase->particle_creator(particleConfig, config_->path);
             if (!creatorResult)
                 return std::unexpected(std::move(creatorResult.error()));
@@ -1499,6 +1504,12 @@ std::expected<List<Drawable>, StarException> Object::cursor_hint_drawables() con
         if (!imagePositionResult)
             return std::unexpected(std::move(imagePositionResult.error()));
         auto imagePosition = std::move(*imagePositionResult);
+        auto const& parameters = parameters_.base_map();
+        auto entry = parameters.find("placementImage");
+        auto orientation = current_orientation();
+        bool custom = (entry != parameters.end() && !entry->second.is_null()) ||
+                      (orientation && orientation->customPlacementImage);
+        AssetReferenceScope reference(custom ? nullptr : config_->origin);
         auto drawableResult =
             Drawable::make_image(*metadata, AssetPath::relative_to(config_->path, placementImage),
                                  1.0 / TILE_PIXELS, false, imagePosition / TILE_PIXELS);
@@ -2578,6 +2589,7 @@ Object::orientation_layers_(std::size_t orientationIndex) const {
         } else {
             imagePart.image = imagePath.replace_tags(imageKeys_, true, "default");
         }
+        imagePart.image.referrer = layer.image_part().image.referrer;
         imagePart.image.directives = layer.image_part().image.directives;
         if (baseColor && colorDirectives_) {
             if (auto added = imagePart.add_directives(**metadata, colorDirectives_); !added)
@@ -2702,7 +2714,10 @@ std::expected<void, StarException> Object::collect_sounds_(RenderCallback& rende
     auto assets = root().assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    auto audio = (*assets)->audio(config_->soundEffect);
+    auto audio = [&] {
+        AssetReferenceScope reference(config_->origin);
+        return (*assets)->audio(config_->soundEffect);
+    }();
     if (!audio)
         return std::unexpected(std::move(audio.error()));
     auto soundResult = AudioInstance::create(**audio);

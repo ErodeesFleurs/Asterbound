@@ -164,7 +164,10 @@ std::expected<void, StarException> Monster::initialize_(std::optional<float> lev
 
     set_team(EntityDamageTeam(variant.damageTeamType, variant.damageTeam));
 
-    auto animator = NetworkedAnimator::create(root(), variant.animatorConfig);
+    auto animator = [&] {
+        AssetReferenceScope reference(variant.animationOrigin);
+        return NetworkedAnimator::create(root(), variant.animatorConfig);
+    }();
     if (!animator)
         return std::unexpected(
             std::move(animator.error())

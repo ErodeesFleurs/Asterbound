@@ -99,6 +99,31 @@ struct AssetOrigin {
     std::string provider_diagnostic() const;
 };
 
+// A synchronous decoder may nest another definition. Deferred requests copy
+// only its immutable origin, never a reference to the decoder or its Assets.
+class AssetReferenceScope {
+public:
+    explicit AssetReferenceScope(std::shared_ptr<AssetOrigin const> origin) noexcept
+        : origin_(std::move(origin)),
+          previous_(gCurrent) {
+        gCurrent.emplace(*this);
+    }
+    AssetReferenceScope(AssetReferenceScope const&) = delete;
+    AssetReferenceScope& operator=(AssetReferenceScope const&) = delete;
+    ~AssetReferenceScope() {
+        gCurrent = previous_;
+    }
+
+    static std::shared_ptr<AssetOrigin const> current() noexcept {
+        return gCurrent ? gCurrent->get().origin_ : nullptr;
+    }
+private:
+    using Link = std::optional<std::reference_wrapper<AssetReferenceScope const>>;
+    static inline constinit thread_local Link gCurrent;
+    std::shared_ptr<AssetOrigin const> origin_;
+    Link previous_;
+};
+
 // The assets system can load image, font, json, and data assets from a set of
 // sources.  Each source is either a directory on the filesystem or a single
 // packed asset file.
@@ -330,6 +355,9 @@ public:
     [[nodiscard]] std::expected<std::optional<AssetFileDescriptor>, StarException>
     asset_descriptor(String const& path) const;
     [[nodiscard]] std::shared_ptr<AssetOrigin const> origin(String const& path) const;
+    // Mirror fetch_json: an external definition supersedes the surrounding file.
+    [[nodiscard]] std::shared_ptr<AssetOrigin const>
+    reference_origin(Json const& value, String const& directory) const;
 
     // The name of the asset source within which the path exists.
     [[nodiscard]] std::expected<String, StarException> asset_source(String const& path) const;
@@ -379,6 +407,7 @@ public:
         if (!document)
             return std::unexpected(
                 with_asset_context(std::move(document.error()), path, "Loading JSON asset"));
+        AssetReferenceScope reference(origin(path));
         auto result = std::invoke(std::forward<Decoder>(decode), std::as_const(*document));
         if (!result)
             return std::unexpected(
@@ -752,6 +781,7 @@ using ::Star::FramesSpecification;
 using ::Star::AssetIndexStats;
 using ::Star::AssetFingerprint;
 using ::Star::AssetOrigin;
+using ::Star::AssetReferenceScope;
 using ::Star::ContentHash;
 using ::Star::asset_path_range;
 using ::Star::Assets;

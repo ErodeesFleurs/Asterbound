@@ -1,11 +1,15 @@
 import std;
 import star.algorithm;
+import star.animation;
+import star.asset_path;
 import star.asset_dependencies;
 import star.asset_changes;
 import star.assets;
 import star.buffer;
 import star.byte_array;
 import star.directory_asset_source;
+import star.data_stream_devices;
+import star.drawable;
 import star.file;
 import star.format;
 import star.game_test;
@@ -15,6 +19,7 @@ import star.json;
 import star.json_fields;
 import star.list;
 import star.logging;
+import star.networked_animator;
 import star.packed_asset_source;
 import star.resource_budget;
 import star.root;
@@ -907,15 +912,16 @@ const GameTestRegistration MEDIA_FALLBACK_PROVIDERS(
         ASSERT_TRUE(write_patch_provider(base, {{"_metadata", R"({"name":"media_owner"})"},
                                                 {"broken.ogg", "not an audio stream"}}));
         ASSERT_TRUE(write_image_patch_fixture(fixture, base, "function patch(i) return i end"));
-        ASSERT_TRUE(write_patch_provider(
-            layout, {{"_metadata", R"({"name":"layout_owner"})"},
-                     {"default.frames", R"({"frameList":{"1":[0,0,1,1]}})"},
-                     {"broken.frames", "{invalid"}}));
-        ASSERT_TRUE(write_patch_provider(
-            overlay, {{"_metadata", R"({"name":"media_overlay"})"},
-                      {"target.png.patch.lua", "function patch(i) return i end"},
-                      {"default.frames.patch", R"({"frameList":{"4":null}})"},
-                      {"broken.ogg.patch", "{}"}}));
+        ASSERT_TRUE(
+            write_patch_provider(layout, {{"_metadata", R"({"name":"layout_owner"})"},
+                                          {"default.frames", R"({"frameList":{"1":[0,0,1,1]}})"},
+                                          {"broken.frames", "{invalid"}}));
+        ASSERT_TRUE(
+            write_patch_provider(overlay,
+                                 {{"_metadata", R"({"name":"media_overlay"})"},
+                                  {"target.png.patch.lua", "function patch(i) return i end"},
+                                  {"default.frames.patch", R"({"frameList":{"4":null}})"},
+                                  {"broken.ogg.patch", "{}"}}));
         auto installed = fixture.root().assets();
         ASSERT_TRUE(installed);
         auto audio = (*installed)->bytes("/sfx/interface/voice_on.ogg");
@@ -951,8 +957,9 @@ const GameTestRegistration MEDIA_FALLBACK_PROVIDERS(
         EXPECT_TRUE(log.contains("name 'media_owner'"));
         EXPECT_TRUE(log.contains("Frames: /default.frames"));
         EXPECT_TRUE(log.contains("Frames provider: asset source '" + layout.utf8() + "'"));
-        EXPECT_TRUE(log.contains("Candidate frames patch: /default.frames.patch from asset source '" +
-                                 overlay.utf8() + "'"));
+        EXPECT_TRUE(
+            log.contains("Candidate frames patch: /default.frames.patch from asset source '" +
+                         overlay.utf8() + "'"));
 
         log.clear();
         auto clip = (*assets)->audio("/broken.ogg");
@@ -969,6 +976,133 @@ const GameTestRegistration MEDIA_FALLBACK_PROVIDERS(
         ASSERT_TRUE(summary.media);
         EXPECT_EQ(summary.media->frames, "/broken.frames");
         EXPECT_TRUE(summary.media->framesProvider.contains("layout_owner"));
+    });
+
+const GameTestRegistration MEDIA_REFERENCE_CACHE(
+    "AssetsPatchReadTest", "DeferredAnimationErrorsUseCurrentReferrerNotFirstCacheUser",
+    [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto base = File::relative_to(*directory, "base");
+        auto definitions = File::relative_to(*directory, "definitions");
+        ASSERT_TRUE(
+            write_patch_provider(base, {{"_metadata", R"({"name":"sheet_owner"})"},
+                                        {"target.frames", R"({"frameList":{"0":[0,0,1,1]}})"}}));
+        ASSERT_TRUE(write_image_patch_fixture(fixture, base, "function patch(i) return i end"));
+        ASSERT_TRUE(write_patch_provider(definitions,
+                                         {{"_metadata", R"({"name":"animation_owner"})"},
+                                          {"sprite.animation",
+                                           R"({"frames":"target.png:<index>","frameNumber":5,
+                                       "animationCycle":1,"centered":false})"},
+                                          {"parts.animation",
+                                           R"({"animatedParts":{"stateTypes":{},"parts":{"body":{
+                 "properties":{"image":"target.png:4","centered":false}}}}})"},
+                                          {"third.config", R"({"icon":"target.png:4"})"}}));
+        auto settings = private_root_settings(fixture.root_settings(), *directory);
+        settings.assetDirectories.clear();
+        settings.assetSources = {base, definitions};
+        settings.assetsSettings.missingImage = {};
+        auto root = Root::create(std::move(settings));
+        ASSERT_TRUE(root) << root.error().what();
+        auto assets = (*root)->assets();
+        ASSERT_TRUE(assets) << assets.error().what();
+        auto sprite = Animation::create(**root, "/sprite.animation");
+        ASSERT_TRUE(sprite) << sprite.error().what();
+        sprite->update(0.85f);
+        sprite->update(0);
+        auto first = sprite->drawable(1);
+        ASSERT_TRUE(first) << first.error().what();
+        auto const& path = first->image_part().image;
+        ASSERT_EQ(AssetPath::join(path), "/target.png:4");
+        auto failed = (*assets)->image(path);
+        ASSERT_FALSE(failed);
+        auto const& summary = *failed.error().diagnostic_summary();
+        EXPECT_EQ(summary.referrer, "/sprite.animation");
+        EXPECT_TRUE(summary.referrerProvider.contains("animation_owner"));
+        EXPECT_TRUE(summary.assetProvider.contains("sheet_owner"));
+        EXPECT_TRUE(failed.error().what().contains("Referenced by: /sprite.animation"));
+
+        auto animator = NetworkedAnimator::create(**root, "/parts.animation");
+        ASSERT_TRUE(animator) << animator.error().what();
+        auto copy = NetworkedAnimator::create(**animator);
+        ASSERT_TRUE(copy);
+        auto parts = (*copy)->drawables();
+        ASSERT_TRUE(parts) << parts.error().what();
+        ASSERT_EQ(parts->size(), 1u);
+        auto const& other = parts->front().image_part().image;
+        ASSERT_EQ(other, path);
+        auto cached = (*assets)->try_image(other);
+        ASSERT_FALSE(cached);
+        EXPECT_EQ(cached.error().diagnostic_summary()->referrer, "/parts.animation");
+
+        auto config = (*assets)->read_json("/third.config:icon", [&](Json const& value) {
+            return (*assets)->image(AssetPath::relative_to("/", value.string_ref()->get()));
+        });
+        ASSERT_FALSE(config);
+        EXPECT_EQ(config.error().diagnostic_summary()->referrer, "/third.config");
+        EXPECT_EQ(config.error().diagnostic_summary()->asset, "/target.png");
+        EXPECT_EQ(summary.referrer, "/sprite.animation");
+
+        auto wire = DataStreamBuffer::serialize(path);
+        ASSERT_TRUE(wire);
+        AssetPath received = other;
+        ASSERT_TRUE(DataStreamBuffer::deserialize(received, wire->span()));
+        ASSERT_EQ(received, path);
+        auto bare = (*assets)->try_image(received);
+        ASSERT_FALSE(bare);
+        EXPECT_TRUE(bare.error().diagnostic_summary()->referrer.empty());
+    });
+
+const GameTestRegistration MEDIA_REFERENCE_FALLBACK(
+    "AssetsPatchReadTest", "NestedConfigAndWorkerFallbacksReportTheirOwnDirectReference",
+    [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        ASSERT_TRUE(
+            write_image_patch_fixture(fixture, *directory, "function patch(i) return i end"));
+        ASSERT_TRUE(
+            write_test_assets(*directory, {{"outer.config", R"({"sound":"/missing.ogg"})"},
+                                           {"inner.config", R"({"image":"/missing.png:4?flipx"})"},
+                                           {"queued.config", R"({"image":"/queued.png"})"}}));
+        struct Errors : PatchErrors {
+            std::binary_semaphore delivered{0};
+            std::expected<void, StarException> log(std::string_view message,
+                                                   LogLevel level) override {
+                auto result = PatchErrors::log(message, level);
+                if (message.contains("/queued.png"))
+                    delivered.release();
+                return result;
+            }
+        };
+        Logger logger;
+        logger.remove_stdout_sink();
+        auto errors = std::make_shared<Errors>();
+        logger.add_sink(errors);
+        Assets::Settings settings{};
+        settings.missingImage = "/target.png";
+        settings.workerPoolSize = 1;
+        auto assets = Assets::create(logger, fixture.root().random(), fixture.root().log_map(),
+                                     settings, {*directory});
+        ASSERT_TRUE(assets) << assets.error().what();
+        auto result = (*assets)->read_json("/outer.config", [&](Json const& outer) {
+            auto nested = (*assets)->read_json("/inner.config", [&](Json const& inner) {
+                return (*assets)->image(inner.get<String>("image").value());
+            });
+            EXPECT_TRUE(nested);
+            EXPECT_TRUE(errors->messages.contains("Referenced by: /inner.config"));
+            EXPECT_FALSE(errors->messages.contains("/outer.config"));
+            return (*assets)->audio(outer.get<String>("sound").value());
+        });
+        ASSERT_FALSE(result);
+        EXPECT_EQ(result.error().diagnostic_summary()->referrer, "/outer.config");
+        errors->messages.clear();
+        auto queued = (*assets)->read_json("/queued.config", [&](Json const& config) {
+            return (*assets)->queue_images(StringList{config.get<String>("image").value()});
+        });
+        ASSERT_TRUE(queued);
+        ASSERT_TRUE(errors->delivered.try_acquire_for(std::chrono::seconds(10)));
+        EXPECT_TRUE(errors->messages.contains("Referenced by: /queued.config"));
+        EXPECT_TRUE(errors->messages.contains("Referrer provider: asset source '"));
     });
 
 const GameTestRegistration ASSETS_LUA_PATCH_PROVIDER(

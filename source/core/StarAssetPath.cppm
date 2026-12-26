@@ -10,6 +10,8 @@ import star.directives;
 
 namespace Star {
 
+struct AssetOrigin;
+
 // Asset paths use byte delimiters, not platform filesystem separators.
 // Only '/' separates directories; Assets validates source containment.
 // Source indexing may ignore case; locator equality/hash preserve exact bytes.
@@ -79,6 +81,8 @@ struct AssetPath {
     String basePath;
     std::optional<String> subPath;
     DirectivesGroup directives;
+    // Local request context only. Never part of locator equality, hash or wire bytes.
+    std::shared_ptr<AssetOrigin const> referrer;
 
     bool operator==(AssetPath const& rhs) const;
 };

@@ -108,8 +108,10 @@ const GameTestRegistration DROP_CLONE_DIAGNOSTIC(
             overlay,
             {{"_metadata", R"({"name":"diagnostic_drop_source"})"},
              {"weapon.activeitem",
-              R"({"itemName":"diagnosticweapon","rarity":"common","animation":{}})"},
-             {"upgrade.augment", R"({"itemName":"diagnosticupgrade","rarity":"common"})"},
+              R"({"itemName":"diagnosticweapon","rarity":"common","animation":{},
+                  "inventoryIcon":"/assetmissing.png"})"},
+             {"upgrade.augment", R"({"itemName":"diagnosticupgrade","rarity":"common",
+                  "inventoryIcon":[{"image":"/assetmissing.png"}]})"},
              {"makeweapon.recipe",
               R"({"input":[],"output":{"name":"diagnosticweapon","count":1},"groups":[]})"}}));
         auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
@@ -126,6 +128,13 @@ const GameTestRegistration DROP_CLONE_DIAGNOSTIC(
             ASSERT_TRUE(item && *item);
             auto copy = (*item)->clone();
             ASSERT_TRUE(copy && *copy);
+            if (name != "diagnosticweapon-recipe") {
+                auto icons = (*copy)->icon_drawables();
+                ASSERT_TRUE(icons && !icons->empty());
+                auto const& image = icons->front().image_part().image;
+                ASSERT_TRUE(image.referrer);
+                EXPECT_EQ(image.referrer->path.utf8(), path);
+            }
             auto drop = ItemDrop::create(**root, std::move(*copy));
             ASSERT_TRUE(drop);
             auto error = with_entity_context(EntityException("failed", false), **drop, "render");
@@ -378,7 +387,8 @@ const GameTestRegistration ITEM_DROP_MERGE(
         )"));
         auto plain = [&](float x, float y, unsigned count) {
             auto item = inventory_test_item(**database, "perfectlygenericitem", count,
-                                            JsonObject{{"maxStack", 5}}).value();
+                                            JsonObject{{"maxStack", 5}})
+                            .value();
             auto drop = ItemDrop::create(**root, std::move(item)).value();
             drop->set_position({x, y});
             EXPECT_TRUE(world->add_entity(drop));

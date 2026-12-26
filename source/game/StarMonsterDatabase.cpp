@@ -208,6 +208,7 @@ std::expected<void, StarException> MonsterDatabase::initialize_(Assets const& as
             if (!fields)
                 return std::unexpected(std::move(fields.error()));
 
+            monsterType.animationOrigin = assets.origin(monsterType.animationConfigPath);
             if (partParametersPath) {
                 auto partParameters = [&]() -> std::expected<void, StarException> {
                     auto source = assets.json(*partParametersPath);
@@ -504,6 +505,7 @@ MonsterDatabase::net_load_monster(ByteArray const& netStore, NetCompatibilityRul
 
 std::expected<List<Drawable>, StarException>
 MonsterDatabase::monster_portrait(MonsterVariant const& variant) const {
+    AssetReferenceScope reference(variant.animationOrigin);
     auto animator = NetworkedAnimator::create(root_, variant.animatorConfig);
     if (!animator)
         return std::unexpected(std::move(animator.error()));
@@ -904,6 +906,7 @@ MonsterDatabase::produce_monster_(String const& typeName, std::uint64_t seed,
                                                            monsterType.animationConfigPath,
                                                            "Loading monster animation"));
     variant.animatorConfig = std::move(*animation);
+    variant.animationOrigin = monsterType.animationOrigin;
     variant.reversed = monsterType.reversed;
 
     auto category = random.sample_ref(monsterType.categories);

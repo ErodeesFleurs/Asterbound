@@ -351,9 +351,12 @@ const GameTestRegistration PROJECTILE_PRESENTATION(
             return;
         sink.alpha = 1.0f;
         sink.drawable.reset();
-        if (!GameTest::check(!(*stages)->render(sink) && !sink.drawable,
-                             "a missing displayed frame publishes nothing"))
-            return;
+        auto missing = (*stages)->render(sink);
+        ASSERT_FALSE(missing);
+        EXPECT_FALSE(sink.drawable);
+        auto const& summary = *missing.error().diagnostic_summary();
+        EXPECT_EQ(summary.referrer, "/display-stages.projectile");
+        EXPECT_TRUE(summary.referrerProvider.contains(overlay.utf8()));
         if (!GameTest::check(writeFrames(true) && (*root)->reload(),
                              "reload a repaired frame and replace old frame geometry") ||
             !draws(**stages, 1, 3, {4, 2}) || !draws(**single, 1, 0, {6, 2}) ||

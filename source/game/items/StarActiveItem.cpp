@@ -146,7 +146,10 @@ ActiveItem::create(Root& root, Json const& config, String const& directory,
         return std::unexpected(std::move(custom.error()));
     if (*custom)
         animationConfig = json_merge(*animationConfig, *custom);
-    auto animator = NetworkedAnimator::create(root, *animationConfig, directory);
+    auto animator = [&] {
+        AssetReferenceScope reference((*assets)->reference_origin(*animationValue, directory));
+        return NetworkedAnimator::create(root, *animationConfig, directory);
+    }();
     if (!animator)
         return std::unexpected(std::move(animator.error()));
     item->itemAnimator_ = std::move(*animator);
@@ -188,6 +191,7 @@ ActiveItem::create(Root& root, Json const& config, String const& directory,
 }
 
 std::expected<std::shared_ptr<Item>, StarException> ActiveItem::clone() const {
+    AssetReferenceScope reference(origin());
     return finish_clone(create(root(), config(), directory(), parameters()));
 }
 

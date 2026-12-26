@@ -68,10 +68,16 @@ std::expected<Animation::Preparation, StarException> Animation::prepare_(Root& r
     auto assets = root.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    auto fetched = (*assets)->fetch_json(config);
-    if (!fetched)
-        return std::unexpected(std::move(fetched.error()));
-    config = std::move(*fetched);
+    if (config.is_type(Json::Type::String)) {
+        auto path = AssetPath::relative_to("/", config.string_ref()->get());
+        auto fetched = (*assets)->json(path);
+        if (!fetched)
+            return std::unexpected(std::move(fetched.error()));
+        animation.image_.referrer = (*assets)->origin(path);
+        config = std::move(*fetched);
+    } else {
+        animation.image_.referrer = AssetReferenceScope::current();
+    }
     auto modeName = config.get<String>("mode", "endAndDisappear");
     if (!modeName)
         return std::unexpected(std::move(modeName.error()));
@@ -244,7 +250,9 @@ void Animation::refresh_image_() {
         path.append(":");
         path.append(index);
     }
-    image_ = AssetPath(path);
+    AssetPath next(path);
+    next.referrer = std::move(image_.referrer);
+    image_ = std::move(next);
 }
 
 void Animation::set_frame_(int frame) {

@@ -172,6 +172,25 @@ std::expected<Particle, StarException> Particle::create(Root& root, Json const& 
         !destructionImage->utf8().starts_with('/'))
         *destructionImage = AssetPath::relative_to(path, *destructionImage);
     particle.destructionImage = std::move(*destructionImage);
+    bool const hasImage = particle.type == Type::Textured || particle.type == Type::Animated;
+    bool const hasDestructionImage = particle.destructionAction == DestructionAction::Image;
+    if (hasImage || hasDestructionImage) {
+        auto origin = AssetReferenceScope::current();
+        if (!path.empty() && !path.utf8().ends_with('/') && (!origin || origin->path != path)) {
+            auto assets = root.assets();
+            if (!assets)
+                return std::unexpected(std::move(assets.error()));
+            if (auto file = (*assets)->origin(path))
+                origin = std::move(file);
+        }
+        if (hasImage) {
+            particle.image.referrer = std::move(origin);
+            if (hasDestructionImage)
+                particle.destructionImage.referrer = particle.image.referrer;
+        } else {
+            particle.destructionImage.referrer = std::move(origin);
+        }
+    }
     auto destructionTime = config.get<float>("destructionTime", 0.0f);
     if (!destructionTime)
         return std::unexpected(std::move(destructionTime.error()));

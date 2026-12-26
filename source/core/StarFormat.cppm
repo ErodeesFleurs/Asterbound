@@ -128,6 +128,8 @@ struct ExceptionSummary {
     std::vector<Location> locations;
     std::string asset;
     std::string assetProvider;
+    std::string referrer;
+    std::string referrerProvider;
     std::string patch;
     std::string patchProvider;
     // The image and its selected frame layout may come from different sources.
@@ -203,6 +205,14 @@ struct ExceptionSummary {
 // Render the completed context only once, not at every intermediate cause.
 inline void append_diagnostic_details(TextBuffer& buffer, ExceptionSummary const& summary,
                                       bool concise) {
+    if (!summary.referrer.empty()) {
+        buffer.append("\n  Referenced by: ");
+        buffer.append(summary.referrer);
+        if (!summary.referrerProvider.empty()) {
+            buffer.append("\n  Referrer provider: ");
+            buffer.append(summary.referrerProvider);
+        }
+    }
     if (summary.entity)
         summary.entity->append_to(buffer, concise);
     if (summary.triggers)

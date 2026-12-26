@@ -267,8 +267,13 @@ std::expected<void, StarException> Vehicle::initialize_(Root& rootContext, Json 
     if (*customAnimation)
         *animationConfig = json_merge(*animationConfig, *customAnimation);
 
-    auto animator =
-        NetworkedAnimator::create(this->root(), std::move(*animationConfig), std::move(path));
+    auto animator = [&] {
+        AssetReferenceScope reference(animation->is_type(Json::Type::String)
+                                          ? (*assets)->reference_origin(*animation, path)
+                                          : (*assets)->origin(path));
+        return NetworkedAnimator::create(this->root(), std::move(*animationConfig),
+                                         std::move(path));
+    }();
     if (!animator)
         return std::unexpected(std::move(animator.error()));
     networkedAnimator_ = std::move(*animator);

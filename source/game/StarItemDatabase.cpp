@@ -878,6 +878,7 @@ ItemDatabase::try_create_item_(ItemDescriptor const& descriptor, std::optional<f
                          std::optional<std::uint64_t> itemSeed) {
         auto item = build_item_config_(entry, std::move(parameters), itemLevel, itemSeed)
                         .and_then([&](ItemConfig const& config) {
+                            AssetReferenceScope reference(entry.origin);
                             return create_item_(entry.type, config);
                         });
         if (item)

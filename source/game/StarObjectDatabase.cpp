@@ -339,20 +339,27 @@ read_particle_emitters(Root& root, String const& path, Json const& config,
 std::expected<List<std::shared_ptr<ObjectOrientation>>, StarException>
 ObjectDatabase::parse_orientations(Root& root, String const& path, Json const& configList,
                                    Json const& baseConfig, bool loadEmitters) {
-    auto view = root.content().snapshot<MaterialDatabase, ImageMetadataDatabase>();
-    if (!view)
-        return std::unexpected(std::move(view.error()));
-    auto binding = view->bind();
-    return parse_orientations_impl_(root,
-                                    {view->assets(), view->get<MaterialDatabase>().get(),
-                                     view->get<ImageMetadataDatabase>().get()},
-                                    path, configList, baseConfig, loadEmitters);
+    return parse_orientations_impl_(root, std::nullopt, path, configList, baseConfig, loadEmitters,
+                                    {});
 }
 
 std::expected<List<std::shared_ptr<ObjectOrientation>>, StarException>
-ObjectDatabase::parse_orientations_impl_(Root& root, OrientationInputs const& inputs,
+ObjectDatabase::parse_orientations_impl_(Root& root,
+                                         std::optional<OrientationInputs> const& resources,
                                          String const& path, Json const& configList,
-                                         Json const& baseConfig, bool loadEmitters) {
+                                         Json const& baseConfig, bool loadEmitters,
+                                         std::span<Json const> overrides) {
+    if (!resources) {
+        auto view = root.content().snapshot<MaterialDatabase, ImageMetadataDatabase>();
+        if (!view)
+            return std::unexpected(std::move(view.error()));
+        auto binding = view->bind();
+        OrientationInputs inputs{view->assets(), view->get<MaterialDatabase>().get(),
+                                 view->get<ImageMetadataDatabase>().get()};
+        return parse_orientations_impl_(root, inputs, path, configList, baseConfig, loadEmitters,
+                                        overrides);
+    }
+    auto const& inputs = *resources;
     using namespace json_fields;
     List<std::shared_ptr<ObjectOrientation>> res;
     auto sourceConfigs = configList.array_ptr();
@@ -392,12 +399,43 @@ ObjectDatabase::parse_orientations_impl_(Root& root, OrientationInputs const& in
     }
     auto const& orderedConfigs = legacyCount ? expanded : configs;
     res.reserve(orderedConfigs.size());
+    bool rightHalf = false;
     for (auto const& orientationSettings : orderedConfigs) {
         auto orientation = std::make_shared<ObjectOrientation>();
         orientation->config = orientationSettings;
         auto layers = orientationSettings.find("imageLayers");
         if (!layers)
             return std::unexpected(std::move(layers.error()));
+
+        // Geometry-only overrides keep the declared media. Legacy pairs consume
+        // one input override but can replace their left and right images separately.
+        std::optional<AssetReferenceScope> customMedia;
+        bool customEmitters = false;
+        if (!overrides.empty()) {
+            auto const& fields = orientationSettings.object_ref()->get();
+            bool dual = fields.contains("dualImage");
+            bool paired = dual || fields.contains("leftImage");
+            auto const& patch = overrides.front().object_ref()->get();
+            auto replacesImage = [&] {
+                if (*layers)
+                    return patch.contains("imageLayers");
+                if (dual)
+                    return patch.contains("dualImage");
+                if (paired)
+                    return rightHalf ? patch.contains("rightImage") : patch.contains("leftImage");
+                return patch.contains("image");
+            };
+            if (replacesImage())
+                customMedia.emplace(nullptr);
+            auto placement = patch.find("placementImage");
+            orientation->customPlacementImage =
+                placement != patch.end() && !placement->second.is_null();
+            customEmitters =
+                patch.contains("particleEmitter") || patch.contains("particleEmitters");
+            rightHalf = paired && !rightHalf;
+            if (!rightHalf)
+                overrides = overrides.subspan(1);
+        }
         if (*layers) {
             auto readLayer = [&](Json const& layer) -> std::expected<Drawable, StarException> {
                 std::optional<String> image;
@@ -526,6 +564,7 @@ ObjectDatabase::parse_orientations_impl_(Root& root, OrientationInputs const& in
             }
             orientation->spaces = spaceScanSpaces.values();
         }
+        customMedia.reset();
         orientation->boundBox = RectI::bound_box_of_points(orientation->spaces);
         bool tilled;
         bool soil;
@@ -681,6 +720,8 @@ ObjectDatabase::parse_orientations_impl_(Root& root, OrientationInputs const& in
         // Placement only needs the effective geometry. In particular, parsing an
         // animated emitter there would consume the gameplay random stream.
         if (loadEmitters) {
+            if (customEmitters)
+                customMedia.emplace(nullptr);
             auto emitters = read_particle_emitters(root, path, orientationSettings,
                                                    orientation->particleEmitters);
             if (!emitters)
@@ -998,8 +1039,9 @@ ObjectDatabase::parse_custom_orientations_(Root& root, ObjectConfig const& confi
         base->resize(entries.size());
     for (std::size_t i = 0; i < entries.size(); ++i)
         (*base)[i] = json_merge_nulling((*base)[i], entries[i]);
-    auto parsed =
-        parse_orientations(root, config.path, Json(std::move(*base)), config.config, loadEmitters);
+    AssetReferenceScope reference(config.origin);
+    auto parsed = parse_orientations_impl_(root, std::nullopt, config.path, Json(std::move(*base)),
+                                           config.config, loadEmitters, entries);
     if (!parsed)
         return std::unexpected(std::move(parsed.error()));
     return std::optional(std::move(*parsed));
@@ -1150,6 +1192,7 @@ ObjectDatabase::read_config_(String const& path,
         auto objectConfig = std::make_shared<ObjectConfig>();
         objectConfig->path = path;
         objectConfig->origin = assets->origin(path);
+        AssetReferenceScope reference(objectConfig->origin);
         objectConfig->config = std::move(*configResult);
         auto const& config = objectConfig->config;
         auto relativePaths = [&](Json const& value) {
@@ -1304,6 +1347,7 @@ ObjectDatabase::read_config_(String const& path,
             if (!base)
                 return std::unexpected(std::move(base.error()));
             objectConfig->animationConfig = std::move(*base);
+            objectConfig->animationOrigin = assets->reference_origin(**animation, path);
             auto custom = config.opt("animationCustom");
             if (!custom)
                 return std::unexpected(std::move(custom.error()));
@@ -1318,8 +1362,7 @@ ObjectDatabase::read_config_(String const& path,
         if (!settings)
             return std::unexpected(std::move(settings.error()));
         auto orientations =
-            inputs ? parse_orientations_impl_(root, *inputs, path, settings->get(), config, true)
-                   : parse_orientations(root, path, settings->get(), config, true);
+            parse_orientations_impl_(root, inputs, path, settings->get(), config, true, {});
         if (!orientations)
             return std::unexpected(std::move(orientations.error()));
         objectConfig->orientations = std::move(*orientations);
@@ -1354,9 +1397,15 @@ ObjectDatabase::cursor_hint_drawables(World const& world, String const& objectNa
     auto metadata = root_.content().get<ImageMetadataDatabase>();
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
-    auto placementImage = json_merge_query("placementImage", config.config, parameters);
+    auto placementImage = parameters.query("placementImage", {});
     if (!placementImage)
         return std::unexpected(std::move(placementImage.error()));
+    bool customImage = !placementImage->is_null();
+    if (!customImage) {
+        placementImage = config.config.query("placementImage", {});
+        if (!placementImage)
+            return std::unexpected(std::move(placementImage.error()));
+    }
 
     ObjectPlacementPreview preview;
     std::optional<List<std::shared_ptr<ObjectOrientation>>> custom;
@@ -1385,6 +1434,7 @@ ObjectDatabase::cursor_hint_drawables(World const& world, String const& objectNa
                           .and_then(json_decode<Vec2F>);
         if (!offset)
             return std::unexpected(std::move(offset.error()));
+        AssetReferenceScope reference(customImage ? nullptr : config.origin);
         auto drawable =
             Drawable::make_image(**metadata, AssetPath::relative_to(config.path, *image),
                                  1.0f / TILE_PIXELS, false,
@@ -1417,6 +1467,7 @@ ObjectDatabase::cursor_hint_drawables(World const& world, String const& objectNa
         if (drawable.is_image()) {
             auto& image = drawable.image_part().image;
             image = AssetPath::join(image).replace_tags(*imageKeys, true, "default");
+            image.referrer = layer.image_part().image.referrer;
         }
         if (orientation.flipImages) {
             auto bounds = drawable.bound_box(**metadata, false);

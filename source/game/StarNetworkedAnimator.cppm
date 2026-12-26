@@ -40,6 +40,7 @@ import star.net_element_sync_group;
 namespace Star {
 
 class Root;
+struct AssetOrigin;
 
 struct NetworkedAnimatorExceptionTag {
     static constexpr std::string_view name() {
@@ -715,6 +716,7 @@ private:
 
     std::reference_wrapper<Root> root_;
     String relativePath_;
+    std::shared_ptr<AssetOrigin const> animationOrigin_;
     std::uint8_t animatorVersion_;
 
     AnimatedPartSet animatedParts_;

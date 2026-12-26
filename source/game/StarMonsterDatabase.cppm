@@ -145,6 +145,7 @@ struct MonsterVariant {
     Vec3B nametagColor;
     std::optional<ColorReplaceMap> colorSwap;
     std::shared_ptr<AssetOrigin const> origin;
+    std::shared_ptr<AssetOrigin const> animationOrigin;
 };
 
 class MonsterDatabase {
@@ -221,6 +222,7 @@ private:
         StringList partTypes;
 
         String animationConfigPath;
+        std::shared_ptr<AssetOrigin const> animationOrigin;
         String colors;
         bool reversed;
 

@@ -97,6 +97,7 @@ struct ObjectOrientation {
     EntityRenderLayer renderLayer;
     List<Drawable> imageLayers;
     bool flipImages;
+    bool customPlacementImage = false;
 
     // Offset of image from (0, 0) object position, in tile coordinates
     Vec2F imagePosition;
@@ -223,6 +224,7 @@ struct ObjectConfig {
     float health;
 
     Json animationConfig;
+    std::shared_ptr<AssetOrigin const> animationOrigin;
 
     List<std::shared_ptr<ObjectOrientation>> orientations;
 
@@ -306,8 +308,9 @@ private:
     };
 
     [[nodiscard]] static std::expected<List<std::shared_ptr<ObjectOrientation>>, StarException>
-    parse_orientations_impl_(Root& root, OrientationInputs const& inputs, String const& path,
-                             Json const& configList, Json const& baseConfig, bool loadEmitters);
+    parse_orientations_impl_(Root& root, std::optional<OrientationInputs> const& resources,
+                             String const& path, Json const& configList, Json const& baseConfig,
+                             bool loadEmitters, std::span<Json const> overrides);
     [[nodiscard]] static std::expected<std::optional<List<std::shared_ptr<ObjectOrientation>>>,
                                        StarException>
     parse_custom_orientations_(Root& root, ObjectConfig const& config, Json const& parameters,

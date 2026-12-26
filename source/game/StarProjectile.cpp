@@ -240,7 +240,8 @@ std::expected<void, StarException> Projectile::init(World& world, EntityId entit
     auto result950 = parameters_.contains("periodicActions");
     if (!result950)
         return std::unexpected(std::move(result950.error()));
-    if (std::move(*result950)) {
+    periodicActionsFromConfig_ = !*result950;
+    if (!periodicActionsFromConfig_) {
         auto result951 = parameters_.get<JsonArray>("periodicActions", {});
         if (!result951)
             return std::unexpected(std::move(result951.error()));
@@ -320,11 +321,13 @@ std::expected<void, StarException> Projectile::init(World& world, EntityId entit
         set_reference_velocity(std::move(*result972));
     }
 
-    if (world.is_client() && !persistentAudioFile_.empty()) {
+    auto const& audioFile = persistentAudioFile_ ? *persistentAudioFile_ : config_->persistentAudio;
+    if (world.is_client() && !audioFile.empty()) {
         auto result973 = this->root().assets();
         if (!result973)
             return std::unexpected(std::move(result973.error()));
-        auto result974 = std::move(*result973)->audio(persistentAudioFile_);
+        AssetReferenceScope reference(persistentAudioFile_ ? nullptr : config_->origin);
+        auto result974 = (*result973)->audio(audioFile);
         if (!result974)
             return std::unexpected(std::move(result974.error()));
         auto result1276 = AudioInstance::create(*std::move(*result974));
@@ -1128,6 +1131,7 @@ AssetPath const& Projectile::drawable_frame_path_(int frame) {
         state.framePath = AssetPath(
             std::string_view(Star::format("{}:{}{}", config_->image, frame, imageSuffix_)));
         state.framePath.directives += imageDirectives_;
+        state.framePath.referrer = config_->origin;
         state.frame = frame;
     }
     return state.framePath;
@@ -1189,6 +1193,7 @@ Projectile::process_action_parameter_(String const& name, JsonArray const& defau
     }
     ActionProgress fresh;
     ActionStack active;
+    active.fromConfig = !overrideActions;
     auto result = process_action_list_(overrideActions ? *overrideActions : defaults,
                                        pending ? *pending : fresh, active);
     if (result)
@@ -1242,6 +1247,17 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
     if (!commandResult)
         return std::unexpected(std::move(commandResult.error()));
     auto const& command = *commandResult;
+
+    // Resolve a nested action file only when it actually emits media. Never
+    // leave the referrer active across world callbacks or spawned entities.
+    auto mediaOrigin = [&]() -> std::shared_ptr<AssetOrigin const> {
+        if (active.files.empty())
+            return active.fromConfig ? config_->origin : nullptr;
+        auto& file = active.files.back();
+        if (!file.origin)
+            file.origin = file.assets.origin(file.path.basePath);
+        return file.origin;
+    };
 
     auto runWorldAction = [&]<std::invocable<World&> Operation>(int delaySteps, Operation operation)
         -> std::expected<void, StarException> {
@@ -1786,6 +1802,7 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
         auto result827 = parameters.get("specification");
         if (!result827)
             return std::unexpected(std::move(result827.error()));
+        AssetReferenceScope reference(mediaOrigin());
         auto result828 = std::move(*result826)->particle(std::move(*result827));
         if (!result828)
             return std::unexpected(std::move(result828.error()));
@@ -1926,6 +1943,7 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
             auto result853 = parameters.get<JsonObject>("particle");
             if (!result853)
                 return std::unexpected(std::move(result853.error()));
+            AssetReferenceScope reference(mediaOrigin());
             auto result854 = Particle::create(root(), std::move(*result853));
             if (!result854)
                 return std::unexpected(std::move(result854.error()));
@@ -1988,6 +2006,7 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
         auto soundPath = progress.selected->as<String>();
         if (!soundPath)
             return std::unexpected(std::move(soundPath.error()));
+        AssetReferenceScope reference(mediaOrigin());
         auto result866 = (*result863)->audio(*soundPath);
         if (!result866)
             return std::unexpected(std::move(result866.error()));
@@ -2090,12 +2109,12 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
                 return std::unexpected(std::move(borrowed.error()));
             object = std::move(*borrowed);
         }
-        if (std::ranges::any_of(active, [&](ActionReference const& entry) {
+        if (std::ranges::any_of(active.files, [&](ActionReference const& entry) {
                 // Storage identity covers equivalent selectors, e.g. list[0] and list.0.
                 return entry.path == path || (object && entry.object == object);
             })) {
             String chain;
-            for (auto const& entry : active) {
+            for (auto const& entry : active.files) {
                 chain.append(entry.file);
                 chain.append(" -> ");
             }
@@ -2103,9 +2122,9 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
             return std::unexpected(
                 StarException::format("Recursive projectile config action: {}", chain));
         }
-        active.push_back({*file, path, object});
+        active.files.push_back({*file, path, object, **assets, {}});
         auto result = process_child_action_(*loaded, progress, active);
-        active.pop_back();
+        active.files.pop_back();
         return result;
 
     } else {
@@ -2174,6 +2193,7 @@ std::expected<void, StarException> Projectile::tick_periodic_(float dt) {
     auto dispatch = [&](Json const& action, bool repeat, ActionProgress& progress) {
         OperationScope scope(*this);
         ActionStack active;
+        active.fromConfig = periodicActionsFromConfig_;
         if (repeat || !presentation_ || !presentation_->hidden)
             return process_action_(action, progress, active);
         // Keep only this one-shot's presentation output, including any successful
@@ -2251,7 +2271,7 @@ std::expected<void, StarException> Projectile::setup_() {
         imageSuffix_ = String(bytes.substr(0, begin));
         imageDirectives_ = String(bytes.substr(begin));
     }
-    auto result686 = parameters_.get<String>("persistentAudio", config_->persistentAudio);
+    auto result686 = parameters_.opt<String>("persistentAudio");
     if (!result686)
         return std::unexpected(std::move(result686.error()));
     persistentAudioFile_ = std::move(*result686);

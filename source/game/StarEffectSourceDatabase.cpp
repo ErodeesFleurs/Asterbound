@@ -52,7 +52,10 @@ EffectSourceDatabase::create(ResourceInputs<EffectSourceDatabase> const& inputs,
             auto key = canonical_kind_(spelling->get());
             if (!key)
                 return std::unexpected(std::move(key.error()));
-            if (!result->sourceConfigs_.try_emplace(std::move(key->value), std::move(*json)).second)
+            auto inserted = result->sourceConfigs_.try_emplace(std::move(key->value),
+                                                               std::move(*json),
+                                                               assets.origin(file.string()));
+            if (!inserted.second)
                 return std::unexpected(StarException(
                     Star::format("Duplicate effect source asset kind Name {}. configfile {}",
                                  spelling->get(), file.string())));
@@ -83,12 +86,14 @@ EffectSourceDatabase::create_source_(CanonicalKind const& key, String const& spe
         return std::unexpected(StarException(
             Star::format("Unknown effect source definition with kind '{}'.", spelling)));
     // As before, definition errors surface on instantiation, not on registration.
-    auto definition = config->get().get("definition");
+    auto const& source = config->get();
+    auto definition = source.config.get("definition");
     if (!definition)
         return std::unexpected(std::move(definition.error()));
     auto object = definition->object_ref();
     if (!object)
         return std::unexpected(std::move(object.error()));
+    AssetReferenceScope scope(source.origin);
     return EffectSource::create(root_, suggestedSpawnLocation, std::move(*definition));
 }
 
@@ -96,6 +101,7 @@ EffectSource::EffectSource(ConstructionKey, Root& root, Json definition, bool lo
                            float variance, float timer, String spawnLocation)
     : root_(root),
       config_(std::move(definition)),
+      referrer_(AssetReferenceScope::current()),
       loops_(loops),
       loopDuration_(duration),
       durationVariance_(variance),
@@ -393,6 +399,7 @@ std::expected<void, StarException> EffectSource::prepare_sounds_(Stages const& s
             auto assets = root_.assets();
             if (!assets)
                 return std::unexpected(std::move(assets.error()));
+            AssetReferenceScope scope(referrer_);
             for (; batch.entry < entries->size(); ++batch.entry) {
                 auto sound = prepare_sound(root_, **assets, (*entries)[batch.entry], offset);
                 if (!sound)

@@ -740,7 +740,8 @@ const GameTestRegistration OBJECT_EFFECTIVE_ORIENTATION(
         ]
       })"},
              {"orientation-effective-blocked.object", R"({
-        "objectName":"orientation-effective-blocked", "orientations":[
+        "objectName":"orientation-effective-blocked", "soundEffect":"/absent-object-loop.wav",
+        "orientations":[
           {"image":"orientation-effective.png","imagePosition":[8,0],"direction":"left","anchors":["background"]},
           {"image":"orientation-effective.png","imagePosition":[24,0],"direction":"left","anchors":["background"]}
         ]
@@ -784,6 +785,17 @@ const GameTestRegistration OBJECT_EFFECTIVE_ORIENTATION(
         ASSERT_TRUE(hint) << hint.error().what();
         ASSERT_EQ(hint->size(), 1u);
         EXPECT_EQ(hint->front().position, Vec2F(1, 0));  // Unplaced entity: first affinity.
+        ASSERT_TRUE(hint->front().image_part().image.referrer);
+        EXPECT_EQ(hint->front().image_part().image.referrer->path,
+                  "/orientation-effective-open.object");
+        Json replacement = JsonObject{
+            {"customOrientations", JsonArray{JsonObject{{"image", "runtime.png"}}}}};
+        auto custom = (*database)->create_object(open, replacement);
+        ASSERT_TRUE(custom) << custom.error().what();
+        auto customHint = (*custom)->cursor_hint_drawables();
+        ASSERT_TRUE(customHint) << customHint.error().what();
+        ASSERT_EQ(customHint->size(), 1u);
+        EXPECT_FALSE(customHint->front().image_part().image.referrer);
 
         auto permit = Json::parse(R"({"customOrientations":[{},{
     "anchors":null, "spaces":[[1,0],[2,0]],
@@ -800,6 +812,9 @@ const GameTestRegistration OBJECT_EFFECTIVE_ORIENTATION(
         EXPECT_TRUE(permitted->placeable);
         ASSERT_EQ(permitted->drawables.size(), 1u);
         EXPECT_EQ(permitted->drawables.front().position, Vec2F(position) + Vec2F(3, 0));
+        auto const& image = permitted->drawables.front().image_part().image;
+        ASSERT_TRUE(image.referrer);
+        EXPECT_EQ(image.referrer->path, "/orientation-effective-blocked.object");
         EXPECT_EQ(root.random().next_u64(), unchanged.next_u64())
             << "Selecting an orientation must not sample its particle variant";
 
@@ -817,6 +832,12 @@ const GameTestRegistration OBJECT_EFFECTIVE_ORIENTATION(
         ASSERT_TRUE(entityHint) << entityHint.error().what();
         ASSERT_EQ(entityHint->size(), 1u);
         EXPECT_EQ(entityHint->front().position, Vec2F(3, 0));
+        NullRenderCallback sink;
+        auto events = (*placed)->collect_render_events(sink);
+        ASSERT_FALSE(events);
+        auto const& summary = *events.error().diagnostic_summary();
+        EXPECT_EQ(summary.referrer, "/orientation-effective-blocked.object");
+        EXPECT_TRUE(summary.referrerProvider.contains((*directory).utf8()));
     });
 
 const GameTestRegistration OBJECT_PLACEHOLDER_RECOVERY(

@@ -855,7 +855,19 @@ const GameTestRegistration EFFECT_AUDIO_REPAIR(
         (*emitter)->set_source_position("hand", {2, 3});
         (*emitter)->add_effect_sources("hand", {"Burst"});
         ASSERT_TRUE((*emitter)->tick(0, EntityMode::Master));
-        ASSERT_FALSE((*emitter)->collect_render_events(sink));
+        {
+            auto assets = (*root)->assets();
+            ASSERT_TRUE(assets);
+            AssetReferenceScope caller((*assets)->origin("/sample.particle"));
+            auto failed = (*emitter)->collect_render_events(sink);
+            ASSERT_FALSE(failed);
+            auto const& summary = failed.error().diagnostic_summary();
+            ASSERT_TRUE(summary);
+            EXPECT_EQ(summary->asset, "/broken.wav");
+            EXPECT_EQ(summary->referrer, "/burst.effectsource");
+            EXPECT_TRUE(
+                summary->referrerProvider.contains(File::relative_to(*directory, "assets").utf8()));
+        }
         ASSERT_EQ(sink.accepted, "p");
         (*emitter)->set_source_position("hand", {12, 13});
         (*emitter)->add_effect_sources("hand", {"BURST"});

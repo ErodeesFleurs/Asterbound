@@ -53,6 +53,7 @@ AugmentItem::create(Root& root, Json const& config, String const& directory,
 }
 
 std::expected<std::shared_ptr<Item>, StarException> AugmentItem::clone() const {
+    AssetReferenceScope reference(origin());
     return finish_clone(create(root(), config(), directory(), parameters()));
 }
 

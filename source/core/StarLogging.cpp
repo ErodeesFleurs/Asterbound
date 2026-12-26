@@ -210,6 +210,8 @@ std::expected<void, StarException> Logger::log_exception(LogLevel level, std::st
                    other.kind == summary->kind && other.category == summary->category &&
                    other.reason == summary->reason && other.operation == summary->operation &&
                    other.asset == summary->asset && other.assetProvider == summary->assetProvider &&
+                   other.referrer == summary->referrer &&
+                   other.referrerProvider == summary->referrerProvider &&
                    other.patch == summary->patch && other.patchProvider == summary->patchProvider &&
                    (other.entity == summary->entity ||
                     (other.entity && summary->entity &&

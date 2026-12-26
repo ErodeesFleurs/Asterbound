@@ -20,6 +20,7 @@ import star.list;
 import star.liquid_types;
 import star.map;
 import star.particle;
+import star.particle_database;
 import star.particle_manager;
 import star.rect;
 import star.root;
@@ -536,6 +537,84 @@ const GameTestRegistration PARTICLE_MOVE_OWNERSHIP(
         EXPECT_EQ(assigned.directives, directives);
         EXPECT_FLOAT_EQ(assigned.baseSize, 2.0f);
         EXPECT_TRUE(assigned.trail && assigned.destructionSet);
+    });
+
+const GameTestRegistration PARTICLE_MEDIA_REFERRERS(
+    "ParticlePresentation", "AnimatedFramesAndDestructionUseTheirOwnDeclaringFiles",
+    [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        ASSERT_TRUE(
+            write_test_assets(overlay,
+                              {{"preload.config", "[]"},
+                               {"caller.config", "{}"},
+                               {"inline.config", R"({"type":"textured","image":"inline.png"})"},
+                               {"burst.particle", R"({"kind":"burst","definition":{
+                          "type":"animated","string":"/spark.animation?flipx","timeToLive":1,
+                          "position":[10,10],"collidesForeground":false,
+                          "destructionAction":"image","destructionImage":"/after.png",
+                          "destructionTime":1}})"},
+                               {"spark.animation",
+                                R"({"frames":"frame<index>.png","centered":false})"}}));
+        auto settings = private_root_settings(fixture.root_settings(), *directory);
+        settings.assetDirectories.clear();
+        settings.assetSources = {overlay};
+        settings.assetsSettings.missingImage = {};
+        auto isolated = Root::create(std::move(settings));
+        ASSERT_TRUE(isolated) << isolated.error().what();
+        auto& root = **isolated;
+        auto assets = root.assets();
+        ASSERT_TRUE(assets);
+        AssetReferenceScope caller((*assets)->origin("/caller.config"));
+        auto expectFailure = [&](AssetPath const& image, std::string_view referrer) {
+            auto failed = (*assets)->image(image);
+            ASSERT_FALSE(failed);
+            auto const& summary = failed.error().diagnostic_summary();
+            ASSERT_TRUE(summary);
+            EXPECT_EQ(summary->referrer, referrer);
+            EXPECT_TRUE(summary->referrerProvider.contains(overlay.utf8()));
+        };
+        auto database = root.content().get<ParticleDatabase>();
+        ASSERT_TRUE(database) << database.error().what();
+        auto config = (*assets)->json("/inline.config");
+        ASSERT_TRUE(config);
+        auto creator = (*database)->particle_creator(*config, "/inline.config");
+        ASSERT_TRUE(creator);
+        expectFailure((*creator)().image, "/inline.config");
+
+        auto burst = (*database)->particle("burst");
+        ASSERT_TRUE(burst) << burst.error().what();
+        auto bytes = DataStreamBuffer::serialize(*burst);
+        ASSERT_TRUE(bytes);
+        Particle remote;
+        ASSERT_TRUE(DataStreamBuffer::deserialize(remote, bytes->span()));
+        EXPECT_FALSE(remote.destructionImage.referrer);
+        WorldGeometry geometry(100, 100);
+        auto tiles = std::make_shared<ClientTileSectorArray>(geometry.size());
+        ParticleManager manager(root, geometry, tiles);
+        manager.add(std::move(*burst));
+        manager.add(std::move(remote));
+        ASSERT_TRUE(manager.update(0.25f, RectF(0, 0, 100, 100), 0));
+        List<ParticleSample> samples;
+        manager.sample_particles(1, samples);
+        ASSERT_EQ(samples.size(), 2u);
+        for (auto const& sample : samples) {
+            ASSERT_TRUE(sample.animation);
+            // flipx needs the frame size before the drawable can be returned.
+            auto drawable = sample.animation->drawable(1);
+            ASSERT_FALSE(drawable);
+            auto const& summary = *drawable.error().diagnostic_summary();
+            EXPECT_EQ(summary.asset, "/frame0.png");
+            EXPECT_EQ(summary.referrer, "/spark.animation");
+            EXPECT_TRUE(summary.referrerProvider.contains(overlay.utf8()));
+        }
+        ASSERT_TRUE(manager.update(1, RectF(0, 0, 100, 100), 0));
+        manager.sample_particles(1, samples);
+        ASSERT_EQ(samples.size(), 2u);
+        ASSERT_EQ(samples[0].type, Particle::Type::Textured);
+        expectFailure(samples[0].image, "/burst.particle");
     });
 
 const GameTestRegistration PARTICLE_TICK_RETRIES(

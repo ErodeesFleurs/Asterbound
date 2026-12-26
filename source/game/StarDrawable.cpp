@@ -26,6 +26,7 @@ import star.listener;
 import std;
 
 import star.drawable;
+import star.assets;
 
 import star.image_metadata_database;
 
@@ -143,6 +144,8 @@ static std::expected<Drawable, StarException>
 make_image_drawable(ImageMetadataDatabase const& imageMetadata, AssetPath&& image, float pixelSize,
                     bool centered, Vec2F const& position, std::span<Directives const> processing,
                     Color const& color) {
+    if (!image.referrer)
+        image.referrer = AssetReferenceScope::current();
     Mat3F transformation = Mat3F::identity();
     Vec2F originalSize;
     if (centered || !processing.empty()) {
@@ -277,6 +280,7 @@ std::expected<Drawable, StarException> Drawable::create(ImageMetadataDatabase co
                 if (!imageString)
                     return std::unexpected(std::move(imageString.error()));
                 AssetPath imagePath(std::move(*imageString));
+                imagePath.referrer = AssetReferenceScope::current();
                 Mat3F transformation = Mat3F::identity();
                 auto transformationConfig = json.opt("transformation");
                 if (!transformationConfig)

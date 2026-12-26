@@ -205,13 +205,16 @@ AssetPath::AssetPath(std::string_view path) {
 AssetPath::AssetPath(String const& path) : AssetPath(std::string_view(path.utf8())) {}
 
 AssetPath::AssetPath(AssetPath&& path) noexcept
-    : AssetPath(std::move(path.basePath), std::move(path.subPath), std::move(path.directives)) {}
+    : AssetPath(std::move(path.basePath), std::move(path.subPath), std::move(path.directives)) {
+    referrer = std::move(path.referrer);
+}
 
 AssetPath& AssetPath::operator=(AssetPath&& path) noexcept {
     if (this != &path) {
         basePath = std::move(path.basePath);
         subPath = std::exchange(path.subPath, std::nullopt);
         directives = std::move(path.directives);
+        referrer = std::move(path.referrer);
     }
     return *this;
 }

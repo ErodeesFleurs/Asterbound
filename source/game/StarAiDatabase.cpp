@@ -120,6 +120,7 @@ AiDatabase::create(ResourceInputs<AiDatabase> const& inputs, Root& root) {
         });
         if (!animations)
             return std::unexpected(std::move(animations.error()));
+        AssetReferenceScope reference(assets.origin("/ai/ai.config"));
         for (auto const& pair : *animations) {
             // Preserve the old default construction's RNG draw before replacement.
             auto initial = Animation::create(root);

@@ -336,6 +336,15 @@ the selected layout, which may be a shared `default.frames` from another mod.
 proof that they ran or caused the error. In particular, the PNG provider does
 not identify who supplied a bad image directive or requested a missing frame.
 
+`Referenced by` identifies the definition that requested the image or sound,
+and `Referrer provider` identifies the source of that definition. For example,
+a missing frame can name an animation, its sprite sheet and a separate frame
+layout. Check the animation's frame count before blaming the sheet provider.
+A definition may use merged, patched or dynamically supplied values. This is
+not proof of which patch wrote the value or which player displayed it.
+Requests without a known local definition omit these fields. A cached
+placeholder does not produce a new error for each subsequent user.
+
 A provider identifies the source, not necessarily the cause. Check the most
 specific nested path first. For animation failures inspect the named state and
 its [frame count and cycle](json/openstarbound/animation.md#state-timing).
