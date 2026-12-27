@@ -265,6 +265,7 @@ target_sources(
         StarInterpolationTracker.cppm
         StarParticleManager.cppm
         StarWireProcessor.cppm
+        StarEventIsolation.cppm
         StarEffectEmitter.cppm
         StarDamageManager.cppm
         StarBehaviorState.cppm

@@ -832,12 +832,32 @@ const GameTestRegistration OBJECT_EFFECTIVE_ORIENTATION(
         ASSERT_TRUE(entityHint) << entityHint.error().what();
         ASSERT_EQ(entityHint->size(), 1u);
         EXPECT_EQ(entityHint->front().position, Vec2F(3, 0));
-        NullRenderCallback sink;
-        auto events = (*placed)->collect_render_events(sink);
-        ASSERT_FALSE(events);
-        auto const& summary = *events.error().diagnostic_summary();
-        EXPECT_EQ(summary.referrer, "/orientation-effective-blocked.object");
-        EXPECT_TRUE(summary.referrerProvider.contains((*directory).utf8()));
+        class LoopWarnings final : public LogSink {
+        public:
+            std::expected<void, StarException> log(std::string_view text, LogLevel level) override {
+                if (level == LogLevel::Warn && text.contains("Skipping object ambient sound") &&
+                    text.contains("/absent-object-loop.wav")) {
+                    ++count;
+                    message = text;
+                }
+                return {};
+            }
+            unsigned count = 0;
+            std::string message;
+        };
+        auto warnings = std::make_shared<LoopWarnings>();
+        warnings->set_level(LogLevel::Warn);
+        root.logger().add_sink(warnings);
+        auto removeSink = make_scope_exit([&] { root.logger().remove_sink(warnings); });
+        EffectEventSink sink;
+        ASSERT_TRUE((*placed)->collect_render_events(sink));
+        EXPECT_EQ(sink.accepted, "p");
+        ASSERT_TRUE((*placed)->update(1.1f, 1));
+        ASSERT_TRUE((*placed)->collect_render_events(sink));
+        EXPECT_EQ(sink.accepted, "pp");
+        EXPECT_EQ(warnings->count, 1u);
+        EXPECT_TRUE(warnings->message.contains("/orientation-effective-blocked.object"));
+        EXPECT_TRUE(warnings->message.contains((*directory).utf8()));
     });
 
 const GameTestRegistration OBJECT_PLACEHOLDER_RECOVERY(
@@ -973,6 +993,43 @@ const GameTestRegistration OBJECT_PLACEHOLDER_RECOVERY(
             return;
         fixture.check((*restored)->disk_store() == originalStore,
                       "restore the original object's complete state and parameters");
+    });
+
+const GameTestRegistration CONTAINER_SOUND_FAILURE(
+    "ObjectRenderTest", "InvalidOpeningSoundStillAllowsClosingAndSinkRetry", [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto root = effect_test_root(fixture, *directory, {}, true);
+        ASSERT_TRUE(root) << root.error().what();
+        auto storage = File::ephemeral_file((*root)->random());
+        ASSERT_TRUE(storage);
+        auto world = WorldServer::create(**root, Vec2U(128, 128), std::move(*storage));
+        ASSERT_TRUE(world);
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        auto objects = (*root)->content().get<ObjectDatabase>();
+        ASSERT_TRUE(objects);
+        for (Json pool : {Json(false), Json(JsonArray{}), Json(JsonArray{false}),
+                          Json(JsonArray{"/missing.wav"})}) {
+            auto object = (*objects)->create_object("woodenchest",
+                JsonObject{{"scripts", JsonArray{}}, {"openFrameIndex", 1}, {"frameCooldown", 0},
+                           {"openSounds", pool}, {"closeSounds", JsonArray{"/loop.wav"}}});
+            ASSERT_TRUE(object) << object.error().what();
+            auto chest = as<ContainerObject>(*object);
+            ASSERT_TRUE(chest);
+            ASSERT_TRUE(chest->set_tile_position({32, 32}));
+            ASSERT_TRUE(chest->init(**world, 1, EntityMode::Master));
+            auto uninit = make_scope_exit([&] { EXPECT_TRUE(chest->uninit()); });
+            EffectEventSink sink;
+            ASSERT_TRUE(chest->container_open());
+            ASSERT_TRUE(chest->collect_render_events(sink));
+            EXPECT_TRUE(sink.accepted.empty());
+            ASSERT_TRUE(chest->container_close());
+            sink.failAt = 0;
+            ASSERT_FALSE(chest->collect_render_events(sink));
+            ASSERT_TRUE(chest->collect_render_events(sink));
+            ASSERT_TRUE(chest->collect_render_events(sink));
+            EXPECT_EQ(sink.accepted, "a");
+        }
     });
 
 const GameTestRegistration OBJECT_TREASURE_CONSUMERS(
@@ -1170,6 +1227,80 @@ const GameTestRegistration OBJECT_CATALOG_RETRY(
         auto cached = (*database)->get_config("orientation-retry");
         ASSERT_TRUE(cached) << cached.error().what();
         EXPECT_EQ(*cached, *first);
+    });
+
+const GameTestRegistration OBJECT_MEDIA_FAILURE(
+    "ObjectRenderTest", "BadEmitterAndSmashMediaPreserveSiblingsAndDrops", [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto isolated = effect_test_root(fixture, *directory, {{"event-smash.object", R"({
+          "objectName":"event-smash", "hasObjectItem":false,
+          "orientations":[{"imageLayers":[],"spaces":[[0,0]],"anchors":[],
+            "particleEmitters":[
+              {"emissionRate":1,"placeInSpaces":true,"particle":{"type":"text","text":"inSpace"}},
+              {"emissionRate":1,"particle":{"type":"text","text":"free"}}
+            ]}],
+          "smashSounds":["/missing-smash.wav"],
+          "smashParticles":[
+            {"particle":{"type":"text","text":"first"}},
+            {"particle":"absent-smash-particle"},
+            {"particle":{"type":"text","text":"invalid"},"offset":false},
+            {"particle":{"type":"text","text":"last"},"count":2}
+          ]
+        })"}}, true);
+        ASSERT_TRUE(isolated) << isolated.error().what();
+        auto& root = **isolated;
+        auto storage = File::ephemeral_file(root.random());
+        ASSERT_TRUE(storage);
+        auto world = WorldServer::create(root, {128, 128}, std::move(*storage));
+        ASSERT_TRUE(world);
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        auto objects = root.content().get<ObjectDatabase>();
+        ASSERT_TRUE(objects);
+        struct Sink final : EffectEventSink {
+            StringList labels;
+            std::expected<void, StarException> add_particle(Particle&& particle) override {
+                auto result = EffectEventSink::add_particle(std::move(particle));
+                if (result)
+                    labels.push_back(std::move(particle.string));
+                return result;
+            }
+        } sink;
+        {
+            auto object = (*objects)->create_object("event-smash",
+                JsonObject{{"customOrientations", JsonArray{JsonObject{{"spaces", JsonArray{}}}}}});
+            ASSERT_TRUE(object) << object.error().what();
+            ASSERT_TRUE((*object)->set_tile_position({32, 32}));
+            ASSERT_TRUE((*object)->init(**world, 1, EntityMode::Master));
+            auto uninit = make_scope_exit([&] { EXPECT_TRUE((*object)->uninit()); });
+            ASSERT_TRUE((*object)->spaces().empty());
+            sink.failAt = 0;
+            ASSERT_FALSE((*object)->collect_render_events(sink));
+            ASSERT_TRUE((*object)->collect_render_events(sink));
+            EXPECT_EQ(sink.labels, StringList{"free"});
+        }
+
+        auto config = (*objects)->get_config("event-smash");
+        auto item = ItemDescriptor::create("copperore", 1);
+        ASSERT_TRUE(config && item);
+        auto drops = std::make_shared<ObjectConfig>(**config);
+        drops->smashDropOptions = {{*item}};
+        auto object = Object::create(root, drops, JsonObject{});
+        ASSERT_TRUE(object);
+        ASSERT_TRUE((*object)->set_tile_position({32, 32}));
+        ASSERT_TRUE((*object)->init(**world, 1, EntityMode::Master));
+        auto uninit = make_scope_exit([&] { EXPECT_TRUE((*object)->uninit()); });
+        ASSERT_TRUE((*object)->break_object(true));
+        auto destroyed = (*object)->destroy(sink);
+        ASSERT_TRUE(destroyed) << destroyed.error().what();
+        EXPECT_EQ(sink.labels, (StringList{"free", "first", "last", "last"}));
+        EXPECT_TRUE(sink.sounds.empty());
+        auto ids = (*world)->entity_ids();
+        ASSERT_EQ(ids.size(), 1u);
+        auto drop = as<ItemDrop>((*world)->entity(*ids.begin()));
+        ASSERT_TRUE(drop && drop->item());
+        EXPECT_EQ(drop->item()->name(), "copperore");
+        EXPECT_TRUE((*world)->remove_entity(*ids.begin(), false));
     });
 
 const GameTestRegistration OBJECT_SIGNED_EMISSION_COOLDOWN(

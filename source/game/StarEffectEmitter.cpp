@@ -5,6 +5,7 @@ import star.effect_source_database;
 import star.entity_rendering;
 import star.format;
 import star.fault_isolation;
+import star.event_isolation;
 import star.logging;
 import star.map;
 import star.game_types;
@@ -50,10 +51,13 @@ struct EffectEmitter::PendingEvents {
         // in the original emission order. These spans borrow immutable decoded options.
         for (; selectedStages < stages.size(); ++selectedStages) {
             if (stages[selectedStages]) {
-                auto selected = source.select_particles_(selectedStages, choice);
-                if (!selected)
-                    return std::unexpected(std::move(selected.error()));
-                definitions[selectedStages] = *selected;
+                auto selected = source.select_particles_(selectedStages, choice, true);
+                if (selected)
+                    definitions[selectedStages] = *selected;
+                else if (auto skipped = recover_event_error(root.logger(), "Skipping particle stage",
+                                                            std::move(selected.error()));
+                         !skipped)
+                    return skipped;
                 choice.reset();
             }
         }
@@ -73,8 +77,13 @@ struct EffectEmitter::PendingEvents {
                         database = std::move(*loaded);
                     }
                     auto config = database->config(names[particleIndex]);
-                    if (!config)
-                        return std::unexpected(std::move(config.error()));
+                    if (!config) {
+                        if (auto skipped = recover_event_error(root.logger(), "Skipping effect particle",
+                                                               std::move(config.error()));
+                            !skipped)
+                            return skipped;
+                        continue;
+                    }
                     auto particle = (*config)->instance();
                     if (direction == Direction::Left) {
                         particle.flip = true;

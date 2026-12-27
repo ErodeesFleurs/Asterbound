@@ -111,6 +111,7 @@ import star.actor_movement_controller;
 import star.ai_types;
 import star.entity_rendering_types;
 import star.entity_rendering;
+import star.event_isolation;
 import star.player_types;
 import star.player;
 import star.asset_source;
@@ -1035,6 +1036,7 @@ std::expected<void, StarException> Player::uninit() {
     for (auto const& audio : hiddenLoopAudios_)
         audio->stop();
     hiddenLoopAudios_.clear();
+    rejectedEvents_.emplace<std::monostate>();
     presentationBars_.clear();
     std::optional<StarException> error;
     auto remember = [&error](auto result) {
@@ -1365,17 +1367,12 @@ Player::destroy(std::optional<std::reference_wrapper<RenderCallback>> renderCall
     state_ = State::Idle;
     emoteState_ = HumanoidEmote::Idle;
     if (renderCallback && deathParticleBurst_.get()) {
-        auto const& burst = *deathParticleBurst_.get();
-        auto particles = humanoid()->particles(burst);
-        if (!particles) {
-            (void)root().logger().warn("Skipping player death particles '{}': {}", burst,
-                                       particles.error().what());
-        } else if (auto added =
-                       renderCallback->get().add_particles(std::move(*particles), position());
-                   !added) {
-            (void)root().logger().warn("Skipping player death particles '{}': {}", burst,
-                                       added.error().what());
-        }
+        auto particles = humanoid()->death_particles(*deathParticleBurst_.get());
+        if (!particles)
+            return std::unexpected(std::move(particles.error()));
+        if (auto added = renderCallback->get().add_particles(std::move(*particles), position());
+            !added)
+            return added;
     }
     if (is_master()) {
         log_.record_death();
@@ -1951,104 +1948,154 @@ std::expected<void, StarException> Player::collect_render_events(RenderCallback&
     } else {
         presentationBars_.clear();
     }
-    if (!hidden) {
-        for (auto& audio : std::exchange(hiddenLoopAudios_, {})) {
-            if (!audio->finished()) {
-                if (auto result = callback.add_audio(std::move(audio)); !result)
-                    return std::unexpected(std::move(result.error()));
+    using Audio = std::shared_ptr<AudioInstance>;
+    using Result = std::expected<void, StarException>;
+    // Pulls transfer ownership. Keep only the unaccepted suffix on sink failure.
+    auto submit = [&]<typename T>(List<T> batch) -> Result {
+        for (auto it = batch.begin(); it != batch.end(); ++it) {
+            auto result = [&] {
+                if constexpr (std::same_as<T, Particle>)
+                    return renderCallback.add_particle(std::move(*it));
+                else
+                    return renderCallback.add_audio(*it);
+            }();
+            if (!result) {
+                batch.erase(batch.begin(), it);
+                rejectedEvents_ = std::move(batch);
+                return result;
             }
         }
+        return {};
+    };
+    if (!std::holds_alternative<std::monostate>(rejectedEvents_)) {
+        auto retried = std::holds_alternative<List<Particle>>(rejectedEvents_)
+                           ? submit(std::move(std::get<List<Particle>>(rejectedEvents_)))
+                           : submit(std::move(std::get<List<Audio>>(rejectedEvents_)));
+        if (!retried)
+            return retried;
+        rejectedEvents_.emplace<std::monostate>();
     }
+    if (!hidden && !hiddenLoopAudios_.empty()) {
+        auto loops = std::exchange(hiddenLoopAudios_, {});
+        auto finished = std::ranges::remove_if(loops, [](auto const& audio) {
+            return audio->finished();
+        });
+        loops.erase(finished.begin(), finished.end());
+        if (auto result = submit(std::move(loops)); !result)
+            return result;
+    }
+    auto submitSound = [&](Audio audio) -> Result {
+        auto result = renderCallback.add_audio(audio);
+        if (!result)
+            rejectedEvents_.emplace<List<Audio>>().push_back(std::move(audio));
+        return result;
+    };
     Vec2I sensor = Vec2I((config_->footstepSensor + movementController_->position()).floor());
-    auto soundResult = get_footstep_sound_(sensor);
-    if (!soundResult)
-        return std::unexpected(std::move(soundResult.error()));
-    auto sound = std::move(*soundResult);
-    if (!sound.empty() && !techController_->parent_state() && !techController_->parent_hidden()) {
-        if (landingNoisePending_ || footstepPending_) {
-            auto assetsResult = root().assets();
-            if (!assetsResult)
-                return std::unexpected(std::move(assetsResult.error()));
-            auto assets = std::move(*assetsResult);
-            auto audioResult = assets->audio(sound);
-            if (!audioResult)
-                return std::unexpected(std::move(audioResult.error()));
-            auto audio = std::move(*audioResult);
-            if (landingNoisePending_) {
-                auto noiseResult = AudioInstance::create(*audio);
-                if (!noiseResult)
-                    return std::unexpected(std::move(noiseResult.error()));
-                auto noise = std::move(*noiseResult);
-                auto offsetResult = feet_offset();
-                if (!offsetResult)
-                    return std::unexpected(std::move(offsetResult.error()));
-                auto offset = std::move(*offsetResult);
-                noise->set_position(position() + offset);
-                noise->set_volume(landingVolume_);
-                if (auto result = renderCallback.add_audio(std::move(noise)); !result)
-                    return std::unexpected(std::move(result.error()));
-            }
-            if (footstepPending_) {
-                auto noiseResult = AudioInstance::create(*audio);
-                if (!noiseResult)
-                    return std::unexpected(std::move(noiseResult.error()));
-                auto noise = std::move(*noiseResult);
-                auto offsetResult = feet_offset();
-                if (!offsetResult)
-                    return std::unexpected(std::move(offsetResult.error()));
-                auto offset = std::move(*offsetResult);
-                noise->set_position(position() + offset);
-                auto varianceResult = root().random().uniform_float(0, footstepVolumeVariance_);
-                if (!varianceResult)
-                    return std::unexpected(std::move(varianceResult.error()));
-                auto variance = std::move(*varianceResult);
-                noise->set_volume(1 - variance);
-                if (auto result = renderCallback.add_audio(std::move(noise)); !result)
-                    return std::unexpected(std::move(result.error()));
-            }
-        }
-    } else {
+    auto sound = get_footstep_sound_(sensor);
+    if (!sound)
+        return std::unexpected(std::move(sound.error()));
+    if (sound->empty() || techController_->parent_state() || techController_->parent_hidden()) {
         footstepTimer_ = config_->footstepTiming;
+        landingNoisePending_ = footstepPending_ = false;
+    } else if (landingNoisePending_ || footstepPending_) {
+        auto assets = root().assets();
+        if (!assets)
+            return std::unexpected(std::move(assets.error()));
+        auto sample = (*assets)->audio(*sound);
+        auto playStep = [&](bool& pending, bool landing) -> Result {
+            if (!pending)
+                return {};
+            auto prepare = [&]() -> std::expected<Audio, StarException> {
+                auto noise = AudioInstance::create(**sample);
+                if (!noise)
+                    return std::unexpected(std::move(noise.error()));
+                auto offset = feet_offset();
+                if (!offset)
+                    return std::unexpected(std::move(offset.error()));
+                (*noise)->set_position(position() + *offset);
+                if (landing) {
+                    (*noise)->set_volume(landingVolume_);
+                } else {
+                    auto variance = root().random().uniform_float(0, footstepVolumeVariance_);
+                    if (!variance)
+                        return std::unexpected(std::move(variance.error()));
+                    (*noise)->set_volume(1 - *variance);
+                }
+                return noise;
+            };
+            auto noise = prepare();
+            if (!noise) {
+                auto skipped = recover_event_error<NetworkedAnimatorException, RandomException>(
+                    root().logger(), "Skipping player footstep", std::move(noise.error()));
+                if (skipped)
+                    pending = false;
+                return skipped;
+            }
+            pending = false;
+            return submitSound(std::move(*noise));
+        };
+        if (!sample) {
+            if (auto skipped = recover_event_error(root().logger(), "Skipping player footstep",
+                                                   std::move(sample.error()));
+                !skipped)
+                return skipped;
+            landingNoisePending_ = footstepPending_ = false;
+        } else {
+            if (auto result = playStep(landingNoisePending_, true); !result)
+                return result;
+            if (auto result = playStep(footstepPending_, false); !result)
+                return result;
+        }
     }
-    footstepPending_ = false;
-    landingNoisePending_ = false;
-    if (auto result = renderCallback.add_audios(effectsAnimatorDynamicTarget_.pull_new_audios());
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result =
-            renderCallback.add_particles(effectsAnimatorDynamicTarget_.pull_new_particles());
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = renderCallback.add_audios(techController_->pull_new_audios()); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = renderCallback.add_audios(statusController_->pull_new_audios()); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = renderCallback.add_audios(humanoidDynamicTarget_.pull_new_audios()); !result)
-        return std::unexpected(std::move(result.error()));
-    for (auto const& pending : std::exchange(callbackSounds_, {})) {
-        auto assetsResult = root().assets();
-        if (!assetsResult)
-            return std::unexpected(std::move(assetsResult.error()));
-        auto assets = std::move(*assetsResult);
-        auto sampleResult = assets->audio(std::get<0>(pending));
-        if (!sampleResult)
-            return std::unexpected(std::move(sampleResult.error()));
-        auto sample = std::move(*sampleResult);
-        auto audioInstance = AudioInstance::create(*sample);
-        if (!audioInstance)
-            return std::unexpected(std::move(audioInstance.error()));
-        auto audio = std::move(*audioInstance);
-        audio->set_volume(std::get<1>(pending));
-        audio->set_pitch_multiplier(std::get<2>(pending));
-        audio->set_position(position());
-        if (auto result = renderCallback.add_audio(std::move(audio)); !result)
-            return std::unexpected(std::move(result.error()));
+    if (auto result = submit(effectsAnimatorDynamicTarget_.pull_new_audios()); !result)
+        return result;
+    if (auto result = submit(effectsAnimatorDynamicTarget_.pull_new_particles()); !result)
+        return result;
+    if (auto result = submit(techController_->pull_new_audios()); !result)
+        return result;
+    if (auto result = submit(statusController_->pull_new_audios()); !result)
+        return result;
+    if (auto result = submit(humanoidDynamicTarget_.pull_new_audios()); !result)
+        return result;
+    if (!callbackSounds_.empty()) {
+        auto assets = root().assets();
+        if (!assets)
+            return std::unexpected(std::move(assets.error()));
+        auto count = callbackSounds_.size();
+        std::size_t consumed = 0;
+        auto playCallbacks = [&]() -> Result {
+            while (consumed < count) {
+                auto const& [path, volume, pitch] = callbackSounds_[consumed];
+                auto audio = (*assets)->audio(path).and_then(
+                    [](auto const& sample) { return AudioInstance::create(*sample); });
+                if (!audio) {
+                    if (auto skipped = recover_event_error(root().logger(),
+                                                           "Skipping player callback sound",
+                                                           std::move(audio.error()));
+                        !skipped)
+                        return skipped;
+                    ++consumed;
+                    continue;
+                }
+                (*audio)->set_volume(volume);
+                (*audio)->set_pitch_multiplier(pitch);
+                (*audio)->set_position(position());
+                ++consumed;
+                if (auto result = submitSound(std::move(*audio)); !result)
+                    return result;
+            }
+            return {};
+        };
+        auto played = playCallbacks();
+        callbackSounds_.erase(callbackSounds_.begin(), callbackSounds_.begin() + consumed);
+        if (!played)
+            return played;
     }
-    auto emittedResult = particles_();
-    if (!emittedResult)
-        return std::unexpected(std::move(emittedResult.error()));
-    if (auto result = renderCallback.add_particles(std::move(*emittedResult)); !result)
-        return std::unexpected(std::move(result.error()));
+    auto emitted = particles_();
+    if (!emitted)
+        return std::unexpected(std::move(emitted.error()));
+    if (auto result = submit(std::move(*emitted)); !result)
+        return result;
     if (auto result = tools_->collect_render_events(renderCallback); !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = effectEmitter_->collect_render_events(renderCallback); !result)
@@ -2150,28 +2197,33 @@ Player::pickup_items_impl_(std::shared_ptr<Item> const& items, bool silent,
     if (auto result = trigger_pickup_events(items); !result)
         return std::unexpected(std::move(result.error()));
     if (!silent) {
-        auto soundResult = items->pickup_sound();
-        if (!soundResult)
-            return std::unexpected(std::move(soundResult.error()));
-        auto sound = std::move(*soundResult);
-        if (!sound.empty()) {
-            if (auto result = effectsAnimator_->set_sound_pool("pickup", {sound}); !result)
-                return std::unexpected(std::move(result.error()));
+        auto playPickup = [&]() -> std::expected<void, StarException> {
+            auto sound = items->pickup_sound();
+            if (!sound)
+                return recover_event_error<RandomException>(root().logger(),
+                                                             "Skipping player pickup sound",
+                                                             std::move(sound.error()));
+            if (sound->empty())
+                return {};
+            if (auto result = effectsAnimator_->set_sound_pool("pickup", {*sound}); !result)
+                return result;
             float pitch = 1.f - (static_cast<float>(items->count()) /
                                  static_cast<float>(items->max_stack())) *
                                     0.5f;
-            auto varianceResult = root().random().uniform_float(0.8f, 1.2f);
-            if (!varianceResult)
-                return std::unexpected(std::move(varianceResult.error()));
-            auto variance = std::move(*varianceResult);
-            if (auto result =
-                    effectsAnimator_->set_sound_pitch_multiplier("pickup",
-                                                                 std::clamp(pitch * variance, 0.f,
-                                                                            2.f));
+            auto variance = root().random().uniform_float(0.8f, 1.2f);
+            if (!variance)
+                return std::unexpected(std::move(variance.error()));
+            if (auto result = effectsAnimator_->set_sound_pitch_multiplier(
+                    "pickup", std::clamp(pitch * *variance, 0.f, 2.f));
                 !result)
-                return std::unexpected(std::move(result.error()));
-            if (auto result = effectsAnimator_->play_sound("pickup"); !result)
-                return std::unexpected(std::move(result.error()));
+                return result;
+            return effectsAnimator_->play_sound("pickup");
+        };
+        if (auto played = playPickup(); !played) {
+            if (auto recovered = recover_event_error(root().logger(), "Skipping player pickup sound",
+                                                     std::move(played.error()));
+                !recovered)
+                return std::unexpected(std::move(recovered.error()));
         }
         auto databaseResult = root().content().get<ItemDatabase>();
         if (!databaseResult)

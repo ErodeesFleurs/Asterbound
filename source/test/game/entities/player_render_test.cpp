@@ -8,6 +8,7 @@ import star.armor_wearer;
 import star.armors;
 import star.asset_path;
 import star.assets;
+import star.audio;
 import star.buffer;
 import star.byte_array;
 import star.casting;
@@ -35,6 +36,7 @@ import star.lua;
 import star.lua_root;
 import star.material_types;
 import star.matrix3;
+import star.mixer;
 import star.monster;
 import star.monster_database;
 import star.movement_controller;
@@ -50,6 +52,7 @@ import star.player_inventory;
 import star.player_lua_bindings;
 import star.poly;
 import star.random;
+import star.statistics;
 import star.status_controller;
 import star.status_controller_lua_bindings;
 import star.status_types;
@@ -58,6 +61,7 @@ import star.root;
 import star.root_base;
 import star.string;
 import star.string_view;
+import star.test_assets;
 import star.test_player_world;
 import star.vector;
 import star.world_server;
@@ -894,6 +898,120 @@ const GameTestRegistration PLAYER_TECH_DRAWABLE_LAYERS(
         EXPECT_TRUE(sink.frames.empty());
     });
 
+const GameTestRegistration PLAYER_EVENT_RECOVERY(
+    "HumanoidRenderTest", "PlayerEventFailuresRespectPickupAndSinkProgress", [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto isolated = effect_test_root(fixture, *directory,
+            {{"player.config.patch", R"([
+              {"op":"replace","path":"/genericScriptContexts","value":{}},
+              {"op":"replace","path":"/effectsAnimator","value":"/no-pickup.animation"},
+              {"op":"replace","path":"/footstepSensor","value":[0,4]}
+            ])"},
+             {"no-pickup.animation", "{}"},
+             {"client.config.patch", R"([
+              {"op":"replace","path":"/defaultFootstepSound","value":"/missing-step.wav"}
+            ])"}}, true);
+        ASSERT_TRUE(isolated) << isolated.error().what();
+        auto& root = **isolated;
+        PlayerWorldContext setup;
+        auto entered = setup.init(root, Vec2F(1024, 1030));
+        ASSERT_TRUE(entered) << entered.error().what();
+        auto& player = *setup.player;
+        auto statistics = Statistics::create(root, *directory);
+        ASSERT_TRUE(statistics);
+        player.set_statistics(*statistics);
+        auto items = root.content().get<ItemDatabase>();
+        auto descriptor = ItemDescriptor::create("perfectlygenericitem", 2);
+        ASSERT_TRUE(items && descriptor);
+        auto item = (*items)->item(*descriptor);
+        ASSERT_TRUE(item && *item);
+        auto before = player.has_count_of_item(*descriptor);
+        auto pickup = player.pickup_items(*item, false);
+        ASSERT_TRUE(pickup) << pickup.error().what();
+        EXPECT_FALSE(*pickup);
+        EXPECT_EQ(player.has_count_of_item(*descriptor), before + 2);
+        auto messages = player.pull_queued_item_drops();
+        ASSERT_EQ(messages.size(), 1u);
+        EXPECT_EQ(messages.front()->name(), "perfectlygenericitem");
+
+        class Warnings final : public LogSink {
+        public:
+            std::expected<void, StarException> log(std::string_view text, LogLevel level) override {
+                if (level != LogLevel::Warn)
+                    return {};
+                if (text.contains("Skipping player callback sound") &&
+                    std::exchange(rejectFirst, false))
+                    return std::unexpected(JsonException("warning sink rejected callback"));
+                if (text.contains("Skipping player footstep") && text.contains("/missing-step.wav"))
+                    ++footsteps;
+                return {};
+            }
+            bool rejectFirst = true;
+            unsigned footsteps = 0;
+        };
+        auto warnings = std::make_shared<Warnings>();
+        warnings->set_level(LogLevel::Warn);
+        root.logger().add_sink(warnings);
+        auto removeSink = make_scope_exit([&] { root.logger().remove_sink(warnings); });
+
+        EffectEventSink sink;
+        ASSERT_TRUE(player.add_sound("/loop.wav"));
+        ASSERT_TRUE(player.add_sound("/missing-callback.wav"));
+        ASSERT_TRUE(player.add_sound("/loop.wav"));
+        ASSERT_TRUE(player.add_sound("/loop.wav"));
+        Particle first;
+        first.position = {1, 2};
+        Particle second;
+        second.position = {3, 4};
+        ASSERT_TRUE(player.add_particles({first, second}));
+        auto rejected = player.collect_render_events(sink);
+        ASSERT_FALSE(rejected);
+        EXPECT_TRUE(rejected.error().has_related_error());
+        ASSERT_EQ(sink.accepted, "a");
+        sink.failAt = 1;
+        ASSERT_FALSE(player.collect_render_events(sink));
+        ASSERT_TRUE(sink.rejectedAudio);
+        sink.failAt = 4;
+        ASSERT_FALSE(player.collect_render_events(sink));
+        ASSERT_EQ(sink.accepted, "aaap");
+        EXPECT_EQ(sink.sounds[1], sink.rejectedAudio);
+        EXPECT_EQ(sink.rejectedParticle, second.position);
+        ASSERT_TRUE(player.collect_render_events(sink));
+        ASSERT_TRUE(player.collect_render_events(sink));
+        EXPECT_EQ(sink.accepted, "aaapp");
+        EXPECT_EQ(sink.particles, (List<Vec2F>{first.position, second.position}));
+
+        auto& world = *setup.world;
+        ASSERT_TRUE(world.generate_region(RectI::with_size({1016, 1016}, {20, 28})));
+        ASSERT_TRUE(world.set_dungeon_gravity(NO_DUNGEON_ID, 60.f));
+        for (int x = 1020; x <= 1028; ++x) {
+            auto tile = world.modify_server_tile({x, 1023});
+            ASSERT_TRUE(tile && *tile);
+            (*tile)->get().foreground = STRUCTURE_MATERIAL_ID;
+            (*tile)->get().update_collision(CollisionKind::Block);
+        }
+        player.movement_controller().set_velocity({0, -12});
+        // The motor consumes the collision from the previous tick. A contact
+        // alone is not yet the Fall -> Idle transition that emits the sound.
+        bool fell = false;
+        for (unsigned tick = 1; tick <= 60; ++tick) {
+            auto update = player.update(1.f / 60.f, tick);
+            ASSERT_TRUE(update) << update.error().what();
+            fell |= player.current_state() == Player::State::Fall;
+            if (fell && player.current_state() == Player::State::Idle)
+                break;
+        }
+        ASSERT_TRUE(fell);
+        ASSERT_EQ(player.current_state(), Player::State::Idle);
+        ASSERT_TRUE(player.movement_controller().on_ground());
+        ASSERT_TRUE(player.add_sound("/loop.wav"));
+        ASSERT_TRUE(player.collect_render_events(sink));
+        ASSERT_TRUE(player.collect_render_events(sink));
+        EXPECT_EQ(warnings->footsteps, 1u);
+        EXPECT_EQ(sink.accepted, "aaappa");
+    });
+
 const GameTestRegistration PLAYER_DEATH_PARTICLE_BURST(
     "HumanoidRenderTest", "PlayerLuaSelectsAndClearsDeathParticles", [](GameTest& fixture) {
         PlayerWorldContext setup;
@@ -937,6 +1055,24 @@ const GameTestRegistration PLAYER_DEATH_PARTICLE_BURST(
         checkBurst("player.setDeathParticleBurst(nil)", {});
         checkBurst("player.refreshHumanoidParameters()", {"default"});
         checkBurst("player.setDeathParticleBurst()", {});
+        checkBurst(R"LUA(
+          player.setHumanoidParameters({particleEmitters = {mixed = {particles = {
+            {particle = {type = "text", text = "first"}},
+            {particle = "missing-death-particle"},
+            {particle = {type = "text", text = "last"}}
+          }}}})
+          player.refreshHumanoidParameters()
+          player.setDeathParticleBurst("mixed")
+        )LUA", {"first", "last"});
+        EXPECT_FALSE(player.humanoid()->particles("mixed"));
+        struct Reject final : NullRenderCallback {
+            std::expected<void, StarException> add_particle(Particle&&) override {
+                return std::unexpected(JsonException("death sink unavailable"));
+            }
+        } reject;
+        auto failed = player.destroy(reject);
+        ASSERT_FALSE(failed);
+        EXPECT_TRUE(failed.error().what().contains("death sink unavailable"));
     });
 
 const GameTestRegistration STATUS_EFFECT_DRAWABLE_LAYERS(

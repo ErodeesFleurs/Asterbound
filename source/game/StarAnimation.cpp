@@ -107,7 +107,7 @@ std::expected<Animation::Preparation, StarException> Animation::prepare_(Root& r
                 std::move(value.error()).with_context("Reading Animation " + field.utf8()));
         if (!is_finite(*value) || *value < 1 || *value > maximum || *value != std::trunc(*value))
             return std::unexpected(
-                StarException::format("Animation {} must be an integer between 1 and {}", field,
+                JsonException::format("Animation {} must be an integer between 1 and {}", field,
                                       maximum));
         return static_cast<std::int64_t>(*value);
     };
@@ -121,24 +121,24 @@ std::expected<Animation::Preparation, StarException> Animation::prepare_(Root& r
             std::move(cycle.error()).with_context("Reading Animation animationCycle"));
     if (!is_finite(*cycle) || *cycle <= 0)
         return std::unexpected(
-            StarException("Animation animationCycle must be finite and positive"));
+            JsonException("Animation animationCycle must be finite and positive"));
     animation.cycle_ = *cycle;
     animation.frameDuration_ = *cycle / animation.frameCount_;
     if (animation.frameDuration_ == 0)
-        return std::unexpected(StarException("Animation animationCycle / frameNumber underflows"));
+        return std::unexpected(JsonException("Animation animationCycle / frameNumber underflows"));
     auto loops = config.get<float>("loops", 1.0);
     if (!loops)
         return std::unexpected(std::move(loops.error()).with_context("Reading Animation loops"));
     if (!is_finite(*loops) || *loops < 0)
-        return std::unexpected(StarException("Animation loops must be finite and nonnegative"));
+        return std::unexpected(JsonException("Animation loops must be finite and nonnegative"));
     animation.duration_ = *cycle * *loops;
     if (!is_finite(animation.duration_))
-        return std::unexpected(StarException("Animation animationCycle * loops overflows"));
+        return std::unexpected(JsonException("Animation animationCycle * loops overflows"));
     auto angle = config.get<float>("angle", 0.0f);
     if (!angle)
         return std::unexpected(std::move(angle.error()));
     if (!is_finite(*angle))
-        return std::unexpected(StarException("Animation angle must be finite"));
+        return std::unexpected(JsonException("Animation angle must be finite"));
     animation.angle_ = *angle;
     auto offsetConfig = config.find("offset");
     if (!offsetConfig)
@@ -150,7 +150,7 @@ std::expected<Animation::Preparation, StarException> Animation::prepare_(Root& r
                 std::move(offset.error()).with_context("Reading Animation offset"));
         if (!is_finite((*offset)[0]) || !is_finite((*offset)[1]))
             return std::unexpected(
-                StarException("Animation offset components must fit in finite floats"));
+                JsonException("Animation offset components must fit in finite floats"));
         animation.offset_ = *offset;
     }
     auto centered = config.get<bool>("centered", true);

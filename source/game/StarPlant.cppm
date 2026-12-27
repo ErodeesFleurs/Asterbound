@@ -289,6 +289,10 @@ private:
     bool tileDamageEventTrigger_ = false;
     bool tileDamageEvent_ = false;
 
+    [[nodiscard]] static std::expected<void, StarException>
+    prepare_sound_(Root& root, Json const& config, String const& mode, std::optional<Json>& selected,
+                   std::shared_ptr<AudioInstance>& pending);
+
     struct DamageEffect {
         Vec2F origin;
         Vec2F offset;
@@ -299,7 +303,6 @@ private:
         std::optional<Json> selectedParticle{};
         std::optional<Particle> pendingParticle{};
         std::optional<Json> selectedSound{};
-        Vec2F soundPosition{};
         std::shared_ptr<AudioInstance> pendingAudio{};
     };
     [[nodiscard]] std::expected<bool, StarException> submit_damage_effect_(RenderCallback& callback,

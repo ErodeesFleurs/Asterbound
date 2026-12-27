@@ -29,6 +29,7 @@ import star.assets;
 import star.root_base;
 import star.configuration;
 import star.root;
+import star.event_isolation;
 
 import star.ambient;
 
@@ -122,38 +123,85 @@ AmbientManager::update_ambient(std::shared_ptr<AmbientNoisesDescription const> c
     std::span<String const> tracks;
     if (current)
         tracks = dayTime ? current->daySounds.tracks : current->nightSounds.tracks;
-    return update_tracks(tracks, current ? current->trackLoops : 0);
+    return update_tracks_(TrackKind::Ambient, tracks, current ? current->trackLoops : 0);
 }
 
 std::expected<std::shared_ptr<AudioInstance>, StarException>
 AmbientManager::update_tracks(std::span<String const> tracks, int loops,
                               std::optional<std::reference_wrapper<std::size_t>> failedIndex) {
+    return update_tracks_(TrackKind::Manual, tracks, loops, failedIndex);
+}
 
-    if (currentTrack_) {
-        if (currentTrack_->finished()) {
-            currentTrack_.reset();
+std::expected<std::shared_ptr<AudioInstance>, StarException>
+AmbientManager::update_weather(std::span<String const> tracks) {
+    return update_tracks_(TrackKind::Weather, tracks, -1);
+}
+
+static std::expected<std::shared_ptr<AudioInstance>, StarException>
+try_track(Assets const& assets, String const& track) {
+    auto audio = assets.try_audio(track);
+    if (!audio)
+        return std::unexpected(std::move(audio.error()));
+    if (!*audio)
+        return {};  // Still loading; leave it eligible on the next update.
+    return AudioInstance::create(**audio);
+}
+
+std::expected<std::shared_ptr<AudioInstance>, StarException>
+AmbientManager::update_tracks_(TrackKind kind, std::span<String const> tracks, int loops,
+                               std::optional<std::reference_wrapper<std::size_t>> failedIndex) {
+    bool const weather = kind == TrackKind::Weather;
+    auto& current = weather ? weatherTrack_ : currentTrack_;
+    auto& name = weather ? weatherTrackName_ : currentTrackName_;
+    if (current) {
+        if (current->finished()) {
+            current.reset();
+        } else if (weather) {
+            if (!std::ranges::contains(tracks, name)) {
+                current->stop(10.0f);
+                current.reset();
+            }
         } else {
             auto now = std::chrono::steady_clock::now();
-            if (std::ranges::contains(tracks, currentTrackName_))
+            if (std::ranges::contains(tracks, name))
                 trackGraceTimestamp_ = now;
             else if (now - trackGraceTimestamp_ >= trackSwitchGrace_)
                 stop_ambient(trackFadeInTime_);
         }
     }
-    if (!currentTrack_ && !tracks.empty()) {
-        while (recentTracks_.size() / 2 >= tracks.size()) {
-            auto removed = recentTracks_.pop_front_checked();
-            if (!removed)
-                return std::unexpected(std::move(removed.error()));
+    if (!current && !tracks.empty()) {
+        if (kind != TrackKind::Manual) {
+            auto generation = root_.assets_generation();
+            if (generation != trackGeneration_) {
+                failedTracks_.clear();
+                trackGeneration_ = generation;
+            }
         }
         while (true) {
-            auto sampled = root_.random().sample_ref(tracks);
+            // Filter by path, preserving all weights of the surviving choices. Never
+            // redraw from an exhausted list or let automatic skips mask manual errors.
+            bool const filter = kind != TrackKind::Manual && !failedTracks_.empty();
+            auto playable = tracks | std::views::filter([&](String const& path) {
+                                return !failedTracks_.contains(path);
+                            });
+            auto count = filter ? static_cast<std::size_t>(std::ranges::distance(playable))
+                                : tracks.size();
+            if (!count)
+                break;
+            while (!weather && recentTracks_.size() / 2 >= count) {
+                auto removed = recentTracks_.pop_front_checked();
+                if (!removed)
+                    return std::unexpected(std::move(removed.error()));
+            }
+            auto sampled = filter ? root_.random().sample_ref(
+                                        std::ranges::subrange(playable.begin(), playable.end(), count))
+                                  : root_.random().sample_ref(tracks);
             if (!sampled)
                 return std::unexpected(std::move(sampled.error()));
             auto const& track = sampled->get();
             if (track.empty())
                 break;
-            if (recentTracks_.contains(track)) {
+            if (!weather && recentTracks_.contains(track)) {
                 auto removed = recentTracks_.pop_front_checked();
                 if (!removed)
                     return std::unexpected(std::move(removed.error()));
@@ -162,79 +210,45 @@ AmbientManager::update_tracks(std::span<String const> tracks, int loops,
             auto assets = root_.assets();
             if (!assets)
                 return std::unexpected(std::move(assets.error()));
-            auto audio = (*assets)->try_audio(track);
-            if (!audio) {
-                if (failedIndex)
-                    failedIndex->get() = std::addressof(track) - tracks.data();
-                return std::unexpected(std::move(audio.error()));
-            }
-            if (!*audio)
-                break;
-            recentTracks_.push_back(track);
-            auto instance = AudioInstance::create(**audio);
+            auto instance = try_track(**assets, track);
             if (!instance) {
-                if (failedIndex)
-                    failedIndex->get() = std::addressof(track) - tracks.data();
-                return std::unexpected(std::move(instance.error()));
+                if (kind == TrackKind::Manual) {
+                    if (failedIndex)
+                        failedIndex->get() = std::addressof(track) - tracks.data();
+                    return std::unexpected(std::move(instance.error()));
+                }
+                auto recovered = recover_event_error(root_.logger(),
+                                                      weather ? "Skipping weather track"
+                                                              : "Skipping ambient track",
+                                                      std::move(instance.error()));
+                if (!recovered)
+                    return std::unexpected(std::move(recovered.error()));
+                failedTracks_.add(track);
+                continue;
             }
-            currentTrack_ = std::move(*instance);
-            currentTrackName_ = track;
-            currentTrack_->set_loops(loops);
-            currentTrack_->set_volume(0.0f);
-            currentTrack_->set_volume(volume_, trackFadeInTime_);
-            delay_ = 0;
-            duration_ = 0;
-            volumeChanged_ = false;
-            return currentTrack_;
+            if (!*instance)
+                break;
+            current = std::move(*instance);
+            name = track;
+            current->set_loops(loops);
+            current->set_volume(0.0f);
+            current->set_volume(weather ? 1.0f : volume_, trackFadeInTime_);
+            if (!weather) {
+                recentTracks_.push_back(track);
+                delay_ = 0;
+                duration_ = 0;
+                volumeChanged_ = false;
+            }
+            return current;
         }
     }
-    if (volumeChanged_) {
+    if (!weather && volumeChanged_) {
         if (delay_ > 0)
             delay_ -= root_.timing().time_step();
         else {
             volumeChanged_ = false;
             if (currentTrack_)
                 currentTrack_->set_volume(volume_, duration_);
-        }
-    }
-
-    return {};
-}
-
-std::expected<std::shared_ptr<AudioInstance>, StarException>
-AmbientManager::update_weather(std::span<String const> tracks) {
-    if (weatherTrack_) {
-        if (weatherTrack_->finished()) {
-            weatherTrack_.reset();
-        } else if (!std::ranges::contains(tracks, weatherTrackName_)) {
-            weatherTrack_->stop(10.0f);
-            weatherTrack_.reset();
-        }
-    }
-
-    if (!weatherTrack_ && !tracks.empty()) {
-        auto sampled = root_.random().sample_ref(tracks);
-        if (!sampled)
-            return std::unexpected(std::move(sampled.error()));
-        auto const& track = sampled->get();
-        if (!track.empty()) {
-            auto assets = root_.assets();
-            if (!assets)
-                return std::unexpected(std::move(assets.error()));
-            auto audio = (*assets)->try_audio(track);
-            if (!audio)
-                return std::unexpected(std::move(audio.error()));
-            if (*audio) {
-                auto instance = AudioInstance::create(**audio);
-                if (!instance)
-                    return std::unexpected(std::move(instance.error()));
-                weatherTrack_ = std::move(*instance);
-                weatherTrackName_ = track;
-                weatherTrack_->set_loops(-1);
-                weatherTrack_->set_volume(0.0f);
-                weatherTrack_->set_volume(1, trackFadeInTime_);
-                return weatherTrack_;
-            }
         }
     }
 

@@ -589,7 +589,21 @@ const GameTestRegistration ANIMATOR_ANCHOR_CYCLES(
           "sibling":{"properties":{"offset":[0,4],"anchorPart":"pivot"}}
         }
       },
-      "lights":{"glow":{"active":true,"position":[0,0],"color":[255,255,255],"anchorPart":"tail"}}
+      "lights":{"glow":{"active":true,"position":[0,0],"color":[255,255,255],"anchorPart":"tail"}},
+      "particleEmitters":{
+        "attached":{"anchorPart":"tail","particles":[{"particle":{"type":"text","text":"tail"}}]},
+        "badAnchor":{"anchorPart":"absent","particles":[{"particle":{"type":"text","text":"bad"}}]},
+        "badGroup":{"transformationGroups":["absent"],"particles":[{"particle":{"type":"text"}}]},
+        "badRotation":{"rotationGroup":"absent","particles":[{"particle":{"type":"text"}}]},
+        "badVariance":{"emissionRateVariance":-2,"active":true,"particles":[{"particle":{"type":"text"}}]},
+        "invalid":{"particles":false},
+        "mixed":{"anchorPart":"root","particles":[
+          {"particle":{"type":"text","text":"first"}},
+          {"particle":"missing-animator-particle"},
+          {"particle":{"type":"text","text":"bad"},"offset":false},
+          {"particle":{"type":"text","text":"last"},"offset":[0,3]}
+        ]}
+      }
     })");
         if (!fixture.check(bool(config), "parse dynamic anchor animation"))
             return;
@@ -631,10 +645,18 @@ const GameTestRegistration ANIMATOR_ANCHOR_CYCLES(
             checkPosition(shared->part_transformation("tail"), {4, 2},
                           "same sample retries self cycle successfully");
         }
-        if (!fixture.check(animator.set_state("pose", "looping") == true,
-                           "start frame-driven anchor animation") ||
-            !fixture.check(bool(animator.update(.6f, {})), "advance to cyclic frame"))
-            return;
+        NetworkedAnimator::DynamicTarget events;
+        for (std::string_view name :
+             {"attached", "badAnchor", "badGroup", "badRotation", "invalid", "mixed"})
+            ASSERT_TRUE(animator.burst_particle_emitter(name)) << name;
+        ASSERT_TRUE(animator.set_state("pose", "looping"));
+        ASSERT_TRUE(animator.update(.6f, std::ref(events)));
+        auto particles = events.pull_new_particles();
+        ASSERT_EQ(particles.size(), 2u);
+        EXPECT_EQ(particles[0].string, "first");
+        EXPECT_EQ(particles[0].position, Vec2F(3, 0));
+        EXPECT_EQ(particles[1].string, "last");
+        EXPECT_EQ(particles[1].position, Vec2F(3, 3));
         auto logicalFailed = animator.part_transformation("tail");
         fixture.check(!logicalFailed && std::string_view(logicalFailed.error().what())
                                             .contains("tail -> pivot -> tail"),
@@ -662,6 +684,14 @@ const GameTestRegistration ANIMATOR_ANCHOR_CYCLES(
             fixture.check(!animator.part_transformation("tail"),
                           "sample repair does not rewrite logical pose");
         }
+        ASSERT_TRUE(animator.update(.5f, std::ref(events)));
+        EXPECT_TRUE(events.pull_new_particles().empty()) << "cyclic frame did not defer its burst";
+        ASSERT_TRUE(animator.burst_particle_emitter("attached"));
+        ASSERT_TRUE(animator.update(0, std::ref(events)));
+        auto restored = events.pull_new_particles();
+        ASSERT_EQ(restored.size(), 1u);
+        EXPECT_EQ(restored.front().string, "tail");
+        EXPECT_EQ(restored.front().position, Vec2F(4, 2));
         if (!fixture.check(animator.set_state("pose", "idle") == true,
                            "restore acyclic logical pose"))
             return;

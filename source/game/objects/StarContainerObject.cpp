@@ -23,6 +23,7 @@ import star.interpolation;
 import star.parametric_function;
 import star.logging;
 import star.audio;
+import star.event_isolation;
 import star.list;
 import star.small_vector;
 import star.map;
@@ -416,93 +417,46 @@ std::expected<void, StarException> ContainerObject::update(float dt, std::uint64
 
 std::expected<void, StarException>
 ContainerObject::collect_render_events(RenderCallback& renderCallback) {
-    auto assetsResult = root().assets();
-    if (!assetsResult)
-        return std::unexpected(std::move(assetsResult.error()));
-    auto assets = std::move(*assetsResult);
     if (animationFrameCooldown_ <= 0) {
         if (opened_.get() != currentState_) {
+            auto play = [&](String const& key) -> std::expected<void, StarException> {
+                auto configEntry = config_value(key);
+                if (!configEntry)
+                    return std::unexpected(std::move(configEntry.error()));
+                if (configEntry->is_null())
+                    return {};
+                auto pool = configEntry->array_ref();
+                if (!pool)
+                    return recover_event_error(root().logger(), "Invalid container sound pool",
+                                               std::move(pool.error()));
+                if (pool->get().empty())
+                    return {};
+                auto choice = root().random().sample_ref(pool->get());
+                if (!choice)
+                    return std::unexpected(std::move(choice.error()));
+                auto assets = root().assets();
+                if (!assets)
+                    return std::unexpected(std::move(assets.error()));
+                auto sound = choice->get().as<String>()
+                                 .and_then([&](String const& path) { return (*assets)->audio(path); })
+                                 .and_then([](auto const& audio) { return AudioInstance::create(*audio); });
+                if (!sound)
+                    return recover_event_error(root().logger(), "Skipping container sound",
+                                               std::move(sound.error()).with_context(key.utf8()));
+                (*sound)->set_position(position());
+                (*sound)->set_range_multiplier(config()->soundEffectRangeMultiplier);
+                return renderCallback.add_audio(std::move(*sound));
+            };
+            auto openFrame = config_value("openFrameIndex", 2).and_then(
+                [](Json const& frame) { return frame.as<std::int64_t>(); });
+            if (!openFrame)
+                return std::unexpected(std::move(openFrame.error()));
             if (currentState_ == 0) {
-                auto openConfigResult = config_value("openSounds");
-                if (!openConfigResult)
-                    return std::unexpected(std::move(openConfigResult.error()));
-                auto openConfig = std::move(*openConfigResult);
-                if (!openConfig.is_null()) {
-                    auto soundsConfigResult = config_value("openSounds");
-                    if (!soundsConfigResult)
-                        return std::unexpected(std::move(soundsConfigResult.error()));
-                    auto soundsConfig = std::move(*soundsConfigResult);
-                    auto soundsResult = soundsConfig.as<JsonArray>();
-                    if (!soundsResult)
-                        return std::unexpected(std::move(soundsResult.error()));
-                    auto sounds = std::move(*soundsResult);
-                    auto soundValueResult = root().random().sample_value(sounds);
-                    if (!soundValueResult)
-                        return std::unexpected(std::move(soundValueResult.error()));
-                    auto soundValue = std::move(*soundValueResult);
-                    auto soundNameResult = soundValue.as<String>();
-                    if (!soundNameResult)
-                        return std::unexpected(std::move(soundNameResult.error()));
-                    auto soundName = std::move(*soundNameResult);
-                    auto audioResult = assets->audio(soundName);
-                    if (!audioResult)
-                        return std::unexpected(std::move(audioResult.error()));
-                    auto audio = std::move(*audioResult);
-                    auto instanceResult = AudioInstance::create(*audio);
-                    if (!instanceResult)
-                        return std::unexpected(std::move(instanceResult.error()));
-                    auto instance = std::move(*instanceResult);
-                    instance->set_position(position());
-                    instance->set_range_multiplier(config()->soundEffectRangeMultiplier);
-                    auto operation1 = renderCallback.add_audio(std::move(instance));
-                    if (!operation1)
-                        return std::unexpected(std::move(operation1.error()));
-                }
-            }
-            auto openFrameConfigResult = config_value("openFrameIndex", 2);
-            if (!openFrameConfigResult)
-                return std::unexpected(std::move(openFrameConfigResult.error()));
-            auto openFrameConfig = std::move(*openFrameConfigResult);
-            auto openFrameResult = openFrameConfig.as<std::int64_t>();
-            if (!openFrameResult)
-                return std::unexpected(std::move(openFrameResult.error()));
-            auto openFrame = std::move(*openFrameResult);
-            if (currentState_ == openFrame) {
-                auto closeConfigResult = config_value("closeSounds");
-                if (!closeConfigResult)
-                    return std::unexpected(std::move(closeConfigResult.error()));
-                auto closeConfig = std::move(*closeConfigResult);
-                if (!closeConfig.is_null()) {
-                    auto soundsConfigResult = config_value("closeSounds");
-                    if (!soundsConfigResult)
-                        return std::unexpected(std::move(soundsConfigResult.error()));
-                    auto soundsConfig = std::move(*soundsConfigResult);
-                    auto soundsResult = soundsConfig.as<JsonArray>();
-                    if (!soundsResult)
-                        return std::unexpected(std::move(soundsResult.error()));
-                    auto sounds = std::move(*soundsResult);
-                    auto soundValueResult = root().random().sample_value(sounds);
-                    if (!soundValueResult)
-                        return std::unexpected(std::move(soundValueResult.error()));
-                    auto soundValue = std::move(*soundValueResult);
-                    auto soundNameResult = soundValue.as<String>();
-                    if (!soundNameResult)
-                        return std::unexpected(std::move(soundNameResult.error()));
-                    auto soundName = std::move(*soundNameResult);
-                    auto audioResult = assets->audio(soundName);
-                    if (!audioResult)
-                        return std::unexpected(std::move(audioResult.error()));
-                    auto audio = std::move(*audioResult);
-                    auto instanceResult = AudioInstance::create(*audio);
-                    if (!instanceResult)
-                        return std::unexpected(std::move(instanceResult.error()));
-                    auto instance = std::move(*instanceResult);
-                    instance->set_position(position());
-                    instance->set_range_multiplier(config()->soundEffectRangeMultiplier);
-                    auto operation2 = renderCallback.add_audio(std::move(instance));
-                    if (!operation2)
-                        return std::unexpected(std::move(operation2.error()));
-                }
+                if (auto played = play("openSounds"); !played)
+                    return played;
+            } else if (currentState_ == *openFrame) {
+                if (auto played = play("closeSounds"); !played)
+                    return played;
             }
             if (opened_.get() < currentState_)
                 currentState_ -= 1;

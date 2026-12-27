@@ -35,6 +35,7 @@ import star.game_types;
 import star.net_element_containers;
 
 import star.animated_part_set;
+import star.event_isolation;
 import star.drawable;
 import star.animation;
 import star.particle;
@@ -584,10 +585,10 @@ void NetworkedAnimator::DynamicTarget::update_position(Vec2F const& p) {
 }
 
 void NetworkedAnimator::DynamicTarget::clear_finished_audio_() {
-    for (auto&& [name, sound] : statePersistentSounds_) {
-        if (sound.audio && sound.audio->finished())
-            sound.audio.reset();
-    }
+    Star::erase_if(statePersistentSounds_, [](auto const& pair) {
+        auto const& audio = pair.second.audio;
+        return audio && audio->finished();
+    });
 
     auto finished = [](std::shared_ptr<AudioInstance> const& audio) { return audio->finished(); };
     Star::erase_if(independentSounds_,
@@ -755,9 +756,8 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
     auto particleEmittersEntries = particleEmittersConfig->iterate_object();
     if (!particleEmittersEntries)
         return std::unexpected(std::move(particleEmittersEntries.error()));
-    for (auto const& pair : *particleEmittersEntries) {
-        auto& emitter = particleEmitters_[pair.first];
-        auto const& particleEmitterConfig = pair.second;
+    auto configureEmitter = [&](ParticleEmitter& emitter, Json const& particleEmitterConfig)
+        -> std::expected<std::shared_ptr<JsonArray const>, StarException> {
         auto rate = particleEmitterConfig.get<float>("emissionRate", 1.0f);
         if (!rate)
             return std::unexpected(std::move(rate.error()));
@@ -765,7 +765,9 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
         auto variance = particleEmitterConfig.get<float>("emissionRateVariance", 0.0f);
         if (!variance)
             return std::unexpected(std::move(variance.error()));
-        emitter.emissionRateVariance = std::move(*variance);
+        if (!is_finite(*variance) || *variance < 0)
+            return std::unexpected(NetworkedAnimatorException("Invalid emissionRateVariance"));
+        emitter.emissionRateVariance = *variance;
         RectF offsetRegion = RectF::null();
         auto region = particleEmitterConfig.opt("offsetRegion");
         if (!region)
@@ -804,13 +806,57 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
         auto particlesJson = particleEmitterConfig.get("particles");
         if (!particlesJson)
             return std::unexpected(std::move(particlesJson.error()));
-        auto particles = particlesJson->iterate_array();
+        auto particles = particlesJson->array_ptr();
         if (!particles)
             return std::unexpected(std::move(particles.error()));
-        for (auto const& particleConfig : *particles) {
-            auto database = root.content().get<ParticleDatabase>();
-            if (!database)
-                return std::unexpected(std::move(database.error()));
+        auto burstCount = particleEmitterConfig.get<std::uint64_t>("burstCount", 1);
+        if (!burstCount)
+            return std::unexpected(std::move(burstCount.error()));
+        emitter.burstCount.set(*burstCount);
+        auto randomCount = particleEmitterConfig.get<std::uint64_t>("randomSelectCount",
+                                                                    (**particles).size());
+        if (!randomCount)
+            return std::unexpected(std::move(randomCount.error()));
+        emitter.randomSelectCount.set(*randomCount);
+        auto active = particleEmitterConfig.get<bool>("active", false);
+        if (!active)
+            return std::unexpected(std::move(active.error()));
+        emitter.active.set(*active);
+
+        // The emitter's own references are fixed. Nested part anchors can change by frame.
+        if (emitter.anchorPart) {
+            if (auto part = animatedParts_.const_parts().get(*emitter.anchorPart); !part)
+                return std::unexpected(std::move(part.error()));
+        }
+        for (auto const& name : emitter.transformationGroups) {
+            if (auto group = transformationGroups_.get(name); !group)
+                return std::unexpected(std::move(group.error()));
+        }
+        if (emitter.rotationGroup) {
+            if (auto rotation = rotationGroups_.get(*emitter.rotationGroup); !rotation)
+                return std::unexpected(std::move(rotation.error()));
+        }
+        return particles;
+    };
+    for (auto const& [name, emitterConfig] : *particleEmittersEntries) {
+        // Keep all named channels and their net fields, even when locally unusable.
+        auto& emitter = particleEmitters_[name];
+        auto particles = configureEmitter(emitter, emitterConfig);
+        if (!particles) {
+            if (auto result = recover_event_error<NetworkedAnimatorException>(
+                    root.logger(), "Configuring animator particle emitter",
+                    std::move(particles.error())); !result)
+                return result;
+            emitter.invalidConfig = true;
+            continue;
+        }
+        if ((**particles).empty())
+            continue;
+        auto database = root.content().get<ParticleDatabase>();
+        if (!database)
+            return std::unexpected(std::move(database.error()));
+        auto readParticle = [&](Json const& particleConfig)
+            -> std::expected<ParticleEmitter::ParticleConfig, StarException> {
             auto particle = particleConfig.get("particle");
             if (!particle)
                 return std::unexpected(std::move(particle.error()));
@@ -820,31 +866,28 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
             auto count = particleConfig.get<std::uint64_t>("count", 1);
             if (!count)
                 return std::unexpected(std::move(count.error()));
-            auto offsetJson = particleConfig.get("offset", JsonArray{0, 0});
-            if (!offsetJson)
-                return std::unexpected(std::move(offsetJson.error()));
-            auto offset = offsetJson->as<Vec2F>();
+            if (*count > std::numeric_limits<unsigned>::max())
+                return std::unexpected(NetworkedAnimatorException("Particle count overflow"));
+            auto offset = particleConfig.get<Vec2F>("offset", Vec2F{});
             if (!offset)
                 return std::unexpected(std::move(offset.error()));
             auto flip = particleConfig.get<bool>("flip", false);
             if (!flip)
                 return std::unexpected(std::move(flip.error()));
-            emitter.particleList.push_back(
-                {std::move(*creator), static_cast<unsigned>(*count), *offset, *flip});
+            return ParticleEmitter::ParticleConfig{std::move(*creator),
+                                                    static_cast<unsigned>(*count), *offset, *flip};
+        };
+        for (auto const& particleConfig : **particles) {
+            auto particle = readParticle(particleConfig);
+            if (!particle) {
+                if (auto result = recover_event_error<NetworkedAnimatorException>(
+                        root.logger(), "Preparing animator particle", std::move(particle.error()));
+                    !result)
+                    return result;
+                continue;
+            }
+            emitter.particleList.push_back(std::move(*particle));
         }
-        auto burstCount = particleEmitterConfig.get<std::uint64_t>("burstCount", 1);
-        if (!burstCount)
-            return std::unexpected(std::move(burstCount.error()));
-        emitter.burstCount.set(*burstCount);
-        auto randomCount = particleEmitterConfig.get<std::uint64_t>("randomSelectCount",
-                                                                    emitter.particleList.size());
-        if (!randomCount)
-            return std::unexpected(std::move(randomCount.error()));
-        emitter.randomSelectCount.set(*randomCount);
-        auto active = particleEmitterConfig.get<bool>("active", false);
-        if (!active)
-            return std::unexpected(std::move(active.error()));
-        emitter.active.set(*active);
     }
     auto lightsConfig = config.get("lights", JsonObject());
     if (!lightsConfig)
@@ -959,22 +1002,14 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
     auto soundsEntries = soundsConfig->iterate_object();
     if (!soundsEntries)
         return std::unexpected(std::move(soundsEntries.error()));
-    for (auto const& pair : *soundsEntries) {
-        auto& sound = sounds_[pair.first];
-        auto const& soundConfig = pair.second;
+    auto configureSound = [](Sound& sound, Json const& soundConfig)
+        -> std::expected<std::shared_ptr<JsonArray const>, StarException> {
         if (soundConfig.is_type(Json::Type::Array)) {
-            sound.rangeMultiplier = 1.0f;
-            auto pool = soundConfig.as<StringList>();
-            if (!pool)
-                return std::unexpected(std::move(pool.error()));
-            sound.soundPool.set(
-                pool->transformed([relativePath = relativePath_](String const& path) {
-                    return AssetPath::relative_to(relativePath, path);
-                }));
             sound.volumeTarget.set(1.0f);
             sound.volumeRampTime.set(0.0f);
             sound.pitchMultiplierTarget.set(1.0f);
             sound.pitchMultiplierRampTime.set(0.0f);
+            return soundConfig.array_ptr();
         } else {
             auto range = soundConfig.get<float>("rangeMultiplier", 1.0f);
             if (!range)
@@ -1011,14 +1046,31 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
             auto poolJson = soundConfig.get("pool", JsonArray());
             if (!poolJson)
                 return std::unexpected(std::move(poolJson.error()));
-            auto pool = poolJson->as<StringList>();
-            if (!pool)
-                return std::unexpected(std::move(pool.error()));
-            sound.soundPool.set(
-                pool->transformed([relativePath = relativePath_](String const& path) {
-                    return AssetPath::relative_to(relativePath, path);
-                }));
+            return poolJson->array_ptr();
         }
+    };
+    for (auto const& [name, soundConfig] : *soundsEntries) {
+        auto& sound = sounds_[name];
+        auto pool = configureSound(sound, soundConfig);
+        if (!pool) {
+            if (auto result = recover_event_error(root.logger(), "Configuring animator sound",
+                                                   std::move(pool.error())); !result)
+                return result;
+            continue;
+        }
+        StringList paths;
+        paths.reserve((**pool).size());
+        for (auto const& value : **pool) {
+            auto path = value.string_ref();
+            if (!path) {
+                if (auto result = recover_event_error(root.logger(), "Reading animator sound pool",
+                                                       std::move(path.error())); !result)
+                    return result;
+                continue;
+            }
+            paths.push_back(AssetPath::relative_to(relativePath_, path->get()));
+        }
+        sound.soundPool.set(std::move(paths));
     }
     auto effectsConfig = config.get("effects", JsonObject());
     if (!effectsConfig)
@@ -2635,66 +2687,99 @@ NetworkedAnimator::load_sound_(String const& path) const {
     if (!assets)
         return std::unexpected(std::move(assets.error()));
     AssetReferenceScope reference(animationOrigin_);
-    auto audio = (*assets)->audio(path);
-    if (!audio)
-        return std::unexpected(std::move(audio.error()));
-    return AudioInstance::create(**audio);
+    auto voice = (*assets)->audio(path).and_then(
+        [](auto const& audio) { return AudioInstance::create(*audio); });
+    if (!voice) {
+        if (auto result = recover_event_error(root_.get().logger(), "Loading animator sound",
+                                               std::move(voice.error())); !result)
+            return std::unexpected(std::move(result.error()));
+        return {};
+    }
+    return voice;
 }
 
 std::expected<void, StarException> NetworkedAnimator::update_state_sounds_(
     DynamicTarget& target, String const& name,
     AnimatedPartSet::ActiveStateInformation const& state) const {
-    using SoundFile = std::shared_ptr<String const>;
-    auto selectFile = [this](Json const& sound) -> std::expected<SoundFile, StarException> {
-        if (sound.is_type(Json::Type::String))
-            return sound.string_ptr();
+    // Sample even unchanged pools to preserve the RNG stream, but only decode and load
+    // a new identity. A rejected event is consumed just like a successful play.
+    using Playback = DynamicTarget::PersistentSound;
+    auto prepare = [&](Json const& sound, bool changed, bool loop)
+        -> std::expected<Playback, StarException> {
+        std::reference_wrapper<Json const> selected = sound;
         if (sound.is_type(Json::Type::Array)) {
-            auto pool = sound.array_ptr();
+            auto pool = sound.array_ref();
             if (!pool)
                 return std::unexpected(std::move(pool.error()));
-            if (!(**pool).empty()) {
-                auto selected = root_.get().random().sample_ref(**pool);
-                if (!selected)
-                    return std::unexpected(std::move(selected.error()));
-                return selected->get().string_ptr();
-            }
+            if (pool->get().empty())
+                return {};
+            auto pick = root_.get().random().sample_ref(pool->get());
+            if (!pick)
+                return std::unexpected(std::move(pick.error()));
+            selected = *pick;
+        } else if (!sound.is_type(Json::Type::String)) {
+            return {};
         }
-        return SoundFile{};
+        if (!changed)
+            return {};
+
+        auto rejected = [&](StarException error) -> std::expected<Playback, StarException> {
+            if (auto result = recover_event_error(root_.get().logger(),
+                                                   "Reading animator state sound", std::move(error));
+                !result)
+                return std::unexpected(std::move(result.error()));
+            return Playback{{sound, state.stateName}, {}};
+        };
+        auto file = selected.get().string_ref();
+        if (!file)
+            return rejected(std::move(file.error()));
+        if (file->get().empty())
+            return {};
+        std::string_view rangeKey = loop ? "persistentSoundRangeMultiplier"
+                                         : "immediateSoundRangeMultiplier";
+        auto range = state.properties.value(rangeKey, 1.f).as<float>();
+        if (!range)
+            return rejected(std::move(range.error()));
+        float stopTime = 0;
+        if (loop) {
+            auto ramp = state.properties.value("persistentSoundStopTime", 0.f).as<float>();
+            if (!ramp)
+                return rejected(std::move(ramp.error()));
+            stopTime = *ramp;
+        }
+        auto voice = load_sound_(AssetPath::relative_to(relativePath_, file->get()));
+        if (!voice)
+            return std::unexpected(std::move(voice.error()));
+        if (!*voice)
+            return Playback{{sound, state.stateName}, {}};
+        (*voice)->set_range_multiplier(*range);
+        (*voice)->set_position(global_transformation().transform_point(Vec2F{}));
+        if (loop) {
+            (*voice)->set_loops(-1);
+            target.pendingAudios_.push_back(*voice);
+        } else {
+            target.pendingAudios_.push_back(std::move(*voice));
+        }
+        return Playback{{sound, {}}, std::move(*voice), stopTime};
     };
 
-    // Selection precedes the identity check, even for an unchanged pool.
     auto persistent = state.properties.find_ref("persistentSound");
-    auto persistentFile =
-        persistent ? selectFile(persistent->get()) : std::expected<SoundFile, StarException>{};
-    if (!persistentFile)
-        return std::unexpected(std::move(persistentFile.error()));
     auto active = target.statePersistentSounds_.find_ref(name);
-    if (active && active->get().audio && active->get().audio->finished())
-        active->get().audio.reset();
-    if (!active || !persistent || active->get().sound != persistent->get() ||
-        !active->get().audio) {
-        if (*persistentFile && !(*persistentFile)->empty()) {
-            auto range = state.properties.value("persistentSoundRangeMultiplier", 1.f).as<float>();
-            if (!range)
-                return std::unexpected(std::move(range.error()));
-            auto stopTime = state.properties.value("persistentSoundStopTime", 0.f).as<float>();
-            if (!stopTime)
-                return std::unexpected(std::move(stopTime.error()));
-            auto next = load_sound_(AssetPath::relative_to(relativePath_, **persistentFile));
-            if (!next)
-                return std::unexpected(std::move(next.error()));
-            (*next)->set_range_multiplier(*range);
-            (*next)->set_loops(-1);
-            (*next)->set_position(global_transformation().transform_point(Vec2F{}));
-
+    if (persistent || active) {
+        bool changed = !active || !persistent ||
+                       !active->get().identity.matches(persistent->get(), state.stateName) ||
+                       (active->get().audio && active->get().audio->finished());
+        auto next = persistent ? prepare(persistent->get(), changed, true)
+                               : std::expected<Playback, StarException>{};
+        if (!next)
+            return std::unexpected(std::move(next.error()));
+        if (changed) {
             if (active && active->get().audio)
                 active->get().audio->stop(active->get().stopRampTime);
-            target.pendingAudios_.push_back(*next);
-            target.statePersistentSounds_[name] = {persistent->get(), std::move(*next), *stopTime};
-        } else if (active) {
-            if (active->get().audio)
-                active->get().audio->stop(active->get().stopRampTime);
-            target.statePersistentSounds_.remove(name);
+            if (!next->identity.sound.is_null())
+                target.statePersistentSounds_[name] = std::move(*next);
+            else if (active)
+                target.statePersistentSounds_.remove(name);
         }
     }
 
@@ -2703,24 +2788,14 @@ std::expected<void, StarException> NetworkedAnimator::update_state_sounds_(
         target.stateImmediateSounds_.remove(name);
         return {};
     }
-    auto immediateFile = selectFile(immediate->get());
-    if (!immediateFile)
-        return std::unexpected(std::move(immediateFile.error()));
-    if (auto last = target.stateImmediateSounds_.find_ref(name);
-        !last || last->get() != immediate->get()) {
-        if (*immediateFile && !(*immediateFile)->empty()) {
-            auto range = state.properties.value("immediateSoundRangeMultiplier", 1.f).as<float>();
-            if (!range)
-                return std::unexpected(std::move(range.error()));
-            auto next = load_sound_(AssetPath::relative_to(relativePath_, **immediateFile));
-            if (!next)
-                return std::unexpected(std::move(next.error()));
-            (*next)->set_range_multiplier(*range);
-            (*next)->set_position(global_transformation().transform_point(Vec2F{}));
-            target.pendingAudios_.push_back(std::move(*next));
-        }
-        target.stateImmediateSounds_[name] = immediate->get();
-    }
+    auto last = target.stateImmediateSounds_.find_ref(name);
+    bool play = !last || !last->get().matches(immediate->get(), state.stateName);
+    auto once = prepare(immediate->get(), play, false);
+    if (!once)
+        return std::unexpected(std::move(once.error()));
+    if (play)
+        target.stateImmediateSounds_[name] = {immediate->get(),
+                                               std::move(once->identity.rejectedState)};
     return {};
 }
 
@@ -2763,6 +2838,8 @@ NetworkedAnimator::update_independent_sounds_(DynamicTarget& target) {
                     auto audio = load_sound_(selected->get());
                     if (!audio)
                         return std::unexpected(std::move(audio.error()));
+                    if (!*audio)
+                        continue;
                     (*audio)->set_range_multiplier(entry.rangeMultiplier);
                     (*audio)->set_loops(entry.loops.get());
                     (*audio)->set_position(basePosition());
@@ -2775,7 +2852,7 @@ NetworkedAnimator::update_independent_sounds_(DynamicTarget& target) {
         };
 
         // receive() acknowledges the whole batch. Retain its uncommitted suffix
-        // across a failed asset load and deliver it before reading newer signals.
+        // across an infrastructure failure and deliver it before reading newer signals.
         if (!entry.retrySignals.empty()) {
             auto delivered = deliver(entry.retrySignals, entry.nextRetrySignal);
             if (!delivered)
@@ -2972,27 +3049,9 @@ NetworkedAnimator::update(float dt,
         auto& target = dynamicTarget->get();
         auto& random = root_.get().random();
         for (auto& [name, emitter] : particleEmitters_) {
-            Mat3F transformation = Mat3F::identity();
-            if (emitter.anchorPart) {
-                auto anchor = part_transformation(*emitter.anchorPart);
-                if (!anchor)
-                    return std::unexpected(std::move(anchor.error()));
-                transformation = *anchor;
-            }
-            auto group = group_transformation(emitter.transformationGroups);
-            if (!group)
-                return std::unexpected(std::move(group.error()));
-            transformation = *group * transformation;
-
-            if (emitter.rotationGroup) {
-                auto rotation = rotationGroups_.get(*emitter.rotationGroup);
-                if (!rotation)
-                    return std::unexpected(std::move(rotation.error()));
-                auto const& rg = rotation->get();
-                Vec2F rotationCenter = emitter.rotationCenter.value_or(rg.rotationCenter);
-                transformation = Mat3F::rotation(rg.currentAngle, rotationCenter) * transformation;
-            }
-
+            auto bursts = emitter.burstEvent.pull_occurrences();
+            if (emitter.invalidConfig)
+                continue;
             unsigned emissionCycles = 0;
             if (emitter.active.get()) {
                 auto rate = emitter.emissionRate.get();
@@ -3010,7 +3069,6 @@ NetworkedAnimator::update(float dt,
                 }
             }
 
-            auto bursts = emitter.burstEvent.pull_occurrences();
             auto count = emitter.burstCount.get();
             if (count != 0 &&
                 bursts > (std::numeric_limits<unsigned>::max() - emissionCycles) / count)
@@ -3019,10 +3077,41 @@ NetworkedAnimator::update(float dt,
             emissionCycles += static_cast<unsigned>(bursts * count);
             if (emissionCycles == 0 || emitter.particleList.empty())
                 continue;
+            // Resolve the current pose only for due emissions. A broken frame consumes
+            // its own bursts and timer cycle; a later frame may have a different anchor.
+            auto transform = [&]() -> std::expected<Mat3F, StarException> {
+                Mat3F matrix = Mat3F::identity();
+                if (emitter.anchorPart) {
+                    auto anchor = part_transformation(*emitter.anchorPart);
+                    if (!anchor)
+                        return std::unexpected(std::move(anchor.error()));
+                    matrix = *anchor;
+                }
+                auto group = group_transformation(emitter.transformationGroups);
+                if (!group)
+                    return std::unexpected(std::move(group.error()));
+                matrix = *group * matrix;
+                if (emitter.rotationGroup) {
+                    auto rotation = rotationGroups_.get(*emitter.rotationGroup);
+                    if (!rotation)
+                        return std::unexpected(std::move(rotation.error()));
+                    auto const& rg = rotation->get();
+                    Vec2F center = emitter.rotationCenter.value_or(rg.rotationCenter);
+                    matrix = Mat3F::rotation(rg.currentAngle, center) * matrix;
+                }
+                return matrix;
+            }();
+            if (!transform) {
+                if (auto result = recover_event_error<NetworkedAnimatorException>(
+                        root_.get().logger(), "Transforming animator particle emitter",
+                        std::move(transform.error())); !result)
+                    return result;
+                continue;
+            }
             if (bursts && count)
                 ++burstRevision_;
 
-            transformation = global_transformation() * transformation;
+            auto transformation = global_transformation() * *transform;
             auto const& offsetRegion = emitter.offsetRegion.get();
             bool hasOffset = !offsetRegion.is_null();
             bool flipped = transformation.determinant() < 0;

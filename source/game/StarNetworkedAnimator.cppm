@@ -86,10 +86,20 @@ public:
 
         void clear_finished_audio_();
 
-        struct PersistentSound {
+        struct StateSound {
             Json sound;
+            // Another state may use the same file with valid playback properties.
+            std::optional<String> rejectedState;
+
+            bool matches(Json const& value, String const& state) const {
+                return sound == value && (!rejectedState || *rejectedState == state);
+            }
+        };
+
+        struct PersistentSound {
+            StateSound identity;
             std::shared_ptr<AudioInstance> audio;
-            float stopRampTime;
+            float stopRampTime = 0;
         };
 
         Vec2F position_;
@@ -97,7 +107,7 @@ public:
         List<std::shared_ptr<AudioInstance>> pendingAudios_;
         List<Particle> pendingParticles_;
         StringMap<PersistentSound> statePersistentSounds_;
-        StringMap<Json> stateImmediateSounds_;
+        StringMap<StateSound> stateImmediateSounds_;
         StringMap<List<std::shared_ptr<AudioInstance>>> independentSounds_;
         HashMap<std::shared_ptr<AudioInstance>, Vec2F> currentAudioBasePositions_;
     };
@@ -634,7 +644,7 @@ private:
         };
 
         NetElementFloat emissionRate;
-        float emissionRateVariance;
+        float emissionRateVariance = 0;
         NetElementData<RectF> offsetRegion;
         std::optional<String> anchorPart;
         StringList transformationGroups;
@@ -648,7 +658,8 @@ private:
         NetElementUInt randomSelectCount;
         NetElementEvent burstEvent;
 
-        float timer;
+        float timer = 0;
+        bool invalidConfig = false;
     };
 
     struct Light {
@@ -671,7 +682,7 @@ private:
     enum class SoundSignal { Play, StopAll };
 
     struct Sound {
-        float rangeMultiplier;
+        float rangeMultiplier = 1;
         NetElementData<StringList> soundPool;
         NetElementFloat xPosition;
         NetElementFloat yPosition;

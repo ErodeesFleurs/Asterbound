@@ -849,7 +849,7 @@ const GameTestRegistration OBJECT_EVENT_RETRY(
     });
 
 const GameTestRegistration EFFECT_AUDIO_REPAIR(
-    "EffectSourceTest", "AudioRepairResumesBatchAndPreservesLaterTick", [](GameTest& fixture) {
+    "EffectSourceTest", "BadEntriesDoNotBlockSiblingsOrReplayAfterRepair", [](GameTest& fixture) {
         TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
         auto root = effect_test_root(fixture, *directory,
@@ -858,7 +858,9 @@ const GameTestRegistration EFFECT_AUDIO_REPAIR(
                                       {"broken.wav", "invalid audio"},
                                       {"burst.effectsource", R"({
       "kind":"Burst","definition":{"duration":1,"particles":[["sample"]],
-      "start":{"particles":[["sample"]]},"sounds":[["/loop.wav","/broken.wav"]]}})"}});
+      "start":{"particles":[["sample",false,"absent","sample"]]},
+      "sounds":[["/loop.wav","/broken.wav",{"resource":false},"/loop.wav"]],
+      "stop":{"particles":false,"sounds":"/loop.wav"}}})"}});
         ASSERT_TRUE(root) << root.error().what();
         auto emitter = EffectEmitter::create(**root);
         ASSERT_TRUE(emitter);
@@ -871,16 +873,26 @@ const GameTestRegistration EFFECT_AUDIO_REPAIR(
             auto assets = (*root)->assets();
             ASSERT_TRUE(assets);
             AssetReferenceScope caller((*assets)->origin("/sample.particle"));
+            class Probe final : public LogSink {
+            public:
+                std::expected<void, StarException> log(std::string_view text, LogLevel) override {
+                    if (text.contains("/broken.wav") && text.contains("/burst.effectsource"))
+                        attributed = true;
+                    return {};
+                }
+                std::atomic<bool> attributed = false;
+            };
+            auto probe = std::make_shared<Probe>();
+            probe->set_level(LogLevel::Debug);
+            (*root)->logger().add_sink(probe);
+            sink.failAt = 3;
             auto failed = (*emitter)->collect_render_events(sink);
+            (*root)->logger().remove_sink(probe);
             ASSERT_FALSE(failed);
-            auto const& summary = failed.error().diagnostic_summary();
-            ASSERT_TRUE(summary);
-            EXPECT_EQ(summary->asset, "/broken.wav");
-            EXPECT_EQ(summary->referrer, "/burst.effectsource");
-            EXPECT_TRUE(
-                summary->referrerProvider.contains(File::relative_to(*directory, "assets").utf8()));
+            EXPECT_TRUE(failed.error().what().contains("Rejected audio"));
+            EXPECT_TRUE(probe->attributed.load());
         }
-        ASSERT_EQ(sink.accepted, "p");
+        ASSERT_EQ(sink.accepted, "ppa");
         (*emitter)->set_source_position("hand", {12, 13});
         (*emitter)->add_effect_sources("hand", {"BURST"});
         ASSERT_TRUE((*emitter)->tick(2, EntityMode::Master));
@@ -890,9 +902,19 @@ const GameTestRegistration EFFECT_AUDIO_REPAIR(
         ASSERT_TRUE((*root)->hot_reload());
         auto resumed = (*emitter)->collect_render_events(sink);
         ASSERT_TRUE(resumed) << resumed.error().what();
-        EXPECT_EQ(sink.accepted, "paap");
-        EXPECT_EQ(sink.particles, (List<Vec2F>{{2, 3}, {12, 13}}));
+        EXPECT_EQ(sink.accepted, "ppaap");
+        EXPECT_EQ(sink.particles, (List<Vec2F>{{2, 3}, {2, 3}, {12, 13}}));
         ASSERT_EQ(sink.sounds.size(), 2u);
+        EXPECT_EQ(sink.sounds[1], sink.rejectedAudio);
         for (auto const& sound : sink.sounds)
             EXPECT_EQ(sound->position(), Vec2F(2, 3));
+        for (int i = 0; i < 2; ++i) {
+            ASSERT_TRUE((*emitter)->tick(0, EntityMode::Master));
+            ASSERT_TRUE((*emitter)->collect_render_events(sink));
+        }
+        EXPECT_EQ(sink.accepted, "ppaapa");
+        (*emitter)->add_effect_sources("hand", {"Burst"});
+        ASSERT_TRUE((*emitter)->tick(0, EntityMode::Master));
+        ASSERT_TRUE((*emitter)->collect_render_events(sink));
+        EXPECT_EQ(sink.accepted, "ppaapappaaa");
     });

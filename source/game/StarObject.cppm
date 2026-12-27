@@ -387,6 +387,7 @@ private:
         // A missing timer denotes infinite cooldown until orientation reset.
         List<std::optional<GameTimer>> timers;
         bool cooling = false;
+        bool loopFailed = false;
         void arm(std::size_t index, std::optional<GameTimer> cooldown) {
             timers[index] = cooldown;
             cooling |= cooldown && !cooldown->ready();

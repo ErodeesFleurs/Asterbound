@@ -68,6 +68,7 @@ import star.matrix3;
 
 import star.light_source;
 import star.entity_rendering;
+import star.event_isolation;
 
 import star.particle_database;
 import star.object_database;
@@ -1005,9 +1006,56 @@ std::expected<void, StarException> Plant::update(float dt, std::uint64_t) {
     return {};
 }
 
+std::expected<void, StarException>
+Plant::prepare_sound_(Root& root, Json const& config, String const& mode,
+                      std::optional<Json>& selected, std::shared_ptr<AudioInstance>& pending) {
+    auto skip = [&](StarException error) {
+        return recover_event_error(root.logger(), "Preparing plant sound", std::move(error));
+    };
+    if (!selected) {
+        auto sounds = config.get("sounds", JsonObject());
+        if (!sounds)
+            return skip(std::move(sounds.error()));
+        auto options = sounds->find(mode);
+        if (!options)
+            return skip(std::move(options.error()));
+        if (!*options || (*options)->get().is_null())
+            return {};
+        auto array = (*options)->get().array_ptr();
+        if (!array)
+            return skip(std::move(array.error()));
+        if ((*array)->empty())
+            return {};
+        auto sound = root.random().sample_ref(**array);
+        if (!sound)
+            return std::unexpected(std::move(sound.error()));
+        selected = sound->get();
+    }
+    auto file = selected->get<String>("file");
+    if (!file)
+        return skip(std::move(file.error()));
+    auto volume = selected->get<float>("volume", 1.0f);
+    if (!volume)
+        return skip(std::move(volume.error()));
+    if (!is_finite(*volume))
+        return skip(JsonException("Plant sound volume must be finite"));
+    auto assets = root.assets();
+    if (!assets)
+        return std::unexpected(std::move(assets.error()));
+    auto audio = (*assets)->audio(*file);
+    if (!audio)
+        return skip(std::move(audio.error()));
+    auto instance = AudioInstance::create(**audio);
+    if (!instance)
+        return skip(std::move(instance.error()));
+    (*instance)->set_volume(*volume);
+    pending = std::move(*instance);
+    return {};
+}
+
 std::expected<bool, StarException> Plant::submit_damage_effect_(RenderCallback& callback,
                                                                 DamageEffect& effect) {
-    if (!effect.particlesPrepared) {
+    auto prepareParticles = [&]() -> std::expected<void, StarException> {
         auto config =
             stemDropConfig_.get("particles", JsonObject()).and_then([](Json const& particles) {
                 return particles.get("damageTree", JsonObject());
@@ -1040,6 +1088,15 @@ std::expected<bool, StarException> Plant::submit_damage_effect_(RenderCallback& 
             }
         }
         effect.hueShift = *hue / 360.0f;
+        return {};
+    };
+    if (!effect.particlesPrepared) {
+        if (auto prepared = prepareParticles(); !prepared) {
+            auto recovered = recover_event_error<PlantException>(
+                root().logger(), "Preparing plant damage particles", std::move(prepared.error()));
+            if (!recovered)
+                return std::unexpected(std::move(recovered.error()));
+        }
         effect.particlesPrepared = true;
     }
 
@@ -1056,84 +1113,62 @@ std::expected<bool, StarException> Plant::submit_damage_effect_(RenderCallback& 
                 effect.selectedParticle = selected->get();
             }
             auto const& spec = *effect.selectedParticle;
-            if (!spec.is_null()) {
-                auto size = spec.size();
-                if (!size)
-                    return std::unexpected(std::move(size.error()));
-                if (*size != 0) {
-                    if (!database) {
-                        auto loaded = root().content().get<ParticleDatabase>();
-                        if (!loaded)
-                            return std::unexpected(std::move(loaded.error()));
-                        database = std::move(*loaded);
-                    }
-                    auto particle = database->particle(spec);
-                    if (!particle)
-                        return std::unexpected(std::move(particle.error()));
-                    particle->color.hue_shift(effect.hueShift);
-                    if (!particle->string.empty()) {
-                        particle->string =
-                            Star::format("{}?hueshift={}", particle->string, effect.hueShift);
-                        particle->image = particle->string;
-                    }
-                    particle->position = {effect.offset.x() + random.uniform_float(),
-                                          effect.offset.y() + random.uniform_float()};
-                    particle->translate(effect.origin);
-                    effect.pendingParticle = std::move(*particle);
-                }
+            // Null and empty containers are intentional blanks. A string is
+            // a named particle, not a container to query with Json::size().
+            if (spec.is_null() || ((spec.type() == Json::Type::Object ||
+                                    spec.type() == Json::Type::Array) &&
+                                   spec.size() == 0)) {
+                effect.selectedParticle.reset();
+                continue;
             }
+            if (!database) {
+                auto loaded = root().content().get<ParticleDatabase>();
+                if (!loaded)
+                    return std::unexpected(std::move(loaded.error()));
+                database = std::move(*loaded);
+            }
+            auto particle = database->particle(spec);
+            if (!particle) {
+                auto recovered = recover_event_error(
+                    root().logger(), "Creating plant damage particle", std::move(particle.error()));
+                if (!recovered)
+                    return std::unexpected(std::move(recovered.error()));
+                effect.selectedParticle.reset();
+                // No other sample in a single-option burst can succeed.
+                if (effect.particleOptions->size() == 1) {
+                    effect.remaining = 0;
+                    break;
+                }
+                continue;
+            }
+            particle->color.hue_shift(effect.hueShift);
+            if (!particle->string.empty()) {
+                particle->string = Star::format("{}?hueshift={}", particle->string, effect.hueShift);
+                particle->image = particle->string;
+            }
+            particle->position = {effect.offset.x() + random.uniform_float(),
+                                  effect.offset.y() + random.uniform_float()};
+            particle->translate(effect.origin);
+            effect.pendingParticle = std::move(*particle);
         }
-        if (effect.pendingParticle) {
-            if (auto added = callback.add_particle(std::move(*effect.pendingParticle)); !added)
-                return std::unexpected(std::move(added.error()));
-            effect.pendingParticle.reset();
-        }
+        if (auto added = callback.add_particle(std::move(*effect.pendingParticle)); !added)
+            return std::unexpected(std::move(added.error()));
+        effect.pendingParticle.reset();
         effect.selectedParticle.reset();
     }
     if (effect.remaining != 0)
         return false;
 
     if (!effect.pendingAudio) {
-        if (!effect.selectedSound) {
-            auto sounds = stemDropConfig_.get("sounds", JsonObject());
-            if (!sounds)
-                return std::unexpected(std::move(sounds.error()));
-            auto options = sounds->find("damageTree");
-            if (!options)
-                return std::unexpected(std::move(options.error()));
-            if (!*options || (*options)->get().is_null())
-                return true;
-            auto array = (*options)->get().array_ptr();
-            if (!array)
-                return std::unexpected(std::move(array.error()));
-            if ((*array)->empty())
-                return true;
-            auto sound = random.sample_ref(**array);
-            if (!sound)
-                return std::unexpected(std::move(sound.error()));
-            effect.selectedSound = sound->get();
-            effect.soundPosition =
-                effect.origin + Vec2F(effect.offset.x() + random.uniform_float(),
-                                      effect.offset.y() + random.uniform_float());
-        }
-        auto file = effect.selectedSound->get<String>("file");
-        if (!file)
-            return std::unexpected(std::move(file.error()));
-        auto volume = effect.selectedSound->get<float>("volume", 1.0f);
-        if (!volume)
-            return std::unexpected(std::move(volume.error()));
-        auto assets = root().assets();
-        if (!assets)
-            return std::unexpected(std::move(assets.error()));
-        auto audio = (*assets)->audio(*file);
-        if (!audio)
-            return std::unexpected(std::move(audio.error()));
-        auto instance = AudioInstance::create(**audio);
-        if (!instance)
-            return std::unexpected(std::move(instance.error()));
-        (*instance)->set_position(effect.soundPosition);
-        (*instance)->set_volume(*volume);
-        effect.pendingAudio = std::move(*instance);
+        auto prepared = prepare_sound_(root(), stemDropConfig_, "damageTree", effect.selectedSound,
+                                       effect.pendingAudio);
+        if (!prepared)
+            return std::unexpected(std::move(prepared.error()));
+        if (!effect.pendingAudio)
+            return true;
+        effect.pendingAudio->set_position(
+            effect.origin + Vec2F(effect.offset.x() + random.uniform_float(),
+                                  effect.offset.y() + random.uniform_float()));
     }
     if (auto added = callback.add_audio(effect.pendingAudio); !added)
         return std::unexpected(std::move(added.error()));

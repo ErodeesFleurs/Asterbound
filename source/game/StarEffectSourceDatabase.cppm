@@ -51,7 +51,7 @@ private:
     [[nodiscard]] std::expected<std::reference_wrapper<Json const>, StarException>
     stage_config_(std::size_t stage) const;
     [[nodiscard]] std::expected<std::span<String const>, StarException>
-    select_particles_(std::size_t stage, std::optional<std::size_t>& selection);
+    select_particles_(std::size_t stage, std::optional<std::size_t>& selection, bool emitting);
     [[nodiscard]] std::expected<void, StarException>
     prepare_sounds_(Stages const& stages, SoundBatch& batch, Vec2F offset);
     Stages take_stages_();
@@ -107,10 +107,14 @@ private:
     StringMap<SourceConfig> sourceConfigs_;
 };
 
+enum class EffectEntryPolicy { Strict, SkipInvalid };
+
 [[nodiscard]] std::expected<List<Particle>, StarException>
-particles_from_definition(Root& root, Json const& config, Vec2F const& position = Vec2F());
+particles_from_definition(Root& root, Json const& config, Vec2F const& position = Vec2F(),
+                          EffectEntryPolicy policy = EffectEntryPolicy::Strict);
 [[nodiscard]] std::expected<List<std::shared_ptr<AudioInstance>>, StarException>
-sounds_from_definition(Root& root, Json const& config, Vec2F const& position = Vec2F());
+sounds_from_definition(Root& root, Json const& config, Vec2F const& position = Vec2F(),
+                       EffectEntryPolicy policy = EffectEntryPolicy::Strict);
 
 }  // namespace Star
 
@@ -121,6 +125,7 @@ using ::Star::AudioInstance;
 using ::Star::Particle;
 using ::Star::EffectSource;
 using ::Star::EffectSourceDatabase;
+using ::Star::EffectEntryPolicy;
 using ::Star::particles_from_definition;
 using ::Star::sounds_from_definition;
 }  // namespace Star

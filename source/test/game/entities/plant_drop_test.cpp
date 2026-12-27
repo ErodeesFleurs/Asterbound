@@ -71,7 +71,7 @@ struct PlantEffectSink : NullRenderCallback {
         if (rejectAt == accepted.size()) {
             rejectAt.reset();
             rejectedParticle = particle.position;
-            return std::unexpected(StarException("Reject plant particle"));
+            return std::unexpected(JsonException("Reject plant particle"));
         }
         accepted += 'p';
         particles.push_back(particle.position);
@@ -82,7 +82,7 @@ struct PlantEffectSink : NullRenderCallback {
         if (rejectAt == accepted.size()) {
             rejectAt.reset();
             rejectedAudio = std::move(audio);
-            return std::unexpected(StarException("Reject plant sound"));
+            return std::unexpected(JsonException("Reject plant sound"));
         }
         accepted += 'a';
         sounds.push_back(std::move(audio));
@@ -112,6 +112,27 @@ Json plant_test_sounds() {
 
 Json plant_test_particles(float density) {
     return JsonObject{{"density", density}, {"options", JsonArray{JsonObject{{"type", "ember"}}}}};
+}
+
+Json plant_test_store(Vec2I tile, String const& image, Json const& effects) {
+    return JsonObject{{"tilePosition", json_from_vec2i(tile)},
+                      {"ceiling", false},
+                      {"ephemeral", false},
+                      {"fallsWhenDead", false},
+                      {"descriptions", JsonObject{{"description", "standing test"}}},
+                      {"stemDropConfig", effects},
+                      {"foliageDropConfig", JsonObject{}},
+                      {"saplingDropConfig", JsonObject{}},
+                      {"tileDamageParameters",
+                       JsonObject{{"damageFactors", JsonObject{}}, {"damageRecovery", 0}}},
+                      {"pieces", JsonArray{JsonObject{{"image", image},
+                                                      {"offset", JsonArray{0, 0}},
+                                                      {"rotationType", "dontRotate"},
+                                                      {"rotationOffset", 0},
+                                                      {"structuralSegment", true},
+                                                      {"kind", static_cast<int>(Plant::Stem)},
+                                                      {"segmentIdx", 0},
+                                                      {"flip", false}}}}};
 }
 
 const GameTestRegistration PLANT_ITEM_DELIVERY(
@@ -244,25 +265,7 @@ const GameTestRegistration PLANT_EFFECT_DELIVERY(
                                                 {"damageTree", plant_test_particles(2.0f)}}},
                        {"sounds", JsonObject{{"breakTree", plant_test_sounds()},
                                              {"damageTree", plant_test_sounds()}}}};
-        Json standingStore =
-            JsonObject{{"tilePosition", json_from_vec2i(tile)},
-                       {"ceiling", false},
-                       {"ephemeral", false},
-                       {"fallsWhenDead", false},
-                       {"descriptions", JsonObject{{"description", "standing test"}}},
-                       {"stemDropConfig", bursts},
-                       {"foliageDropConfig", JsonObject{}},
-                       {"saplingDropConfig", JsonObject{}},
-                       {"tileDamageParameters",
-                        JsonObject{{"damageFactors", JsonObject{}}, {"damageRecovery", 0}}},
-                       {"pieces", JsonArray{JsonObject{{"image", image},
-                                                       {"offset", JsonArray{0, 0}},
-                                                       {"rotationType", "dontRotate"},
-                                                       {"rotationOffset", 0},
-                                                       {"structuralSegment", true},
-                                                       {"kind", static_cast<int>(Plant::Stem)},
-                                                       {"segmentIdx", 0},
-                                                       {"flip", false}}}}};
+        Json standingStore = plant_test_store(tile, image, bursts);
 
         for (bool standing : {false, true}) {
             std::string baselineTrace;
@@ -325,6 +328,83 @@ const GameTestRegistration PLANT_EFFECT_DELIVERY(
                     ASSERT_TRUE(entity->uninit());
             }
         }
+    });
+
+const GameTestRegistration PLANT_BAD_EVENTS(
+    "PlantDrop", "MalformedEffectsDrainWithoutLosingDetachedSiblings", [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto root = plant_test_root(fixture, *directory);
+        ASSERT_TRUE(root) << root.error().what();
+        ASSERT_TRUE((*root)->content().get<ParticleDatabase>());
+        ASSERT_TRUE((*root)->content().get<ImageMetadataDatabase>());
+        auto created = create_scheduling_world(**root);
+        ASSERT_TRUE(created) << created.error().what();
+        auto& world = **created;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        Vec2I tile(1024, 1024);
+        String image = "/items/materials/dirt.png";
+
+        Json unknown = JsonArray{"unknown-plant-particle"};
+        Json badSound = JsonArray{JsonObject{{"file", false}}};
+        auto checkDamage = [&](Json particles, Json sounds, std::string_view expected) {
+            Json config = JsonObject{{"particles", JsonObject{{"damageTree", particles}}},
+                                     {"sounds", JsonObject{{"damageTree", sounds}}}};
+            auto plant = Plant::create(**root, plant_test_store(tile, image, config));
+            ASSERT_TRUE(plant) << plant.error().what();
+            ASSERT_TRUE((*plant)->init(world, 500, EntityMode::Master));
+            ASSERT_TRUE((*plant)->damage_tiles({tile}, Vec2F(tile),
+                                               TileDamage{TileDamageType::Blockish, 0.25f}));
+            PlantEffectSink sink;
+            sink.rejectAt = 0;
+            ASSERT_FALSE((*plant)->collect_render_events(sink));
+            ASSERT_TRUE((*plant)->has_pending_render_events());
+            ASSERT_TRUE((*plant)->uninit());
+            auto resumed = (*plant)->collect_render_events(sink);
+            ASSERT_TRUE(resumed) << resumed.error().what();
+            EXPECT_EQ(sink.accepted, expected);
+            EXPECT_FALSE((*plant)->has_pending_render_events());
+            ASSERT_TRUE((*plant)->collect_render_events(sink));
+            EXPECT_EQ(sink.accepted, expected);
+        };
+        checkDamage(JsonObject{{"options", false}}, plant_test_sounds(), "a");
+        checkDamage(JsonObject{{"options", unknown}, {"density", 1000}}, plant_test_sounds(), "a");
+        checkDamage(plant_test_particles(2), badSound, "pp");
+
+        // Break and impact each have one broken sound and one broken piece.
+        // A rejected healthy particle must resume after retirement, before impact.
+        Json stem = JsonObject{
+            {"sounds", JsonObject{{"breakTree", badSound}, {"hitGround", plant_test_sounds()}}},
+            {"particles",
+             JsonObject{{"breakTree", JsonObject{{"options", unknown}, {"density", 0.0001f}}},
+                        {"hitGround", plant_test_particles(100)}}}};
+        Json foliage = JsonObject{
+            {"sounds", JsonObject{{"breakTree", plant_test_sounds()}, {"hitGround", false}}},
+            {"particles", JsonObject{{"breakTree", plant_test_particles(100)},
+                                      {"hitGround", plant_test_particles(0)}}}};
+        auto leaf = plant_drop_piece(image);
+        leaf.kind = Plant::Foliage;
+        leaf.structuralSegment = false;
+        auto drop = PlantDrop::create(**root, {plant_drop_piece(image), leaf}, Vec2F(tile), {},
+                                      "retired", true, stem, foliage, {}, true, 0);
+        ASSERT_TRUE(drop) << drop.error().what();
+        ASSERT_TRUE((*drop)->init(world, 501, EntityMode::Master));
+        ASSERT_TRUE((*drop)->update(5001, 1));
+        (*root)->random().seed(0x115011);
+        PlantEffectSink sink;
+        sink.rejectAt = 1;
+        ASSERT_FALSE((*drop)->collect_render_events(sink));
+        ASSERT_EQ(sink.accepted, "a");
+        ASSERT_TRUE(sink.rejectedParticle);
+        ASSERT_TRUE((*drop)->has_pending_render_events());
+        ASSERT_TRUE((*drop)->uninit());
+        auto resumed = (*drop)->collect_render_events(sink);
+        ASSERT_TRUE(resumed) << resumed.error().what();
+        ASSERT_EQ(sink.accepted, "apap");
+        EXPECT_EQ(sink.particles.front(), *sink.rejectedParticle);
+        EXPECT_FALSE((*drop)->has_pending_render_events());
+        ASSERT_TRUE((*drop)->collect_render_events(sink));
+        EXPECT_EQ(sink.accepted, "apap");
     });
 
 const GameTestRegistration PLANT_PARTICLE_BUDGET(
@@ -393,7 +473,8 @@ const GameTestRegistration PLANT_PARTICLE_BUDGET(
         for (float divisor : {0.0f, -1.0f, 1.0e-20f}) {
             auto invalid = createDrop("/plant-sparse.png", divisor);
             ASSERT_TRUE(invalid);
-            EXPECT_FALSE((*invalid)->collect_render_events(sink));
+            EXPECT_TRUE((*invalid)->collect_render_events(sink));
+            EXPECT_FALSE((*invalid)->has_pending_render_events());
         }
         EXPECT_EQ(sink.accepted, "p");
     });

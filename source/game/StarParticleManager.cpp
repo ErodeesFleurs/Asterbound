@@ -4,6 +4,8 @@ import star.asset_path;
 import star.collision_block;
 import star.color;
 import star.format;
+import star.event_isolation;
+import star.string;
 import star.line;
 import star.liquid_types;
 import star.list;
@@ -346,7 +348,7 @@ std::expected<void, StarException> ParticleManager::update_(float dt, RectF cons
     }
     if (firstUninitializedAnimation_) {
         for (auto i = *firstUninitializedAnimation_; i != count_; ++i) {
-            auto const& step = steps_[i];
+            auto& step = steps_[i];
             auto flags = current_.flags[i];
             if ((!step.keep && !step.trail) || flags.type != Particle::Type::Animated)
                 continue;
@@ -358,8 +360,19 @@ std::expected<void, StarException> ParticleManager::update_(float dt, RectF cons
                 continue;
             auto animation = Particle::prepare_animation_(root_, payload);
             if (!animation) {
-                preparedParticles_.clear();
-                return std::unexpected(std::move(animation.error()));
+                auto skipped = recover_event_error(
+                    root_.logger(), "Skipping animated particle",
+                    std::move(animation.error()).with_context(
+                        Star::format("Particle animation '{}'", payload.string)));
+                if (!skipped) {
+                    preparedParticles_.clear();
+                    return skipped;
+                }
+                // Retire through the normal compaction path. Do not allocate a
+                // trail identity or draw a variant for a rejected parent.
+                total.survivors -= std::exchange(step.keep, false);
+                total.trails -= std::exchange(step.trail, false);
+                continue;
             }
             preparedParticles_.emplace_back(i, std::move(*animation));
         }

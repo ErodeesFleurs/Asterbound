@@ -10,6 +10,7 @@ import star.strong_typedef;
 import star.rpc_promise;
 import star.logging;
 import star.audio;
+import star.event_isolation;
 import star.list;
 import star.map;
 import star.set;
@@ -423,35 +424,48 @@ Songbook::create_note_audio_(Assets const& assets, String const& file) {
     auto cached = sampleCache_.find(file);
     if (cached != sampleCache_.end()) {
         sampleCache_.move_to_back(cached);
+        if (!cached->second.audio)
+            return {};
         return AudioInstance::create(*cached->second.audio);
     }
 
+    auto remember = [&](std::shared_ptr<Audio const> audio, std::size_t bytes) {
+        while (sampleCache_.size() == CLIP_LIMIT || sampleBytes_ > BYTE_LIMIT - bytes) {
+            auto oldest = sampleCache_.begin();
+            sampleBytes_ -= oldest->second.bytes;
+            sampleCache_.erase(oldest);
+        }
+        sampleCache_.try_emplace(file, CachedSample{std::move(audio), bytes});
+        sampleBytes_ += bytes;
+    };
+    auto reject = [&](StarException error)
+        -> std::expected<std::shared_ptr<AudioInstance>, StarException> {
+        auto skipped = recover_event_error(root_.logger(), "Skipping instrument sample",
+                                           std::move(error).with_context(file.utf8()));
+        if (!skipped)
+            return std::unexpected(std::move(skipped.error()));
+        // Negative entries share the same bounded cache and reload epoch.
+        remember({}, 0);
+        return {};
+    };
     auto sample = assets.audio(file);
     if (!sample)
-        return std::unexpected(std::move(sample.error()));
+        return reject(std::move(sample.error()));
     std::optional<Audio> decoded;
     if ((*sample)->compressed()) {
         auto copy = (*sample)->uncompressed_copy();
         if (!copy)
-            return std::unexpected(std::move(copy.error()));
+            return reject(std::move(copy.error()));
         decoded.emplace(std::move(*copy));
     }
 
     auto const& pcm = decoded ? *decoded : **sample;
-    auto bytes = pcm.pcm_storage_bytes();
-    if (!bytes || *bytes > BYTE_LIMIT)
-        return AudioInstance::create(pcm);
-
-    while (sampleCache_.size() == CLIP_LIMIT || sampleBytes_ > BYTE_LIMIT - *bytes) {
-        auto oldest = sampleCache_.begin();
-        sampleBytes_ -= oldest->second.bytes;
-        sampleCache_.erase(oldest);
-    }
-    std::shared_ptr<Audio const> audio =
-        decoded ? std::make_shared<Audio>(std::move(*decoded)) : std::move(*sample);
-    auto inserted = sampleCache_.try_emplace(file, CachedSample{std::move(audio), *bytes}).first;
-    sampleBytes_ += *bytes;
-    return AudioInstance::create(*inserted->second.audio);
+    auto instance = AudioInstance::create(pcm);
+    if (!instance)
+        return reject(std::move(instance.error()));
+    if (auto bytes = pcm.pcm_storage_bytes(); bytes && *bytes <= BYTE_LIMIT)
+        remember(decoded ? std::make_shared<Audio>(std::move(*decoded)) : std::move(*sample), *bytes);
+    return instance;
 }
 
 double Songbook::seconds_since_epoch_(std::int64_t nowMs, std::int64_t epoch) noexcept {
@@ -526,6 +540,10 @@ std::expected<void, StarException> Songbook::playback_(std::int64_t nowMs) {
         auto audio = create_note_audio_(*assets, note.file);
         if (!audio)
             return std::unexpected(std::move(audio.error()));
+        if (!*audio) {
+            ++nextNote_;
+            continue;
+        }
         (*audio)->set_mixer_group(MixerGroup::Instruments);
         (*audio)->set_pitch_multiplier(static_cast<float>(note.velocity));
         (*audio)->set_clock_start(start);

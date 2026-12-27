@@ -504,3 +504,10 @@ it enters the world. Other candidates still run. Skipped residents are not
 queued again when the sector is saved and reopened. Check the log for the
 rejected type and location. Entity registration, world storage and terrain
 generation failures are not treated as bad spawn definitions.
+
+A bad particle, light or sound in a group of effects can be skipped without
+cancelling the other events or the action that triggered them. For example,
+a projectile can still spawn its children, a chest can still open and an
+instrument can play the next note. Repairing an asset does not replay skipped
+events. Check the warning for the rejected effect. A failure to deliver a
+valid event is not treated as a bad asset.

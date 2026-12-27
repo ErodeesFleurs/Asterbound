@@ -21,6 +21,7 @@ import star.bi_map;
 import star.string_view;
 import star.directives;
 import star.audio;
+import star.event_isolation;
 import star.color;
 
 import star.root;
@@ -802,13 +803,14 @@ WorldClient::handle_damage_notifications_(ContentSnapshot const& content) {
         if (!effect)
             return std::unexpected(std::move(effect.error()));
 
-        auto sounds = sounds_from_definition(root(), effect->get().sounds, notification.position);
+        auto sounds = sounds_from_definition(root(), effect->get().sounds, notification.position,
+                                             EffectEntryPolicy::SkipInvalid);
         if (!sounds)
             return std::unexpected(std::move(sounds.error()));
         presentation_.samples.append_range(std::move(*sounds));
 
-        auto particles =
-            particles_from_definition(root(), effect->get().particles, notification.position);
+        auto particles = particles_from_definition(root(), effect->get().particles,
+                                                   notification.position, EffectEntryPolicy::SkipInvalid);
         if (!particles)
             return std::unexpected(std::move(particles.error()));
         if (auto directive = select_directive(directive_parameters_(), notification.targetEntityId))
@@ -819,7 +821,11 @@ WorldClient::handle_damage_notifications_(ContentSnapshot const& content) {
     };
 
     for (auto const& notification : damageManager_->pull_pending_notifications()) {
-        if (auto presented = present(notification); !presented)
+        if (auto presented = present(notification); !presented) {
+            if (presented.error().has_related_error()) {
+                recordLoggingFailure(std::move(presented));
+                continue;
+            }
             recordLoggingFailure(
                 services().logger.error("WorldClient: Error presenting damage notification '{}' on "
                                         "'{}' ({} -> {}): {}",
@@ -827,6 +833,7 @@ WorldClient::handle_damage_notifications_(ContentSnapshot const& content) {
                                         notification.targetMaterialKind,
                                         notification.sourceEntityId, notification.targetEntityId,
                                         Star::print_exception(presented.error(), true)));
+        }
     }
     return loggingStatus;
 }
@@ -936,14 +943,21 @@ std::expected<void, StarException> WorldClient::WorldPresentation::update_audio(
             } else {
                 activeSpaceSound_ = std::move(*skyAmbientNoise);
                 if (!activeSpaceSound_.empty()) {
-                    auto audio = assets.audio(activeSpaceSound_);
-                    if (!audio)
-                        return std::unexpected(std::move(audio.error()));
-                    auto instance = AudioInstance::create(**audio);
-                    if (!instance)
-                        return std::unexpected(std::move(instance.error()));
-                    spaceSound_ = std::move(*instance);
-                    samples.push_back(spaceSound_);
+                    auto instance = assets.audio(activeSpaceSound_).and_then(
+                        [](auto const& audio) { return AudioInstance::create(*audio); });
+                    if (instance) {
+                        spaceSound_ = std::move(*instance);
+                        samples.push_back(spaceSound_);
+                    } else {
+                        // Keep the rejected path active until the scene changes.
+                        auto skipped = recover_event_error(player->root().logger(),
+                                                           "Skipping space ambience",
+                                                           std::move(instance.error()));
+                        if (!skipped) {
+                            activeSpaceSound_ = "";
+                            return skipped;
+                        }
+                    }
                 }
             }
         }

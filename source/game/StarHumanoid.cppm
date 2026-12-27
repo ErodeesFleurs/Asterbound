@@ -444,6 +444,8 @@ public:
 
     String default_death_particles() const;
     [[nodiscard]] std::expected<List<Particle>, StarException> particles(String const& name) const;
+    [[nodiscard]] std::expected<List<Particle>, StarException>
+    death_particles(String const& name) const;
 
     Json const& default_movement_parameters() const;
     std::optional<Json> const& player_movement_parameters() const;

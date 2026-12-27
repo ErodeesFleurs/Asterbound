@@ -48,6 +48,7 @@ class World;
 class RenderCallback;
 struct ProjectileConfig;
 class Assets;
+class MaterialDatabase;
 struct AssetOrigin;
 class AudioInstance;
 
@@ -197,7 +198,8 @@ private:
     };
 
     [[nodiscard]] static std::expected<List<Particle>, StarException>
-    spark_block_(Root& rootContext, World& world, Vec2I const& position, Vec2F const& damageSource);
+    spark_block_(Root& rootContext, World& world, Assets const& assets,
+                 MaterialDatabase const& materials, Vec2I const& position, Vec2F const& damageSource);
 
     void refresh_damage_window_();
     void set_lifetime_(float value);
@@ -292,8 +294,13 @@ private:
     using Renderables = List<std::variant<std::shared_ptr<AudioInstance>, Particle, LightSource>>;
     // Presentation events can survive hiding and retries, so their buffers
     // belong to the client projectile rather than a tick arena.
+    struct RejectedMedia {
+        std::uint64_t generation;
+        std::vector<std::pair<Json, std::optional<Json>>> entries;
+    };
     struct Presentation {
         std::shared_ptr<AudioInstance> audio;
+        std::unique_ptr<RejectedMedia> rejectedMedia;
         Renderables pending;
         std::optional<Renderables> hidden;
         List<LightSource> lights;

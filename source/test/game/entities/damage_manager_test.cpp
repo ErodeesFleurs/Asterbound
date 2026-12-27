@@ -2755,6 +2755,7 @@ public:
 
     std::expected<void, StarException> log(std::string_view message, LogLevel) override {
         if (message.contains("WorldClient: Error presenting damage notification") ||
+            message.contains("Skipping damage particle") ||
             message.contains("WorldClient: Error expiring damage number")) {
             std::lock_guard lock(mutex_);
             messages_.emplace_back(message);
@@ -2851,8 +2852,9 @@ struct FeedbackFixture {
               }
             },
             "broken-particles":{"Hit":{
-              "sounds":{"resource":"/sfx/interface/voice_on.ogg","audioRangeMultiplier":17},
-              "particles":"df-probe-missing-effect"
+              "sounds":[[false,{"resource":"/sfx/interface/voice_on.ogg","audioRangeMultiplier":17}]],
+              "particles":[["df-probe-missing-effect",
+                {"type":"text","text":"df:effect:survivor","timeToLive":10,"collidesForeground":false}]]
             }},
             "no-matching-hit":{"Kill":{
               "particles":{"type":"text","text":"df:unexpected:kill","timeToLive":10}
@@ -3005,6 +3007,7 @@ const GameTestRegistration FEEDBACK_DELIVERY(
         std::vector<FeedbackParticle> published = {{50, "df:normal:2"},
                                                    {50, "df:effect:kill"},
                                                    {52, "df:effect:fallback"},
+                                                   {53, "df:effect:survivor"},
                                                    {58, "df:normal:10"},
                                                    {58, "df:effect:kill"}};
         feedback.expect_particles(published);

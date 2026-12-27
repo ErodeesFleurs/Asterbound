@@ -1,7 +1,5 @@
 import std;
 import star.asset_path;
-import star.assets;
-import star.audio;
 import star.byte_array;
 import star.data_stream;
 import star.data_stream_devices;
@@ -11,6 +9,7 @@ import star.drawable;
 import star.entity;
 import star.entity_rendering;
 import star.entity_rendering_types;
+import star.event_isolation;
 import star.format;
 import star.game_types;
 import star.image_metadata_database;
@@ -485,54 +484,60 @@ std::expected<void, StarException> PlantDrop::update(float dt, std::uint64_t) {
 
 std::expected<PlantDrop::ParticleBurst, StarException>
 PlantDrop::prepare_particles_(PlantDropPiece const& piece, Json const& config, String const& mode) {
+    auto skip = [&](StarException error) -> std::expected<ParticleBurst, StarException> {
+        auto recovered = recover_event_error<PlantException>(
+            root().logger(), "Preparing plant drop particles", std::move(error));
+        if (!recovered)
+            return std::unexpected(std::move(recovered.error()));
+        return ParticleBurst{};
+    };
     ParticleBurst particles;
     auto particleConfig = config.get("particles", JsonObject()).and_then([&](Json const& effects) {
         return effects.get(mode, JsonObject());
     });
     if (!particleConfig)
-        return std::unexpected(std::move(particleConfig.error()));
+        return skip(std::move(particleConfig.error()));
     auto options = particleConfig->find("options");
     if (!options)
-        return std::unexpected(std::move(options.error()));
+        return skip(std::move(options.error()));
     if (!*options || (*options)->get().is_null())
         return particles;
     auto array = (*options)->get().array_ptr();
     if (!array)
-        return std::unexpected(std::move(array.error()));
+        return skip(std::move(array.error()));
     if ((*array)->empty())
         return particles;
 
     auto density = particleConfig->get<float>("density", 1);
     if (!density)
-        return std::unexpected(std::move(density.error()));
+        return skip(std::move(density.error()));
     if (!is_finite(*density) || *density <= 0)
-        return std::unexpected(
-            PlantException("Plant drop particle density divisor must be positive and finite"));
+        return skip(PlantException("Plant drop particle density divisor must be positive and finite"));
     auto metadata = root().content().get<ImageMetadataDatabase>();
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
     auto size = (*metadata)->image_size(piece.image);
     if (!size)
-        return std::unexpected(std::move(size.error()));
+        return skip(std::move(size.error()));
     particles.imageSize = Vec2F(*size) / TILE_PIXELS;
     float count = (particles.imageSize.x() * particles.imageSize.y()) / *density;
     double roundedCount = std::ceil(static_cast<double>(count));
     if (!is_finite(count) || roundedCount > std::numeric_limits<std::uint32_t>::max())
-        return std::unexpected(PlantException("Plant drop particle count is out of range"));
+        return skip(PlantException("Plant drop particle count is out of range"));
     if (roundedCount == 0)
         return particles;
 
     auto spaces = (*metadata)->image_spaces(piece.image, piece.offset * TILE_PIXELS,
                                             Plant::PLANT_SCAN_THRESHOLD, piece.flip);
     if (!spaces)
-        return std::unexpected(std::move(spaces.error()));
+        return skip(std::move(spaces.error()));
     if (spaces->empty())
         return particles;
     auto hueShift = config.get<float>("hueshift", 0);
     if (!hueShift)
-        return std::unexpected(std::move(hueShift.error()));
+        return skip(std::move(hueShift.error()));
     if (!is_finite(*hueShift))
-        return std::unexpected(PlantException("Plant drop particle hue shift must be finite"));
+        return skip(PlantException("Plant drop particle hue shift must be finite"));
     particles.remaining = static_cast<std::uint32_t>(roundedCount);
     particles.options = std::move(*array);
     particles.spaces = Set<Vec2I>::from(std::move(*spaces));
@@ -584,17 +589,28 @@ std::expected<void, StarException> PlantDrop::submit_particles_(RenderCallback& 
                 database = std::move(*loaded);
             }
             auto particle = database->particle(*particles.sampledConfig);
-            if (!particle)
-                return std::unexpected(std::move(particle.error()));
-            particle->color.hue_shift(particles.hueShift);
-            for (Directives const& directives : piece.image.directives.list())
-                particle->directives.append(directives);
-            particle->position = *particles.sampledPosition;
-            particles.pendingParticle = std::move(*particle);
+            if (!particle) {
+                auto recovered = recover_event_error(root().logger(), "Creating plant drop particle",
+                                                     std::move(particle.error()));
+                if (!recovered)
+                    return recovered;
+                if (particles.options->size() == 1) {
+                    particles.remaining = 0;
+                    break;
+                }
+            } else {
+                particle->color.hue_shift(particles.hueShift);
+                for (Directives const& directives : piece.image.directives.list())
+                    particle->directives.append(directives);
+                particle->position = *particles.sampledPosition;
+                particles.pendingParticle = std::move(*particle);
+            }
         }
-        if (auto added = callback.add_particle(std::move(*particles.pendingParticle)); !added)
-            return added;
-        particles.pendingParticle.reset();
+        if (particles.pendingParticle) {
+            if (auto added = callback.add_particle(std::move(*particles.pendingParticle)); !added)
+                return added;
+            particles.pendingParticle.reset();
+        }
         particles.sampledPosition.reset();
         particles.sampledConfig.reset();
         --particles.remaining;
@@ -608,48 +624,20 @@ std::expected<bool, StarException> PlantDrop::submit_render_burst_(RenderCallbac
                                                                    std::size_t& budget) {
     for (; burst.soundIndex < 2; ++burst.soundIndex) {
         if (!burst.pendingAudio) {
-            if (!burst.selectedSound) {
-                auto const& config = burst.soundIndex == 0 ? stemConfig_ : foliageConfig_;
-                auto sounds = config.get("sounds", JsonObject());
-                if (!sounds)
-                    return std::unexpected(std::move(sounds.error()));
-                auto options = sounds->find(mode);
-                if (!options)
-                    return std::unexpected(std::move(options.error()));
-                if (!*options || (*options)->get().is_null())
-                    continue;
-                auto array = (*options)->get().array_ptr();
-                if (!array)
-                    return std::unexpected(std::move(array.error()));
-                if ((*array)->empty())
-                    continue;
-                auto selected = root().random().sample_ref(**array);
-                if (!selected)
-                    return std::unexpected(std::move(selected.error()));
-                burst.selectedSound = selected->get();
-            }
-            auto file = burst.selectedSound->get<String>("file");
-            if (!file)
-                return std::unexpected(std::move(file.error()));
-            auto volume = burst.selectedSound->get<float>("volume", 1.0f);
-            if (!volume)
-                return std::unexpected(std::move(volume.error()));
-            auto assets = root().assets();
-            if (!assets)
-                return std::unexpected(std::move(assets.error()));
-            auto audio = (*assets)->audio(*file);
-            if (!audio)
-                return std::unexpected(std::move(audio.error()));
-            auto instance = AudioInstance::create(**audio);
-            if (!instance)
-                return std::unexpected(std::move(instance.error()));
-            (*instance)->set_position(collision_rect_(burst.rotation).center() + burst.origin);
-            (*instance)->set_volume(*volume);
-            burst.pendingAudio = std::move(*instance);
+            auto const& config = burst.soundIndex == 0 ? stemConfig_ : foliageConfig_;
+            auto prepared = Plant::prepare_sound_(root(), config, mode, burst.selectedSound,
+                                                  burst.pendingAudio);
+            if (!prepared)
+                return std::unexpected(std::move(prepared.error()));
+            if (burst.pendingAudio)
+                burst.pendingAudio->set_position(collision_rect_(burst.rotation).center() +
+                                                 burst.origin);
         }
-        if (auto added = callback.add_audio(burst.pendingAudio); !added)
-            return std::unexpected(std::move(added.error()));
-        burst.pendingAudio.reset();
+        if (burst.pendingAudio) {
+            if (auto added = callback.add_audio(burst.pendingAudio); !added)
+                return std::unexpected(std::move(added.error()));
+            burst.pendingAudio.reset();
+        }
         burst.selectedSound.reset();
     }
 

@@ -17,6 +17,8 @@ import star.game_test;
 import star.image_metadata_database;
 import star.json;
 import star.list;
+import star.logging;
+import star.format;
 import star.liquid_types;
 import star.map;
 import star.particle;
@@ -618,7 +620,7 @@ const GameTestRegistration PARTICLE_MEDIA_REFERRERS(
     });
 
 const GameTestRegistration PARTICLE_TICK_RETRIES(
-    "ParticlePresentation", "LazyAnimationFailureKeepsBatchAndHistoryUntilRepaired",
+    "ParticlePresentation", "LazyAnimationSkipsOnlyBadRowsAndLoggingFailureRetainsHistory",
     [](GameTest& fixture) {
         TestDirectory directory(fixture.root().random());
         ASSERT_TRUE(directory);
@@ -668,6 +670,7 @@ const GameTestRegistration PARTICLE_TICK_RETRIES(
         EXPECT_FLOAT_EQ(standalone.rotation, lazy.rotation);
         EXPECT_FLOAT_EQ(standalone.timeToLive, lazy.timeToLive);
 
+        lazy.trail = true;
         manager.add(std::move(lazy));
         List<ParticleSample> display;
         manager.sample_particles(0.5f, display);
@@ -678,10 +681,22 @@ const GameTestRegistration PARTICLE_TICK_RETRIES(
 
         constexpr std::uint64_t SEED = 73;
         root.random().seed(SEED);
+        class RejectWarning final : public LogSink {
+        public:
+            std::expected<void, StarException> log(std::string_view text, LogLevel) override {
+                if (text.contains("Skipping animated particle") && text.contains("frameNumber"))
+                    return std::unexpected(StarException("Particle diagnostic unavailable"));
+                return {};
+            }
+        };
+        auto sink = std::make_shared<RejectWarning>();
+        sink->set_level(LogLevel::Warn);
+        root.logger().add_sink(sink);
         auto failed = manager.update(0.5f, region, 0);
+        root.logger().remove_sink(sink);
         ASSERT_FALSE(failed);
-        EXPECT_TRUE(std::string_view(failed.error().what()).contains("frameNumber"))
-            << failed.error().what();
+        EXPECT_TRUE(failed.error().what().contains("Particle diagnostic unavailable"));
+        EXPECT_TRUE(failed.error().has_related_error());
         EXPECT_EQ(root.random().next_u64(), RandomSource(SEED).next_u64());
         ASSERT_EQ(manager.count(), 4u);
         std::array unchanged{manager.particle(0), manager.particle(1), manager.particle(2),
@@ -703,9 +718,11 @@ const GameTestRegistration PARTICLE_TICK_RETRIES(
         EXPECT_EQ(display[1].position, Vec2F(10.25f, 20));
         EXPECT_EQ(display[1].string, String("trail source"));
 
-        ASSERT_TRUE(writeAsset("repair.animation", validConfig));
-        ASSERT_TRUE(root.reload());
-        ASSERT_TRUE(root.assets());
+        // A valid particle after the faulty row must survive compaction. Neither
+        // the rejected parent nor its trail consumes an animation variant.
+        auto next = unchanged[2];
+        next.position = {30, 20};
+        manager.add(std::move(next));
         root.random().seed(SEED);
         RandomSource oracle(SEED);
         auto retried = manager.update(0.5f, region, 0);
@@ -736,6 +753,14 @@ const GameTestRegistration PARTICLE_TICK_RETRIES(
                               "/tick-sheet.png:" + String(std::to_string(variant * 4)));
         }
         EXPECT_EQ(root.random().next_u64(), oracle.next_u64());
+
+        ASSERT_TRUE(writeAsset("repair.animation", validConfig));
+        ASSERT_TRUE(root.reload());
+        manager.clear();
+        manager.add(std::move(standalone));
+        ASSERT_TRUE(manager.update(0.5f, region, 0));
+        ASSERT_EQ(manager.count(), 1u);
+        EXPECT_TRUE(manager.particle(0).animation);
     });
 
 const GameTestRegistration

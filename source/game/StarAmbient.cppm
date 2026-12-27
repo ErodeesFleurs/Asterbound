@@ -4,6 +4,7 @@ import star.format;
 import std;
 import star.string;
 import star.list;
+import star.set;
 import star.json;
 
 namespace Star {
@@ -61,7 +62,15 @@ public:
 
     void set_volume(float volume, float delay, float duration);
 private:
+    enum class TrackKind { Ambient, Weather, Manual };
+
+    [[nodiscard]] std::expected<std::shared_ptr<AudioInstance>, StarException>
+    update_tracks_(TrackKind kind, std::span<String const> tracks, int loops,
+                   std::optional<std::reference_wrapper<std::size_t>> failedIndex = {});
+
     Root& root_;
+    StringSet failedTracks_;
+    std::uint64_t trackGeneration_ = 0;
     std::shared_ptr<AudioInstance> currentTrack_;
     std::shared_ptr<AudioInstance> weatherTrack_;
     String currentTrackName_;

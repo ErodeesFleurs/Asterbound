@@ -3,6 +3,7 @@ import star.resource_graph;
 import star.json;
 import star.string;
 import star.format;
+import star.map;
 
 import star.particle;
 import star.assets;
@@ -124,7 +125,7 @@ ParticleDatabase::find_config_(String const& kind) const {
     if (auto config = configs_.find_ref(*key))
         return *config;
     return std::unexpected(
-        StarException(Star::format("Unknown particle definition with kind {}.", kind)));
+        MapException::format("Unknown particle definition with kind {}.", kind));
 }
 
 std::expected<ParticleVariantCreator, StarException>

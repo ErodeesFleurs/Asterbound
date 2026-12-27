@@ -920,6 +920,8 @@ private:
     List<Particle> callbackParticles_;
     List<std::tuple<String, float, float>> callbackSounds_;
     List<std::shared_ptr<AudioInstance>> hiddenLoopAudios_;
+    std::variant<std::monostate, List<Particle>, List<std::shared_ptr<AudioInstance>>>
+        rejectedEvents_;
     List<OverheadBar> presentationBars_;
     DirectivesGroup presentationHumanoidDirectives_;
 

@@ -19,18 +19,24 @@ import star.game_test;
 import star.game_types;
 import star.image;
 import star.json;
+import star.light_source;
 import star.list;
 import star.logging;
 import star.matrix3;
+import star.mixer;
 import star.movement_controller;
 import star.net_compatibility;
+import star.particle;
+import star.particle_database;
 import star.projectile;
 import star.projectile_database;
 import star.random;
 import star.root;
 import star.string;
 import star.string_view;
+import star.test_client_world;
 import star.vector;
+import star.world_client;
 import star.world_server;
 
 using namespace Star;
@@ -374,6 +380,186 @@ const GameTestRegistration PROJECTILE_PRESENTATION(
                              "sample a non-looping float rounding boundary"))
             return;
         draws(**legacyFloat, 1, 7, {4, 2});
+    });
+
+const GameTestRegistration PROJECTILE_MEDIA_ISOLATION(
+    "ProjectileLifecycle", "FailedMediaLeavesGameplayAndAcknowledgedEventsIntact",
+    [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        ASSERT_TRUE(File::write_file(String(R"({
+            "projectileName":"media-probe", "image":"/items/materials/dirt.png",
+            "speed":0, "timeToLive":10,
+            "movementSettings":{"collisionEnabled":false,"gravityEnabled":false}
+        })"), File::relative_to(overlay, "media-probe.projectile")));
+        auto settings = private_root_settings(fixture.root_settings(), *directory, overlay);
+        settings.assetsSettings.missingAudio.reset();
+        settings.mixRandomEntropy = false;
+        auto createdRoot = Root::create(std::move(settings));
+        ASSERT_TRUE(createdRoot) << createdRoot.error().what();
+        auto& root = **createdRoot;
+        TestClientWorld scene(root);
+        auto started = scene.start();
+        ASSERT_TRUE(started) << started.error().what();
+        auto& world = *scene.world();
+        auto catalog = root.content().get<ProjectileDatabase>();
+        ASSERT_TRUE(catalog);
+        auto particles = root.content().get<ParticleDatabase>();
+        ASSERT_TRUE(particles);
+        ASSERT_FALSE((*particles)->particle("missing-media-probe"));
+        struct Warnings final : LogSink {
+            std::atomic<unsigned> unknownParticle = 0;
+            std::atomic<bool> rejectNext = false;
+            std::expected<void, StarException> log(std::string_view text, LogLevel level) override {
+                if (level == LogLevel::Warn && text.contains("missing-media-probe")) {
+                    ++unknownParticle;
+                    if (rejectNext.exchange(false))
+                        return std::unexpected(JsonException("Warning sink refused event"));
+                }
+                return {};
+            }
+        };
+        auto warnings = std::make_shared<Warnings>();
+        warnings->set_level(LogLevel::Warn);
+        root.logger().add_sink(warnings);
+        struct Sink final : NullRenderCallback {
+            std::shared_ptr<AudioInstance> refused;
+            std::vector<std::shared_ptr<AudioInstance>> sounds;
+            StringList text;
+            unsigned redLights = 0;
+            bool rejectNext = false;
+            std::expected<void, StarException> add_light_source(LightSource light) override {
+                if (light.color == Vec3F(1, 0, 0))
+                    ++redLights;
+                return {};
+            }
+            std::expected<void, StarException> add_particle(Particle&& particle) override {
+                text.push_back(std::move(particle.string));
+                return {};
+            }
+            std::expected<void, StarException>
+            add_audio(std::shared_ptr<AudioInstance> sound) override {
+                if (std::exchange(rejectNext, false)) {
+                    refused = std::move(sound);
+                    return std::unexpected(JsonException("Audio sink refused event"));
+                }
+                sounds.push_back(std::move(sound));
+                return {};
+            }
+        } sink;
+        auto target = std::ref(static_cast<RenderCallback&>(sink));
+        auto parameters = Json::parse(R"({
+            "persistentAudio":"/sfx/interface/voice_on.ogg:invalid",
+            "periodicActions":[{"action":"actions","time":0,"repeat":true,"list":[
+                {"action":"particle","specification":"missing-media-probe"},
+                {"action":"light","color":"not-a-color"},
+                {"action":"sound","options":[]},
+                {"action":"sound","options":["/sfx/interface/voice_on.ogg:invalid",
+                                             "/sfx/interface/voice_on.ogg"]},
+                {"action":"light","color":[255,0,0]}
+            ]}],
+            "actionOnReap":[
+                {"action":"loop","count":2,"body":[
+                    {"action":"particle","specification":{"type":"text","text":"prefix"}},
+                    {"action":"sound","options":[false]},
+                    {"action":"projectile","type":"media-probe"}
+                ]},
+                {"action":"sound","options":["/sfx/interface/voice_on.ogg"]},
+                {"action":"particle","specification":{"type":"text","text":"tail"}}
+            ],
+            "actionOnTimeout":[{"action":"particle","specification":{"type":"text","text":"timeout"}}]
+        })");
+        ASSERT_TRUE(parameters);
+        auto shot = (*catalog)->create_projectile("media-probe", *parameters);
+        ASSERT_TRUE(shot) << shot.error().what();
+        (*shot)->set_initial_position({64, 64});
+        auto initialized = (*shot)->init(world, 16318, EntityMode::Master);
+        ASSERT_TRUE(initialized) << initialized.error().what();
+        auto cleanup = make_scope_exit([&] { EXPECT_TRUE((*shot)->uninit()); });
+
+        // Draw the same broken clip twice, then its healthy sibling. No rerolls,
+        // no loop from the bad persistent path and no repeated particle warning.
+        std::uint64_t seed = 0;
+        for (; seed < 128; ++seed) {
+            RandomSource probe(seed);
+            if (probe.uniform_uint(1) == 0 && probe.uniform_uint(1) == 0 &&
+                probe.uniform_uint(1) == 1)
+                break;
+        }
+        ASSERT_LT(seed, 128u);
+        RandomSource oracle(seed);
+        root.random().seed(seed);
+        for (unsigned tick = 1; tick <= 3; ++tick) {
+            (void)oracle.uniform_uint(1);
+            auto updated = (*shot)->update(1.0f / 60, tick);
+            ASSERT_TRUE(updated) << updated.error().what();
+            ASSERT_TRUE((*shot)->collect_render_events(sink));
+            ASSERT_TRUE((*shot)->render_light_sources(sink));
+            EXPECT_EQ(sink.redLights, tick);
+            EXPECT_EQ(sink.sounds.size(), tick == 3 ? 1u : 0u);
+        }
+        EXPECT_EQ(warnings->unknownParticle.load(), 1u);
+        EXPECT_EQ(root.random().next_u64(), oracle.next_u64());
+
+        auto before = world.entity_ids().size();
+        sink.rejectNext = true;
+        auto rejected = (*shot)->destroy(target);
+        ASSERT_FALSE(rejected);
+        EXPECT_TRUE(rejected.error().is<JsonException>());
+        EXPECT_EQ(world.entity_ids().size(), before + 2);
+        EXPECT_EQ(sink.text, (StringList{"prefix", "prefix"}));
+        ASSERT_TRUE((*shot)->destroy(target));
+        ASSERT_TRUE((*shot)->destroy(target));
+        EXPECT_EQ(world.entity_ids().size(), before + 2);
+        EXPECT_EQ(sink.text, (StringList{"prefix", "prefix", "tail", "timeout"}));
+        ASSERT_EQ(sink.sounds.size(), 2u);
+        EXPECT_EQ(sink.sounds.back(), sink.refused);
+
+        auto malformed = Json::parse(R"({"actionOnReap":[
+            {"action":"particle","specification":false},
+            {"action":"sound","options":["/sfx/interface/voice_on.ogg"]},
+            {"action":"projectile","type":false},
+            {"action":"particle","specification":{"type":"text","text":"unreachable"}}
+        ]})");
+        ASSERT_TRUE(malformed);
+        auto strict = (*catalog)->create_projectile("media-probe", *malformed);
+        ASSERT_TRUE(strict);
+        ASSERT_TRUE((*strict)->init(world, 16319, EntityMode::Master));
+        auto closeStrict = make_scope_exit([&] { EXPECT_TRUE((*strict)->uninit()); });
+        sink.rejectNext = true;
+        auto combined = (*strict)->destroy(target);
+        ASSERT_FALSE(combined);
+        EXPECT_TRUE(combined.error().has_related_error());
+        auto gameplay = (*strict)->destroy(target);
+        ASSERT_FALSE(gameplay);
+        EXPECT_TRUE(gameplay.error().is<JsonException>());
+        EXPECT_FALSE(gameplay.error().has_related_error());
+        ASSERT_EQ(sink.sounds.size(), 3u);
+        EXPECT_EQ(sink.sounds.back(), sink.refused);
+        EXPECT_EQ(sink.text, (StringList{"prefix", "prefix", "tail", "timeout"}));
+
+        // A replica only runs the visual half of spawnMonster. A failed warning
+        // must still interrupt the action cursor, without caching the rejection.
+        auto remote = Json::parse(R"({"actionOnReap":[
+            {"action":"spawnmonster","type":"unused","particle":false},
+            {"action":"particle","specification":"missing-media-probe"},
+            {"action":"particle","specification":{"type":"text","text":"replica"}}
+        ]})");
+        ASSERT_TRUE(remote);
+        auto replica = (*catalog)->create_projectile("media-probe", *remote);
+        ASSERT_TRUE(replica);
+        ASSERT_TRUE((*replica)->init(world, 16320, EntityMode::Slave));
+        auto closeReplica = make_scope_exit([&] { EXPECT_TRUE((*replica)->uninit()); });
+        warnings->rejectNext = true;
+        auto failedWarning = (*replica)->destroy(target);
+        ASSERT_FALSE(failedWarning);
+        EXPECT_TRUE(failedWarning.error().has_related_error());
+        EXPECT_EQ(sink.text, (StringList{"prefix", "prefix", "tail", "timeout"}));
+        ASSERT_TRUE((*replica)->destroy(target));
+        EXPECT_EQ(warnings->unknownParticle.load(), 3u);
+        EXPECT_EQ(sink.text, (StringList{"prefix", "prefix", "tail", "timeout", "replica"}));
     });
 
 }  // namespace

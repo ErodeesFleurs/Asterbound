@@ -487,8 +487,8 @@ const GameTestRegistration OUTPUT_RETRY(
         mix_cancelled(*fixture.root, replacementSink.accepted[0]);
     });
 
-const GameTestRegistration AUDIO_ASSET_RETRY(
-    "SongbookTest", "MissingVoiceRetriesInPlaceThenExpiresWithoutBlockingGoodSuffix",
+const GameTestRegistration AUDIO_ASSET_ISOLATION(
+    "SongbookTest", "MissingVoiceSkipsOnlyItsNoteAndReloadRestoresFuturePlayback",
     [](GameTest& test) {
         SongbookFixture fixture;
         if (!fixture.initialize(test))
@@ -506,15 +506,15 @@ const GameTestRegistration AUDIO_ASSET_RETRY(
                            "collect sounds around a real sample load error");
         };
         PUBLISHER.play(*book, score("Q:300\nC D E"), "sample-retry");
-        if (!check(!tick(*book, 0) && collect() && sink.accepted.size() == 1 &&
-                       is_sample(sink.accepted[0], BASE_FRAMES),
-                   "one bad WAV holds its cursor without losing the delivered prefix") ||
-            !check(!tick(*book, 1) && collect() && sink.attempts == 1,
-                   "an unchanged error retries the same note, not the prefix"))
+        if (!check(tick(*book, 0) && collect() && sink.accepted.size() == 2 &&
+                       is_sample(sink.accepted[0], BASE_FRAMES) &&
+                       is_sample(sink.accepted[1], CLEAR_FRAMES),
+                   "one bad WAV does not hold the due suffix") ||
+            !check(tick(*book, 1) && collect() && sink.attempts == 2,
+                   "neither accepted notes nor the missing sample replay"))
             return;
 
-        // Both books see the same repair. The first book's D starts at 200 ms;
-        // this one's first ^D starts at zero and its next ^D at 2000 ms.
+        // The same sample is due at zero and again at 2000 ms.
         auto expiring = fixture.songbook();
         if (!expiring)
             return;
@@ -524,17 +524,11 @@ const GameTestRegistration AUDIO_ASSET_RETRY(
             return checked(expiring->collect_render_events(expirySink),
                            "collect surviving nonexpired output");
         };
-        if (!check(!tick(*expiring, 999) && pullExpiry() && expirySink.attempts == 0,
-                   "permanent sample failure initially holds its suffix") ||
-            !check(!tick(*expiring, 1000) && pullExpiry() && expirySink.attempts == 0,
-                   "a note exactly one second late is still retried"))
-            return;
-        if (!checked(tick(*expiring, 1001),
-                     "cross the one-second horizon without retrying the expired sample") ||
+        if (!checked(tick(*expiring, 999), "schedule the surviving late note") ||
             !pullExpiry() ||
             !check(expirySink.accepted.size() == 1 &&
                        is_sample(expirySink.accepted[0], CLEAR_FRAMES),
-                   "expiry consumes only the failed note and publishes the due suffix"))
+                   "a missing first sample does not block the next note"))
             return;
         Mixer suffix(fixture.root->logger(), SAMPLE_RATE, 1);
         std::array<std::int16_t, 20> output;
@@ -546,12 +540,8 @@ const GameTestRegistration AUDIO_ASSET_RETRY(
             !fixture.write_wave("songprobe/late.wav", LATE_FRAMES) ||
             !fixture.write_wave("songprobe/never.wav", REPAIRED_FRAMES) || !fixture.reload())
             return;
-        if (!checked(tick(*book, 1001), "reload the pre-indexed sample and retry it in place") ||
-            !collect() ||
-            !check(sink.accepted.size() == 3 && is_sample(sink.accepted[1], LATE_FRAMES) &&
-                       is_sample(sink.accepted[2], CLEAR_FRAMES),
-                   "repair emits the original failed note exactly once, ahead of the good "
-                   "suffix") ||
+        if (!checked(tick(*book, 1001), "tick after repairing the sample") || !collect() ||
+            !check(sink.attempts == 2, "repair must not resurrect a skipped note") ||
             !checked(tick(*expiring, 1499), "tick after the expired sample becomes readable") ||
             !pullExpiry() ||
             !check(expirySink.attempts == 1,

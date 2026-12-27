@@ -60,6 +60,7 @@ import star.animation;
 import star.particle;
 import star.lua_components;
 import star.effect_emitter;
+import star.event_isolation;
 import star.projectile;
 import star.damage_types;
 import star.world_geometry;
@@ -214,6 +215,19 @@ std::expected<Json, StarException> Projectile::config_value(String const& name,
     return parameters_.query(name, *fallback);
 }
 
+namespace {
+
+std::expected<std::shared_ptr<AudioInstance>, StarException>
+projectile_audio(Assets const& assets, String const& path, std::shared_ptr<AssetOrigin const> origin) {
+    AssetReferenceScope reference(std::move(origin));
+    auto clip = assets.audio(path);
+    if (!clip)
+        return std::unexpected(std::move(clip.error()));
+    return AudioInstance::create(**clip);
+}
+
+}  // namespace
+
 std::expected<void, StarException> Projectile::init(World& world, EntityId entityId,
                                                     EntityMode mode) {
     auto result948 = Entity::init(world, entityId, mode);
@@ -323,18 +337,16 @@ std::expected<void, StarException> Projectile::init(World& world, EntityId entit
 
     auto const& audioFile = persistentAudioFile_ ? *persistentAudioFile_ : config_->persistentAudio;
     if (world.is_client() && !audioFile.empty()) {
-        auto result973 = this->root().assets();
-        if (!result973)
-            return std::unexpected(std::move(result973.error()));
-        AssetReferenceScope reference(persistentAudioFile_ ? nullptr : config_->origin);
-        auto result974 = (*result973)->audio(audioFile);
-        if (!result974)
-            return std::unexpected(std::move(result974.error()));
-        auto result1276 = AudioInstance::create(*std::move(*result974));
-        if (!result1276)
-            return std::unexpected(std::move(result1276.error()));
+        auto assets = root().assets();
+        if (!assets)
+            return std::unexpected(std::move(assets.error()));
+        auto audio = projectile_audio(**assets, audioFile,
+                                      persistentAudioFile_ ? nullptr : config_->origin);
+        if (!audio)
+            return recover_event_error(root().logger(), "Starting projectile persistent audio",
+                                       std::move(audio.error()));
         auto& state = presentation_state_();
-        state.audio = std::move(*result1276);
+        state.audio = std::move(*audio);
         state.audio->set_loops(-1);
         state.audio->set_position(position());
         state.pending.push_back(state.audio);
@@ -430,9 +442,8 @@ Projectile::destroy(std::optional<std::reference_wrapper<RenderCallback>> render
         if (renderCallback) {
             auto collected = collect_pending_render_events_(renderCallback->get());
             if (!collected)
-                return std::unexpected(failed.error().with_context(
-                    Star::format("Also failed collecting projectile presentation events: {}",
-                                 collected.error().what())));
+                return std::unexpected(failed.error().with_related(
+                    collected.error(), "Also failed collecting projectile presentation events"));
         }
         return failed;
     };
@@ -1039,28 +1050,18 @@ MovementController& Projectile::movement_controller() {
     return *movementController_;
 }
 
-std::expected<List<Particle>, StarException> Projectile::spark_block_(Root& rootContext,
-                                                                      World& world,
-                                                                      Vec2I const& position,
-                                                                      Vec2F const& damageSource) {
-    auto& root = rootContext;
-    auto result885 = root.assets();
-    if (!result885)
-        return std::unexpected(std::move(result885.error()));
-    auto assets = std::move(*result885);
-    auto result886 = root.content().get<MaterialDatabase>();
-    if (!result886)
-        return std::unexpected(std::move(result886.error()));
-    auto materialDatabase = std::move(*result886);
-
-    auto result887 = assets->json("/client.config:blockDamageParticle");
+std::expected<List<Particle>, StarException>
+Projectile::spark_block_(Root& rootContext, World& world, Assets const& assets,
+                         MaterialDatabase const& materials, Vec2I const& position,
+                         Vec2F const& damageSource) {
+    auto result887 = assets.json("/client.config:blockDamageParticle");
     if (!result887)
         return std::unexpected(std::move(result887.error()));
     auto result888 = Particle::create(rootContext, std::move(*result887));
     if (!result888)
         return std::unexpected(std::move(result888.error()));
     auto blockDamageParticle = std::move(*result888);
-    auto result889 = assets->json("/client.config:blockDamageParticleVariance");
+    auto result889 = assets.json("/client.config:blockDamageParticleVariance");
     if (!result889)
         return std::unexpected(std::move(result889.error()));
     auto result890 = Particle::create(rootContext, std::move(*result889));
@@ -1077,10 +1078,16 @@ std::expected<List<Particle>, StarException> Projectile::spark_block_(Root& root
             particle.position += center_of_tile(position);
             particle.velocity = particle.velocity.magnitude() *
                                 vnorm(world.geometry().diff(damageSource, particle.position));
-            auto result892 = materialDatabase->material_particle_color(material, hueShift);
-            if (!result892)
-                return std::unexpected(std::move(result892.error()));
-            particle.color = std::move(*result892);
+            auto color = materials.material_particle_color(material, hueShift);
+            if (!color) {
+                auto skipped = recover_event_error(rootContext.logger(),
+                                                   "Reading projectile spark color",
+                                                   std::move(color.error()));
+                if (!skipped)
+                    return std::unexpected(std::move(skipped.error()));
+                continue;
+            }
+            particle.color = *color;
             particle.apply_variance(rootContext, blockDamageVariance);
 
             particle.approach += Vec2F(0.0f, 5.0f);
@@ -1263,6 +1270,39 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
         if (!file.origin)
             file.origin = file.assets.origin(file.path.basePath);
         return file.origin;
+    };
+
+    // A repeating action can mix gameplay and media, and a sound pool can mix
+    // good and bad clips. Remember only the failed leaf and its actual selection.
+    auto mediaRejected = [&] {
+        if (!presentation_ || !presentation_->rejectedMedia)
+            return false;
+        auto& failed = *presentation_->rejectedMedia;
+        if (failed.generation != root().assets_generation()) {
+            presentation_->rejectedMedia.reset();
+            return false;
+        }
+        return std::ranges::any_of(failed.entries, [&](auto const& entry) {
+            return entry.second == progress.selected && entry.first == action;
+        });
+    };
+    auto rejectMedia = [&](StarException error) -> std::expected<void, StarException> {
+        auto skipped = recover_event_error(
+            root().logger(), Star::format("Projectile '{}' {} action", config_->typeName, command),
+            std::move(error));
+        if (!skipped)
+            return skipped;
+        auto& failed = presentation_state_().rejectedMedia;
+        if (!failed) {
+            failed = std::make_unique<RejectedMedia>();
+            failed->generation = root().assets_generation();
+        }
+        // Lua processAction can supply fresh definitions throughout a projectile's life.
+        constexpr std::size_t MAX_REJECTED_MEDIA = 32;
+        if (failed->entries.size() == MAX_REJECTED_MEDIA)
+            failed->entries.erase(failed->entries.begin());
+        failed->entries.emplace_back(action, progress.selected);
+        return {};
     };
 
     auto runWorldAction = [&]<std::invocable<World&> Operation>(int delaySteps, Operation operation)
@@ -1761,26 +1801,25 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
         });
 
     } else if (command == "spark") {
-        auto result821 = world();
-        if (!result821)
-            return std::unexpected(std::move(result821.error()));
-        if (!result821->get().is_client())
+        auto currentWorld = world();
+        if (!currentWorld)
+            return std::unexpected(std::move(currentWorld.error()));
+        auto& target = currentWorld->get();
+        if (!target.is_client() || !flight_.get().collided ||
+            target.material(collisionTile_, TileLayer::Foreground) == EMPTY_MATERIAL_ID ||
+            mediaRejected())
             return {};
 
-        auto result822 = world();
-        if (!result822)
-            return std::unexpected(std::move(result822.error()));
-        auto collisionMaterial = result822->get().material(collisionTile_, TileLayer::Foreground);
-        if (!flight_.get().collided || collisionMaterial == EMPTY_MATERIAL_ID)
-            return {};
-
-        auto result823 = world();
-        if (!result823)
-            return std::unexpected(std::move(result823.error()));
-        auto result824 = spark_block_(this->root(), result823->get(), collisionTile_, position());
-        if (!result824)
-            return std::unexpected(std::move(result824.error()));
-        for (auto& particle : std::move(*result824)) {
+        auto assets = root().assets();
+        if (!assets)
+            return std::unexpected(std::move(assets.error()));
+        auto materials = root().content().get<MaterialDatabase>();
+        if (!materials)
+            return std::unexpected(std::move(materials.error()));
+        auto sparks = spark_block_(root(), target, **assets, **materials, collisionTile_, position());
+        if (!sparks)
+            return rejectMedia(std::move(sparks.error()));
+        for (auto& particle : *sparks) {
             // enable trails and such
             particle.approach += Vec2F(0.0f, 5.0f);
             particle.velocity += Vec2F(this->root().random().uniform_float() - 0.5f,
@@ -1796,28 +1835,28 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
         }
 
     } else if (command == "particle") {
-        auto result825 = world();
-        if (!result825)
-            return std::unexpected(std::move(result825.error()));
-        if (!result825->get().is_client())
+        auto currentWorld = world();
+        if (!currentWorld)
+            return std::unexpected(std::move(currentWorld.error()));
+        if (!currentWorld->get().is_client() || mediaRejected())
             return {};
 
-        auto result826 = this->root().content().get<ParticleDatabase>();
-        if (!result826)
-            return std::unexpected(std::move(result826.error()));
-        auto result827 = parameters.get("specification");
-        if (!result827)
-            return std::unexpected(std::move(result827.error()));
+        auto particles = root().content().get<ParticleDatabase>();
+        if (!particles)
+            return std::unexpected(std::move(particles.error()));
+        auto specification = parameters.get("specification");
+        if (!specification)
+            return rejectMedia(std::move(specification.error()));
+        auto rotate = parameters.get<bool>("rotate", false);
+        if (!rotate)
+            return rejectMedia(std::move(rotate.error()));
         AssetReferenceScope reference(mediaOrigin());
-        auto result828 = std::move(*result826)->particle(std::move(*result827));
-        if (!result828)
-            return std::unexpected(std::move(result828.error()));
-        Particle particle = std::move(*result828);
+        auto created = (*particles)->particle(*specification);
+        if (!created)
+            return rejectMedia(std::move(created.error()));
+        Particle particle = std::move(*created);
         particle.position = particle.position.rotate(movementController_->rotation());
-        auto result829 = parameters.get<bool>("rotate", false);
-        if (!result829)
-            return std::unexpected(std::move(result829.error()));
-        if (std::move(*result829)) {
+        if (*rotate) {
             particle.rotation = movementController_->rotation();
             particle.velocity = particle.velocity.rotate(movementController_->rotation());
         }
@@ -1935,25 +1974,23 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
             progress.index = 1;
         }
 
-        auto result850 = world();
-        if (!result850)
-            return std::unexpected(std::move(result850.error()));
-        bool condition852 = static_cast<bool>(result850->get().is_client());
-        if (condition852) {
-            auto result851 = parameters.contains("particle");
-            if (!result851)
-                return std::unexpected(std::move(result851.error()));
-            condition852 = static_cast<bool>(std::move(*result851));
-        }
-        if (condition852) {
-            auto result853 = parameters.get<JsonObject>("particle");
-            if (!result853)
-                return std::unexpected(std::move(result853.error()));
+        auto currentWorld = world();
+        if (!currentWorld)
+            return std::unexpected(std::move(currentWorld.error()));
+        if (!currentWorld->get().is_client() || mediaRejected())
+            return {};
+        auto specification = parameters.find("particle");
+        if (!specification)
+            return rejectMedia(std::move(specification.error()));
+        if (*specification) {
+            auto object = (*specification)->get().object_ptr();
+            if (!object)
+                return rejectMedia(std::move(object.error()));
             AssetReferenceScope reference(mediaOrigin());
-            auto result854 = Particle::create(root(), std::move(*result853));
-            if (!result854)
-                return std::unexpected(std::move(result854.error()));
-            auto particle = std::move(*result854);
+            auto created = Particle::create(root(), (*specification)->get());
+            if (!created)
+                return rejectMedia(std::move(created.error()));
+            auto particle = std::move(*created);
             particle.translate(position());
             particle.velocity += referenceVelocity_.value_or(Vec2F{});
             presentation_state_().pending.push_back(std::move(particle));
@@ -1990,61 +2027,60 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
         });
 
     } else if (command == "sound") {
-        auto result862 = world();
-        if (!result862)
-            return std::unexpected(std::move(result862.error()));
-        if (!result862->get().is_client())
+        auto currentWorld = world();
+        if (!currentWorld)
+            return std::unexpected(std::move(currentWorld.error()));
+        if (!currentWorld->get().is_client() || mediaRejected())
             return {};
 
-        auto result863 = this->root().assets();
-        if (!result863)
-            return std::unexpected(std::move(result863.error()));
+        auto assets = root().assets();
+        if (!assets)
+            return std::unexpected(std::move(assets.error()));
         if (!progress.selected) {
             auto options = parameters.get("options").and_then(
                 [](Json const& value) { return value.array_ptr(); });
             if (!options)
-                return std::unexpected(std::move(options.error()));
+                return rejectMedia(std::move(options.error()));
+            if ((*options)->empty())
+                return rejectMedia(JsonException("Projectile sound has no options"));
             auto selected = root().random().sample_ref(**options);
             if (!selected)
                 return std::unexpected(std::move(selected.error()));
             progress.selected.emplace(selected->get());
+            if (mediaRejected())
+                return {};
         }
         auto soundPath = progress.selected->as<String>();
         if (!soundPath)
-            return std::unexpected(std::move(soundPath.error()));
-        AssetReferenceScope reference(mediaOrigin());
-        auto result866 = (*result863)->audio(*soundPath);
-        if (!result866)
-            return std::unexpected(std::move(result866.error()));
-        auto result1275 = AudioInstance::create(*std::move(*result866));
-        if (!result1275)
-            return std::unexpected(std::move(result1275.error()));
-        std::shared_ptr<AudioInstance> sound = std::move(*result1275);
-        sound->set_position(position());
-        auto result867 = parameters.get<float>("volume", 1.0f);
-        if (!result867)
-            return std::unexpected(std::move(result867.error()));
-        sound->set_volume(std::move(*result867));
-        auto result868 = parameters.get<float>("pitch", 1.0f);
-        if (!result868)
-            return std::unexpected(std::move(result868.error()));
-        sound->set_pitch_multiplier(std::move(*result868));
-        presentation_state_().pending.push_back(std::move(sound));
+            return rejectMedia(std::move(soundPath.error()));
+        auto sound = projectile_audio(**assets, *soundPath, mediaOrigin());
+        if (!sound)
+            return rejectMedia(std::move(sound.error()));
+        auto volume = parameters.get<float>("volume", 1.0f);
+        if (!volume)
+            return rejectMedia(std::move(volume.error()));
+        auto pitch = parameters.get<float>("pitch", 1.0f);
+        if (!pitch)
+            return rejectMedia(std::move(pitch.error()));
+        (*sound)->set_position(position());
+        (*sound)->set_volume(*volume);
+        (*sound)->set_pitch_multiplier(*pitch);
+        presentation_state_().pending.push_back(std::move(*sound));
 
     } else if (command == "light") {
         auto currentWorld = world();
         if (!currentWorld)
             return std::unexpected(std::move(currentWorld.error()));
-        if (!currentWorld->get().is_client())
+        if (!currentWorld->get().is_client() || mediaRejected())
             return {};
 
         auto color =
             parameters.get("color").and_then([](Json const& value) { return value.as<Color>(); });
         if (!color)
-            return std::unexpected(std::move(color.error()));
+            return rejectMedia(std::move(color.error()));
         auto point = parameters.get<bool>("pointLight", true);
         if (!point)
-            return std::unexpected(std::move(point.error()));
+            return rejectMedia(std::move(point.error()));
         presentation_state_().pending.push_back(
             LightSource{position(), color->to_rgb_f(),
                         *point ? LightType::Point : LightType::Spread});

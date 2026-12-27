@@ -2,6 +2,11 @@ import std;
 import star.string;
 import star.list;
 import star.assets;
+import star.file;
+import star.format;
+import star.logging;
+import star.random;
+import star.test_assets;
 import star.mixer;
 import star.root;
 import star.ambient;
@@ -30,11 +35,94 @@ const GameTestRegistration AMBIENT_TRACK_FAILURE(
         auto sample = manager.update_tracks(tracks, 0, std::ref(failed));
         ASSERT_TRUE(sample && *sample);
         EXPECT_EQ((*sample)->loops(), 0);
-        auto strict = std::make_shared<AmbientNoisesDescription const>(AmbientTrackGroup{},
-                                                                       AmbientTrackGroup(
-                                                                           {healthy + ":frame"}));
-        manager.cancel_all();
-        EXPECT_FALSE(manager.update_ambient(strict, false));
+    });
+
+const GameTestRegistration AMBIENT_BAD_CHOICES(
+    "AmbientTest", "SkipsFailedPathsUntilReloadWithoutBlockingSiblings", [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto root = effect_test_root(fixture, *directory, {{"broken.wav", "invalid audio"}});
+        ASSERT_TRUE(root) << root.error().what();
+        auto assets = (*root)->assets();
+        ASSERT_TRUE(assets);
+        ASSERT_TRUE((*assets)->audio("/loop.wav"));
+        ASSERT_FALSE((*assets)->audio("/broken.wav"));
+        AmbientManager manager(**root);
+        StringList broken{"/broken.wav", "/broken.wav"};
+        auto description = std::make_shared<AmbientNoisesDescription const>(
+            AmbientTrackGroup({"/broken.wav", "/loop.wav"}), AmbientTrackGroup(broken), 3);
+        auto night = manager.update_ambient(description, false);
+        ASSERT_TRUE(night) << night.error().what();
+        EXPECT_FALSE(*night);
+        auto& random = (*root)->random();
+        auto state = random.capture_state();
+        auto retry = manager.update_ambient(description, false);
+        ASSERT_TRUE(retry);
+        EXPECT_FALSE(*retry);
+        EXPECT_EQ(random.capture_state(), state);
+        std::size_t failed = broken.size();
+        EXPECT_FALSE(manager.update_tracks(broken, 0, std::ref(failed)));
+        EXPECT_LT(failed, broken.size());
+        auto day = manager.update_ambient(description, true);
+        ASSERT_TRUE(day && *day);
+        EXPECT_EQ((*day)->loops(), 3);
+
+        // Place another bad choice at the first draw, requiring a usable sibling
+        // in the same weather update rather than another frame.
+        StringList weather{"/loop.wav", "/loop.wav"};
+        state = random.capture_state();
+        weather[random.uniform_uint(1)] = "/loop.wav:frame";
+        random.restore_state(state);
+        auto rain = manager.update_weather(weather);
+        ASSERT_TRUE(rain && *rain);
+        EXPECT_EQ((*rain)->loops(), -1);
+        StringList badWeather{"/loop.wav:frame"};
+        state = random.capture_state();
+        auto stopped = manager.update_weather(badWeather);
+        ASSERT_TRUE(stopped);
+        EXPECT_FALSE(*stopped);
+        EXPECT_EQ(random.capture_state(), state);
+
+        auto wave = std::bit_cast<std::array<char, PCM_TEST_WAVE.size()>>(PCM_TEST_WAVE);
+        ASSERT_TRUE(File::write_file(std::span<char const>(wave),
+                                     File::relative_to(*directory, "assets/broken.wav")));
+        ASSERT_TRUE((*root)->hot_reload());
+        auto repaired = (*root)->assets();
+        ASSERT_TRUE(repaired);
+        ASSERT_TRUE((*repaired)->audio("/broken.wav"));
+        auto resumed = manager.update_ambient(description, false);
+        ASSERT_TRUE(resumed && *resumed);
+        EXPECT_NE(*resumed, *day);
+        EXPECT_EQ((*resumed)->loops(), 3);
+    });
+
+const GameTestRegistration AMBIENT_WARNING_FAILURE(
+    "AmbientTest", "FailedWarningDoesNotConsumeTheChoice", [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto root = effect_test_root(fixture, *directory, {});
+        ASSERT_TRUE(root);
+        class WarningSink : public LogSink {
+        public:
+            std::expected<void, StarException> log(std::string_view message, LogLevel level) override {
+                if (level == LogLevel::Warn && message.contains("/loop.wav:frame") && ++calls == 1)
+                    return std::unexpected(StarException("rejected ambient warning"));
+                return {};
+            }
+            unsigned calls = 0;
+        };
+        auto sink = std::make_shared<WarningSink>();
+        sink->set_level(LogLevel::Warn);
+        (*root)->logger().add_sink(sink);
+        AmbientManager manager(**root);
+        StringList tracks{"/loop.wav:frame"};
+        auto failed = manager.update_weather(tracks);
+        ASSERT_FALSE(failed);
+        EXPECT_TRUE(std::string_view(failed.error().what()).contains("rejected ambient warning"));
+        auto skipped = manager.update_weather(tracks);
+        ASSERT_TRUE(skipped);
+        EXPECT_FALSE(*skipped);
+        EXPECT_EQ(sink->calls, 2u);
     });
 
 const GameTestRegistration

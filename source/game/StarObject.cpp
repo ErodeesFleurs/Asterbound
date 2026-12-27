@@ -93,6 +93,7 @@ import star.particle;
 
 import star.light_source;
 import star.entity_rendering;
+import star.event_isolation;
 import star.lua_game_converters;
 import star.treasure;
 
@@ -784,6 +785,7 @@ std::expected<void, StarException> Object::uninit() {
     }
     if (emission_.loop)
         emission_.loop->stop();
+    emission_.loopFailed = false;
     renderEventCollection_.reset();
     remember(Entity::uninit());
     if (error)
@@ -1343,21 +1345,21 @@ Object::destroy(std::optional<std::reference_wrapper<RenderCallback>> renderCall
         if (!soundResult)
             return std::unexpected(std::move(soundResult.error()));
         auto const& sound = soundResult->get();
-        auto audioResult = [&] {
+        auto instance = [&] {
             AssetReferenceScope reference(config_->origin);
-            return assets->audio(sound);
+            return assets->audio(sound).and_then(
+                [](auto const& sample) { return AudioInstance::create(*sample); });
         }();
-        if (!audioResult)
-            return std::unexpected(std::move(audioResult.error()));
-        auto audio = std::move(*audioResult);
-        auto instanceResult = AudioInstance::create(*audio);
-        if (!instanceResult)
-            return std::unexpected(std::move(instanceResult.error()));
-        auto instance = std::move(*instanceResult);
-        instance->translate(position());
-        auto operation9 = renderCallback->get().add_audio(std::move(instance));
-        if (!operation9)
-            return std::unexpected(std::move(operation9.error()));
+        if (!instance) {
+            if (auto recovered = recover_event_error(root().logger(), "Skipping object smash sound",
+                                                     std::move(instance.error()));
+                !recovered)
+                return recovered;
+        } else {
+            (*instance)->translate(position());
+            if (auto submitted = renderCallback->get().add_audio(std::move(*instance)); !submitted)
+                return submitted;
+        }
     }
     if (renderCallback && doSmash && !config_->smashParticles.empty()) {
         auto particlesDatabaseResult = root().content().get<ParticleDatabase>();
@@ -1365,36 +1367,26 @@ Object::destroy(std::optional<std::reference_wrapper<RenderCallback>> renderCall
             return std::unexpected(std::move(particlesDatabaseResult.error()));
         auto particlesDatabase = std::move(*particlesDatabaseResult);
         List<Particle> particles;
-        for (auto const& config : config_->smashParticles) {
-            auto particleConfigResult = config.get("particle");
-            if (!particleConfigResult)
-                return std::unexpected(std::move(particleConfigResult.error()));
-            auto particleConfig = std::move(*particleConfigResult);
+        auto appendBurst = [&](Json const& config) -> std::expected<void, StarException> {
             AssetReferenceScope reference(config_->origin);
-            auto creatorResult = particlesDatabase->particle_creator(particleConfig, config_->path);
-            if (!creatorResult)
-                return std::unexpected(std::move(creatorResult.error()));
-            auto creator = std::move(*creatorResult);
-            auto countResult = config.get<std::uint64_t>("count", 1);
-            if (!countResult)
-                return std::unexpected(std::move(countResult.error()));
-            auto count = std::move(*countResult);
-            auto offsetConfigResult = config.get("offset", JsonArray{0, 0});
-            if (!offsetConfigResult)
-                return std::unexpected(std::move(offsetConfigResult.error()));
-            auto offsetConfig = std::move(*offsetConfigResult);
-            auto offsetResult = offsetConfig.as<Vec2F>();
-            if (!offsetResult)
-                return std::unexpected(std::move(offsetResult.error()));
-            auto offset = std::move(*offsetResult);
-            auto flipResult = config.get<bool>("flip", false);
-            if (!flipResult)
-                return std::unexpected(std::move(flipResult.error()));
-            auto flip = std::move(*flipResult);
-            for (unsigned i = 0; i < count; ++i) {
-                Particle particle = creator();
-                particle.position += offset;
-                if (flip)
+            auto creator = config.get("particle").and_then([&](Json const& spec) {
+                return particlesDatabase->particle_creator(spec, config_->path);
+            });
+            if (!creator)
+                return std::unexpected(std::move(creator.error()));
+            auto count = config.get<std::uint64_t>("count", 1);
+            if (!count)
+                return std::unexpected(std::move(count.error()));
+            auto offset = config.get<Vec2F>("offset", Vec2F());
+            if (!offset)
+                return std::unexpected(std::move(offset.error()));
+            auto flip = config.get<bool>("flip", false);
+            if (!flip)
+                return std::unexpected(std::move(flip.error()));
+            for (std::uint64_t i = 0; i < *count; ++i) {
+                Particle particle = (*creator)();
+                particle.position += *offset;
+                if (*flip)
                     particle.flip = !particle.flip;
                 if (direction_.get() == Direction::Left) {
                     particle.position[0] *= -1;
@@ -1404,10 +1396,19 @@ Object::destroy(std::optional<std::reference_wrapper<RenderCallback>> renderCall
                 particle.translate(position() + volume().center());
                 particles.push_back(std::move(particle));
             }
+            return {};
+        };
+        for (auto const& config : config_->smashParticles) {
+            if (auto burst = appendBurst(config); !burst) {
+                if (auto recovered = recover_event_error(root().logger(),
+                                                         "Skipping object smash particle",
+                                                         std::move(burst.error()));
+                    !recovered)
+                    return recovered;
+            }
         }
-        auto operation10 = renderCallback->get().add_particles(std::move(particles));
-        if (!operation10)
-            return std::unexpected(std::move(operation10.error()));
+        if (auto submitted = renderCallback->get().add_particles(std::move(particles)); !submitted)
+            return submitted;
     }
     if (emission_.loop)
         emission_.loop->stop(1.0f);
@@ -2678,9 +2679,16 @@ std::expected<void, StarException> Object::collect_particles_(RenderCallback& re
             auto const& timer = emission_.timers[events.nextItem];
             if (emitter.particleEmissionRate <= 0.0f || !timer || !timer->ready())
                 continue;
-            if (emitter.placeInSpaces && orientation->spaces.empty())
-                return std::unexpected(
-                    ObjectException("Cannot emit a particle in an empty object space list"));
+            if (emitter.placeInSpaces && orientation->spaces.empty()) {
+                auto skipped = recover_event_error<ObjectException>(
+                    root().logger(), "Skipping object particle emitter",
+                    ObjectException::format("Cannot emit particle {} in empty spaces of '{}'",
+                                            events.nextItem, config_->name));
+                if (!skipped)
+                    return skipped;
+                emission_.arm(events.nextItem, std::nullopt);
+                continue;
+            }
             auto particle = emitter.particle;
             particle.apply_variance(root(), emitter.particleVariance);
             if (emitter.placeInSpaces) {
@@ -2715,6 +2723,7 @@ std::expected<void, StarException> Object::collect_sounds_(RenderCallback& rende
                                                            RenderEventCollection& events) {
     using Audio = RenderEventCollection::Audio;
     if (!soundEffectEnabled_.get()) {
+        emission_.loopFailed = false;
         if (emission_.loop)
             emission_.loop->stop();
         if (std::holds_alternative<Audio>(events.pending))
@@ -2729,27 +2738,36 @@ std::expected<void, StarException> Object::collect_sounds_(RenderCallback& rende
         events.pending.emplace<std::monostate>();
         return {};
     }
-    if (config_->soundEffect.empty() || (emission_.loop && !emission_.loop->finished()))
+    if (config_->soundEffect.empty() || emission_.loopFailed ||
+        (emission_.loop && !emission_.loop->finished()))
         return {};
     auto assets = root().assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    auto audio = [&] {
+    auto prepared = [&]() -> std::expected<Audio, StarException> {
         AssetReferenceScope reference(config_->origin);
-        return (*assets)->audio(config_->soundEffect);
+        auto audio = (*assets)->audio(config_->soundEffect);
+        if (!audio)
+            return std::unexpected(std::move(audio.error()));
+        auto sound = AudioInstance::create(**audio);
+        if (!sound)
+            return std::unexpected(std::move(sound.error()));
+        (*sound)->set_loops(-1);
+        auto duration = (*sound)->total_time();
+        if (!duration)
+            return std::unexpected(std::move(duration.error()));
+        if (auto sought = (*sound)->seek_time(root().random().uniform_float() * *duration); !sought)
+            return std::unexpected(std::move(sought.error()));
+        return sound;
     }();
-    if (!audio)
-        return std::unexpected(std::move(audio.error()));
-    auto soundResult = AudioInstance::create(**audio);
-    if (!soundResult)
-        return std::unexpected(std::move(soundResult.error()));
-    auto sound = std::move(*soundResult);
-    sound->set_loops(-1);
-    auto duration = sound->total_time();
-    if (!duration)
-        return std::unexpected(std::move(duration.error()));
-    if (auto sought = sound->seek_time(root().random().uniform_float() * *duration); !sought)
-        return sought;
+    if (!prepared) {
+        auto skipped = recover_event_error(root().logger(), "Skipping object ambient sound",
+                                           std::move(prepared.error()));
+        if (skipped)
+            emission_.loopFailed = true;
+        return skipped;
+    }
+    auto sound = std::move(*prepared);
     sound->set_range_multiplier(config_->soundEffectRangeMultiplier);
     sound->set_position(meta_bound_box().center() + position());
     sound->set_volume(0);

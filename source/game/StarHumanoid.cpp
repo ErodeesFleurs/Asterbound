@@ -42,6 +42,7 @@ import star.drawable;
 import star.image_metadata_database;
 import star.animation;
 import star.particle;
+import star.event_isolation;
 import star.animated_part_set;
 import star.mixer;
 import star.light_source;
@@ -3276,21 +3277,52 @@ String Humanoid::default_death_particles() const {
     return config_.defaultDeathParticles;
 }
 
-std::expected<List<Particle>, StarException> Humanoid::particles(String const& name) const {
-    auto database = root_.content().get<ParticleDatabase>();
+namespace {
+std::expected<List<Particle>, StarException>
+humanoid_particles(Root& root, Json const& emitters, String const& name, bool deathEvent) {
+    auto database = root.content().get<ParticleDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
-    auto emitter = config_.particleEmitters.get(name);
-    if (!emitter)
-        return std::unexpected(std::move(emitter.error()));
-    auto particles = emitter->get("particles", {});
-    if (!particles)
-        return std::unexpected(std::move(particles.error()));
-    return json_to_list<Particle>(*particles, [&](Json const& particle) {
+    auto definitions = emitters.get(name).and_then(
+        [](Json const& emitter) { return emitter.get("particles", {}); });
+    auto decode = [&](Json const& particle) {
         return particle.get("particle", {}).and_then([&](Json const& spec) {
             return (*database)->particle(spec);
         });
-    });
+    };
+    if (!deathEvent)
+        return definitions.and_then(
+            [&](Json const& entries) { return json_to_list<Particle>(entries, decode); });
+
+    auto skip = [&](StarException error) {
+        return recover_event_error(root.logger(), "Skipping player death particles",
+                                   error.with_context(Star::format("Emitter '{}'", name)));
+    };
+    auto entries = definitions.and_then([](Json const& value) { return value.array_ref(); });
+    List<Particle> particles;
+    if (!entries) {
+        if (auto recovered = skip(std::move(entries.error())); !recovered)
+            return std::unexpected(std::move(recovered.error()));
+        return particles;
+    }
+    particles.reserve(entries->get().size());
+    for (auto const& entry : entries->get()) {
+        auto particle = decode(entry);
+        if (particle)
+            particles.push_back(std::move(*particle));
+        else if (auto recovered = skip(std::move(particle.error())); !recovered)
+            return std::unexpected(std::move(recovered.error()));
+    }
+    return particles;
+}
+}  // namespace
+
+std::expected<List<Particle>, StarException> Humanoid::particles(String const& name) const {
+    return humanoid_particles(root_, config_.particleEmitters, name, false);
+}
+
+std::expected<List<Particle>, StarException> Humanoid::death_particles(String const& name) const {
+    return humanoid_particles(root_, config_.particleEmitters, name, true);
 }
 
 Json const& Humanoid::default_movement_parameters() const {

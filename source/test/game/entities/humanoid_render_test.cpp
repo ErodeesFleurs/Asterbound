@@ -1011,7 +1011,7 @@ const GameTestRegistration HUMANOID_DANCE_PLAYBACK(
         }
     });
 
-const GameTestRegistration ANIMATOR_SOUND_RETRY(
+const GameTestRegistration ANIMATOR_SOUND_ISOLATION(
     "HumanoidRenderTest", "AnimatorSoundSwitchesAndSignalOrderSurviveFailedLoads",
     [](GameTest& fixture) {
         TestDirectory directory(fixture.root().random());
@@ -1072,7 +1072,9 @@ const GameTestRegistration ANIMATOR_SOUND_RETRY(
         "replacement":{"properties":{
           "persistentSound":"replacement.wav","immediateSound":"late.wav",
           "persistentSoundRangeMultiplier":4,"immediateSoundRangeMultiplier":5}},
-        "invalid":{"properties":{"persistentSound":"base.wav","persistentSoundStopTime":"invalid"}}
+        "invalid":{"properties":{"persistentSound":"base.wav","persistentSoundStopTime":"invalid",
+                                 "immediateSound":"base.wav"}},
+        "badImmediate":{"properties":{"persistentSound":"base.wav","immediateSound":[false]}}
       }}}}
     })");
         if (!GameTest::check(bool(config), "parse state sound fixture"))
@@ -1122,52 +1124,66 @@ const GameTestRegistration ANIMATOR_SOUND_RETRY(
         GameTest::check(random.next_u64() == expected.next_u64(),
                         "stable sound pools still consume the legacy draws");
 
-        if (!GameTest::
-                check(animator.set_state("motion", "replacement") && !tick() &&
-                          target.pull_new_audios().empty() && mix(first[0]) &&
-                          !first[0]->finished(),
-                      "failed persistent load keeps the running voice and publishes nothing"))
-            return;
-        if (!GameTest::check(writeWave("replacement.wav", 64) && (*root)->reload() && !tick(),
-                             "same state retries persistent but still lacks immediate audio"))
-            return;
+        ASSERT_TRUE(animator.set_state("motion", "replacement"));
+        ASSERT_TRUE(tick());
+        EXPECT_TRUE(target.pull_new_audios().empty());
+        ASSERT_TRUE(mix(first[0]));
+        EXPECT_TRUE(first[0]->finished()) << "a missing replacement must retire the old loop";
+        ASSERT_TRUE(writeWave("replacement.wav", 64));
+        ASSERT_TRUE(writeWave("late.wav", 64));
+        ASSERT_TRUE((*root)->reload());
+        ASSERT_TRUE(tick());
+        EXPECT_TRUE(target.pull_new_audios().empty())
+            << "repaired assets do not replay previously rejected events";
+
+        ASSERT_TRUE(animator.set_state("motion", "invalid"));
+        ASSERT_TRUE(tick());
+        auto oneShot = target.pull_new_audios();
+        ASSERT_EQ(oneShot.size(), 1u);
+        EXPECT_EQ(oneShot.front()->loops(), 0);
+        checkDuration(*oneShot.front(), "base.wav");
+        ASSERT_TRUE(tick());
+        EXPECT_TRUE(target.pull_new_audios().empty());
+
+        ASSERT_TRUE(animator.set_state("motion", "replacement"));
+        ASSERT_TRUE(tick());
         auto replacement = target.pull_new_audios();
-        if (!GameTest::check(replacement.size() == 1 && replacement[0]->loops() == -1 &&
-                                 replacement[0]->range_multiplier() == 4 && mix(first[0]) &&
-                                 first[0]->finished(),
-                             "committed replacement stops the original once"))
-            return;
-        if (!GameTest::
-                check(!tick() && target.pull_new_audios().empty() && writeWave("late.wav", 64) &&
-                          (*root)->reload() && tick(),
-                      "unchanged failed immediate sound retries without replaying persistent"))
-            return;
-        auto late = target.pull_new_audios();
-        if (!GameTest::check(late.size() == 1 && late[0]->loops() == 0 &&
-                                 late[0]->range_multiplier() == 5 && tick() &&
-                                 target.pull_new_audios().empty(),
-                             "same immediate identity publishes only after successful preparation"))
-            return;
-        GameTest::check(animator.set_state("motion", "invalid") && !tick() &&
-                            target.pull_new_audios().empty() && mix(replacement[0]) &&
-                            !replacement[0]->finished() &&
-                            animator.set_state("motion", "replacement") && tick() &&
-                            target.pull_new_audios().empty(),
-                        "invalid stop-time cannot publish or replace a prepared live voice");
+        ASSERT_EQ(replacement.size(), 2u);
+        EXPECT_EQ(replacement[0]->loops(), -1);
+        EXPECT_EQ(replacement[0]->range_multiplier(), 4);
+        EXPECT_EQ(replacement[1]->loops(), 0);
+        EXPECT_EQ(replacement[1]->range_multiplier(), 5);
+        ASSERT_TRUE(tick());
+        EXPECT_TRUE(target.pull_new_audios().empty());
+
+        ASSERT_TRUE(animator.set_state("motion", "invalid"));
+        ASSERT_TRUE(tick());
+        ASSERT_TRUE(mix(replacement[0]));
+        EXPECT_TRUE(replacement[0]->finished());
+        ASSERT_EQ(target.pull_new_audios().size(), 1u);
+        ASSERT_TRUE(animator.set_state("motion", "badImmediate"));
+        ASSERT_TRUE(tick());
+        auto loop = target.pull_new_audios();
+        ASSERT_EQ(loop.size(), 1u);
+        EXPECT_EQ(loop.front()->loops(), -1);
+        checkDuration(*loop.front(), "base.wav");
+        ASSERT_TRUE(tick());
+        EXPECT_TRUE(target.pull_new_audios().empty());
 
         auto independent =
             NetworkedAnimator::create(**root,
                                       JsonObject{
                                           {"sounds",
                                            JsonObject{
-                                               {"voice", JsonArray{"/eventprobe/base.wav"}}}}});
+                                               {"invalid", JsonObject{{"volume", false}}},
+                                               {"voice", JsonArray{false, "/eventprobe/base.wav"}}}}});
         if (!GameTest::check(bool(independent), "create independent-only animator"))
             return;
         auto& sounds = **independent;
         NetworkedAnimator::DynamicTarget soundTarget;
-        if (!GameTest::check(sounds.play_sound("voice", -1) &&
+        if (!GameTest::check(sounds.play_sound("invalid", -1) && sounds.play_sound("voice", -1) &&
                                  sounds.update(0, std::ref(soundTarget)),
-                             "start existing independent loop"))
+                             "a broken channel does not prevent a healthy independent loop"))
             return;
         auto existing = soundTarget.pull_new_audios();
         StringList interruptedPool{"/eventprobe/base.wav", "/eventprobe/missing.wav"};
@@ -1176,8 +1192,9 @@ const GameTestRegistration ANIMATOR_SOUND_RETRY(
             RandomService probe(candidate);
             auto firstPick = probe.sample_value(interruptedPool);
             auto secondPick = probe.sample_value(interruptedPool);
-            if (firstPick && secondPick && *firstPick == interruptedPool.front() &&
-                *secondPick == interruptedPool.back()) {
+            auto thirdPick = probe.sample_value(interruptedPool);
+            if (firstPick && secondPick && thirdPick && *firstPick == interruptedPool.front() &&
+                *secondPick == interruptedPool.back() && *thirdPick == interruptedPool.front()) {
                 interruptedSeed = candidate;
                 break;
             }
@@ -1186,15 +1203,44 @@ const GameTestRegistration ANIMATOR_SOUND_RETRY(
                                  sounds.set_sound_pool("voice", interruptedPool),
                              "choose a stream where the first play works and the next fails"))
             return;
-        random.seed(*interruptedSeed);
-        if (!GameTest::check(sounds.stop_all_sounds("voice") && sounds.play_sound("voice", -1) &&
-                                 sounds.play_sound("voice", -1) &&
-                                 sounds.stop_all_sounds("voice") &&
-                                 sounds.play_sound("voice", -1) &&
-                                 !sounds.update(0, std::ref(soundTarget)) && mix(existing[0]) &&
-                                 existing[0]->finished(),
-                             "deliver the stop and play prefix; hold the failed play and suffix"))
-            return;
+        auto queueSignals = [&] {
+            random.seed(*interruptedSeed);
+            return sounds.stop_all_sounds("voice") && sounds.play_sound("voice", -1) &&
+                   sounds.play_sound("voice", -1) && sounds.stop_all_sounds("voice") &&
+                   sounds.play_sound("voice", -1);
+        };
+        ASSERT_TRUE(queueSignals());
+        ASSERT_TRUE(sounds.update(0, std::ref(soundTarget)));
+        ASSERT_TRUE(mix(existing[0]));
+        EXPECT_TRUE(existing[0]->finished());
+        auto delivered = soundTarget.pull_new_audios();
+        ASSERT_EQ(delivered.size(), 2u);
+        ASSERT_TRUE(mix(delivered[0]) && mix(delivered[1]));
+        EXPECT_TRUE(delivered[0]->finished());
+        EXPECT_FALSE(delivered[1]->finished());
+        ASSERT_TRUE(sounds.update(0, std::ref(soundTarget)));
+        EXPECT_TRUE(soundTarget.pull_new_audios().empty());
+
+        // A rejected warning is an infrastructure error, not a consumed play.
+        class RejectWarning final : public LogSink {
+        public:
+            std::expected<void, StarException> log(std::string_view message,
+                                                   LogLevel level) override {
+                if (level == LogLevel::Warn && message.contains("Loading animator sound"))
+                    return std::unexpected(StarException("animator warning unavailable"));
+                return {};
+            }
+        };
+        ASSERT_TRUE(queueSignals());
+        auto sink = std::make_shared<RejectWarning>();
+        sink->set_level(LogLevel::Warn);
+        (*root)->logger().add_sink(sink);
+        auto failed = sounds.update(0, std::ref(soundTarget));
+        (*root)->logger().remove_sink(sink);
+        ASSERT_FALSE(failed);
+        EXPECT_TRUE(failed.error().what().contains("animator warning unavailable"));
+        ASSERT_TRUE(mix(delivered[1]));
+        EXPECT_TRUE(delivered[1]->finished());
         auto prefix = soundTarget.pull_new_audios();
         if (!GameTest::
                 check(prefix.size() == 1 && mix(prefix[0]) && !prefix[0]->finished(),

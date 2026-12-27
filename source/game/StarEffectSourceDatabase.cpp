@@ -17,6 +17,7 @@ import star.particle_database;
 import star.root;
 
 import star.effect_source_database;
+import star.event_isolation;
 
 namespace Star {
 
@@ -175,7 +176,8 @@ EffectSource::stage_config_(std::size_t stage) const {
 }
 
 std::expected<std::span<String const>, StarException>
-EffectSource::select_particles_(std::size_t stage, std::optional<std::size_t>& selection) {
+EffectSource::select_particles_(std::size_t stage, std::optional<std::size_t>& selection,
+                                bool emitting) {
     auto& choices = particleChoices_[stage];
     if (!choices.options) {
         auto config = stage_config_(stage);
@@ -204,10 +206,25 @@ EffectSource::select_particles_(std::size_t stage, std::optional<std::size_t>& s
     }
     auto& decoded = choices.decoded[*selection];
     if (!decoded) {
-        auto selected = json_decode<StringList>(options[*selection]);
-        if (!selected)
-            return std::unexpected(std::move(selected.error()));
-        decoded = std::move(*selected);
+        auto const& option = options[*selection];
+        auto selected = json_decode<StringList>(option);
+        if (selected) {
+            decoded = std::move(*selected);
+        } else {
+            if (!emitting)
+                return std::unexpected(std::move(selected.error()));
+            if (auto skipped = recover_event_error(root_.logger(), "Invalid effect particle list",
+                                                   std::move(selected.error()));
+                !skipped)
+                return std::unexpected(std::move(skipped.error()));
+            // Cache the usable names for this choice, keeping the order and
+            // probability of all other choices unchanged.
+            decoded.emplace();
+            if (auto entries = option.array_ref())
+                for (auto const& entry : entries->get())
+                    if (entry.is_type(Json::Type::String))
+                        decoded->push_back(entry.string_ref()->get());
+        }
     }
     return std::span<String const>(*decoded);
 }
@@ -218,7 +235,7 @@ std::expected<List<String>, StarException> EffectSource::particles() {
         if (!stages_[stage])
             continue;
         std::optional<std::size_t> selection;
-        auto names = select_particles_(stage, selection);
+        auto names = select_particles_(stage, selection, false);
         if (!names)
             return std::unexpected(std::move(names.error()));
         result.append_range(*names);
@@ -323,7 +340,8 @@ prepare_sound(Root& root, Assets const& assets, Json const& entry, Vec2F const& 
 }  // namespace
 
 std::expected<List<Particle>, StarException>
-particles_from_definition(Root& root, Json const& config, Vec2F const& position) {
+particles_from_definition(Root& root, Json const& config, Vec2F const& position,
+                          EffectEntryPolicy policy) {
     auto selected = select_payload(root, config);
     if (!selected)
         return std::unexpected(std::move(selected.error()));
@@ -333,40 +351,47 @@ particles_from_definition(Root& root, Json const& config, Vec2F const& position)
     List<Particle> result;
     result.reserve(entries->size());
     std::shared_ptr<ParticleDatabase const> database;
-    for (auto const& entry : *entries) {
+    auto prepare = [&](Json const& entry) -> std::expected<Particle, StarException> {
         if (entry.type() != Json::Type::Object) {
             if (auto name = entry.string_ref(); !name)
                 return std::unexpected(std::move(name.error()));
-            if (!database) {
-                auto loaded = root.content().get<ParticleDatabase>();
-                if (!loaded)
-                    return std::unexpected(std::move(loaded.error()));
-                database = std::move(*loaded);
-            }
-            auto particle = database->particle(entry);
-            if (!particle)
-                return std::unexpected(std::move(particle.error()));
-            result.push_back(std::move(*particle));
-        } else {
-            auto particle = Particle::create(root, entry);
-            if (!particle)
-                return std::unexpected(std::move(particle.error()));
-            auto varianceConfig = entry.find("variance");
-            if (!varianceConfig)
-                return std::unexpected(std::move(varianceConfig.error()));
-            static Json const emptyVariance = JsonObject{};
-            auto const& varianceDefinition = *varianceConfig && !(*varianceConfig)->get().is_null()
-                                                 ? (*varianceConfig)->get()
-                                                 : emptyVariance;
-            if (auto object = varianceDefinition.object_ref(); !object)
-                return std::unexpected(std::move(object.error()));
-            auto variance = Particle::create(root, varianceDefinition);
-            if (!variance)
-                return std::unexpected(std::move(variance.error()));
-            particle->apply_variance(root, *variance);
-            particle->position += position;
-            result.push_back(std::move(*particle));
+            return database->particle(entry);
         }
+        auto particle = Particle::create(root, entry);
+        if (!particle)
+            return std::unexpected(std::move(particle.error()));
+        auto varianceConfig = entry.find("variance");
+        if (!varianceConfig)
+            return std::unexpected(std::move(varianceConfig.error()));
+        static Json const emptyVariance = JsonObject{};
+        auto const& varianceDefinition = *varianceConfig && !(*varianceConfig)->get().is_null()
+                                             ? (*varianceConfig)->get()
+                                             : emptyVariance;
+        if (auto object = varianceDefinition.object_ref(); !object)
+            return std::unexpected(std::move(object.error()));
+        auto variance = Particle::create(root, varianceDefinition);
+        if (!variance)
+            return std::unexpected(std::move(variance.error()));
+        particle->apply_variance(root, *variance);
+        particle->position += position;
+        return particle;
+    };
+    for (auto const& entry : *entries) {
+        if (!database && entry.is_type(Json::Type::String)) {
+            auto loaded = root.content().get<ParticleDatabase>();
+            if (!loaded)
+                return std::unexpected(std::move(loaded.error()));
+            database = std::move(*loaded);
+        }
+        auto particle = prepare(entry);
+        if (particle)
+            result.push_back(std::move(*particle));
+        else if (policy == EffectEntryPolicy::Strict)
+            return std::unexpected(std::move(particle.error()));
+        else if (auto skipped = recover_event_error(root.logger(), "Skipping damage particle",
+                                                    std::move(particle.error()));
+                 !skipped)
+            return std::unexpected(std::move(skipped.error()));
     }
     return result;
 }
@@ -384,8 +409,13 @@ std::expected<void, StarException> EffectSource::prepare_sounds_(Stages const& s
             if (!config)
                 return std::unexpected(std::move(config.error()));
             auto sounds = config->get().find("sounds");
-            if (!sounds)
-                return std::unexpected(std::move(sounds.error()));
+            if (!sounds) {
+                if (auto skipped = recover_event_error(root_.logger(), "Skipping effect sound stage",
+                                                       std::move(sounds.error()));
+                    !skipped)
+                    return skipped;
+                continue;
+            }
             if (!*sounds)
                 continue;
             auto selected = select_payload(root_, (*sounds)->get());
@@ -403,8 +433,13 @@ std::expected<void, StarException> EffectSource::prepare_sounds_(Stages const& s
             AssetReferenceScope scope(referrer_);
             for (; batch.entry < entries->size(); ++batch.entry) {
                 auto sound = prepare_sound(root_, **assets, (*entries)[batch.entry], offset);
-                if (!sound)
-                    return std::unexpected(std::move(sound.error()));
+                if (!sound) {
+                    if (auto skipped = recover_event_error(root_.logger(), "Skipping effect sound",
+                                                           std::move(sound.error()));
+                        !skipped)
+                        return skipped;
+                    continue;
+                }
                 if (batch.stage == 1)
                     mainSounds_.push_back(*sound);
                 batch.sounds.push_back(std::move(*sound));
@@ -417,7 +452,8 @@ std::expected<void, StarException> EffectSource::prepare_sounds_(Stages const& s
 }
 
 std::expected<List<std::shared_ptr<AudioInstance>>, StarException>
-sounds_from_definition(Root& root, Json const& config, Vec2F const& position) {
+sounds_from_definition(Root& root, Json const& config, Vec2F const& position,
+                       EffectEntryPolicy policy) {
     auto selected = select_payload(root, config);
     if (!selected)
         return std::unexpected(std::move(selected.error()));
@@ -433,9 +469,14 @@ sounds_from_definition(Root& root, Json const& config, Vec2F const& position) {
     result.reserve(entries->size());
     for (auto const& entry : *entries) {
         auto sound = prepare_sound(root, **assets, entry, position);
-        if (!sound)
+        if (sound)
+            result.push_back(std::move(*sound));
+        else if (policy == EffectEntryPolicy::Strict)
             return std::unexpected(std::move(sound.error()));
-        result.push_back(std::move(*sound));
+        else if (auto skipped = recover_event_error(root.logger(), "Skipping damage sound",
+                                                    std::move(sound.error()));
+                 !skipped)
+            return std::unexpected(std::move(skipped.error()));
     }
     return result;
 }
