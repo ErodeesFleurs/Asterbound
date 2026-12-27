@@ -22,23 +22,11 @@ auto PlayerLog::save_fields_() {
             return *count;
         },
         [](std::int64_t count) { return Json(count); });
-    constexpr auto strings = converted(json_decode<StringSet>, json_from_string_set);
     constexpr auto collections = converted(
-        [](Json const& value) -> std::expected<StringMap<StringSet>, StarException> {
-            auto entries = value.iterate_object();
-            if (!entries)
-                return std::unexpected(std::move(entries.error()));
-            StringMap<StringSet> result;
-            for (auto const& [name, items] : *entries) {
-                auto ids = json_decode<StringSet>(items);
-                if (!ids)
-                    return std::unexpected(std::move(ids.error()));
-                result.try_emplace(name, std::move(*ids));
-            }
-            return result;
-        },
+        json_decode<StringMap<StringSet>>,
         [](StringMap<StringSet> const& values) {
             JsonObject result;
+            result.reserve(values.size());
             for (auto const& [name, entries] : values)
                 result.emplace(name, json_from_string_set(entries));
             return Json(std::move(result));
@@ -46,9 +34,9 @@ auto PlayerLog::save_fields_() {
     return json_schema(required("deathCount", &PlayerLog::deathCount_, deaths),
                        required("playTime", &PlayerLog::playTime_),
                        required("introComplete", &PlayerLog::introComplete_),
-                       required("scannedObjects", &PlayerLog::scannedObjects_, strings),
-                       required("radioMessages", &PlayerLog::radioMessages_, strings),
-                       required("cinematics", &PlayerLog::cinematics_, strings),
+                       required("scannedObjects", &PlayerLog::scannedObjects_),
+                       required("radioMessages", &PlayerLog::radioMessages_),
+                       required("cinematics", &PlayerLog::cinematics_),
                        required("collections", &PlayerLog::collections_, collections));
 }
 

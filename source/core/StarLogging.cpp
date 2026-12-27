@@ -346,6 +346,7 @@ std::expected<void, StarException> Logger::report_(LogLevel level, std::string_v
             return record.level == level && entry.debug == debug && record.operation == operation &&
                    same_fault(*record.summary, *summary);
         };
+        std::lock_guard history(repeatsMutex_);
         auto now = std::chrono::steady_clock::now();
         auto entry = std::ranges::find_if(repeatedExceptions_, matches);
         auto increment = [](std::uint64_t& n) {
@@ -400,21 +401,24 @@ std::expected<void, StarException> Logger::report_(LogLevel level, std::string_v
                                                Star::output_exception(diagnostic, true)));
 
     // Retry a failed delivery, but don't erase a newer one installed by a callback.
-    if (!result && limited)
+    if (!result && limited) {
+        std::lock_guard history(repeatsMutex_);
         std::erase_if(repeatedExceptions_, [deliveryId](RepeatedException const& entry) {
             return entry.deliveryId == deliveryId;
         });
+    }
     return result;
 }
 
 void Logger::reset_exception_repeats() {
-    std::lock_guard locker(dispatchMutex_);
+    std::lock_guard history(repeatsMutex_);
     repeatedExceptions_.clear();
     ++epoch_;
 }
 
 std::vector<FaultRecord> Logger::recent_faults(std::size_t limit) {
     std::lock_guard locker(dispatchMutex_);
+    std::lock_guard history(repeatsMutex_);
     limit = std::min(limit, repeatedExceptions_.size());
     std::vector<FaultRecord> records;
     if (limit == 0)

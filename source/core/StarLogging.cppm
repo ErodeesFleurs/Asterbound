@@ -170,6 +170,9 @@ private:
         std::uint64_t repeats = 0;
         std::uint64_t deliveryId = 0;
     };
+    // Reload can reset the fault history while a sink is still delivering an old message.
+    // Take after dispatchMutex_ if both are needed; never hold across sink callbacks.
+    std::mutex repeatsMutex_;
     std::vector<RepeatedException> repeatedExceptions_;
     std::uint64_t sequence_ = 0;
     std::atomic<std::uint64_t> notification_{0};

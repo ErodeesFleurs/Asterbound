@@ -1,6 +1,6 @@
 import std;
 import star.json;
-import star.json_codec;
+import star.json_schema;
 import star.vector;
 import star.json_extra;
 import star.string;
@@ -14,26 +14,14 @@ std::expected<std::shared_ptr<QuestTemplate const>, StarException>
 QuestTemplate::create(Json const& config) {
     auto result = std::make_shared<QuestTemplate>(ConstructionKey{});
     result->config = config;
-    auto id = config.get<String>("id");
-    if (!id)
-        return std::unexpected(std::move(id.error()));
-    result->templateId = std::move(*id);
-    auto title = config.get<String>("title", "");
-    if (!title)
-        return std::unexpected(std::move(title.error()));
-    result->title = std::move(*title);
-    auto text = config.get<String>("text", "");
-    if (!text)
-        return std::unexpected(std::move(text.error()));
-    result->text = std::move(*text);
-    auto completion = config.get<String>("completionText", "");
-    if (!completion)
-        return std::unexpected(std::move(completion.error()));
-    result->completionText = std::move(*completion);
-    auto failure = config.get<String>("failureText", "");
-    if (!failure)
-        return std::unexpected(std::move(failure.error()));
-    result->failureText = std::move(*failure);
+    using namespace json_fields;
+    using T = QuestTemplate;
+    constexpr auto header = json_read_schema(
+        read_required("id", &T::templateId), read_defaulted("title", &T::title),
+        read_defaulted("text", &T::text), read_defaulted("completionText", &T::completionText),
+        read_defaulted("failureText", &T::failureText));
+    if (auto read = header.read_into(config, *result); !read)
+        return std::unexpected(std::move(read.error()));
     auto parameters = config.find("parameters");
     if (!parameters)
         return std::unexpected(std::move(parameters.error()));
@@ -78,68 +66,23 @@ QuestTemplate::create(Json const& config) {
             result->rewards.push_back(std::move(*items));
         }
     }
-    auto rewardParameters = config.find("rewardParameters");
-    if (!rewardParameters)
-        return std::unexpected(std::move(rewardParameters.error()));
-    if (*rewardParameters) {
-        auto rewardNames = json_decode<StringList>(rewardParameters->value().get());
-        if (!rewardNames)
-            return std::unexpected(std::move(rewardNames.error()));
-        result->rewardParameters = std::move(*rewardNames);
-    }
-    auto cinema = config.opt<String>("completionCinema");
-    if (!cinema)
-        return std::unexpected(std::move(cinema.error()));
-    result->completionCinema = std::move(*cinema);
-    auto canBeAbandoned = config.get<bool>("canBeAbandoned", true);
-    if (!canBeAbandoned)
-        return std::unexpected(std::move(canBeAbandoned.error()));
-    result->canBeAbandoned = *canBeAbandoned;
-    auto ephemeral = config.get<bool>("ephemeral", false);
-    if (!ephemeral)
-        return std::unexpected(std::move(ephemeral.error()));
-    result->ephemeral = *ephemeral;
-    auto showInLog = config.get<bool>("showInLog", true);
-    if (!showInLog)
-        return std::unexpected(std::move(showInLog.error()));
-    result->showInLog = *showInLog;
-    auto showAcceptDialog = config.get<bool>("showAcceptDialog", true);
-    if (!showAcceptDialog)
-        return std::unexpected(std::move(showAcceptDialog.error()));
-    result->showAcceptDialog = *showAcceptDialog;
-    auto showCompleteDialog = config.get<bool>("showCompleteDialog", true);
-    if (!showCompleteDialog)
-        return std::unexpected(std::move(showCompleteDialog.error()));
-    result->showCompleteDialog = *showCompleteDialog;
-    auto showFailDialog = config.get<bool>("showFailDialog", true);
-    if (!showFailDialog)
-        return std::unexpected(std::move(showFailDialog.error()));
-    result->showFailDialog = *showFailDialog;
-    auto mainQuest = config.get<bool>("mainQuest", false);
-    if (!mainQuest)
-        return std::unexpected(std::move(mainQuest.error()));
-    result->mainQuest = *mainQuest;
-    auto hideCrossServer = config.get<bool>("hideCrossServer", false);
-    if (!hideCrossServer)
-        return std::unexpected(std::move(hideCrossServer.error()));
-    result->hideCrossServer = *hideCrossServer;
-    auto giver = config.get<String>("questGiverIndicator", "questgiver");
-    if (!giver)
-        return std::unexpected(std::move(giver.error()));
-    result->questGiverIndicator = std::move(*giver);
-    auto receiver = config.get<String>("questReceiverIndicator", "questreceiver");
-    if (!receiver)
-        return std::unexpected(std::move(receiver.error()));
-    result->questReceiverIndicator = std::move(*receiver);
-    auto prerequisites = config.find("prerequisites");
-    if (!prerequisites)
-        return std::unexpected(std::move(prerequisites.error()));
-    if (*prerequisites) {
-        auto prerequisiteNames = json_decode<StringList>(prerequisites->value().get());
-        if (!prerequisiteNames)
-            return std::unexpected(std::move(prerequisiteNames.error()));
-        result->prerequisiteQuests = std::move(*prerequisiteNames);
-    }
+    constexpr auto options = json_read_schema(
+        read_if_present("rewardParameters", &T::rewardParameters),
+        read_optional("completionCinema", &T::completionCinema),
+        read_defaulted("canBeAbandoned", &T::canBeAbandoned, true),
+        read_defaulted("ephemeral", &T::ephemeral, false),
+        read_defaulted("showInLog", &T::showInLog, true),
+        read_defaulted("showAcceptDialog", &T::showAcceptDialog, true),
+        read_defaulted("showCompleteDialog", &T::showCompleteDialog, true),
+        read_defaulted("showFailDialog", &T::showFailDialog, true),
+        read_defaulted("mainQuest", &T::mainQuest, false),
+        read_defaulted("hideCrossServer", &T::hideCrossServer, false),
+        read_defaulted("questGiverIndicator", &T::questGiverIndicator, std::string_view("questgiver")),
+        read_defaulted("questReceiverIndicator", &T::questReceiverIndicator,
+                       std::string_view("questreceiver")),
+        read_if_present("prerequisites", &T::prerequisiteQuests));
+    if (auto read = options.read_into(config, *result); !read)
+        return std::unexpected(std::move(read.error()));
     auto level = config.opt<std::uint64_t>("requiredShipLevel");
     if (!level)
         return std::unexpected(std::move(level.error()));
@@ -190,18 +133,12 @@ QuestTemplate::create(Json const& config) {
     if (!gui)
         return std::unexpected(std::move(gui.error()));
     if (*gui) {
-        auto newQuest = (**gui).opt<String>("newQuest");
-        if (!newQuest)
-            return std::unexpected(std::move(newQuest.error()));
-        result->newQuestGuiConfig = std::move(*newQuest);
-        auto complete = (**gui).opt<String>("questComplete");
-        if (!complete)
-            return std::unexpected(std::move(complete.error()));
-        result->questCompleteGuiConfig = std::move(*complete);
-        auto failed = (**gui).opt<String>("questFailed");
-        if (!failed)
-            return std::unexpected(std::move(failed.error()));
-        result->questFailedGuiConfig = std::move(*failed);
+        constexpr auto dialogs = json_read_schema(
+            read_optional("newQuest", &T::newQuestGuiConfig),
+            read_optional("questComplete", &T::questCompleteGuiConfig),
+            read_optional("questFailed", &T::questFailedGuiConfig));
+        if (auto read = dialogs.read_into(**gui, *result); !read)
+            return std::unexpected(std::move(read.error()));
     }
     return std::shared_ptr<QuestTemplate const>(std::move(result));
 }

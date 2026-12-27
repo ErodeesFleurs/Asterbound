@@ -135,8 +135,7 @@ constexpr auto ENTITY_MESSAGE_SCHEMA = json_schema(
 constexpr auto WORLD_PROPERTIES_SCHEMA =
     json_schema(required("updatedProperties", &UpdateWorldPropertiesPacket::updatedProperties));
 constexpr auto PLAYER_START_SCHEMA =
-    json_schema(required("playerStart", &SetPlayerStartPacket::playerStart,
-                         converted(json_decode<Vec2F>, json_from_vec2f)),
+    json_schema(required("playerStart", &SetPlayerStartPacket::playerStart),
                 required("respawnInWorld", &SetPlayerStartPacket::respawnInWorld));
 constexpr auto PAUSE_SCHEMA = json_schema(required("pause", &PausePacket::pause),
                                           defaulted("timescale", &PausePacket::timescale, 1.0f));

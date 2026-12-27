@@ -124,12 +124,9 @@ constexpr auto STRUCTURE_SCHEMA = json_schema(
 
 template <typename Actor>
 constexpr auto DUNGEON_ACTOR_SCHEMA = json_schema(
-    json_fields::required("position", &Actor::position,
-                          json_fields::converted(json_decode<Vec2F>, json_from_vec2f)),
+    json_fields::required("position", &Actor::position),
     json_fields::required("npc", &Actor::npc),
-    json_fields::required("variant", &Actor::variant,
-                          json_fields::converted(json_decode<Json>,
-                                                 [](Json const& value) { return value; })));
+    json_fields::required("variant", &Actor::variant));
 }  // namespace
 
 JsonArray WorldServer::Metadata::stored_actors() const {

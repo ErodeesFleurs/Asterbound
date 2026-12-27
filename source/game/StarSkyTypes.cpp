@@ -49,21 +49,20 @@ std::expected<ColorPair, StarException> read_color_pair(Json const& pair) {
     return ColorPair{*firstColor, *secondColor};
 }
 
-constexpr auto COLOR_CODEC = json_fields::converted(json_decode<Color>, json_from_color);
 constexpr auto PAIR_CODEC = json_fields::converted(read_color_pair, [](ColorPair const& pair) -> Json {
     return JsonArray{json_from_color(pair.first), json_from_color(pair.second)};
 });
 
 constexpr auto SKY_COLORING_SCHEMA = json_schema(
-    json_fields::required("mainColor", &SkyColoring::mainColor, COLOR_CODEC),
+    json_fields::required("mainColor", &SkyColoring::mainColor),
     json_fields::required("morningColors", &SkyColoring::morningColors, PAIR_CODEC),
     json_fields::required("dayColors", &SkyColoring::dayColors, PAIR_CODEC),
     json_fields::required("eveningColors", &SkyColoring::eveningColors, PAIR_CODEC),
     json_fields::required("nightColors", &SkyColoring::nightColors, PAIR_CODEC),
-    json_fields::required("morningLightColor", &SkyColoring::morningLightColor, COLOR_CODEC),
-    json_fields::required("dayLightColor", &SkyColoring::dayLightColor, COLOR_CODEC),
-    json_fields::required("eveningLightColor", &SkyColoring::eveningLightColor, COLOR_CODEC),
-    json_fields::required("nightLightColor", &SkyColoring::nightLightColor, COLOR_CODEC));
+    json_fields::required("morningLightColor", &SkyColoring::morningLightColor),
+    json_fields::required("dayLightColor", &SkyColoring::dayLightColor),
+    json_fields::required("eveningLightColor", &SkyColoring::eveningLightColor),
+    json_fields::required("nightLightColor", &SkyColoring::nightLightColor));
 }  // namespace
 
 std::expected<SkyColoring, StarException> SkyColoring::create(Json const& variant) {

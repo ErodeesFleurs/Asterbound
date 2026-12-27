@@ -379,10 +379,18 @@ std::expected<void, StarException> Mixer::read_(std::span<std::int16_t> outBuffe
         auto& behind = audioInstance->decoderBehind_;
         std::size_t readAmount = 0;
         if (clockStart && *clockStart > sampleStartTime) {
-            auto const silentFrames = static_cast<std::size_t>(
-                std::min(static_cast<long double>(frameCount),
-                         (static_cast<long double>(*clockStart) - sampleStartTime) * sampleRate_ /
-                             1000));
+            // Reciprocal multiplication can put an exact frame boundary one frame early.
+            // Split the unsigned clock distance before scaling to keep both products in range.
+            auto const delayMs = static_cast<std::uint64_t>(*clockStart) -
+                                 static_cast<std::uint64_t>(sampleStartTime);
+            auto const seconds = delayMs / 1000;
+            auto silentFrames = frameCount;
+            if (seconds <= frameCount / sampleRate_) {
+                auto const wholeFrames = static_cast<std::size_t>(seconds) * sampleRate_;
+                auto const partialFrames = (delayMs % 1000) * sampleRate_ / 1000;
+                silentFrames = wholeFrames +
+                               std::min<std::uint64_t>(partialFrames, frameCount - wholeFrames);
+            }
             readAmount = silentFrames * channels_;
             if (!silent)
                 std::fill_n(mixBuffer_.begin(), readAmount, 0);

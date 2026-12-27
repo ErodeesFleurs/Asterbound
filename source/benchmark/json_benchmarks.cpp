@@ -6,6 +6,8 @@ import star.format;
 import star.formatted_json;
 import star.json;
 import star.json_codec;
+import star.json_schema;
+import star.performance;
 import star.vector;
 import star.json_patch;
 import star.json_path;
@@ -655,6 +657,167 @@ void bm_formatted_edit_destroy(benchmark::State& state) {
         return;
     state.SetItemsProcessed(state.iterations() * BATCH);
 }
+
+}  // namespace
+
+// Optional ELF diagnostic relink: -Wl,--wrap=mi_malloc. Normal timing builds
+// keep the production allocator untouched. Cross-check against StarMemory's
+// thread-local total so an aligned allocation or realloc cannot go unnoticed.
+#if defined(__ELF__)
+static thread_local std::uint64_t gMallocCalls{};
+static thread_local std::uint64_t gRequestedBytes{};
+extern "C" [[gnu::weak]] void* __real_mi_malloc(std::size_t size) noexcept;
+extern "C" void* __wrap_mi_malloc(std::size_t size) noexcept {
+    ++gMallocCalls;
+    gRequestedBytes += size;
+    return __real_mi_malloc(size);
+}
+#endif
+
+namespace {
+struct SpawnSettings {
+    String name;
+    int count{};
+    bool respawn{};
+    std::optional<int> level;
+    bool operator==(SpawnSettings const&) const = default;
+
+    static constexpr auto schema() {
+        using namespace Star::json_fields;
+        return Star::json_schema(required("name", &SpawnSettings::name),
+                                 required("count", &SpawnSettings::count),
+                                 defaulted("respawn", &SpawnSettings::respawn, true),
+                                 optional("level", &SpawnSettings::level));
+    }
+};
+
+enum class SettingsCodec { ManualRead, FieldsRead, SchemaRead, ManualWrite, SchemaWrite };
+
+template <SettingsCodec codec>
+std::expected<SpawnSettings, Star::StarException> read_settings(Json const& input) {
+    if constexpr (codec == SettingsCodec::SchemaRead) {
+        return input.as<SpawnSettings>();
+    } else if constexpr (codec == SettingsCodec::FieldsRead) {
+        using namespace Star::json_fields;
+        SpawnSettings result;
+        if (auto read = read_fields(input, required("name", result.name),
+                                    required("count", result.count),
+                                    defaulted("respawn", result.respawn, true),
+                                    optional("level", result.level)); !read)
+            return std::unexpected(std::move(read.error()));
+        return result;
+    } else {
+        auto name = input.get<String>("name");
+        if (!name)
+            return std::unexpected(std::move(name.error()));
+        auto count = input.get<int>("count");
+        if (!count)
+            return std::unexpected(std::move(count.error()));
+        auto respawn = input.get<bool>("respawn", true);
+        if (!respawn)
+            return std::unexpected(std::move(respawn.error()));
+        auto level = input.opt<int>("level");
+        if (!level)
+            return std::unexpected(std::move(level.error()));
+        return SpawnSettings{std::move(*name), *count, *respawn, *level};
+    }
+}
+
+template <SettingsCodec codec>
+std::expected<Json, Star::StarException> write_settings(SpawnSettings const& value) {
+    if constexpr (codec == SettingsCodec::SchemaWrite) {
+        return Star::json_encode(value);
+    } else {
+        JsonObject output;
+        output.reserve(4);
+        output.try_emplace(String("name"), Json(value.name));
+        output.try_emplace(String("count"), Json(value.count));
+        output.try_emplace(String("respawn"), Json(value.respawn));
+        output.try_emplace(String("level"), value.level ? Json(*value.level) : Json());
+        return Json(std::move(output));
+    }
+}
+
+template <SettingsCodec codec>
+void bm_settings(benchmark::State& state) {
+    constexpr bool WRITE =
+        codec == SettingsCodec::ManualWrite || codec == SettingsCodec::SchemaWrite;
+    bool sparse = state.range(0) != 0;
+    SpawnSettings const settings = sparse
+        ? SpawnSettings{"guard", 2, true, std::nullopt}
+        : SpawnSettings{"guard-captain-of-the-outer-colonies", 17, false, 6};
+    std::string_view const fixture = sparse
+        ? (WRITE ? R"({"name":"guard","count":2,"respawn":true,"level":null})"
+                 : R"({"name":"guard","count":2})")
+        : R"({"name":"guard-captain-of-the-outer-colonies","count":17,"respawn":false,"level":6})";
+    String const text(fixture);
+    auto document = Json::parse(text);
+    if (!checked(state, document))
+        return;
+    auto operation = [&] {
+        if constexpr (WRITE)
+            return write_settings<codec>(settings);
+        else
+            return read_settings<codec>(*document);
+    };
+    auto validation = operation();
+    if (!checked(state, validation))
+        return;
+    if constexpr (WRITE) {
+        if (!require(state, *validation == *document &&
+                                validation->get("count")->type() == Json::Type::Int &&
+                                (sparse || validation->get("level")->type() == Json::Type::Int),
+                     "Encoded settings differ from the expected object or integer tags"))
+            return;
+    } else if (!require(state, *validation == settings, "Decoded settings differ from fixture")) {
+        return;
+    }
+    label(state, text, 1);
+    if (Star::performance::ENABLED) {
+        constexpr unsigned SAMPLES = 1024;
+        auto before = Star::performance::gAllocations;
+#if defined(__ELF__)
+        auto calls = gMallocCalls;
+        auto bytes = gRequestedBytes;
+#endif
+        for (unsigned i = 0; i < SAMPLES; ++i) {
+            auto result = operation();
+            if (!checked(state, result))
+                return;
+            benchmark::DoNotOptimize(*result);
+        }
+        auto allocations = Star::performance::gAllocations - before;
+#if defined(__ELF__)
+        if (__real_mi_malloc) {
+            if (!require(state, gMallocCalls - calls == allocations,
+                         "Allocator probe missed requests"))
+                return;
+            auto requested = gRequestedBytes - bytes;
+            state.counters["requested_bytes_per_op"] = double(requested) / SAMPLES;
+        }
+#endif
+        state.counters["allocs_per_op"] = double(allocations) / SAMPLES;
+    }
+    for (auto _ : state) {
+        (void)_;
+        auto result = operation();
+        if (!checked(state, result))
+            return;
+        benchmark::DoNotOptimize(*result);
+    }
+    state.SetItemsProcessed(state.iterations());
+}
+
+BENCHMARK_TEMPLATE(bm_settings, SettingsCodec::ManualRead)
+    ->Name("Json/Schema/Read/Manual")->ArgName("sparse")->Arg(0)->Arg(1);
+BENCHMARK_TEMPLATE(bm_settings, SettingsCodec::FieldsRead)
+    ->Name("Json/Schema/Read/Fields")->ArgName("sparse")->Arg(0)->Arg(1);
+BENCHMARK_TEMPLATE(bm_settings, SettingsCodec::SchemaRead)
+    ->Name("Json/Schema/Read/Static")->ArgName("sparse")->Arg(0)->Arg(1);
+BENCHMARK_TEMPLATE(bm_settings, SettingsCodec::ManualWrite)
+    ->Name("Json/Schema/Write/Manual")->ArgName("sparse")->Arg(0)->Arg(1);
+BENCHMARK_TEMPLATE(bm_settings, SettingsCodec::SchemaWrite)
+    ->Name("Json/Schema/Write/Static")->ArgName("sparse")->Arg(0)->Arg(1);
 
 enum class ReadKind { Literal, Slice, Vector, Repeated, Alternating };
 

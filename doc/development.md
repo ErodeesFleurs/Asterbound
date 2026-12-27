@@ -148,6 +148,13 @@ const object and optionally the context; it runs only when selected. Keep
 resource reads inside `Assets::read_json` for provider and patch diagnostics.
 Split groups around order-sensitive work; use `read_fields` for dynamic keys.
 
+Prefer native codecs over equivalent `converted` pairs. A required key with
+a nullable value is `required` on an optional member, not `optional`: the latter
+also accepts an absent key. Test old input and canonical output separately;
+a round trip alone can hide coordinated changes to both. Keep binary streams,
+version dispatch and unknown-key passthrough explicit. Compare equivalent
+schemas on pre-parsed input, separating allocation counts from timed runs.
+
 ## Lua embedding
 
 `LuaConverter<T>` works through `LuaStack` and `LuaStackValue`, including on

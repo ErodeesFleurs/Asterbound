@@ -437,11 +437,15 @@ const GameTestRegistration METADATA_RELOAD_DURING_FRAME_PATCH(
         Buffer smaller;
         ASSERT_TRUE(Image(1, 2, PixelFormat::RGBA32).write_png(fixture.root().logger(), smaller));
         ASSERT_TRUE(File::write_file(smaller.span(), file));
+        auto epoch = (*root)->logger().fault_epoch();
         ASSERT_TRUE((*root)->reload_changed({"/sprite.png"}));
+        EXPECT_NE((*root)->logger().fault_epoch(), epoch);
         ASSERT_EQ(metadata.image_size("/sprite.png"), Vec2U(1, 2));
         gate->resume.release();
         release.release();
-        EXPECT_EQ(previous.get(), Vec2U(2, 2));
+        auto oldSize = previous.get();
+        ASSERT_TRUE(oldSize) << oldSize.error().what();
+        EXPECT_EQ(*oldSize, Vec2U(2, 2));
         EXPECT_TRUE((*assets)->image(frame));
         EXPECT_FALSE(metadata.image_size(frame));
         auto current = (*root)->assets();

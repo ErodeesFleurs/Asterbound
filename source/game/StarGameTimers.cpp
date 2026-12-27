@@ -2,7 +2,7 @@ import star.format;
 import std;
 import star.data_stream;
 import star.json;
-import star.json_extra;
+import star.json_schema;
 import star.data_stream_extra;
 
 import star.game_timers;
@@ -61,23 +61,26 @@ void SlidingWindow::record_sample_(float value) {
     average_ = total / window_.size();
 }
 
+auto EpochTimer::save_fields_() {
+    using namespace json_fields;
+    // The key is mandatory even when the timer has no previous epoch.
+    return json_schema(required("lastEpochTime", &EpochTimer::lastEpochTime_,
+                                converted(json_decode<std::optional<double>>,
+                                          [](std::optional<double> last) {
+                                              return last ? Json(*last) : Json();
+                                          })),
+                       required("elapsedTime", &EpochTimer::elapsedTime_));
+}
+
 std::expected<EpochTimer, StarException> EpochTimer::from_json(Json const& json) {
-    auto last =
-        json.get("lastEpochTime").and_then([](Json const& value) { return value.opt<double>(); });
-    if (!last)
-        return std::unexpected(std::move(last.error()));
-    auto elapsed = json.get<double>("elapsedTime");
-    if (!elapsed)
-        return std::unexpected(std::move(elapsed.error()));
     EpochTimer timer;
-    timer.lastEpochTime_ = *last;
-    timer.elapsedTime_ = *elapsed;
+    if (auto read = save_fields_().read_into(json, timer); !read)
+        return std::unexpected(std::move(read.error()));
     return timer;
 }
 
 Json EpochTimer::to_json() const {
-    return JsonObject{{"lastEpochTime", json_from_optional(lastEpochTime_)},
-                      {"elapsedTime", elapsedTime_}};
+    return save_fields_().encode_infallible(*this);
 }
 
 void EpochTimer::update(double epochTime) noexcept {

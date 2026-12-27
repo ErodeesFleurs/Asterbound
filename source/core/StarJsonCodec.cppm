@@ -89,6 +89,7 @@ template <typename T, auto& read, auto& write>
 // Geometry and color readers never invoke an extension decoder. Their
 // component borrows are valid without acquiring another shared owner.
 struct Domain : json_detail::NativeCodec {
+    static constexpr auto& encode_infallible = write;
     static std::expected<T, StarException> decode(Json const& value) {
         return read(value);
     }
@@ -223,6 +224,7 @@ struct JsonCodec<StringList> {
 };
 template <>
 struct JsonCodec<StringSet> {
+    static constexpr auto& encode_infallible = json_from_string_set;
     static std::expected<StringSet, StarException> decode(Json const& value) {
         return json_to_set<StringSet>(value, json_decode<String>);
     }

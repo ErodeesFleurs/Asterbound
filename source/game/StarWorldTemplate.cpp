@@ -173,8 +173,7 @@ std::expected<void, StarException> WorldTemplate::finish_generation_() {
 namespace {
 template <typename Region>
 constexpr auto CUSTOM_TERRAIN_SCHEMA = json_schema(
-    json_fields::required("region", &Region::region,
-                          json_fields::converted(json_decode<PolyF>, json_from_polyf)),
+    json_fields::required("region", &Region::region),
     json_fields::required("solid", &Region::solid));
 }  // namespace
 

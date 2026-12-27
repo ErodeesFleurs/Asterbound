@@ -112,6 +112,7 @@ public:
     friend std::expected<std::reference_wrapper<DataStream>, StarException>
     operator<<(DataStream& ds, EpochTimer const& et);
 private:
+    static auto save_fields_();
     std::optional<double> lastEpochTime_;
     double elapsedTime_ = 0.0;
 };

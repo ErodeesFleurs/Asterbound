@@ -1,6 +1,6 @@
 import star.lua_root;
 import star.json;
-import star.json_codec;
+import star.json_schema;
 import star.json_extra;
 import std;
 import star.string;
@@ -200,18 +200,21 @@ std::expected<void, StarException> Statistics::process_local_batch_() {
     return {};
 }
 
+namespace {
+template <typename Stat>
+constexpr auto STAT_SCHEMA = json_schema(json_fields::required("type", &Stat::type),
+                                         json_fields::required("value", &Stat::value));
+}  // namespace
+
 std::expected<Statistics::Stat, StarException> Statistics::Stat::from_json(Json const& json) {
-    auto type = json.get<String>("type");
-    if (!type)
-        return std::unexpected(std::move(type.error()));
-    auto value = json.get("value");
-    if (!value)
-        return std::unexpected(std::move(value.error()));
-    return Stat{std::move(*type), std::move(*value)};
+    Stat stat;
+    if (auto read = STAT_SCHEMA<Stat>.read_into(json, stat); !read)
+        return std::unexpected(std::move(read.error()));
+    return stat;
 }
 
 Json Statistics::Stat::to_json() const {
-    return JsonObject{{"type", type}, {"value", value}};
+    return STAT_SCHEMA<Stat>.encode_infallible(*this);
 }
 
 std::expected<void, StarException> Statistics::process_event_(Event const& event,

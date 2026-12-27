@@ -102,13 +102,6 @@ import star.math_common;
 import star.algorithm;
 namespace Star {
 
-namespace {
-template <auto const& names>
-auto read_humanoid_enum(Json const& value) {
-    return value.string_ref().and_then([](auto text) { return enum_value<names>(text.get()); });
-}
-}  // namespace
-
 std::expected<Personality, StarException> parse_personality_array(Json const& config) {
     auto idle = config.get<String>(0);
     if (!idle)
@@ -2651,7 +2644,7 @@ std::expected<std::shared_ptr<Humanoid>, StarException> Humanoid::make_dummy(Roo
                                 if (auto parsed = paths.read_into(dummy, (*humanoid)->framesets_); !parsed)
                                     return parsed;
                                 return read_fields(dummy, required("direction", direction,
-                                                                   read_humanoid_enum<DIRECTION_NAMES>));
+                                                                   enum_codec<DIRECTION_NAMES>().decode));
                             });
         !fields)
         return std::unexpected(std::move(fields.error()));

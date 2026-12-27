@@ -64,7 +64,9 @@ struct Member {
 
     static constexpr bool INFALLIBLE = [] {
         if constexpr (std::same_as<Codec, Native>)
-            return std::same_as<T, Json> || std::same_as<T, String> || std::same_as<T, bool> ||
+            return requires(T const& value) {
+                       { JsonCodec<T>::encode_infallible(value) } -> std::same_as<Json>;
+                   } || std::same_as<T, Json> || std::same_as<T, String> || std::same_as<T, bool> ||
                    std::same_as<T, int> || std::same_as<T, unsigned> ||
                    std::same_as<T, std::int64_t> || std::same_as<T, std::uint64_t> ||
                    std::same_as<T, float> || std::same_as<T, double>;
@@ -76,10 +78,12 @@ struct Member {
 
     Json encode_infallible(Owner const& object) const requires INFALLIBLE {
         auto write = [&](T const& value) {
-            if constexpr (std::same_as<Codec, Native>)
-                return Json(value);
-            else
+            if constexpr (!std::same_as<Codec, Native>)
                 return std::invoke(codec.encode, value);
+            else if constexpr (requires { JsonCodec<T>::encode_infallible(value); })
+                return JsonCodec<T>::encode_infallible(value);
+            else
+                return Json(value);
         };
         auto const& value = object.*member;
         if constexpr (mode == Mode::Optional)
