@@ -1,6 +1,6 @@
 # world
 
-[Lua API](README.md#base-api) · [Extensions](openstarbound/world.md) · [Modding guide](../modding.md)
+[Lua API](README.md#base-api) · [Extensions](asterbound/world.md) · [Modding guide](../modding.md)
 
 The `world` table contains functions that query or modify entities, tiles and other data within a specified world.
 

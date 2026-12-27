@@ -137,11 +137,11 @@ const GameTestRegistration
         ASSERT_TRUE(File::create_directory(overlay));
         ASSERT_TRUE(File::write_file(String(R"([
     {"op":"replace","path":"/basicCommands","value":{"z":"last","topic":"first","help":"footer"}},
-    {"op":"replace","path":"/openSbCommands","value":{"topic":"second","mod":"patched command"}},
+    {"op":"replace","path":"/asterboundCommands","value":{"topic":"second","mod":"patched command"}},
     {"op":"replace","path":"/adminCommands","value":{"secret":"admin topic"}},
     {"op":"replace","path":"/basicHelpText","value":"Basic: <commands>"},
-    {"op":"replace","path":"/openSbHelpText","value":"Mod: <commands>"},
-    {"op":"remove","path":"/openSbDebugCommands"}
+    {"op":"replace","path":"/asterboundHelpText","value":"Mod: <commands>"},
+    {"op":"remove","path":"/asterboundDebugCommands"}
   ])"),
                                      File::relative_to(overlay, "help.config.patch")));
         ASSERT_TRUE(File::write_file(String(R"([
@@ -214,6 +214,7 @@ const GameTestRegistration
         expectReply(user("literal", ""), "nil");
         expectReply(user("negative", ""), "false");
         expectReply(user("zero", ""), "0");
+        expectReply(user("asterhelp", ""), "Available Asterbound server commands:\n^cyan;asterhelp");
         expectReply(admin("eval", "return nil"), "nil");
 
         expectReply(admin("TiMeWaRp", ""), "Not enough arguments to /timewarp");

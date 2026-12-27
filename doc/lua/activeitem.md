@@ -1,6 +1,6 @@
 # activeItem
 
-[Lua API](README.md#base-api) · [Extensions](openstarbound/activeitem.md) · [Modding guide](../modding.md)
+[Lua API](README.md#base-api) · [Extensions](asterbound/activeitem.md) · [Modding guide](../modding.md)
 
 The activeItem table contains bindings which provide functionality for the ActiveItem and for the item's 'owner' (a ToolUser entity currently holding the item).
 

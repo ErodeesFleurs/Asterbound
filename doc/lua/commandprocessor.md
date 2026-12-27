@@ -4,6 +4,8 @@
 
 The command processor has a single binding for performing admin checks, available on the *CommandProcessor* table.
 
+Use `/asterhelp` to list the bundled server script commands and `/help` for general command help.
+
 Server scripts in `commandProcessorScripts` can define `command(commandName, connectionId, args)`.
 Return `nil` or omit the return value to leave a command unhandled. If no handler claims it,
 the server reports the unknown command and suggests `/help`. Return `""` to handle a command

@@ -1,6 +1,6 @@
 # widget
 
-[Lua API](README.md#base-api) · [Extensions](openstarbound/widget.md) · [Modding guide](../modding.md)
+[Lua API](README.md#base-api) · [Extensions](asterbound/widget.md) · [Modding guide](../modding.md)
 
 The `widget` table contains functions to manipulate and get data about widgets in a scriptpane.
 
@@ -335,7 +335,7 @@ Sets the progress overlay on the item slot to the specified value (between 0 and
 
 Binds the canvas widget with the specified name as userdata for easy access. The `CanvasWidget` has the following methods:
 
-The userdata retains the native canvas surface, but script access retires with its issuing binding group/session or destroyed widget owner. An `interface.bindCanvas` handle also requires its interface host to remain attached. Rebind after reopening or reloading a pane; retaining an old handle does not revive access. See [binding lifetimes](openstarbound/utility.md#binding-lifetimes).
+The userdata retains the native canvas surface, but script access retires with its issuing binding group/session or destroyed widget owner. An `interface.bindCanvas` handle also requires its interface host to remain attached. Rebind after reopening or reloading a pane; retaining an old handle does not revive access. See [binding lifetimes](asterbound/utility.md#binding-lifetimes).
 
 With `ignoreInterfaceScale`, drawing and clip coordinates are physical pixels,
 but rendering still adds the raw, **unscaled** Widget screen position. Widget

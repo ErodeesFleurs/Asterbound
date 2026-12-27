@@ -1,6 +1,6 @@
 # animationConfig
 
-[Lua API](README.md#base-api) · [Extensions](openstarbound/scriptedanimator.md) · [Modding guide](../modding.md)
+[Lua API](README.md#base-api) · [Extensions](asterbound/scriptedanimator.md) · [Modding guide](../modding.md)
 
 The `animationConfig` table contains functions for getting configuration options from the base entity and its networked animator.
 

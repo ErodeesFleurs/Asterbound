@@ -2,18 +2,19 @@
   "basicHelpText": "Basic commands are: <commands>",
   "adminHelpText": "Admin commands are: <commands>",
   "debugHelpText": "Debug commands are: <commands>",
-  "openSbHelpText": "Asterbound commands are: <commands>",
-  "openSbDebugHelpText": "Asterbound Debug commands are: <commands>",
+  "asterboundHelpText": "Asterbound commands are: <commands>",
+  "asterboundDebugHelpText": "Asterbound Debug commands are: <commands>",
 
   "basicCommands": {
     "admin" : "Usage /admin [playerSpecifier]. Enables or disables admin mode for yourself or the specified player, which enables all crafting recipes, prevents damage or energy loss, and allows access to admin-only commands."
   },
 
-  "openSbDebugCommands": {
+  "asterboundDebugCommands": {
     "run": "Usage /run <lua>. Executes a script on the player and outputs the return value to chat."
   },
 
-  "openSbCommands": {
+  "asterboundCommands": {
+    "asterhelp": "Usage /asterhelp. Lists the available Asterbound server script commands.",
     "faults": "Usage /faults [page number]. Shows recent local warnings and errors, repeat counts and circuit trips. Providers identify sources, not blame. Page 1 is the newest.",
     "swap": "Usage /swap [name]. Opens an interface to swap the current character. If a name or matching substring of a name is provided, directly swaps to that character.",
     "respawninworld": "Usage /respawninworld. Sets the respawn flag for the current world until you teleport away."

@@ -40,7 +40,7 @@ Asterbound-only features such as status-effect names, subworld retirement and
 main-world batching still require separate capability agreement. Changing the
 extension number alone does not enable them.
 
-The server enforces [world permissions](lua/openstarbound/world.md) even for
+The server enforces [world permissions](lua/asterbound/world.md) even for
 legacy peers. Before extension 20, a client cannot display all restrictions:
 the server marks common terrain IDs (0–9 and the reserved dungeon IDs) as
 protected for a non-builder. This affects only that client's view, not the
@@ -105,8 +105,8 @@ Use the [Lua API index](lua/README.md) to find the script host and related table
 
 ## Embedded assets
 
-[`sb.embedData`, `sb.embedJson`, `sb.embedText`](lua/openstarbound/utility.md#embedded-asset-generation)
-and [`Image:embed`](lua/openstarbound/root.md#image-rootassetimagestring-image)
+[`sb.embedData`, `sb.embedJson`, `sb.embedText`](lua/asterbound/utility.md#embedded-asset-generation)
+and [`Image:embed`](lua/asterbound/root.md#image-rootassetimagestring-image)
 generate inline `/opensb_data;` asset paths. This is not new disk storage and
 does not perform network downloads. Generation is independent of configuration;
 loading requires `safe.allowRemoteAssets`, which defaults to `true`. Set it to
@@ -165,7 +165,7 @@ engines: they do not know about residents still waiting in world metadata.
 
 ## Persistent mod storage
 
-Use [`root.getModStorage`, `setModStorage`, `modStorageKeys`, `clearModStorage` and `flushModStorage`](lua/openstarbound/root.md#mod-storage) with `safeScripts` enabled. Default access follows the directly calling asset script's provider, not its Lua context; shared helpers and overrides therefore matter. Dynamically generated `loadstring` code has no default namespace. An optional mod name selects the first loaded `_metadata.name` match and errors if unknown. This is not a mod-to-mod sandbox.
+Use [`root.getModStorage`, `setModStorage`, `modStorageKeys`, `clearModStorage` and `flushModStorage`](lua/asterbound/root.md#mod-storage) with `safeScripts` enabled. Default access follows the directly calling asset script's provider, not its Lua context; shared helpers and overrides therefore matter. Dynamically generated `loadstring` code has no default namespace. An optional mod name selects the first loaded `_metadata.name` match and errors if unknown. This is not a mod-to-mod sandbox.
 
 Data is shared per Root and `storageDirectory`, across characters, worlds, threads and the built-in server. Use character/world ID key prefixes for narrower scope, and separate storage directories for independent installations/processes. Values are JSON copies; `nil` deletes. Each mod's complete serialized UTF-8 JSON object is limited to exactly 4 MiB (4,194,304 bytes), including escaped keys, nested values and punctuation, with oversized sets rejected unchanged. Values may nest at most 255 containers (256 including the namespace object); non-finite numbers and file integers outside signed 64-bit range are rejected.
 
@@ -201,7 +201,7 @@ cannot pull patches ahead of their targets.
   after changes. Remove temporary overrides once the distribution catches up;
   otherwise an old local pack can mask updates. This is not an upstream
   OpenStarbound drop-in.
-- Style the [chat pane](lua/openstarbound/chat.md#presentation-and-storage)
+- Style the [chat pane](lua/asterbound/chat.md#presentation-and-storage)
   through `chatColors`. Set `optionBackground` in `/interface/asterbound/shaders/shaders.config`
   for the shader editor's option rows and banner.
 
@@ -285,7 +285,7 @@ before loading the source, then restart.
 | `divergent`    | Registrations not proven equivalent; both kept |
 
 Rebuild the engine and compatibility source together when changing the
-[asset APIs](lua/openstarbound/assets.md). Run the [compatibility checks](testing.md#compatibility-rules)
+[asset APIs](lua/asterbound/assets.md). Run the [compatibility checks](testing.md#compatibility-rules)
 before distributing custom rules. Clearing caches alone does not retry a
 retained asset error; hot reload permits a repaired asset to load.
 

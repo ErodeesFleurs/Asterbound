@@ -100,7 +100,7 @@ Use a mod prefix and no whitespace. Undeclared slots stay private. Explicit
 `materialForeground`, `materialResponse`, `liquidMap`, `liquidOptics`,
 `occlusionMap` and `waterEmitters` are reserved. Set `"scriptable": true` in the shared
 declaration to allow client scripts to upload an image or asset path with
-[`renderer.setTexture`](../lua/openstarbound/renderer.md). This permission
+[`renderer.setTexture`](../lua/asterbound/renderer.md). This permission
 defaults to `false` and cannot be enabled for `lightMap`.
 
 Graphics setting changes preserve compatible bindings. Reloading assets resets
@@ -127,8 +127,8 @@ for instance overrides; an explicit `null` is not an empty override object.
 
 ## Related Lua APIs
 
-- [Asset-loading and patch scripts](../lua/openstarbound/assets.md)
-- [Networked animator extensions](../lua/openstarbound/animator.md)
-- [Animation-script extensions](../lua/openstarbound/scriptedanimator.md)
-- [Player extensions](../lua/openstarbound/player.md) and [NPC extensions](../lua/openstarbound/npc.md)
+- [Asset-loading and patch scripts](../lua/asterbound/assets.md)
+- [Networked animator extensions](../lua/asterbound/animator.md)
+- [Animation-script extensions](../lua/asterbound/scriptedanimator.md)
+- [Player extensions](../lua/asterbound/player.md) and [NPC extensions](../lua/asterbound/npc.md)
 - [Full Lua API index](../lua/README.md)

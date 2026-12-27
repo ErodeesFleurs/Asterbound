@@ -41,7 +41,7 @@ If unsure, install a verified distribution in a fresh directory and import user 
 - Lua interfaces, status HUDs and **Options → Keybindings** for both game and mod actions.
 - Positional Opus voice chat, character swapping, multiple fonts and instrument volume control.
 - Inventory recovery and tile prediction. Custom tile collision requires Asterbound or a compatible OpenStarbound server.
-- Mod repairs, entity snapshots and [scripted multi-character sessions](doc/lua/openstarbound/client.md) over one connection.
+- Mod repairs, entity snapshots and [scripted multi-character sessions](doc/lua/asterbound/client.md) over one connection.
 
 Use `/help` in game or read the [command reference](assets/asterbound/help.config.patch).
 

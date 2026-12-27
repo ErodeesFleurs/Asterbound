@@ -4,11 +4,11 @@
 
 Start with the API for the script's host, then follow its related tables. A table's presence in this reference or in editor completion does **not** make it available in every script context. Each page describes its own availability and behavior.
 
-Asterbound uses Lua 5.5.1 with additional operators and helpers; see the [Lua migration notes](../modding.md#lua-551-migration) before porting older scripts. The reference is organized into base API pages and OpenStarbound-compatible extensions. This organization is not a guarantee that every documented call works in retail Starbound: some base pages also describe extended behavior.
+Asterbound uses Lua 5.5.1 with additional operators and helpers; see the [Lua migration notes](../modding.md#lua-551-migration) before porting older scripts. The reference is organized into base API pages and Asterbound extensions. This organization is not a guarantee that every documented call works in retail Starbound: some base pages also describe extended behavior.
 
-The `openstarbound/` documentation paths and public API identifiers remain
-stable. See [resource path migration](../modding.md#bundled-mod-compatibility)
-for affected imports and patches.
+Extension pages are under `asterbound/` and their editor stubs are under
+`stubs/asterbound/`. Public Lua identifiers are unchanged. See
+[resource path migration](../modding.md#bundled-mod-compatibility) for affected imports and patches.
 
 ## Base API
 
@@ -61,7 +61,7 @@ for affected imports and patches.
 | Container panes | [pane](containerpane.md) |
 | Widgets and Canvas | [widget](widget.md) |
 
-## OpenStarbound-compatible extensions
+## Asterbound extensions
 
 These pages document additional or changed APIs available in Asterbound. When a base page exists, read it alongside the extension page. Do not assume these extensions exist in retail Starbound or that a client-only mod can supply server-side behavior; see [compatibility boundaries](../modding.md#asterbound-compatibility-identity).
 
@@ -69,46 +69,46 @@ These pages document additional or changed APIs available in Asterbound. When a 
 
 | Table or topic | Reference |
 | --- | --- |
-| Asset-loading scripts and Lua asset patches | [assets](openstarbound/assets.md) |
-| Asset and tile queries | [root](openstarbound/root.md) |
-| Build information, formatting, promises and binding lifetimes | [sb](openstarbound/utility.md) |
-| Additional global functions (`loadstring`) | [Global functions](openstarbound/unsorted.md) |
-| Additional data types (`AudioInstance`) | [Data types](openstarbound/datatypes.md) |
-| Entity userdata | [Entity userdata](openstarbound/entityuserdata.md) |
-| Script contexts and lifecycle hooks | [Hooks](openstarbound/hooks.md) |
-| Asset-load error handlers | [Error handling](openstarbound/errorHandling.md) |
-| Scriptable threads | [threads](openstarbound/threads.md) |
-| Asynchronous HTTP requests | [http](openstarbound/http.md) |
-| Statistics and achievements | [statistics](openstarbound/statistics.md) |
-| Versioned-JSON migration scripts | [versioning](openstarbound/versioning.md) |
-| Universe/world administration | [universe](openstarbound/universe.md) |
-| World extensions | [world](openstarbound/world.md) |
+| Asset-loading scripts and Lua asset patches | [assets](asterbound/assets.md) |
+| Asset and tile queries | [root](asterbound/root.md) |
+| Build information, formatting, promises and binding lifetimes | [sb](asterbound/utility.md) |
+| Additional global functions (`loadstring`) | [Global functions](asterbound/unsorted.md) |
+| Additional data types (`AudioInstance`) | [Data types](asterbound/datatypes.md) |
+| Entity userdata | [Entity userdata](asterbound/entityuserdata.md) |
+| Script contexts and lifecycle hooks | [Hooks](asterbound/hooks.md) |
+| Asset-load error handlers | [Error handling](asterbound/errorHandling.md) |
+| Scriptable threads | [threads](asterbound/threads.md) |
+| Asynchronous HTTP requests | [http](asterbound/http.md) |
+| Statistics and achievements | [statistics](asterbound/statistics.md) |
+| Versioned-JSON migration scripts | [versioning](asterbound/versioning.md) |
+| Universe/world administration | [universe](asterbound/universe.md) |
+| World extensions | [world](asterbound/world.md) |
 
 ### Gameplay, animation and interfaces
 
 | Table or topic | Reference |
 | --- | --- |
-| Player | [player](openstarbound/player.md) |
-| Local characters | [client](openstarbound/client.md) |
-| NPC | [npc](openstarbound/npc.md) |
-| Active item | [activeItem](openstarbound/activeitem.md) |
-| Status effect | [effect](openstarbound/effect.md) |
-| Scripted item drops | [itemDrop](openstarbound/itemdrop.md) |
-| Networked animator | [animator](openstarbound/animator.md) |
-| Local animator | [localAnimator](openstarbound/localanimator.md) |
-| Animation configuration | [animationConfig](openstarbound/scriptedanimator.md) |
-| Behavior trees | [behavior](openstarbound/behavior.md) |
-| Main interface and managed panes | [interface](openstarbound/interface.md) |
-| Scripted-pane runtime | [pane](openstarbound/scriptpane.md) |
-| Widgets | [widget](openstarbound/widget.md) |
-| Chat | [chat](openstarbound/chat.md) |
-| Camera | [camera](openstarbound/camera.md) |
-| User input | [input](openstarbound/input.md) |
-| Key bindings | [gameBinds](openstarbound/gamebinds.md) |
-| Voice chat | [voice](openstarbound/voice.md) |
-| Renderer and shaders | [renderer](openstarbound/renderer.md) |
-| System clipboard | [clipboard](openstarbound/clipboard.md) |
-| Songbook | [songbook](openstarbound/songbook.md) |
+| Player | [player](asterbound/player.md) |
+| Local characters | [client](asterbound/client.md) |
+| NPC | [npc](asterbound/npc.md) |
+| Active item | [activeItem](asterbound/activeitem.md) |
+| Status effect | [effect](asterbound/effect.md) |
+| Scripted item drops | [itemDrop](asterbound/itemdrop.md) |
+| Networked animator | [animator](asterbound/animator.md) |
+| Local animator | [localAnimator](asterbound/localanimator.md) |
+| Animation configuration | [animationConfig](asterbound/scriptedanimator.md) |
+| Behavior trees | [behavior](asterbound/behavior.md) |
+| Main interface and managed panes | [interface](asterbound/interface.md) |
+| Scripted-pane runtime | [pane](asterbound/scriptpane.md) |
+| Widgets | [widget](asterbound/widget.md) |
+| Chat | [chat](asterbound/chat.md) |
+| Camera | [camera](asterbound/camera.md) |
+| User input | [input](asterbound/input.md) |
+| Key bindings | [gameBinds](asterbound/gamebinds.md) |
+| Voice chat | [voice](asterbound/voice.md) |
+| Renderer and shaders | [renderer](asterbound/renderer.md) |
+| System clipboard | [clipboard](asterbound/clipboard.md) |
+| Songbook | [songbook](asterbound/songbook.md) |
 
 ## Authoring and troubleshooting
 

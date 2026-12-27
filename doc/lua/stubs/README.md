@@ -2,7 +2,7 @@
 
 [Lua API index](../README.md) · [Modding guide](../../modding.md)
 
-This directory contains Lua stub files with EmmyLua/LuaLS annotations for Asterbound's Lua API, including its OpenStarbound-compatible extensions.
+This directory contains Lua stub files with EmmyLua/LuaLS annotations for Asterbound's Lua API, including its Asterbound extensions.
 
 ## Purpose
 
@@ -22,7 +22,7 @@ Only known engine entrypoints and JSON-configured UI callbacks are listed as dia
 
 ### From another mod workspace
 
-Add the entire stub directory, including `openstarbound/`, to that workspace's `.luarc.json`:
+Add the entire stub directory, including `asterbound/`, to that workspace's `.luarc.json`:
 
 ```json
 {
@@ -52,5 +52,5 @@ Update the corresponding stub and Markdown API documentation when changing an en
 - `types.lua` defines shared value and userdata types; `runtime.lua` describes injected globals and the subset of commercial asset helpers used by the bundled scripts.
 - Annotations use LuaLS syntax: `T?`, `T[]`, unions, tuple tables and multiple returns, rather than C++ `Maybe<T>`, `List<T>` or `Tuple<T...>` spellings.
 - JSON input types remain constrained to JSON values. Scripts annotate known asset schemas and command argument contracts at their use sites; arbitrary JSON is not globally treated as `any`.
-- Base and OpenStarbound-compatible extension files describe one API table, not separate runtime implementations.
+- Base and Asterbound extension files describe one API table, not separate runtime implementations.
 - These declarations cover multiple script contexts. An API's presence in completion does not make it available in every context; consult its documentation.

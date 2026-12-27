@@ -210,7 +210,7 @@ origins are local to the running world, not part of saves or replication.
 - Subworld packet groups inherit the enclosing stream's compatibility version.
   Replace the ID and children together only after reading a complete group,
   including an empty one. A deleted chunk differs from a present empty chunk.
-- A [Lua entity snapshot](lua/openstarbound/world.md) reflects the local
+- A [Lua entity snapshot](lua/asterbound/world.md) reflects the local
   instance. A replica can contain initialized defaults for unsynchronized
   inventory, quests or script storage. Check authority and completeness before
   treating it as a save.
@@ -291,8 +291,8 @@ gameplay random stream.
 
 A Lua pane's `render()` can run several times between updates, or not at all.
 Advance gameplay, timers and queues in `update(dt)`. Rebuild ImGui widgets in
-`render()`; the engine owns frame begin/end. See the [pane lifecycle](lua/openstarbound/scriptpane.md#shared-script-pane-runtime)
-and [camera API](lua/openstarbound/camera.md).
+`render()`; the engine owns frame begin/end. See the [pane lifecycle](lua/asterbound/scriptpane.md#shared-script-pane-runtime)
+and [camera API](lua/asterbound/camera.md).
 
 ### Command transport and GPU resources
 

@@ -194,7 +194,7 @@ moves and choose the least expensive fixture that exercises the real behavior.
   private to the test; use ephemeral ports for loopback.
 - Test wire and save compatibility with known bytes and failed reads, not just
   round trips. For snapshots distinguish authoritative state from replica
-  defaults; see [world extensions](lua/openstarbound/world.md).
+  defaults; see [world extensions](lua/asterbound/world.md).
 - For concurrency, synchronize on observable progress with a deadline. Cover
   cancellation, reentry and teardown. Do not replace a live network handshake
   or a renderer acknowledgment with a fixed sleep.

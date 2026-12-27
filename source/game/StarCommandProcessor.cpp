@@ -359,10 +359,10 @@ std::expected<String, StarException> CommandProcessor::help_(ConnectionId connec
     };
     static const Section sections[] = {
         {"basicCommands", "basicHelpText", false},
-        {"openSbCommands", "openSbHelpText", false},
+        {"asterboundCommands", "asterboundHelpText", false},
         {"adminCommands", "adminHelpText", true},
         {"debugCommands", "debugHelpText", true},
-        {"openSbDebugCommands", "openSbDebugHelpText", true},
+        {"asterboundDebugCommands", "asterboundDebugHelpText", true},
     };
     std::array<Json, std::size(sections)> groups;
     bool const hasTopic = !arguments->empty();

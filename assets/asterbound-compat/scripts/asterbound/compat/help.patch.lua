@@ -2,8 +2,8 @@ local headings <const> = {
   "basicHelpText",
   "adminHelpText",
   "debugHelpText",
-  "openSbHelpText",
-  "openSbDebugHelpText",
+  "asterboundHelpText",
+  "asterboundDebugHelpText",
 }
 
 function patch(data)

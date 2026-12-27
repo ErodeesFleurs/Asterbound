@@ -42,7 +42,7 @@ local function cmd(meta, func)
 end
 
 cmd({
-  name = "openhelp",
+  name = "asterhelp",
   description = "Get help",
   permission = "tell",
 }, function(isAdmin, _connectionId)

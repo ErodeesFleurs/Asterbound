@@ -1,6 +1,6 @@
 # Surface lighting and water effects
 
-[Project overview](../README.md) · [Graphics requirements](building.md#graphics-requirements) · [Material and liquid fields](json/material-optical-properties.md) · [Lua renderer API](lua/openstarbound/renderer.md)
+[Project overview](../README.md) · [Graphics requirements](building.md#graphics-requirements) · [Material and liquid fields](json/material-optical-properties.md) · [Lua renderer API](lua/asterbound/renderer.md)
 
 ## Enable
 
