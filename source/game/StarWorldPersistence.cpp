@@ -32,6 +32,8 @@ import star.tile_sector_array;
 import star.world_tiles;
 import star.world_server;
 import star.world_services;
+import star.execution;
+import star.world_pressure;
 import star.world_simulation;
 import star.world_storage;
 import star.world_structure;
@@ -379,7 +381,16 @@ WorldServer::WorldPersistence::update(WorldServer& world,
     bool spare = live && deadline > now + std::chrono::microseconds(500) &&
                  (!world.replication_.clients.empty() || storage->pending_arrival(now)) &&
                  storage->spare_capacity();
-    bool run = generate->has_value() || spare;
+    // A burst of warps can exhaust the local prefetch allowance for many
+    // seconds. Current views need no speculative reservation. Admit only one
+    // demand step between scheduled turns, never under shared storage pressure.
+    bool catchUp = false;
+    if (!*generate && !spare && adaptive_generation() && world.replication_.clients.size() > 1 &&
+        allowance >= std::chrono::milliseconds(2)) {
+        auto& pressure = world.services().execution.world_budget();
+        catchUp = !pressure.saturated() && !pressure.storage_pressure();
+    }
+    bool run = generate->has_value() || spare || catchUp;
     SmallVector<View, 4> views;
     if (run || (sliced && !pending.empty())) {
         for (auto const& [id, client] : world.replication_.clients) {
@@ -412,9 +423,16 @@ WorldServer::WorldPersistence::update(WorldServer& world,
                 predictions.push_back(target);
                 if (spare && *limit != 0) {
                     // Extend just the leading edge, not an entire second window.
-                    auto edge = target + (view.lead / vmag(view.lead)) *
-                                             std::min(float(WORLD_SECTOR_SIZE * 2),
-                                                      std::max(view.halfSize[0], view.halfSize[1]));
+                    // At flight speed the projection can skip several cold
+                    // sectors. Prepare the first column beyond the camera
+                    // rather than activating residents far down the route.
+                    auto direction = view.lead / vmag(view.lead);
+                    auto reach = std::min(float(WORLD_SECTOR_SIZE * 2),
+                                          std::max(view.halfSize[0], view.halfSize[1]));
+                    auto edge = adaptive_generation()
+                                    ? view.player + direction * (reach + std::min(
+                                          vmag(view.lead), float(WORLD_SECTOR_SIZE)))
+                                    : target + direction * reach;
                     if (auto sector = storage->sector_for_position(Vec2I(edge.floor()));
                         sector && !ready(*sector))
                         if (auto queued = storage->queue_sector_activation(*sector,
@@ -447,7 +465,10 @@ WorldServer::WorldPersistence::update(WorldServer& world,
         std::optional<WorldStorage::GenerationSlice> slice;
         if (live) {
             storage->finish_interest(now);
-            slice.emplace(std::span<View const>(views), deadline, !*generate, asyncGeneration);
+            slice.emplace(std::span<View const>(views), deadline, !*generate, asyncGeneration,
+                          catchUp);
+            if (catchUp && *limit != 0)
+                *limit = 1;
         }
         if (auto generated = storage->generate_queue(
                 *limit,
@@ -484,12 +505,16 @@ WorldServer::WorldPersistence::update(WorldServer& world,
     std::sort(runnable.begin(), runnable.end());
     // StorageGenerate need not run every tick. Keep the independent actor
     // budget moving, finishing any started registration and Lua init atomically.
-    auto start = std::chrono::steady_clock::now();
+    // Charge preceding entity, weather and terrain work before admitting
+    // more Lua initializers. One resident always progresses, even on overrun.
+    auto actorDeadline = Timer::now() + actorBudget;
+    if (sliced && adaptive_generation())
+        actorDeadline = std::min(actorDeadline, now + headroom);
     for (auto const& [priority, sector] : runnable) {
         while (pending.contains(sector) && ready(sector)) {
             if (auto result = world.activate_dungeon_actors_(sector, sliced); !result)
                 return result;
-            if (sliced && std::chrono::steady_clock::now() - start >= actorBudget)
+            if (sliced && Timer::now() >= actorDeadline)
                 return {};
         }
     }

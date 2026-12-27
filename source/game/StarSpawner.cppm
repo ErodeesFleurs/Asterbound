@@ -22,7 +22,6 @@ public:
     virtual ~SpawnerFacade() = default;
 
     virtual WorldGeometry geometry() const = 0;
-    virtual List<RectF> client_windows() const = 0;
     // Should return false if the given region is not ready yet for spawning
     [[nodiscard]]
     virtual std::expected<bool, StarException> signal_region(RectF const& region) const = 0;
@@ -102,8 +101,13 @@ public:
     [[nodiscard]]
     std::expected<void, StarException> activate_empty_region(RectF region);
 
+    struct Window {
+        RectF bounds;
+        Vec2F velocity;
+    };
+
     [[nodiscard]]
-    std::expected<void, StarException> update(float dt);
+    std::expected<void, StarException> update(float dt, std::span<Window const> windows = {});
 private:
     struct SpawnCellDebugInfo {
         SpawnParameters spawnParameters;
@@ -136,7 +140,7 @@ private:
     resume_spawn_in_cell_(Vec2I const& cell, SpawnCellProgress& progress);
 
     [[nodiscard]]
-    std::expected<void, StarException> debug_show_spawn_cells_(List<RectF> const& windows);
+    std::expected<void, StarException> debug_show_spawn_cells_(std::span<Window const> windows);
 
     Root& root_;
     SpawnerSettings settings_;

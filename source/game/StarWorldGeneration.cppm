@@ -222,7 +222,6 @@ public:
     explicit SpawnerWorld(WorldServer& worldServer);
 
     WorldGeometry geometry() const override;
-    List<RectF> client_windows() const override;
     [[nodiscard]] std::expected<bool, StarException>
     signal_region(RectF const& region) const override;
     [[nodiscard]] std::expected<CollisionKind, StarException>

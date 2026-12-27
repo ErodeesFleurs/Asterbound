@@ -612,8 +612,8 @@ WorldServer::unique_spawn_position_(SpawnTargetUniqueEntity const& uniqueId) con
 std::expected<bool, StarException>
 WorldServer::spawn_target_valid(SpawnTarget const& spawnTarget) const {
     if (auto unique = std::get_if<SpawnTargetUniqueEntity>(&spawnTarget))
-        return unique_spawn_position_(*unique)
-            .transform([](auto const& pos) { return pos.has_value(); });
+        return unique_spawn_position_(*unique).transform(
+            [](auto const& pos) { return pos.has_value(); });
     // X may cross the wrap seam. Reject non-finite or non-tile coordinates
     // before the space search or a floating-to-integral region conversion.
     auto validX = [](float const& x) {
@@ -669,9 +669,9 @@ WorldServer::prepare_spawn(SpawnTarget const& spawnTarget, SpawnMode mode) {
         return std::unexpected(std::move(generationRadius.error()));
     auto region = RectF(playerStart, playerStart).padded(*generationRadius);
     constexpr float TILE_LIMIT = static_cast<float>(std::numeric_limits<int>::max());
-    if (!is_finite(playerStart[0]) || !is_finite(playerStart[1]) ||
-        region.x_min() <= -TILE_LIMIT || region.x_max() >= TILE_LIMIT ||
-        region.y_min() <= -TILE_LIMIT || region.y_max() >= TILE_LIMIT)
+    if (!is_finite(playerStart[0]) || !is_finite(playerStart[1]) || region.x_min() <= -TILE_LIMIT ||
+        region.x_max() >= TILE_LIMIT || region.y_min() <= -TILE_LIMIT ||
+        region.y_max() >= TILE_LIMIT)
         return {};
     auto tiles = RectI::integral(region);
     if (mode == SpawnMode::Immediate) {
@@ -680,10 +680,10 @@ WorldServer::prepare_spawn(SpawnTarget const& spawnTarget, SpawnMode mode) {
             return std::unexpected(std::move(generated.error()));
         return SpawnRegion{playerStart, region, true};
     }
-    auto ready = mode == SpawnMode::Queue
-                     ? persistence_.signal_region(tiles, generatingDungeon_,
-                                                  WorldStorage::Interest::Arrival)
-                     : region_active(tiles);
+    auto ready =
+        mode == SpawnMode::Queue
+            ? persistence_.signal_region(tiles, generatingDungeon_, WorldStorage::Interest::Arrival)
+            : region_active(tiles);
     if (!ready)
         return std::unexpected(std::move(ready.error()));
     return SpawnRegion{playerStart, region, *ready};
@@ -765,14 +765,6 @@ RectF WorldServer::client_window(ConnectionId clientId) const {
         return RectF(i->second->clientState->window());
     else
         return RectF::null();
-}
-
-List<RectF> WorldServer::client_windows() const {
-    List<RectF> windows;
-    windows.reserve(replication_.clients.size());
-    for (auto const& entry : replication_.clients)
-        windows.emplace_back(entry.second->clientState->window());
-    return windows;
 }
 
 std::shared_ptr<Player> WorldServer::client_player(ConnectionId clientId) const {
@@ -858,10 +850,8 @@ std::optional<std::expected<Json, String>> denied_message(WorldServer const& wor
 
 }  // namespace
 
-std::expected<void, StarException>
-WorldServer::handle_incoming_packets(ConnectionId clientId,
-                                     List<std::shared_ptr<Packet>> const& packets,
-                                     PacketFailure& failure) {
+std::expected<void, StarException> WorldServer::handle_incoming_packets(
+    ConnectionId clientId, List<std::shared_ptr<Packet>> const& packets, PacketFailure& failure) {
     failure = PacketFailure::Unknown;
     auto fail = [&](PacketFailure kind, StarException error) -> std::expected<void, StarException> {
         failure = kind;
@@ -907,12 +897,15 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
             return fail(PacketFailure::World, std::move(diagnostic));
         if (player || !recoverable_replica_error(diagnostic))
             return fail(PacketFailure::Peer, std::move(diagnostic));
-        auto logged = services().logger.warn_exception(
-            Star::format("WorldServer: discarded replica {} from client {}", handle.id, clientId),
-            diagnostic);
+        auto logged =
+            services()
+                .logger
+                .warn_exception(Star::format("WorldServer: discarded replica {} from client {}",
+                                             handle.id, clientId),
+                                diagnostic);
         if (!logged)
-            return fail(PacketFailure::World, std::move(logged.error()).with_related(
-                                                   diagnostic, "Rejected replica"));
+            return fail(PacketFailure::World,
+                        std::move(logged.error()).with_related(diagnostic, "Rejected replica"));
         return {};
     };
     auto deniedPlacement = [this](EntityType type) {
@@ -968,7 +961,8 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
         } else if (auto wcsPacket = as<WorldClientStateUpdatePacket>(packet)) {
             if (auto updated =
                     replication_.update_interest(*clientInfo, wcsPacket->worldClientStateDelta,
-                                                 *worldState_.entities, *worldState_.tiles, failure);
+                                                 *worldState_.entities, *worldState_.tiles,
+                                                 failure);
                 !updated)
                 return updated;
             continue;
@@ -1197,24 +1191,30 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
                                            EntityMode::Slave};
             auto legalEntityId = entity_id_in_space(entityCreate->entityId, clientInfo->clientId);
             if (!legalEntityId)
-                return fail(PacketFailure::World, with_entity_context(
-                    std::move(legalEntityId.error()), entityCreate->entityType, "create", origin));
+                return fail(PacketFailure::World,
+                            with_entity_context(std::move(legalEntityId.error()),
+                                                entityCreate->entityType, "create", origin));
             if (!*legalEntityId) {
                 return fail(PacketFailure::Peer,
-                    with_entity_context(WorldServerException::
-                                            format("WorldServer received entity create packet with "
-                                                   "illegal entity id {}.",
-                                                   entityCreate->entityId),
-                                        entityCreate->entityType, "create", origin));
+                            with_entity_context(WorldServerException::
+                                                    format("WorldServer received entity create "
+                                                           "packet with "
+                                                           "illegal entity id {}.",
+                                                           entityCreate->entityId),
+                                                entityCreate->entityType, "create", origin));
             } else {
                 // Check the original uncompressed fields before loading the
                 // replica or displacing an existing entity with the same ID.
-                if (!clientInfo->local && !PreparedPacketBatch::fits_entity_create(
-                        entityCreate->storeData.size(), entityCreate->firstNetState.size()))
-                    return fail(PacketFailure::Peer, WorldServerException::format(
-                        "EntityCreate {} from client {} exceeds the packet limit (store {}, state {})",
-                        entityCreate->entityId, clientId, entityCreate->storeData.size(),
-                        entityCreate->firstNetState.size()));
+                if (!clientInfo->local &&
+                    !PreparedPacketBatch::fits_entity_create(entityCreate->storeData.size(),
+                                                             entityCreate->firstNetState.size()))
+                    return fail(PacketFailure::Peer,
+                                WorldServerException::
+                                    format("EntityCreate {} from client {} exceeds the packet "
+                                           "limit (store {}, state {})",
+                                           entityCreate->entityId, clientId,
+                                           entityCreate->storeData.size(),
+                                           entityCreate->firstNetState.size()));
                 if (!clientInfo->local && entityCreate->entityType == EntityType::Player) {
                     bool denied = false;
                     for (auto const& entry : scripts_.contexts) {
@@ -1248,8 +1248,9 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
                     if (!loaded)
                         return std::unexpected(std::move(loaded.error()));
                     auto entity = std::move(*loaded);
-                    if (auto result = read_replica_baseline(*entity, entityCreate->firstNetState,
-                                                           netRules); !result)
+                    if (auto result =
+                            read_replica_baseline(*entity, entityCreate->firstNetState, netRules);
+                        !result)
                         return std::unexpected(with_entity_context(std::move(result.error()),
                                                                    entityCreate->entityType,
                                                                    "firstNetState", origin));
@@ -1260,9 +1261,11 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
                         if (!previous->is_slave())
                             return fail(PacketFailure::Peer,
                                         WorldServerException("Cannot replace a master entity"));
-                        auto logged = world.services().logger.warn(
-                            "WorldServer: replacing duplicate entity {} from client {}",
-                            entityCreate->entityId, clientId);
+                        auto logged =
+                            world.services()
+                                .logger
+                                .warn("WorldServer: replacing duplicate entity {} from client {}",
+                                      entityCreate->entityId, clientId);
                         if (!logged)
                             return fail(PacketFailure::World, std::move(logged.error()));
                         if (auto removed = world.remove_entity(entityCreate->entityId, false);
@@ -1306,9 +1309,11 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
                     if (previous || entityCreate->entityType == EntityType::Player ||
                         !PerfectEnumMap<ENTITY_TYPE_NAMES>::find_name(entityCreate->entityType))
                         return fail(PacketFailure::Peer, std::move(accepted.error()));
-                    auto logged = services().logger.warn_exception(
-                        Star::format("WorldServer: rejected EntityCreate from client {}", clientId),
-                        accepted.error());
+                    auto logged =
+                        services().logger.warn_exception(Star::format("WorldServer: rejected "
+                                                                      "EntityCreate from client {}",
+                                                                      clientId),
+                                                         accepted.error());
                     if (!logged)
                         return fail(PacketFailure::World, std::move(logged.error()));
                 }
@@ -1361,7 +1366,8 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
                 // using the absolute latest data, so we disable interpolation.
                 if (auto disabled = entity->disable_interpolation(); !disabled) {
                     if (auto dropped = discardState(handle, *entity, std::move(disabled.error()),
-                                                    "disableInterpolation"); !dropped)
+                                                    "disableInterpolation");
+                        !dropped)
                         return dropped;
                     continue;
                 }
@@ -1537,10 +1543,11 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
                                                                    std::move(response)));
                     }
                 } else {
-                    std::string_view reason = received ? "Message not handled by entity"
-                                                       : ENTITY_MESSAGE_FAILURE;
+                    std::string_view reason =
+                        received ? "Message not handled by entity" : ENTITY_MESSAGE_FAILURE;
                     clientInfo->outgoingPackets.push_back(
-                        std::make_shared<EntityMessageResponsePacket>(std::unexpected(String(reason)),
+                        std::make_shared<EntityMessageResponsePacket>(std::unexpected(
+                                                                          String(reason)),
                                                                       entityMessagePacket->uuid));
                 }
             } else {
@@ -1888,7 +1895,17 @@ WorldServer::update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove
                 windows.emplace_back(region);
         navigation_->advance(motionBatches_, windows);
     }
-    if (auto updated = spawner_->update(dt); !updated)
+    SmallList<Spawner::Window, 4> spawnWindows;
+    for (auto const& [id, client] : replication_.clients) {
+        auto const& state = *client->clientState;
+        Vec2F velocity{};
+        if (persistence_.adaptive_generation())
+            if (auto player = get<Player>(state.player_id()))
+                velocity = player->velocity();
+        spawnWindows.emplace_back(RectF(state.window()), velocity);
+    }
+    if (auto updated = spawner_->update(dt, std::span<Spawner::Window const>(spawnWindows));
+        !updated)
         return updated;
 
     bool const doBreakChecks =
@@ -1939,11 +1956,13 @@ WorldServer::update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove
                 if (entity->entity_type() == EntityType::Player)
                     session->invalidPlayer = true;
                 if (auto removed = world.discard_replica_(handle); !removed)
-                    return std::unexpected(std::move(removed.error()).with_related(
-                        diagnostic, "Failed replica update"));
-                return world.services().logger.warn_exception(
-                    Star::format("WorldServer: retiring failed replica from client {}", *owner),
-                    diagnostic);
+                    return std::unexpected(std::move(removed.error())
+                                               .with_related(diagnostic, "Failed replica update"));
+                return world.services()
+                    .logger.warn_exception(Star::format("WorldServer: retiring failed replica from "
+                                                        "client {}",
+                                                        *owner),
+                                           diagnostic);
             }
             if (!registry.contains(handle))
                 return {};
@@ -3449,7 +3468,8 @@ std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& con
                             if (buildings.empty())
                                 records.clear();
                             auto& row = records.emplace_back(dungeon.dungeon.utf8(), position[0],
-                                position[1], result->bounds.size(), result->modifiedTiles.size());
+                                                             position[1], result->bounds.size(),
+                                                             result->modifiedTiles.size());
                             buildings = records;
                             for (auto pos : result->modifiedTiles) {
                                 pos = world.worldState_.geometry().xwrap(pos);
@@ -4736,8 +4756,9 @@ WorldServer::send_entity_message(std::variant<EntityId, String> const& targetId,
         // A native server call has no initiating entity. Do not let the target's
         // diagnostic frame supply an actor in its place.
         OperationScope operation(*this, operation_origin());
-        return to_entity_message_promise(
-            services().logger, entity->dispatch_message(SERVER_CONNECTION_ID, message, args));
+        return to_entity_message_promise(services().logger,
+                                         entity->dispatch_message(SERVER_CONNECTION_ID, message,
+                                                                  args));
     } else {
         auto owner = connection_for_entity(entity->entity_id());
         if (!owner)

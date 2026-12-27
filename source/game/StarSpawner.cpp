@@ -239,16 +239,30 @@ std::expected<void, StarException> Spawner::visit_region_(RectF const& region, b
     return {};
 }
 
-std::expected<void, StarException> Spawner::update(float dt) {
+std::expected<void, StarException> Spawner::update(float dt, std::span<Window const> windows) {
     if (!facade_)
         return {};
-    auto windows = facade_->client_windows();
-    for (auto const& window : windows) {
-        if (window != RectF()) {
-            if (auto activated = activate_region(window.padded(settings_.windowActivationBorder));
-                !activated)
-                return activated;
+    float const border = settings_.windowActivationBorder;
+    for (auto const& [window, velocity] : windows) {
+        if (window == RectF())
+            continue;
+
+        // Once half a second of travel exceeds the spawn border, taper the
+        // sides and rear. Keep the whole view and the projected leading edge.
+        auto region = window.padded(border);
+        // Disabled spawning still marks the full border as visited. Narrowing
+        // it would let monsters appear there when spawning is switched back on.
+        auto const speed = active_ ? vmag(velocity) : 0.f;
+        if (border > 0 && std::isfinite(speed) && speed * 0.5f > border) {
+            auto const margin = std::max(0.f, 2 * border - speed * 0.5f);
+            auto const lead = velocity * (border / speed);
+            for (unsigned axis = 0; axis < 2; ++axis) {
+                region.min()[axis] = window.min()[axis] - std::max(margin, -lead[axis]);
+                region.max()[axis] = window.max()[axis] + std::max(margin, lead[axis]);
+            }
         }
+        if (auto activated = activate_region(region); !activated)
+            return activated;
     }
     for (auto it = activeSpawnCells_.begin(); it != activeSpawnCells_.end();) {
         if ((it->second -= dt) < 0.0f) {
@@ -634,9 +648,10 @@ std::expected<void, StarException> Spawner::resume_spawn_in_cell_(Vec2I const& c
         if (!result) {
             if (!recoverable_content_error<SpawnTypeDatabaseException>(result.error()))
                 return std::unexpected(std::move(result.error()));
-            if (auto logged = report(Star::format("Spawner: skipping spawn type '{}' in cell ({}, {})",
-                                                   *progress.nextType, cell[0], cell[1]),
-                                     result.error());
+            if (auto logged =
+                    report(Star::format("Spawner: skipping spawn type '{}' in cell ({}, {})",
+                                        *progress.nextType, cell[0], cell[1]),
+                           result.error());
                 !logged)
                 return logged;
             ++progress.nextType;
@@ -659,8 +674,8 @@ std::expected<void, StarException> Spawner::resume_spawn_in_cell_(Vec2I const& c
         }
 
         enum class Stage { Variant, Creation };
-        auto skipMonster = [&](StarException error, Stage stage)
-            -> std::expected<void, StarException> {
+        auto skipMonster = [&](StarException error,
+                               Stage stage) -> std::expected<void, StarException> {
             if (!recoverable_actor_content_error(error))
                 return std::unexpected(std::move(error));
             if (auto logged =
@@ -813,11 +828,12 @@ std::expected<void, StarException> Spawner::resume_spawn_in_cell_(Vec2I const& c
     return {};
 }
 
-std::expected<void, StarException> Spawner::debug_show_spawn_cells_(List<RectF> const& windows) {
+std::expected<void, StarException>
+Spawner::debug_show_spawn_cells_(std::span<Window const> windows) {
     auto geometry = facade_->geometry();
     auto visible = [&](RectF const& region) -> std::expected<bool, StarException> {
         for (auto const& window : windows) {
-            auto intersects = geometry.rect_intersects_rect(window, region);
+            auto intersects = geometry.rect_intersects_rect(window.bounds, region);
             if (!intersects)
                 return intersects;
             if (*intersects)

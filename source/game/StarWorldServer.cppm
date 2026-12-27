@@ -208,7 +208,6 @@ public:
     }
     bool has_client(ConnectionId clientId) const;
     RectF client_window(ConnectionId clientId) const;
-    List<RectF> client_windows() const;
     // May return null if a Player is not available or if the client id is not
     // valid.
     std::shared_ptr<Player> client_player(ConnectionId clientId) const;

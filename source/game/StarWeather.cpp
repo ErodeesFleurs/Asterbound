@@ -62,6 +62,7 @@ import star.effect_emitter;
 import star.projectile;
 import star.animation;
 import star.particle;
+import star.particle_manager;
 import star.weather_types;
 import star.world_geometry;
 
@@ -593,6 +594,11 @@ StringList ClientWeather::status_effects() const {
 
 List<Particle> ClientWeather::pull_new_particles() {
     return std::exchange(particles_, {});
+}
+
+void ClientWeather::transfer_particles(ParticleManager& destination) {
+    // Consume in place so the next swept strip can reuse the spawn buffer.
+    destination.add_particles(std::move(particles_));
 }
 
 std::expected<std::optional<String>, StarException> ClientWeather::active_weather() const {

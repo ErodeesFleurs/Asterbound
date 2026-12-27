@@ -327,6 +327,7 @@ public:
         std::chrono::steady_clock::time_point deadline;
         bool idle;
         bool async = false;
+        bool visibleOnly = false;
     };
 
     // Limits the total number of generation level increases when a budget is given.

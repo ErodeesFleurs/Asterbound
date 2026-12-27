@@ -1295,7 +1295,7 @@ std::expected<void, StarException> WorldClient::update_effects_(
         return requested;
     if (auto sparked = spark_damaged_blocks_(content); !sparked)
         return sparked;
-    presentation_.particles->add_particles(weather_->pull_new_particles());
+    weather_->transfer_particles(*presentation_.particles);
     if (auto updated = presentation_.particles->update(dt, RectF(particleRegion), weather_->wind());
         !updated)
         return updated;

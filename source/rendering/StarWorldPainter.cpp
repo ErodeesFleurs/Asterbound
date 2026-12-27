@@ -323,7 +323,6 @@ std::expected<void, StarException> WorldPainter::render_init(std::shared_ptr<Ren
 void WorldPainter::release_render_resources() {
     entityDrawableLayers_ = {};
     particleLayers_ = {};
-    emberPoses_ = decltype(emberPoses_){};
     terrainCache_ = {};
     invalidate_lighting_texture();
     tilePainter_.reset();
@@ -939,15 +938,18 @@ WorldPainter::render_layers_(WorldRenderData const& renderData, LightingPass con
     auto const textPixelSize = particleSettings_->fontSize * pixelRatio;
     auto const worldCenter = camera_.center_world_position();
     auto const screenCenter = viewport_.center();
-    // Keep only frame-local indices, in submission order. Resolve assets at the original
-    // draw point so a later layer cannot report an error ahead of an earlier one.
-    for (auto& layer : particleLayers_)
-        layer.clear();
+    // Pack visible embers while their samples are hot. Other items mark run boundaries
+    // within each layer; asset lookups still happen in the original draw order.
+    for (auto& layer : particleLayers_) {
+        layer.items.clear();
+        layer.embers.clear();
+    }
     for (std::size_t i = 0; i < renderData.particles.size(); ++i) {
         auto const& particle = renderData.particles[i];
         auto const layerIndex = static_cast<std::size_t>(particle.layer);
         if (layerIndex >= particleLayers_.size())
             continue;
+        auto& layer = particleLayers_[layerIndex];
         if (particle.type == Particle::Type::Ember) {
             auto relative =
                 renderData.geometry.nearest_to(worldCenter, particle.position) - worldCenter;
@@ -955,7 +957,8 @@ WorldPainter::render_layers_(WorldRenderData const& renderData, LightingPass con
             auto position = relative * worldScale_ + screenCenter;
             auto radius = Vec2F::filled(std::abs(particle.size) * pixelRatio * 0.5f);
             if (viewport_.intersects(RectF(position - radius, position + radius), false))
-                particleLayers_[layerIndex].push_back({i, relative, 0});
+                layer.embers.push_back({relative, particle.size, particle.color.to_rgba(),
+                                        particle.fullbright ? 0u : 1u});
             continue;
         }
         auto const position = camera_.world_to_screen(particle.position);
@@ -996,7 +999,7 @@ WorldPainter::render_layers_(WorldRenderData const& renderData, LightingPass con
         } else {
             continue;
         }
-        particleLayers_[layerIndex].push_back({i, position, fontSize});
+        layer.items.push_back({i, position, fontSize, layer.embers.size()});
     }
 
     if (auto r = render_particles_(renderData.particles, Particle::Layer::Back); !r)
@@ -1503,27 +1506,21 @@ WorldPainter::render_particles_(std::span<ParticleSample const> particles, Parti
     unsigned textSize = 0;
     Vec4B textColor;
     auto const pixelRatio = camera_.pixel_ratio();
-    auto items = std::span(particleLayers_[static_cast<std::size_t>(layer)]);
-    while (!items.empty()) {
-        auto const& [index, projected, fontSize] = items.front();
-        items = items.subspan(1);
+    auto const& batch = particleLayers_[static_cast<std::size_t>(layer)];
+    std::size_t firstEmber = 0;
+    auto drawEmbers = [&](std::size_t end) {
+        auto poses = std::span(batch.embers).subspan(firstEmber, end - firstEmber);
+        firstEmber = end;
+        return renderer_->render_embers(poses, viewport_.center(), worldScale_, pixelRatio);
+    };
+    for (auto const& [index, projected, fontSize, precedingEmbers] : batch.items) {
+        if (firstEmber != precedingEmbers) {
+            if (auto result = drawEmbers(precedingEmbers); !result)
+                return result;
+        }
         auto const& particle = particles[index];
         Vec2F position = projected;
-        if (particle.type == Particle::Type::Ember) {
-            emberPoses_.clear();
-            auto append = [&](ParticleSample const& p, Vec2F offset) {
-                emberPoses_.push_back({offset, p.size, p.color.to_rgba(), p.fullbright ? 0u : 1u});
-            };
-            append(particle, position);
-            while (!items.empty() && particles[items.front().index].type == Particle::Type::Ember) {
-                append(particles[items.front().index], items.front().position);
-                items = items.subspan(1);
-            }
-            if (auto result = renderer_->render_embers(emberPoses_, viewport_.center(), worldScale_,
-                                                       pixelRatio);
-                !result)
-                return result;
-        } else if (particle.type == Particle::Type::Streak) {
+        if (particle.type == Particle::Type::Streak) {
             // Project only the head: wrapping the tail independently can reverse a streak.
             auto direction = particle.velocity.normalized();
             auto side = direction.rot90() * pixelRatio * particle.size * 0.5f;
@@ -1586,6 +1583,10 @@ WorldPainter::render_particles_(std::span<ParticleSample const> particles, Parti
                 !result)
                 return std::unexpected(std::move(result.error()));
         }
+    }
+    if (firstEmber != batch.embers.size()) {
+        if (auto result = drawEmbers(batch.embers.size()); !result)
+            return result;
     }
     return flush_pending_();
 }

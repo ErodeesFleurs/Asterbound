@@ -678,6 +678,10 @@ const GameTestRegistration GENERATION_INTEREST(
         storage.finish_interest(Time::min());
         ASSERT_TRUE(run(Time::min(), true));
         EXPECT_EQ(level(seam), Level::None);
+        // A demand-only turn must ignore forecasts but serve wrapped views.
+        auto catchUp = [&] {
+            return storage.generate_queue(1, {}, {}, true, Slice{views, Time::max(), true, true, true});
+        };
         ASSERT_TRUE(run(Time::min(), false));
         EXPECT_EQ(level(seam), Level::BaseTiles);
         EXPECT_EQ(level(forward), Level::None);
@@ -688,6 +692,8 @@ const GameTestRegistration GENERATION_INTEREST(
         ASSERT_TRUE(storage.queue_sector_activation(forward, Interest::Forecast));
         ASSERT_TRUE(storage.queue_sector_activation(reverse, Interest::Monitored));
         storage.finish_interest(Time::min());
+        ASSERT_TRUE(catchUp());
+        EXPECT_EQ(level(forward), Level::None);
         ASSERT_TRUE(run(Time::max(), false, 1));
         EXPECT_EQ(level(forward), Level::BaseTiles);
         EXPECT_EQ(level(reverse), Level::None);
@@ -725,7 +731,7 @@ const GameTestRegistration GENERATION_INTEREST(
         ASSERT_TRUE(storage.queue_sector_activation(seam, Interest::Monitored));
         ASSERT_TRUE(storage.queue_sector_activation(stale));
         storage.finish_interest(Time::min());
-        ASSERT_TRUE(run(Time::max(), false, 1));
+        ASSERT_TRUE(catchUp());
         EXPECT_EQ(level(seam), Level::MicroDungeons);
         EXPECT_EQ(level(stale), Level::BaseTiles);
 

@@ -1751,10 +1751,6 @@ WorldGeometry SpawnerWorld::geometry() const {
     return worldServer_.geometry();
 }
 
-List<RectF> SpawnerWorld::client_windows() const {
-    return worldServer_.client_windows();
-}
-
 std::expected<bool, StarException> SpawnerWorld::signal_region(RectF const& region) const {
     return worldServer_.signal_region(RectI::integral(region));
 }

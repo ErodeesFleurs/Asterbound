@@ -1430,18 +1430,24 @@ std::expected<void, StarException> WorldStorage::generate_queue(
         }
 
         auto offPath = [&] {
-            return slice && slice->idle && !slice->views.empty() &&
-                   std::get<0>(generationQueue_.begin()->second.priority) == 3;
+            if (!slice || !slice->idle || slice->views.empty())
+                return false;
+            auto const& entry = generationQueue_.begin()->second;
+            auto tier = std::get<0>(entry.priority);
+            if (slice->visibleOnly)
+                return tier != 0 || entry.interest == Interest::Forecast;
+            return tier == 3;
         };
         resources.sliced = slice && slice->async && !floatingDungeonWorld_;
-        if (resources.sliced && !offPath() && sectorGenerationLevelLimit != 0 && spare_capacity())
+        if (resources.sliced && !slice->visibleOnly && !offPath() &&
+            sectorGenerationLevelLimit != 0 && spare_capacity())
             plan_generation_(resources, *slice);
         else
             generatorFacade_->plan_sectors(*this, {}, 0);
         if (offPath())
             return {};
         // The IO shortlist never changes the generation order or level cap.
-        if (sectorGenerationLevelLimit.value_or(npos) != 0) {
+        if ((!slice || !slice->visibleOnly) && sectorGenerationLevelLimit.value_or(npos) != 0) {
             auto predictions = generationQueue_.size() > 1 && collectPredictions
                                    ? collectPredictions()
                                    : GenerationPriorityPositions{};

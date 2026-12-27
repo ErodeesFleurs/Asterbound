@@ -162,7 +162,9 @@ limit for queued terrain work in a tick (default `6000` microseconds). The
 server shortens the slice on busy ticks, gives visible sectors first service,
 then prepares terrain in the direction of travel. Viewers take turns within
 each priority class. Extra turns between normal generation ticks use spare CPU
-and stop under memory or storage pressure. The fidelity level cap applies to
+and stop under shared memory or storage pressure. When multiple players are
+waiting and the local prefetch allowance is exhausted, asynchronous generation
+can still advance one foreground step without prefetching. The fidelity level cap applies to
 each turn. `0` restores fixed-cadence generation without terrain prediction.
 
 This is not a hard frame-time limit. A scheduled turn can finish one generation
@@ -191,6 +193,13 @@ gradually when updates finish early. Players share the same background work
 for overlapping views. The server shortens the prediction distance when
 recent plans often go unused; this does not change the visible window.
 
+At high speed, asynchronous generation also narrows the side and rear margins
+for natural monster spawning. This starts when half a second of travel exceeds
+`windowActivationBorder` in `/spawning.config`. Each player still activates
+their whole view and the border ahead of them. Slowing down restores the full
+margin. Existing monsters keep their normal lifetime; dungeon residents and
+scripted spawns are unaffected.
+
 ## Dungeon inhabitants
 
 On newly generated terrestrial planets, ordinary persistent dungeon NPCs and
@@ -203,6 +212,8 @@ calls keep immediate spawning.
 During exploration the server prepares nearby residents ahead of the camera.
 `dungeonActorBudgetUs` in `/worldserver.config` is a shared per-world budget
 in microseconds per tick (default `2000`; `0` disables preheating and batching).
+In asynchronous mode, time spent on entities, weather and terrain reduces
+the time left for additional residents. At least one ready resident can start.
 Each resident finishes initialization before the budget is checked, so a single
 expensive script can exceed it. Residents can start on different ticks. A sector
 is not reported active until all its residents are ready. Synchronous generation

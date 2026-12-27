@@ -33,7 +33,8 @@ namespace Star {
 
 class Assets;
 class BiomeDatabase;
-class Clock;
+ class Clock;
+ class ParticleManager;
 class Projectile;
 class Root;
 
@@ -193,6 +194,7 @@ public:
     StringList status_effects() const;
 
     List<Particle> pull_new_particles();
+    void transfer_particles(ParticleManager& destination);
     // Borrowed until the next weather update or clear; consume synchronously.
     [[nodiscard]] std::span<String const> weather_track_options() const;
     // Borrowed until the next weather update or clear.

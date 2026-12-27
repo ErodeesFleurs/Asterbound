@@ -201,9 +201,13 @@ private:
         std::size_t index;
         Vec2F position;
         unsigned fontSize;
+        std::size_t precedingEmbers;
     };
-    std::array<std::vector<ParticleDrawState>, 3> particleLayers_;
-    std::vector<EmberPose> emberPoses_;
+    struct ParticleLayer {
+        std::vector<ParticleDrawState> items;
+        std::vector<EmberPose> embers;
+    };
+    std::array<ParticleLayer, 3> particleLayers_;
 
     [[nodiscard]] std::expected<void, StarException>
     render_particles_(std::span<ParticleSample const> particles, Particle::Layer layer);

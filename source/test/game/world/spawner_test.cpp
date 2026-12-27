@@ -151,11 +151,12 @@ public:
     WorldGeometry geometry() const override {
         return world.geometry();
     }
-    List<RectF> client_windows() const override {
-        return {};
-    }
-    std::expected<bool, StarException> signal_region(RectF const&) const override {
+    std::expected<bool, StarException> signal_region(RectF const& region) const override {
         ++signals;
+        if (onlyReady) {
+            visited.push_back(region.min());
+            return region == *onlyReady;
+        }
         return true;
     }
 
@@ -248,6 +249,8 @@ public:
     bool collisionOnSecondPublication = false;
     bool failSecondRemoval = false;
     mutable unsigned signals = 0;
+    std::optional<RectF> onlyReady;
+    mutable std::vector<Vec2F> visited;
     mutable std::vector<SpawnObservation> attempts;
     mutable std::vector<EntityId> published;
     std::vector<EntityId> removalAttempts;
@@ -256,7 +259,8 @@ private:
 };
 
 template <typename Body>
-void with_spawner_world(GameTest& test, Body body, std::optional<float> resolution = {}) {
+void with_spawner_world(GameTest& test, Body body, std::optional<float> resolution = {},
+                        unsigned border = 0) {
     auto directory = File::temporary_directory(test.root().random());
     if (!check_result(test, directory, "create private spawner directory"))
         return;
@@ -265,6 +269,8 @@ void with_spawner_world(GameTest& test, Body body, std::optional<float> resoluti
     auto config = spawning_config();
     if (config && resolution)
         config = config->set("spawnCheckResolution", *resolution);
+    if (config && border)
+        config = config->set("windowActivationBorder", border);
     if (!check_result(test, config, "parse fixture spawning config"))
         return;
     auto root = test_root(test, *directory, *config);
@@ -303,6 +309,63 @@ place_object(Root& root, WorldServer& world, EntityId id, Vec2I position,
         return std::unexpected(std::move(added.error()));
     return std::move(*object);
 }
+
+const GameTestRegistration MOVING_SPAWN_WINDOWS(
+    "SpawnerTest", "FlightKeepsLeadingCellsAndOtherViewersCanActivateTheRear", [](GameTest& test) {
+        with_spawner_world(
+            test,
+            [&](Root&, Spawner& spawner, std::shared_ptr<NativeSpawnerFacade> const& facade) {
+                facade->set_type("spawner-test-group");
+                facade->onlyReady = CELL_REQUEST;
+                spawner.init(facade);
+                using Window = Spawner::Window;
+                Window flight{RectF(48, 48, 56, 56), {240, 0}};
+                auto step = [&](std::initializer_list<Window> windows) {
+                    facade->visited.clear();
+                    return check_result(test, spawner.update(1.f / 60, windows),
+                                        "visit spawn windows");
+                };
+                if (!step({flight}))
+                    return;
+                test.check(facade->visited == std::vector<Vec2F>{{48, 48}, {56, 48}, {64, 48}} &&
+                               facade->published.empty(),
+                           "fast flight keeps visible cells and only the forward border");
+                if (!step({{RectF(120, 48, 128, 56), {240, 0}}}))
+                    return;
+                test.check(std::ranges::find(facade->visited, Vec2F{8, 48}) !=
+                               facade->visited.end(),
+                           "the leading edge wraps across the seam");
+                if (!step({{flight.bounds, {0, -240}}}))
+                    return;
+                test.check(facade->visited == std::vector<Vec2F>{{48, 32}, {48, 40}, {48, 48}},
+                           "falling preserves the lower activation border");
+                if (!step({flight, {flight.bounds, {8, 0}}}))
+                    return;
+                test.check(facade->published.size() == 3, "a slower viewer still gets the group");
+                if (!step({{flight.bounds, {-240, 0}}}))
+                    return;
+                test.check(facade->visited == std::vector<Vec2F>{{32, 48}, {40, 48}, {48, 48}} &&
+                               facade->published.size() == 3,
+                           "reversing refreshes the existing group without duplicating it");
+                if (!step({{flight.bounds, {}}}))
+                    return;
+                test.check(facade->visited.size() == 25 && facade->published.size() == 3,
+                           "stopping restores all sides and keeps the live group");
+                check_result(test, spawner.uninit(), "release flight group");
+                spawner.init(facade);
+                facade->published.clear();
+                spawner.set_active(false);
+                if (!step({flight}))
+                    return;
+                spawner.set_active(true);
+                if (!step({{flight.bounds, {}}}))
+                    return;
+                test.check(facade->published.empty(),
+                           "disabled spawning suppresses the entire border even during flight");
+                check_result(test, spawner.uninit(), "release suppressed cells");
+            },
+            {}, 16);
+    });
 
 const GameTestRegistration WRAPPED_SPAWN_REGION(
     "SpawnerTest", "FullWidthAndOversizedRegionsVisitEachColumnOnce", [](GameTest& test) {
@@ -407,10 +470,10 @@ const GameTestRegistration BROKEN_TYPES(
             auto warnings = std::make_shared<SpawnWarnings>();
             warnings->set_level(LogLevel::Warn);
             root.logger().add_sink(warnings);
-            facade->set_profile(SpawnProfile(StringSet{"spawner-test-missing-type",
-                                                        "spawner-test-bad-team",
-                                                        "spawner-test-group"},
-                                             JsonObject{}));
+            facade->set_profile(
+                SpawnProfile(StringSet{"spawner-test-missing-type", "spawner-test-bad-team",
+                                       "spawner-test-group"},
+                             JsonObject{}));
             spawner.init(facade);
             if (!check_result(test, spawner.activate_region(CELL_REQUEST), "spawn mixed profile") ||
                 !check_result(test, spawner.activate_region(CELL_REQUEST), "refresh active cell"))
@@ -418,20 +481,24 @@ const GameTestRegistration BROKEN_TYPES(
             test.check(facade->published.size() == 3 && facade->attempts.size() == 3,
                        "only the healthy group publishes, once");
             test.check(warnings->messages.size() == 2 &&
-                           std::ranges::any_of(warnings->messages, [](auto const& warning) {
-                               return warning.contains("spawner-test-missing-type");
-                           }) &&
-                           std::ranges::any_of(warnings->messages, [](auto const& warning) {
-                               return warning.contains("spawner-test-bad-team") &&
-                                      warning.contains("damageTeam");
-                           }),
+                           std::ranges::any_of(warnings->messages,
+                                               [](auto const& warning) {
+                                                   return warning.contains(
+                                                       "spawner-test-missing-type");
+                                               }) &&
+                           std::ranges::any_of(warnings->messages,
+                                               [](auto const& warning) {
+                                                   return warning.contains(
+                                                              "spawner-test-bad-team") &&
+                                                          warning.contains("damageTeam");
+                                               }),
                        "report missing type and bad variant once, not per member or refresh");
             check_result(test, spawner.uninit(), "detach after mixed profile");
         });
     });
 
-const GameTestRegistration MIXED_POOL(
-    "SpawnerTest", "WeightedBadVariantDoesNotDiscardLaterDraws", [](GameTest& test) {
+const GameTestRegistration
+    MIXED_POOL("SpawnerTest", "WeightedBadVariantDoesNotDiscardLaterDraws", [](GameTest& test) {
         with_spawner_world(test, [&](Root& root, Spawner& spawner,
                                      std::shared_ptr<NativeSpawnerFacade> const& facade) {
             auto warnings = std::make_shared<SpawnWarnings>();
@@ -466,10 +533,12 @@ const GameTestRegistration LANDING_FAILURE(
             facade->interruptLandings = true;
             spawner.init(facade);
             auto first = spawner.activate_region(CELL_REQUEST);
-            if (!test.check(!first && std::string_view(first.error().what())
-                                          .contains("interrupted landing profile lookup") &&
+            if (!test.check(!first &&
+                                std::string_view(first.error().what())
+                                    .contains("interrupted landing profile lookup") &&
                                 facade->attempts.empty(),
-                            "skip invalid creation but propagate a same-typed world read failure") ||
+                            "skip invalid creation but propagate a same-typed world read "
+                            "failure") ||
                 !check_result(test, spawner.activate_region(CELL_REQUEST), "retry world lookup"))
                 return;
             test.check(facade->profileReads == 5 && facade->published.size() == 2,
