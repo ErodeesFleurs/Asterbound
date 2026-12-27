@@ -234,10 +234,12 @@ These rules affect loaded assets, not installed files. They can apply to new ver
 
 ### Guarded repairs
 
-Unlike format rules, targeted fixes require the expected effective provider,
-version and content. Text fingerprints allow LF/CRLF differences only; binary
-artwork must match exactly. Dependencies and patch order matter. A rule with an
-unmatched edit is not partly applied. No Workshop packages or saves are rewritten.
+Targeted fixes check the provider and the relevant content, not the release
+number. The versions below are examples of reviewed releases. A Lua repair
+can survive unrelated changes if its exact edit sites and occurrence counts
+still match. Layouts, dependencies, binary artwork and destructive operations
+retain their content checks. A rule with an unmatched edit is not partly
+applied. No Workshop packages or saves are rewritten.
 
 Examples, not a guarantee for an entire mod or collection:
 
@@ -246,8 +248,8 @@ Examples, not a guarantee for an entire mod or collection:
 | [Multipass](https://steamcommunity.com/sharedfiles/filedetails/?id=3526809885) 2.15.1                              | Check optional addon panes before loading them           | Targets Arcana 1.4.2.10. |
 | [Frackin' Universe](https://steamcommunity.com/sharedfiles/filedetails/?id=729480149) 6.5.8                     | Lua, SAIL, item network, palette, timed effects and Ice Ball animation | Ice Ball requires the original four-frame sheet and layout. Standalone Frackin' Races fixes are separate. |
 | [Galaxy in Conflict](https://steamcommunity.com/sharedfiles/filedetails/?id=2754886445) v4.3.2a                 | NPCs, helicopter, loot and optional integration recipes | CN United Front GIC 3.1.1 has separate rules. Missing `gic_cain_teleporterbomb` is not supplied.                                |
-| Futara's Dragon Engine 1.547 / 2.012                                                                            | Loader cycle; Vulkan effects and music lookup for 2.012 | Does not add optional music or Dragon Race.                                                                                     |
-| Futara's Dragon Engine 2.106 | Keep the Canvas HUD attached to the displayed player during motion | World-anchored and delayed draws retain their own timing. |
+| Futara's Dragon Engine 1.547 / 2.012 | Loader cycle and music lookup | Does not supply music or shaders. Use a release with native Vulkan support. |
+| Futara's Dragon Engine (tested on 2.106) | Keep player-following Canvas graphics in sync with the displayed character | Matches the Canvas hook and timing calculation across versions. Clients without `camera.renderInterpolation()` keep the mod's timing. |
 | [Classic Quickbar](https://steamcommunity.com/sharedfiles/filedetails/?id=2957136802) 1.3.1 / Quickbar Plus 2.3 | Repeatable script loading                               | Install a listed prerequisite such as Stardust Core Lite. The original keybind starts unassigned.                               |
 | [RPG Growth](https://steamcommunity.com/sharedfiles/filedetails/?id=1115920474) 2.01HF                          | Finite effect renewal                                   | RPG Growth AI 1.1 separately allows projectile discovery to lag one tick.                                                       |
 | OpenUI 1.1.2 / 1.1.3, Cyberpunk 77 UI and HUD 1.1                                                               | Settings and theme adapters                             | Changed layouts are not assumed compatible.                                                                                     |

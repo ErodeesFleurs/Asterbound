@@ -35,7 +35,7 @@ def fixtures(tmp):
     compat = tmp / "compat"
     shutil.copytree(ASSETS / "asterbound-compat", compat)
     put(base, "_metadata", {"name": "targets", "priority": -500})
-    put(mod, "_metadata", {"name": "source", "priority": -400, "requires": ["targets"]})
+    put(mod, "_metadata", {"name": "source", "version": "2", "priority": -400, "requires": ["targets"]})
     put(
         overlay,
         "_metadata",
@@ -44,7 +44,7 @@ def fixtures(tmp):
     # Both good files must survive the changed middle file. The same dependency
     # checked as raw bytes must not hit a normalized fingerprint cache entry.
     dep = "/dep.txt"
-    guard = dict(name="source", **pin(dep, put(mod, dep, "a\r\nb")))
+    guard = dict(name="source", version="1", **pin(dep, put(mod, dep, "a\r\nb")))
     files = []
     for name in ("first", "changed", "raw", "last"):
         path = f"/{name}.txt"
@@ -55,11 +55,37 @@ def fixtures(tmp):
         {
             "kind": "asset",
             "name": "source",
+            "version": "1",
             "files": files,
             "guardSet": "shared",
             "edits": [{"before": "input\n", "after": "done\n", "count": 1}],
         }
     ]
+    # Release changes may leave a script's repair sites intact. Changed,
+    # repeated and partially fixed sites must not publish a partial repair.
+    old = "local x = widget.left()\nreturn widget.right() - x\n"
+    scripts = {
+        "updated": "-- unrelated\r\n" + old.replace("\n", "\r\n"),
+        "repeated": old + old,
+        "diverged": old.replace("right", "width"),
+        "partial": old.replace("right", "maxX"),
+        "shadowed": old,
+    }
+    for name, data in scripts.items():
+        put(mod, f"/{name}.lua", data)
+    put(overlay, "/shadowed.lua", old)
+    rules.append(
+        {
+            "kind": "asset",
+            "name": "source",
+            "version": "1",
+            "files": [pin(f"/{name}.lua", old) for name in scripts],
+            "edits": [
+                {"before": "widget.left()", "after": "widget.minX()", "count": 1},
+                {"before": "widget.right()", "after": "widget.maxX()", "count": 1},
+            ],
+        }
+    )
     # One wrapper has a real independent copy; a second pair differs. A later
     # registration shadows the first patch path without replacing its slot.
     for name in ("equal", "different"):
@@ -185,6 +211,11 @@ end
 assert(save["global"].alpha == 1 and save.global.beta == 2)
 assert(assets.bytes('/first.txt') == 'done\r\n' and assets.bytes('/last.txt') == 'done\r\n')
 assert(assets.bytes('/changed.txt') == 'other\r\n' and assets.bytes('/raw.txt') == 'input\r\n')
+assert(assets.bytes('/updated.lua') == '-- unrelated\r\nlocal x = widget.minX()\r\nreturn widget.maxX() - x\r\n')
+local old = 'local x = widget.left()\nreturn widget.right() - x\n'
+assert(assets.bytes('/shadowed.lua') == old and assets.bytes('/repeated.lua') == old .. old)
+assert(assets.bytes('/diverged.lua') == old:gsub('right', 'width'))
+assert(assets.bytes('/partial.lua') == old:gsub('right', 'maxX'))
 assert(sb.jsonEqual(assets.json('/equal.config'), {later=true}))
 assert(sb.jsonEqual(assets.json('/equal-original.config'), {fromSource=1}))
 assert(sb.jsonEqual(assets.json('/different.config'), {fromSource=1,later=true}))

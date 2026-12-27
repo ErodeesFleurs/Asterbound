@@ -3,15 +3,11 @@
 local source
 for _, path in ipairs(AsterCompat.sources.Galaxy_in_Conflict or {}) do
   local metadata = AsterCompat.metadata[path]
-  if metadata.version == "v4.3.2a" and metadata.steamContentId == "2754886445" then
+  if metadata.steamContentId == "2754886445" then
     source = path
   end
 end
 if not source then return end
-for _, path in ipairs(AsterCompat.sources.GiC_Otherworlds or {}) do
-  -- A different release may have moved definitions. Do not infer absence.
-  if AsterCompat.metadata[path].version ~= "1.0.2" then return end
-end
 
 -- Complete normalized byte count and FNV-1a/64 for each authored .recipe.
 -- Material rows list the core GIC material, then the reverse and forward hashes.
@@ -35,19 +31,20 @@ local stations = {
   { "gico_magilocktable", 375, 0xc613eaec8ce765ca, "gico_gemstone" },
 }
 
--- Only definitely missing IDs are eligible for removal. A failed read
--- protects its ID just like a match, even if no other candidate turns up.
+-- A failed read protects the candidate ID. If a renamed Otherworlds file
+-- cannot be read, we cannot establish which ID is missing; skip pruning.
 local pending = {}
 local function checkDefinition(path, id, isObject)
   local ok, config = pcall(assets.json, path)
-  if
-    not ok
-    or type(config) ~= "table"
-    or (isObject and config.objectName == id and config.hasObjectItem ~= false)
-    or (not isObject and config.itemName == id)
-  then
+  if not ok or type(config) ~= "table" then
+    if not id then return false end
     pending[id] = nil
+  elseif isObject then
+    if config.hasObjectItem ~= false and config.objectName then pending[config.objectName] = nil end
+  elseif config.itemName then
+    pending[config.itemName] = nil
   end
+  return true
 end
 
 local function checkOtherworldsPath(dir, id, extension)
@@ -64,8 +61,9 @@ for _, row in ipairs(stations) do
 end
 if not next(pending) then return end
 
--- Also accept definitions supplied at different paths under the same ID's
--- filename. Read only those candidates, not every JSON asset in the item DB.
+-- Otherworlds may move or rename definitions. Only inspect its own assets
+-- and matching filenames from other mods, not every JSON asset in the DB.
+local otherworlds = AsterCompat.sources.GiC_Otherworlds
 for _, extension in ipairs({
   "item",
   "object",
@@ -95,9 +93,11 @@ for _, extension in ipairs({
   local paths = extension == "matitem" and AsterCompat.byExtension(extension) or assets.scan("." .. extension)
   for _, path in ipairs(paths) do
     local start = path:find("/gico_", 1, true)
-    if start then
-      local id = path:match("/(gico_[%w_]+)%.[^/.]+$", start)
-      if pending[id] and pending[id] ~= path then checkDefinition(path, id, extension == "object") end
+    local id = start and path:match("/(gico_[%w_]+)%.[^/.]+$", start)
+    if pending[id] then
+      if pending[id] ~= path then checkDefinition(path, id, extension == "object") end
+    elseif otherworlds and AsterCompat.provider(path, "GiC_Otherworlds") then
+      if not checkDefinition(path, nil, extension == "object") then return end
     end
   end
   if not next(pending) then return end

@@ -9,24 +9,10 @@ local settings = root .. "diagnostics.config"
 local verbose = assets.exists(settings) and assets.json(settings).verbose
 local loaded, inspected, installed = 0, 0, 0
 
-local function versionAllowed(singular, plural, version)
-  if not plural then return singular == version end
-  if singular and version == singular then return true end
-  for _, allowed in ipairs(plural) do
-    if version == allowed then return true end
-  end
-  return false
-end
-
+-- Version labels record reviewed releases, not compatibility boundaries.
 local function matches(source, rule)
   local meta = metadata[source]
-  if not meta or meta.name ~= rule.name then return false end
-  -- First-party guards describe a layout, not a particular product release.
-  if rule.name == "asterbound_base" and rule.size and rule.hash and not rule.version and not rule.versions then
-    return true
-  end
-  return versionAllowed(rule.version, rule.versions, meta.version)
-    and (not rule.steamContentId or meta.steamContentId == rule.steamContentId)
+  return meta and meta.name == rule.name and (not rule.steamContentId or meta.steamContentId == rule.steamContentId)
 end
 
 local function held(rule)
@@ -87,7 +73,7 @@ local function editText(bytes, edits, crlf, rejectPatched)
       before = before:gsub("\n", "\r\n")
       after = after:gsub("\n", "\r\n")
     end
-    if rejectPatched and bytes:find(after, 1, true) then return nil, "already-patched" end
+    if rejectPatched and after ~= "" and bytes:find(after, 1, true) then return nil, "already-patched" end
     bytes = AsterCompat.replaceExact(bytes, before, after, edit.count)
     if not bytes then return end
   end
@@ -112,21 +98,36 @@ local function repair(rule, file, source, group, index, suffix)
   end
   if rule.targetName then
     local meta = metadata[assets.origin(target)]
-    if
-      not meta
-      or meta.name ~= rule.targetName
-      or not versionAllowed(rule.targetVersion, rule.targetVersions, meta.version)
-    then
-      return "target", target
-    end
+    if not meta or meta.name ~= rule.targetName then return "target", target end
   end
   if rule.kind == "orphanPatch" and assets.exists(target) then return "already-patched" end
   if (rule.kind == "patch" or rule.kind == "recipes") and not assets.exists(target) then
     return "missing-target", target
   end
+  -- Only literal Lua repairs can prove their own sites. Never guess a
+  -- variant, replace a binary, or erase a registration on a partial match.
   local normalized, original, variant =
-    AsterCompat.verified(source, path, file.size, file.hash, rule.binary and "raw" or nil, file.variants)
-  if not normalized then return "unverified" end
+    AsterCompat.verified(source, path, file.size, file.hash, rule.binary and "raw" or nil, file.variants, true)
+  local bySite
+  if not normalized then
+    if
+      not original
+      or rule.binary
+      or not rule.edits
+      or path:sub(-4) ~= ".lua"
+      or (rule.kind ~= "asset" and rule.kind ~= "loadscript")
+    then
+      return "unverified"
+    end
+    for _, alternative in ipairs(file.variants or empty) do
+      if alternative.edits then return "unverified" end
+    end
+    -- An upstream fix is normal. Don't check dependencies of obsolete
+    -- repairs or report them as changed when their edit sites no longer exist.
+    local reason
+    bySite, reason = editText(original, rule.edits, original:find("\r\n", 1, true) ~= nil, true)
+    if not bySite then return reason or "unverified" end
+  end
   local failed = checkDependencies(rule, file, source, group.guardSets)
   if failed then return "dependency", failed end
 
@@ -149,8 +150,11 @@ local function repair(rule, file, source, group, index, suffix)
       bytes = "[]"
     elseif rule.operations then
       bytes = AsterCompat.patchOps.rewrite(normalized, rule.operations)
+    elseif bySite then
+      bytes = bySite
     else
-      bytes, reason = editText(original, (variant or rule).edits, normalized ~= original, rule.rejectPatched)
+      local edits = variant and variant.edits or rule.edits
+      bytes, reason = editText(original, edits, normalized ~= original, rule.rejectPatched)
     end
     if not bytes then return reason or "site-changed" end
     if held(rule) then

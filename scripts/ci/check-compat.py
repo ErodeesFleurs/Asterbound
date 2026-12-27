@@ -64,12 +64,12 @@ def fingerprint(row):
     return row["size"], row["hash"]
 
 
-def versions(row, singular="version", plural="versions"):
+def check_versions(row, singular="version", plural="versions"):
+    """Reviewed releases are informational; conflicts are keyed by content."""
     if plural in row:
         check(singular not in row and row[plural], f"ambiguous or empty {plural}")
-        return unique(row[plural], plural)
+        unique(row[plural], plural)
     check(singular not in row or text(row[singular]), f"bad {singular}")
-    return {row.get(singular)}
 
 
 def literal(edit):
@@ -187,18 +187,17 @@ def check_guards(guards, providers):
         kind = guard.get("kind", "asset")
         check(kind in HELD | {"asset"}, f"unknown guard kind {kind}")
         pin = fingerprint(guard) if guard.keys() & {"size", "hash"} else None
-        for version in versions(guard):
-            key = (
-                kind in HELD,
-                guard["path"].lower(),
-                guard["name"],
-                version,
-                guard.get("steamContentId"),
-                pin,
-                guard.get("binary", False),
-            )
-            check(key not in seen, f"duplicate guard {key}")
-            seen.add(key)
+        check_versions(guard)
+        key = (
+            kind in HELD,
+            guard["path"].lower(),
+            guard["name"],
+            guard.get("steamContentId"),
+            pin,
+            guard.get("binary", False),
+        )
+        check(key not in seen, f"duplicate guard {key}")
+        seen.add(key)
 
 
 def check_rule(rule, guards, providers, templates, used, seen, label):
@@ -209,7 +208,7 @@ def check_rule(rule, guards, providers, templates, used, seen, label):
         if key in rule:
             check(rule[key] in providers, f"{key} missing from metadata: {rule[key]}")
     if "targetName" in rule:
-        versions(rule, "targetVersion", "targetVersions")
+        check_versions(rule, "targetVersion", "targetVersions")
     if kind in {"patch", "orphanPatch", "recipes"} or "targetName" in rule:
         check(path(rule.get("target")), "missing target")
     check_source(rule)
@@ -279,19 +278,19 @@ def check_rule(rule, guards, providers, templates, used, seen, label):
         check_operations(rule["operations"])
     else:
         check(isinstance(rule.get("edits"), list) and rule["edits"], "missing edits")
+    check_versions(rule)
     for row in [rule, *rule.get("variants", [])]:
         pin = fingerprint(row)
-        for version in versions(rule):
-            key = (rule["name"], version, rule["path"].lower(), pin)
-            sources = seen.setdefault(key, {})
-            steam_id = rule.get("steamContentId")
-            if sources and (not steam_id or None in sources or steam_id in sources):
-                raise ValueError(
-                    f"duplicate/conflicting rule for {key}, also in {next(iter(sources.values()))}"
-                )
-            sources[steam_id] = label
+        key = (rule["name"], rule["path"].lower(), pin)
+        sources = seen.setdefault(key, {})
+        steam_id = rule.get("steamContentId")
+        if sources and (not steam_id or None in sources or steam_id in sources):
+            raise ValueError(
+                f"duplicate/conflicting rule for {key}, also in {next(iter(sources.values()))}"
+            )
+        sources[steam_id] = label
         if row is not rule:
-            check(row.get("edits"), "missing variant edits")
+            check(row.get("edits", rule.get("edits")), "missing variant edits")
         for edit in row.get("edits", []):
             check_edit(edit, templates, used)
 
@@ -305,7 +304,7 @@ def check_generated(root, generated, seen):
         check(
             base == name or base not in generated, f"generated path collision: {name}"
         )
-    reserved = {key[2] for key in seen}
+    reserved = {key[1] for key in seen}
     reserved.update(
         "/" + f.relative_to(root).as_posix().lower()
         for f in root.rglob("*")
@@ -427,7 +426,7 @@ def validate(root):
         root, meta["scripts"], configs | {directory / "edit_templates.config"}
     )
     print(
-        f"Checked {len(groups)} compatibility groups, {len(seen)} version/fingerprint combinations"
+        f"Checked {len(groups)} compatibility groups, {len(seen)} provider/path/fingerprint combinations"
     )
 
 

@@ -9,21 +9,19 @@ if not sources[redone] and not (sources[arcana] and sources.bk3k_inventory) then
 
 local generator = "/interface/windowconfig/inventory_cosmetics_patch.lua"
 local known <const> = AsterCompat.known
-if not known(generator, "asterbound_base", nil, 1713, 0x3471f075cd13e4d7) then return end
+if not known(generator, "asterbound_base", 1713, 0x3471f075cd13e4d7) then return end
 
-local function knownPatch(name, version, size, expected)
+local function knownPatch(name, size, expected)
   for _, source in ipairs(sources[name]) do
-    if AsterCompat.metadata[source].version == version then
-      return AsterCompat.verified(source, config .. ".patch", size, expected)
-    end
+    if AsterCompat.verified(source, config .. ".patch", size, expected) then return true end
   end
 end
 
-local function extend(prefix, id, name, version, width, height, size, hash, backingSize, backingHash)
+local function extend(prefix, id, name, width, height, size, hash, backingSize, backingHash)
   local footer = prefix .. "inventoryfooter.png"
   if
-    not known(footer, name, version, size, hash, "raw")
-    or not known(prefix .. "backingimagesocial.png", name, version, backingSize, backingHash, "raw")
+    not known(footer, name, size, hash, "raw")
+    or not known(prefix .. "backingimagesocial.png", name, backingSize, backingHash, "raw")
   then
     return
   end
@@ -37,22 +35,20 @@ local function extend(prefix, id, name, version, width, height, size, hash, back
 end
 
 local attached
-if known(config, redone, "1.2", 11759, 0x3dffafd1907d6aeb) then
-  attached =
-    extend("/interface/inventory/", "redone", redone, "1.2", 306, 23, 336, 0xf009a2b88f67d579, 245, 0xeab62e3c1257d1ba)
+if known(config, redone, 11759, 0x3dffafd1907d6aeb) then
+  attached = extend("/interface/inventory/", "redone", redone, 306, 23, 336, 0xf009a2b88f67d579, 245, 0xeab62e3c1257d1ba)
 end
 if
   sources[arcana]
   and sources.bk3k_inventory
-  and knownPatch(arcana, "1.0.1", 18314, 0xa64ac356c0d979fb)
-  and knownPatch("bk3k_inventory", "1.26", 19385, 0x77a17760bd52c6f3)
+  and knownPatch(arcana, 18314, 0xa64ac356c0d979fb)
+  and knownPatch("bk3k_inventory", 19385, 0x77a17760bd52c6f3)
 then
   if
     extend(
       "/interface/mwh_arcanaBk3kInventory/",
       "arcana",
       arcana,
-      "1.0.1",
       260,
       20,
       437,

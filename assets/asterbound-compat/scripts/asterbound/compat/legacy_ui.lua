@@ -64,8 +64,9 @@ local function apply(source, rewrite, groups)
   end
 end
 
-for _, source in ipairs(AsterCompat.sources.RUS_Starbound_MrHimera or {}) do
-  if AsterCompat.metadata[source].version == "1.3.7.4.5" then
+local sources = AsterCompat.sources
+if sources.RUS_Starbound_MrHimera then
+  for _, source in ipairs(sources.RUS_Starbound_MrHimera) do
     apply(source, translation, {
       { 2737, "e9b9e5d922791558", "/interface/objectcrafting/fossilstation" },
       { 1938, "5f8348ca764dae50", "crafting" },
@@ -90,8 +91,8 @@ for _, source in ipairs(AsterCompat.sources.RUS_Starbound_MrHimera or {}) do
   end
 end
 
-for _, source in ipairs(AsterCompat.sources.RUS_FU or {}) do
-  if AsterCompat.metadata[source].version == "1.4.5" then
+if sources.RUS_FU then
+  for _, source in ipairs(sources.RUS_FU) do
     apply(source, translation, {
       { 4549, "e9b54d0906b13611", "/interface/objectcrafting/colonystation" },
       {
@@ -153,8 +154,8 @@ for _, source in ipairs(AsterCompat.sources.RUS_FU or {}) do
   end
 end
 
-for _, source in ipairs(AsterCompat.sources.RUS_RPG_Growth or {}) do
-  if AsterCompat.metadata[source].version == "1.5.6" then
+if sources.RUS_RPG_Growth then
+  for _, source in ipairs(sources.RUS_RPG_Growth) do
     apply(source, translation, {
       { 2311, "38d8ac9894816008", "/objects/mastery/shop/ivrpgmasteryshop" },
       { 2774, "e0875ff89f12cde3", "/professions/alchemist/ivrpgalchemiststation" },
@@ -167,8 +168,8 @@ for _, source in ipairs(AsterCompat.sources.RUS_RPG_Growth or {}) do
   end
 end
 
-for _, source in ipairs(AsterCompat.sources.XRC_COMPACTCRAFTING or {}) do
-  if AsterCompat.metadata[source].version == "5" then
+if sources.XRC_COMPACTCRAFTING then
+  for _, source in ipairs(sources.XRC_COMPACTCRAFTING) do
     apply(source, compact, {
       {
         3136,

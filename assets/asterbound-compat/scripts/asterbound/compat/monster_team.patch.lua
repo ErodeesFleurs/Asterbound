@@ -16,7 +16,7 @@ end
 -- can replace one of the cultist types while the package is still installed.
 local function daeSource(source)
   local meta = assets.sourceMetadata(source)
-  return (meta and meta.name == "Titillating Tentacle Porn Pack FFS Dae Victims Patch" and meta.version == "1.0")
+  return (meta and meta.name == "Titillating Tentacle Porn Pack FFS Dae Victims Patch")
     or source:lower():match("ffs_dae victims%.pak$")
 end
 

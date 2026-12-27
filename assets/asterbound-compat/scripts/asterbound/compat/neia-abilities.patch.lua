@@ -9,9 +9,7 @@ local directory = "/items/active/weapons/melee/abilities/spear/spearthrow/"
 local function neiaSource(path)
   local source = assets.origin(path)
   local metadata = source and assets.sourceMetadata(source)
-  if metadata and metadata.name == "Neia Race" and metadata.version == "1.1.1" then
-    return source
-  end
+  if metadata and metadata.name == "Neia Race" then return source end
 end
 local function pinned(path, source, length, expected)
   if assets.origin(path) ~= source then return false end
@@ -42,7 +40,8 @@ function patch(data)
     local name = tier == 0 and "neiaimprovisedharpoon" or "neiatier" .. tier .. "harpoon"
     local path = "/items/active/weapons/melee/harpoons/" .. name .. "/" .. name .. ".activeitem"
     if neiaSource(path) ~= source then return end
-    local item = sb.parseJson(assets.sourceBytes(source, path))
+    local ok, item = pcall(sb.parseJson, assets.sourceBytes(source, path))
+    if not ok or type(item) ~= "table" then return end
     ---@cast item JsonObject
     if item.itemName ~= name or item.altAbilityType ~= "spearthrow" then return end
   end

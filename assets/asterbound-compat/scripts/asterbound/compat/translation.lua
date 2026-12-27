@@ -5,24 +5,32 @@ local installed = 0
 local provider = AsterCompat.provider
 local Patch = AsterCompat.patchOps
 
-local function repair(name, version, path, length, hash, change)
+-- Match each registered source once, even if both raw and normalized pins fit.
+local function legacyPatch(length, hash, change)
+  return { { size = length, hash = hash, mode = "fnv32", change = change } }
+end
+
+local function repair(name, path, length, hash, change, variants)
   local sources = AsterCompat.sources[name]
   if not sources then return end
-  for _, source in ipairs(sources) do
-    if AsterCompat.metadata[source].version == version then
-      -- Numeric legacy pins cover raw bytes. New hex strings use normalized FNV64.
-      local bytes = AsterCompat.verified(source, path, length, hash, type(hash) == "number" and "fnv32" or nil)
-      local target = path:sub(1, -7)
-      if bytes and assets.exists(target) then
-        local patch = sb.parseJson((bytes:gsub("^\239\187\191", "")))
-        local replacement, replacementTarget = change(patch, target)
-        if replacement then
-          local replacementPath = "/scripts/asterbound/compat/translation/" .. name:gsub("[^%w_]", "_") .. path
-          if type(replacement) == "string" then replacementPath = replacementPath .. ".lua" end
-          assets.add(replacementPath, replacement)
-          if assets.patchReplace(target, path, source, replacementPath, replacementTarget) then
-            installed = installed + 1
-          end
+  local target = path:sub(1, -7)
+  if not assets.exists(target) then return end
+  -- Numeric legacy pins cover raw bytes. New hex strings use normalized FNV64.
+  local mode = type(hash) == "number" and "fnv32" or nil
+  for index, source in ipairs(sources) do
+    local bytes, _, variant = AsterCompat.verified(source, path, length, hash, mode, variants)
+    if bytes then
+      local patch = sb.parseJson((bytes:gsub("^\239\187\191", "")))
+      local apply = variant and variant.change or change
+      local replacement, replacementTarget = apply(patch, target)
+      if replacement then
+        local prefix = "/scripts/asterbound/compat/translation/" .. name:gsub("[^%w_]", "_")
+        if #sources > 1 then prefix = prefix .. "/" .. index end
+        local replacementPath = prefix .. path
+        if type(replacement) == "string" then replacementPath = replacementPath .. ".lua" end
+        assets.add(replacementPath, replacement)
+        if assets.patchReplace(target, path, source, replacementPath, replacementTarget) then
+          installed = installed + 1
         end
       end
     end
@@ -36,11 +44,40 @@ local function optionalFields(patch, first, last)
   return patch
 end
 
+-- Inspect the provider's unpatched JSON only. Unpinned layouts must still
+-- contain the structure addressed by the translated operations.
+local function providerJson(path, name, length, hash)
+  local source = provider(path, name)
+  if not source then return end
+  local bytes
+  if hash then
+    bytes = AsterCompat.verified(source, path, length, hash, "fnv32")
+    if not bytes then return end
+  else
+    bytes = assets.sourceBytes(source, path)
+  end
+  local ok, data = pcall(sb.parseJson, (bytes:gsub("^\239\187\191", "")))
+  if ok and type(data) == "table" then return data end
+end
+
+local function hasTable(path, name, query)
+  local data = providerJson(path, name)
+  return data and type(sb.jsonQuery(data, query, false)) == "table"
+end
+
 -- Keep the original provider's registration slot. A redirect is valid only
 -- for the intended effective destination, not merely a file at the same path.
-local function redirect(patch, target, name, version, length, hash)
-  local source = provider(target, name, version)
-  if not source or (hash and not AsterCompat.verified(source, target, length, hash, "fnv32")) then return end
+local function redirect(patch, target, name, length, hash)
+  if hash then
+    if not AsterCompat.known(target, name, length, hash, "fnv32") then return end
+  else
+    local data = providerJson(target, name)
+    if not data or data[1] ~= nil then return end
+    for _, operation in ipairs(patch) do
+      local key = operation.path and operation.path:match("^/([^/]+)/")
+      if key and data[key] == nil then return end
+    end
+  end
   return patch, target
 end
 
@@ -50,7 +87,6 @@ end
 -- https://github.com/sffxzzp/Starbound-Chinese/releases/tag/UTC-241105-1953
 repair(
   "SChinese",
-  "V108_241106_09",
   "/interface/windowconfig/charcreation.config.patch",
   1714,
   3687157494,
@@ -74,14 +110,11 @@ end
 -- pins the 1.0 patch, the 1.1 patch and the latter's V.1.2 target, in order.
 local function repairStarforge(entry, change)
   if not AsterCompat.sources.StarforgeSchinese then return end
-  local path = entry[1]
-  repair("StarforgeSchinese", "1.0", path, entry[2], entry[3], function(patch, target)
-    if provider(target, "The Starforge v1.0", "V.1.2") then return change(patch) end
-  end)
-  repair("StarforgeSchinese", "1.1", path, entry[4], entry[5], function(patch, target)
-    local source = provider(target, "The Starforge v1.0", "V.1.2")
-    if source and AsterCompat.verified(source, target, entry[6], entry[7]) then return change(patch) end
-  end)
+  repair("StarforgeSchinese", entry[1], entry[4], entry[5], function(patch, target)
+    if AsterCompat.known(target, "The Starforge v1.0", entry[6], entry[7]) then return change(patch) end
+  end, legacyPatch(entry[2], entry[3], function(patch, target)
+    if provider(target, "The Starforge v1.0") then return change(patch) end
+  end))
 end
 
 for _, entry in ipairs({
@@ -221,21 +254,17 @@ local function starforgeCockpit(patch)
   patch[4] = Patch.whenExists(patch[4], "/displayDungeons/starforge-yukaiforgemasterhut")
   return patch
 end
-repair("StarforgeSchinese", "1.0", cockpitPatch, 1154, 2043294281, starforgeCockpit)
-repair("StarforgeSchinese", "1.1", cockpitPatch, 1126, "5a635fb54d1d84d8", function(patch)
+repair("StarforgeSchinese", cockpitPatch, 1126, "5a635fb54d1d84d8", function(patch)
   -- Starforge itself adds the dungeon records only with More Planet Info.
   -- Check its own patch slot, not the globally visible Chinese patch.
   local sources = AsterCompat.sources["The Starforge v1.0"]
   if not sources then return end
   for _, source in ipairs(sources) do
-    if
-      AsterCompat.metadata[source].version == "V.1.2"
-      and AsterCompat.verified(source, cockpitPatch, 6237, "f47672af4e85fac2")
-    then
+    if AsterCompat.verified(source, cockpitPatch, 6237, "f47672af4e85fac2") then
       return Patch.guardGroup(starforgeCockpit(patch), "/displayDungeons")
     end
   end
-end)
+end, legacyPatch(1154, 2043294281, starforgeCockpit))
 
 -- Spardan 1.2.4a supplies the ability definition through altAbilityType; the
 -- item's empty altAbility object is the supported override location.
@@ -243,8 +272,8 @@ for _, entry in ipairs({
   { "/items/active/weapons/melee/hammer/sp-onihammer2/sp-onihammer2.activeitem.patch", 296, 130183989 },
   { "/items/active/weapons/bow/sp-sagittarius/sp-sagittarius.activeitem.patch", 290, 1247424541 },
 }) do
-  repair("Spardan ItemsCN", "1.0.0", entry[1], entry[2], entry[3], function(patch, target)
-    if not provider(target, "Spardan", "1.2.4a") then return end
+  repair("Spardan ItemsCN", entry[1], entry[2], entry[3], function(patch, target)
+    if not hasTable(target, "Spardan", "altAbility") then return end
     return optionalFields(patch, 3)
   end)
 end
@@ -253,7 +282,6 @@ end
 -- enables the intended beam tint rather than creating any species content.
 repair(
   "TaehlTeleportBeams",
-  "1.26",
   "/species/fenerox.species.patch",
   108,
   4114255077,
@@ -265,12 +293,11 @@ repair(
 -- RacEx88 uses vanilla's labelRandomise, not Xbawks' kawaRandomize.
 repair(
   "xbawks_Zh_CN",
-  "2021.01.26",
   "/interface/windowconfig/charcreation.config.patch",
   2226,
   3593419016,
   function(patch, target)
-    if not provider(target, "UI CharaCreate RacEx 88 arcana", "1.0.4") then return end
+    if not hasTable(target, "UI CharaCreate RacEx 88 arcana", "paneLayout.labelRandomise") then return end
     patch[1].path = "/paneLayout/labelRandomise/value"
     return patch
   end
@@ -278,7 +305,7 @@ repair(
 
 -- Voided 0.7.2 adds this action by identity, not by a stable array index. '-'
 -- can append an action but cannot address the last action's label.
-repair("voidedCN", "1.0.8", "/interface/windowconfig/keybindingsmenu.config.patch", 102, 520175514, function(patch)
+repair("voidedCN", "/interface/windowconfig/keybindingsmenu.config.patch", 102, 520175514, function(patch)
   if Patch.mergeBy(patch[1], "/keyActions/player", { action = "PlayerTechAction2" }) then
     return patch
   end
@@ -287,7 +314,7 @@ end)
 -- bk3k inventory 1.26 has no inventory heading. Deepwell's final operation only
 -- hides that heading off-screen; do not invent a widget or discard its other
 -- 47 grid, portrait, equipment, stats and companion style operations.
-repair("deepwellhud", "1.2", "/interface/windowconfig/playerinventory.config.patch", 4910, 2351658595, function(patch)
+repair("deepwellhud", "/interface/windowconfig/playerinventory.config.patch", 4910, 2351658595, function(patch)
   local last = #patch
   patch[last] = Patch.whenExists(patch[last], "/paneLayout/labelinventory")
   return patch
@@ -298,7 +325,6 @@ end)
 -- now identify a tree). The biome reader consumes object parameters.
 repair(
   "GalacticAlmanach",
-  "1.1",
   "/biomes/surface/garden.biome.patch",
   1812,
   4245741007,
@@ -312,12 +338,11 @@ repair(
 -- weights, to the real asset. Do not disable it or manufacture missing pools.
 repair(
   "project45disableloot",
-  "0.9",
   "/treasure/project45/project45gacha.treasurepools.patch",
   3810,
   3327710443,
   function(patch)
-    return redirect(patch, "/treasure/project45/project45spawns.treasurepools", "aikiro42-project45", "v1.8.7b")
+    return redirect(patch, "/treasure/project45/project45spawns.treasurepools", "aikiro42-project45")
   end
 )
 
@@ -330,8 +355,8 @@ for _, entry in ipairs({
   { "/objects/crafting/mk_furnituredyestation/mk_furnituredyestation.object.patch", 1095, 3105924534 },
   { "/objects/crafting/mkioworkshopcrafting/mkioworkshopcrafting.object.patch", 938, 1554793985 },
 }) do
-  repair("mkiotntworkshop_cn", "2022.5.29-1.05", entry[1], entry[2], entry[3], function(patch, target)
-    if not provider(target, "mkiotntworkshop", "1.71") then return end
+  repair("mkiotntworkshop_cn", entry[1], entry[2], entry[3], function(patch, target)
+    if not provider(target, "mkiotntworkshop") then return end
     for _, operation in ipairs(patch) do
       if operation.path:match("^/%a+Description$") then Patch.optional(operation) end
     end
@@ -342,20 +367,12 @@ end
 -- TerraLib 1.12 moved the biome registry from the stagehand configuration to
 -- terra_biomes.json (terra_biomespread.lua:init reads it directly). Move all
 -- three real Terraria biome definitions intact to that registry.
-repair("terrariamod", "1.7", "/stagehands/terra_biomespread.stagehand.patch", 12228, 4096373927, function(patch)
+repair("terrariamod", "/stagehands/terra_biomespread.stagehand.patch", 12228, 4096373927, function(patch)
   for _, operation in ipairs(patch) do
     operation.path = operation.path:sub(#"/biomes" + 1)
   end
-  return redirect(patch, "/terra_biomes.json", "terralib", "1.12")
+  return redirect(patch, "/terra_biomes.json", "terralib")
 end)
-
-local function knownJson(path, name, version, length, hash)
-  local source = provider(path, name, version)
-  if not source then return end
-  local bytes = AsterCompat.verified(source, path, length, hash, "fnv32")
-  if not bytes then return end
-  return sb.parseJson((bytes:gsub("^\239\187\191", "")))
-end
 
 -- The old 107-line dialog survives in epshadowtenantv, already translated by
 -- this package's separate, identical legacy patch. The current tenant selects
@@ -363,16 +380,14 @@ end
 -- positions; the removed lines remain translated in their actual legacy NPC.
 repair(
   "EP's Shadow Expansion_SChinese_Patch",
-  "beta.1.0.1",
   "/npcs/tenants/epshadowtenant.npctype.patch",
   5284,
   1766244405,
   function(patch, target)
     local name = "EP's Expansion of Shadows"
-    local version = "0.9.1.9 Consistancy Update Fixes 2"
-    if not knownJson(target, name, version, 4043, 2038598330) then return end
+    if not AsterCompat.known(target, name, 4043, 2038598330, "fnv32") then return end
     local legacyTarget = "/npcs/tenants/epshadowtenantv.npctype"
-    local legacy = knownJson(legacyTarget, name, version, 5198, 745584430)
+    local legacy = providerJson(legacyTarget, name, 5198, 745584430)
     if not legacy then return end
     local lines = legacy.scriptConfig.dialog.converse.default.default
     local translations = {}
@@ -400,19 +415,16 @@ for _, entry in ipairs({
   { "/weather/isn_monsoon.weather.patch", 2962, 3471921223 },
 }) do
   local path = entry[1]
-  repair("Optimized Weather - Diverse Weather", "Lukiwarble", path, 980, 172114326, function(patch, target)
+  repair("Optimized Weather - Diverse Weather", path, 980, 172114326, function(patch, target)
     if
-      not provider(target, "Diverse Weather", "1.3")
-      and not knownJson(target, "OptimizedWeather", "0.0.1", entry[2], entry[3])
+      not provider(target, "Diverse Weather")
+      and not AsterCompat.known(target, "OptimizedWeather", entry[2], entry[3], "fnv32")
     then
       return
     end
     local reduced = false
     for _, source in ipairs(AsterCompat.sources["Diverse Weather NPW"] or {}) do
-      if
-        AsterCompat.metadata[source].version == "1.0"
-        and AsterCompat.verified(source, path, 191, 903916092, "fnv32")
-      then
+      if AsterCompat.verified(source, path, 191, 903916092, "fnv32") then
         reduced = true
         break
       end
@@ -443,12 +455,11 @@ end
 -- fields change; item configuration, icons and any extra overlay pages remain.
 repair(
   "EP's Shadow Expansion_SChinese_Patch",
-  "beta.1.0.1",
   "/codex/epshadow/techofshadows.codex.patch",
   2083,
   2237147851,
   function(patch, target)
-    if not knownJson(target, "EP's Expansion of Shadows", "0.9.1.9 Consistancy Update Fixes 2", 1515, 4259546434) then
+    if not AsterCompat.known(target, "EP's Expansion of Shadows", 1515, 4259546434, "fnv32") then
       return
     end
     local pages = {
@@ -463,12 +474,11 @@ repair(
 
 repair(
   "EP's Shadow Expansion_SChinese_Patch",
-  "beta.1.0.1",
   "/codex/epshadow/silencesermon2alt.codex.patch",
   1883,
   3930369116,
   function(patch, target)
-    if not knownJson(target, "EP's Expansion of Shadows", "0.9.1.9 Consistancy Update Fixes 2", 1248, 3883253991) then
+    if not AsterCompat.known(target, "EP's Expansion of Shadows", 1248, 3883253991, "fnv32") then
       return
     end
     local pages = {
@@ -484,12 +494,11 @@ repair(
 -- conditionConfig to an array. Preserve all seven published Chinese strings.
 repair(
   "New Weapon Type-Siplified_Chinese",
-  "1.1",
   "/quests/turretguns/celestialanchor/tg_celestialanchor.questtemplate.patch",
   807,
   3511406613,
   function(patch, target)
-    if not provider(target, "Turret_Guns", "2.1") then return end
+    if not hasTable(target, "Turret_Guns", "scriptConfig.conditionConfig[0]") then return end
     for i = 4, 6 do
       patch[i].path = "/scriptConfig" .. patch[i].path
     end
@@ -502,8 +511,8 @@ repair(
 -- published add addresses its name as if the container already existed.
 -- Initialize only that supported equipment container when missing, retaining
 -- existing backpack parameters/alternatives and every other Wardrobe group.
-repair("IWUniWardrobe", "0.2.1.4", "/npcs/marine.npctype.patch", 8759, 2259821656, function(patch, target)
-  if not provider(target, "Project Redemption", "12.5") then return end
+repair("IWUniWardrobe", "/npcs/marine.npctype.patch", 8759, 2259821656, function(patch, target)
+  if not hasTable(target, "Project Redemption", "items.override[0][1][0]") then return end
   local operation = patch[3][1]
   local back = "/items/override/0/1/0/back"
   patch[3] = {
@@ -519,13 +528,11 @@ end)
 -- before appending the published ambusher chest, rather than replacing them.
 repair(
   "IWUniWardrobe",
-  "0.2.2",
   "/npcs/threats/r-outlawrebel.npctype.patch",
   2324,
   "afe11e344b1fc01d",
   function(patch, target)
-    local source = provider(target, "Project Redemption", "12.5")
-    if not source or not AsterCompat.verified(source, target, 2521, "f08982e7fa137ed9") then return end
+    if not AsterCompat.known(target, "Project Redemption", 2521, "f08982e7fa137ed9") then return end
     patch[3][1].op = "test"
     return patch
   end
@@ -536,12 +543,11 @@ repair(
 -- their corresponding real parts, preserving both mods' complete animation.
 repair(
   "aikiro42-project45",
-  "v1.8.7b",
   "/objects/crafting/upgradeablecraftingobjects/craftinganvil/craftinganvil.animation.patch",
   2092,
   712403486,
   function(patch, target)
-    if not knownJson(target, "Halloween", "1.5.6 Fixin' Da spookies", 5584, 3382471348) then return end
+    if not AsterCompat.known(target, "Halloween", 5584, 3382471348, "fnv32") then return end
     patch[2].path = "/animatedParts/parts/chassislit/partStates/stage/project45replicator"
     patch[3].path = "/animatedParts/parts/chassis/partStates/stage/project45replicator"
     local lightsOff = patch[8].value.properties.lightsOff
@@ -562,7 +568,6 @@ repair(
 -- quickbar or throw away the upgrade descriptions to suppress the exception.
 repair(
   "SChinese",
-  "V108_241106_09",
   "/interface/scripted/mmupgrade/mmupgradegui.config.patch",
   2130,
   1423650660,
@@ -571,7 +576,6 @@ repair(
       patch,
       "/interface/scripted/mmupgrade/mmupgradegui.original.config",
       "QuickbarMini",
-      "Beta v0.1.5h-aa94060",
       13269,
       2784593246
     )
@@ -585,7 +589,7 @@ repair(
 -- "like me": translate those revised source lines faithfully. The removed
 -- generic pay/AI/ultraviolet chatter is not restored as a fabricated fallback.
 local function blackArmoryDialog(patch, target)
-  if not knownJson(target, "The Black Armory", "4.2.5", 5606, 2839322470) then return end
+  if not AsterCompat.known(target, "The Black Armory", 5606, 2839322470, "fnv32") then return end
   local human = {
     patch[1].value,
     "偶尔能离开前线基地走走也挺好的。",
@@ -614,8 +618,7 @@ local function blackArmoryDialog(patch, target)
 end
 
 local infantryPatch = "/npcs/tenants/black_lightinfantry.npctype.patch"
-repair("The_Black_Armory_SChinese", "1.4。1", infantryPatch, 1411, 2911619682, blackArmoryDialog)
-repair("The_Black_Armory_SChinese", "1.4", infantryPatch, 1411, "2d61df54731c4e42", blackArmoryDialog)
+repair("The_Black_Armory_SChinese", infantryPatch, 1411, "2d61df54731c4e42", blackArmoryDialog, legacyPatch(1411, 2911619682))
 
 if installed > 0 then
   sb.logInfo("[Asterbound Compatibility] Repaired %s source-owned translation/UI patches", installed)

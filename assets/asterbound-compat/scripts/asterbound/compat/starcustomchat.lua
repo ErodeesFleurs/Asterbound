@@ -5,18 +5,8 @@ local name <const> = "starcustomchat"
 if not AsterCompat.sources[name] then return end
 
 local opener <const> = "/scripts/starcustomchat/chatopener.lua"
-local source <const> = assets.origin(opener)
-local meta <const> = AsterCompat.metadata[source]
-if not meta or meta.name ~= name then return end
-
-local guiSize, guiHash
-if meta.version == "2.3.0" then
-  guiSize, guiHash = 46440, "4b61c98de1cd745d"
-elseif meta.version == "2.3.1" then
-  guiSize, guiHash = 47146, "dd90fd85079d6b8c"
-else
-  return
-end
+local source <const> = AsterCompat.provider(opener, name)
+if not source then return end
 local text = AsterCompat.verified(source, opener, 1319, "9e75a582474acd21")
 local config <const> = "/interface/chat/chat.config"
 local hideVanilla <const> = AsterCompat.verified(source, config .. ".patch", 326, "7f74be2a8f91af5e")
@@ -28,10 +18,12 @@ if
   or not hideVanilla
   or not AsterCompat.verified(source, config .. ".patch.lua", 363, "32fb3f9739bcaf79")
   or assets.origin(script) ~= source
-  or not AsterCompat.verified(source, script, guiSize, guiHash)
+  or not AsterCompat.verified(source, script, 46440, "4b61c98de1cd745d", nil, {
+    { size = 47146, hash = "dd90fd85079d6b8c" },
+  })
   or assets.origin(base .. "chat_class.lua") ~= source
   or not AsterCompat.verified(source, base .. "chat_class.lua", 32397, "060bbd007625201e")
-  or not AsterCompat.known(managed, "asterbound_base", nil, 780, "f323ebd4adf21dd3")
+  or not AsterCompat.known(managed, "asterbound_base", 780, "f323ebd4adf21dd3")
 then
   return
 end

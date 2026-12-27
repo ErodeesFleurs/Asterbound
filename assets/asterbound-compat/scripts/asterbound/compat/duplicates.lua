@@ -11,7 +11,7 @@ if not AsterCompat.postLoad then
   -- syntax repair to the canonical file in collection_locales.config.
   local path = "/tenants/villager_emlos.tenant"
   local canonical = "/tenants/villager_ethereos.tenant"
-  local source = AsterCompat.provider(path, "Dreamers race - Updated 2026", "3.5 - Young  Dreamer.")
+  local source = AsterCompat.provider(path, "Dreamers race - Updated 2026")
   if not source or assets.origin(canonical) ~= source then return end
   local bytes = AsterCompat.verified(source, path, 388, "e5462ad816ccf20f")
   if not bytes or bytes ~= AsterCompat.verified(source, canonical, 388, "e5462ad816ccf20f") then return end
@@ -33,7 +33,7 @@ end
 -- .patch path. Pin both authored translations, then compare the merged records.
 local function translatedPair(rule, effectiveGuard)
   local pin = rule.translation
-  local guard = { kind = pin.kind, name = pin.name, version = pin.version, size = pin.size, hash = pin.hash }
+  local guard = { kind = pin.kind, name = pin.name, size = pin.size, hash = pin.hash }
   guard.path = rule.canonical .. ".patch"
   if not effectiveGuard(guard) then return false end
   guard.path = rule.path .. ".patch"
@@ -133,7 +133,7 @@ function AsterCompat.removeDuplicate(rule, source, normalized, effectiveGuard)
   local canonical = assets.origin(keep)
   if not canonical then return end
   if rule.canonicalName then
-    if not effectiveGuard({ path = keep, name = rule.canonicalName, version = rule.canonicalVersion }) then
+    if not effectiveGuard({ path = keep, name = rule.canonicalName }) then
       return divergent(path, keep, "canonical provider changed")
     end
   elseif canonical ~= source then

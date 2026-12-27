@@ -2459,8 +2459,11 @@ const GameTestRegistration GUARDED_COLLECTION_REPAIRS(
         auto accepted = (*assets)->json("/accepted.json");
         ASSERT_TRUE(accepted);
         EXPECT_EQ(*accepted, Json(JsonObject{{"value", 2}}));
-        for (std::string_view path : {"/changed.json", "/future.json", "/foreign.json",
-                                      "/partial.json", "/shadow.json", "/guarded.json"}) {
+        auto futureAsset = (*assets)->json("/future.json");
+        ASSERT_TRUE(futureAsset);
+        EXPECT_EQ(*futureAsset, Json(JsonObject{{"value", 2}}));
+        for (std::string_view path : {"/changed.json", "/foreign.json", "/partial.json",
+                                      "/shadow.json", "/guarded.json"}) {
             auto loaded = (*assets)->json(path);
             ASSERT_TRUE(loaded);
             EXPECT_EQ(*loaded, Json(JsonObject{{"value", path == "/changed.json" ? 3 : 1}}));

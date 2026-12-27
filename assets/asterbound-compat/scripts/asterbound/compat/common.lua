@@ -35,10 +35,10 @@ end
 
 -- Only use this for ordinary assets. A registered patch or load script holds
 -- its own provider even when a later file shadows the virtual path.
-function AsterCompat.provider(path, name, version)
+function AsterCompat.provider(path, name)
   local source = assets.origin(path)
   local meta = metadata[source]
-  if meta and meta.name == name and meta.version == version then return source end
+  if meta and meta.name == name then return source end
 end
 
 local function digest(bytes, mode)
@@ -63,7 +63,9 @@ local function matches(hash, expected)
   return hash == expected
 end
 
-function AsterCompat.verified(source, path, size, expected, mode, variants)
+-- A probe can inspect a changed script for exact repair sites. Only the
+-- second result carries unverified bytes; the first always requires a pin.
+function AsterCompat.verified(source, path, size, expected, mode, variants, probe)
   local ok, raw = pcall(assets.sourceBytes, source, path)
   if not ok then return end
   local bytes = raw
@@ -73,16 +75,20 @@ function AsterCompat.verified(source, path, size, expected, mode, variants)
     hash = digest(bytes, mode)
     if matches(hash, expected) then return bytes, raw end
   end
-  -- Some Workshop and collection builds share a metadata version. Never mix
-  -- one build's replacement counts with another build's fingerprint.
+  -- Never mix one build's replacement counts with another build's fingerprint.
   if variants then
     for _, variant in ipairs(variants) do
-      if #bytes == variant.size then
+      if variant.mode == "fnv32" then
+        if #raw == variant.size and matches(digest(raw, "fnv32"), variant.hash) then
+          return raw, raw, variant
+        end
+      elseif #bytes == variant.size then
         hash = hash or digest(bytes, mode)
         if matches(hash, variant.hash) then return bytes, raw, variant end
       end
     end
   end
+  if probe then return nil, raw end
   sb.logWarn("[Asterbound Compatibility] Source changed; left intact: %s (%s)", path, source)
 end
 
@@ -107,10 +113,9 @@ function AsterCompat.checkGuard(source, guard)
 end
 
 -- Themes depend on both the pinned source and the final, patched dimensions.
-function AsterCompat.known(path, owner, version, size, hash, mode)
-  local source = assets.origin(path)
-  local meta = metadata[source]
-  if not meta or meta.name ~= owner or (owner ~= "asterbound_base" and meta.version ~= version) then return end
+function AsterCompat.known(path, owner, size, hash, mode)
+  local source = AsterCompat.provider(path, owner)
+  if not source then return end
   return AsterCompat.verified(source, path, size, hash, mode)
 end
 

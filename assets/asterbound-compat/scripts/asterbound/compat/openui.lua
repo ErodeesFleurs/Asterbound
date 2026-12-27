@@ -1,27 +1,31 @@
--- OpenUI 1.1.2 and 1.1.3 predate the owned-path migration and the unified control editor.
+-- These OpenUI layouts predate the owned-path migration and the unified control editor.
 -- Their old patches have no registered slots on these panes. Attach to the actual
 -- controls, using the installed mod's art; never publish an old engine namespace.
 local old, live = "/interface/opensb/", "/interface/asterbound/"
 local private = "/scripts/asterbound/compat/openui/"
 local options = "/interface/optionsmenu/"
-local source = assets.origin(old .. "bindings/bindings.config.patch")
-local meta = AsterCompat.metadata[source]
-if not meta or meta.name ~= "open_ui" then return end
-local v113 = meta.version == "1.1.3"
-if not v113 and meta.version ~= "1.1.2" then return end
-local base = assets.origin(live .. "bindings/bindings.config")
-local baseMeta = AsterCompat.metadata[base]
-if not baseMeta or baseMeta.name ~= "asterbound_base" then return end
+local source = AsterCompat.provider(old .. "bindings/bindings.config.patch", "open_ui")
+if not source then return end
+local base = AsterCompat.provider(live .. "bindings/bindings.config", "asterbound_base")
+if not base then return end
+
+-- The bindings patch is shared, but its script identifies which set of
+-- scripts and artwork belongs together. Never mix the two layouts.
+local bindingsScript = old .. "bindings/bindings.lua"
+if assets.origin(bindingsScript) ~= source then return end
+local scriptBytes, _, compact = AsterCompat.verified(source, bindingsScript, 10281, "5b0a8704b5a8af5d", nil, {
+  { size = 10400, hash = "3d228bb6e917c6b9" },
+})
+if not scriptBytes then return end
 
 local function bytes(owner, path, size, expected, held)
   if not held and assets.origin(path) ~= owner then return end
   return AsterCompat.verified(owner, path, size, expected, path:sub(-4) == ".png" and "raw" or nil)
 end
 
--- A second fingerprint is exclusive to 1.1.3, never a fallback on mismatch.
-local function themeBytes(path, size, hash, size113, hash113, held)
-  if v113 and size113 then
-    size, hash = size113, hash113
+local function themeBytes(path, size, hash, compactSize, compactHash, held)
+  if compact and compactSize then
+    size, hash = compactSize, compactHash
   end
   return bytes(source, path, size, hash, held)
 end
@@ -108,8 +112,7 @@ local function bindings()
     not layout
     or not original
     or not hasResetIcon
-    or not themeBytes(dir .. "bindings.lua", 10281, "5b0a8704b5a8af5d", 10400, "3d228bb6e917c6b9")
-    or (v113 and not bytes(source, dir .. "bind.png", 140, "09d532f6817a6028"))
+    or (compact and not bytes(source, dir .. "bind.png", 140, "09d532f6817a6028"))
     or not bytes(base, live .. "bindings/bindings.lua", 11627, "10bb49dbe6baa438")
     or not images(dir, {
       { "header", 475, "d05973f856d6e33e" },
@@ -148,11 +151,11 @@ local function bindings()
   add(ops, "/gui/savePolicy/position", { 217, 17 })
   categoryList(ops, "categories", dir .. "categoryback.png")
   add(ops, "/groupRow/file", dir .. "groupname.png")
-  if v113 then add(ops, "/groupRow/children/label/color", "gray") end
+  if compact then add(ops, "/groupRow/children/label/color", "gray") end
   add(ops, "/actionRow/children/background/file", dir .. "bindname.png")
-  local bind = v113 and dir .. "bind.png" or live .. "bindings/bind.png"
-  local hover = v113 and "?fade=fff;0.025" or "?brightness=35"
-  local pressed = v113 and "?fade=fff;0.05?multiply=0f0" or "?brightness=35"
+  local bind = compact and dir .. "bind.png" or live .. "bindings/bind.png"
+  local hover = compact and "?fade=fff;0.025" or "?brightness=35"
+  local pressed = compact and "?fade=fff;0.05?multiply=0f0" or "?brightness=35"
   add(ops, "/actionRow/children/apply/base", bind)
   add(ops, "/actionRow/children/apply/hover", bind .. hover)
   add(ops, "/actionRow/children/apply/pressed", bind .. pressed)
@@ -222,7 +225,7 @@ local function voice()
     or not original
     or not words
     or not script
-    or (v113 and not hasResetIcon)
+    or (compact and not hasResetIcon)
     or not images(dir, {
       { "header", 366, "4b63adb4676dde85" },
       { "body", 886, "947ef2197ac086d4" },
@@ -265,12 +268,12 @@ local function voice()
   end
   chrome(ops, dir)
   add(ops, "/gui/close/pressed", options .. "bigbuttonlonghover.png")
-  -- The meters end at the painted edge. Fit 1.1.3's 9px reset icons
+  -- The meters end at the painted edge. Fit the compact 9px reset icons
   -- inside the label cells instead of extending outside the panel.
   local labels = { "inputVolumeLabel", "voiceVolumeLabel", "thresholdLevel" }
   for i, name in ipairs({ "resetInput", "resetOutput", "resetThreshold" }) do
     local key = "/gui/" .. name .. "/"
-    if v113 then
+    if compact then
       local y = 155 - (i - 1) * 14
       local label = "/gui/" .. labels[i] .. "/"
       add(ops, label .. "fontSize", 7)
@@ -308,9 +311,7 @@ local function category()
 end
 
 local function vanilla(path, size, hash)
-  local owner = assets.origin(path)
-  local ownerMeta = AsterCompat.metadata[owner]
-  return ownerMeta and ownerMeta.name == "base" and bytes(owner, path, size, hash)
+  return AsterCompat.known(path, "base", size, hash)
 end
 
 local function replaceMenu(target, name, ops)
@@ -408,7 +409,7 @@ local function graphicsMenu()
   add(ops, "/paneLayout/terrainShadowQuality/position", { 360, 44 })
   add(ops, "/paneLayout/terrainShadowQualityLabel/position", { 403, 45 })
   add(ops, "/paneLayout/renderOutputStatusLabel/position", { 354, 41 })
-  if v113 then add(ops, "/paneLayout/renderOutputStatusLabel/wrapWidth", 188) end
+  if compact then add(ops, "/paneLayout/renderOutputStatusLabel/wrapWidth", 188) end
   assets.add(private .. "graphics-body.png", wide)
   replaceMenu(target, "graphics", ops)
 end

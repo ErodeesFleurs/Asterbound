@@ -1,8 +1,8 @@
--- Workshop 3536001327 (1.1). Retain themed art while restoring presentation
+-- Workshop 3536001327. Retain themed art while restoring presentation
 -- that the old native chat and the shorter stock Options layout used to own.
 global AsterCompat, assets, jarray, sb
 
-local name <const>, version <const> = "Cyberpunk 77 UI and HUD", "1.1"
+local name <const> = "Cyberpunk 77 UI and HUD"
 if not AsterCompat.sources[name] then return end
 
 local known <const> = AsterCompat.known
@@ -11,9 +11,9 @@ local function adaptChat()
   local config <const> = "/interface/asterbound/chat/chat.config"
   local script <const> = "/interface/asterbound/chat/chat.lua"
   if
-    not known("/interface/chat/chat.config.patch", name, version, 288, 0x3441becdbdcdc669)
-    or not known(config, "asterbound_base", nil, 780, 0xf323ebd4adf21dd3)
-    or not known(script, "asterbound_base", nil, 20049, 0x421f2a49810e8034)
+    not known("/interface/chat/chat.config.patch", name, 288, 0x3441becdbdcdc669)
+    or not known(config, "asterbound_base", 780, 0xf323ebd4adf21dd3)
+    or not known(script, "asterbound_base", 20049, 0x421f2a49810e8034)
   then
     return
   end
@@ -58,11 +58,11 @@ local function adaptOptions()
   local prefix = "/interface/optionsmenu/"
   local body = prefix .. "body_blank.png"
   if
-    not known(prefix .. "optionsmenu.config", "base", nil, 4854, 0xca72b750ee033b9c)
-    or not known(prefix .. "optionsmenu.config.patch", "asterbound_base", nil, 2447, 0x9ccd60e0a68514a0)
-    or not known(prefix .. "header.png", name, version, 4434, 0xe5ec59df2b9b38c8, "raw")
-    or not known(prefix .. "footer.png", name, version, 3889, 0x4ac4eed662faa447, "raw")
-    or not known(body, name, version, 17140, 0x82d57a96d81067f6, "raw")
+    not known(prefix .. "optionsmenu.config", "base", 4854, 0xca72b750ee033b9c)
+    or not known(prefix .. "optionsmenu.config.patch", "asterbound_base", 2447, 0x9ccd60e0a68514a0)
+    or not known(prefix .. "header.png", name, 4434, 0xe5ec59df2b9b38c8, "raw")
+    or not known(prefix .. "footer.png", name, 3889, 0x4ac4eed662faa447, "raw")
+    or not known(body, name, 17140, 0x82d57a96d81067f6, "raw")
   then
     return
   end
