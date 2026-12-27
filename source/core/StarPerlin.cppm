@@ -350,7 +350,14 @@ requires std::same_as<Float, float>
         }
         return result;
     };
-    if (!simd::NATIVE_128 || parameters_.type_ != PerlinType::Perlin)
+    // FMA targets can contract packed and scalar gradient products differently.
+    // Keep the existing scalar terrain values independent of batch boundaries.
+#if defined(__ARM_FEATURE_FMA) || defined(__FMA__)
+    constexpr bool exactPacked = false;
+#else
+    constexpr bool exactPacked = simd::NATIVE_128;
+#endif
+    if (!exactPacked || parameters_.type_ != PerlinType::Perlin)
         return scalar();
 
     using Four = simd::RawFloat4;
