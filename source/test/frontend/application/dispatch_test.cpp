@@ -382,19 +382,23 @@ const GameTestRegistration CLIENT_COMMAND_ROUTING(
 
         exercise_local_faults(commands, root.logger());
 
-        auto forwarded = commands.handle_command("/serverwhoami");
-        ASSERT_TRUE(forwarded);
-        EXPECT_TRUE(forwarded->empty());
+        for (String const& command : {String("/serverwhoami"), String("/NotACommand arg")}) {
+            auto forwarded = commands.handle_command(command);
+            ASSERT_TRUE(forwarded);
+            EXPECT_TRUE(forwarded->empty());
+        }
         StringList networkReplies;
         auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-        while (networkReplies.empty() && std::chrono::steady_clock::now() < deadline) {
+        while (networkReplies.size() < 2 && std::chrono::steady_clock::now() < deadline) {
             ASSERT_TRUE((*universe)->update());
             for (auto& received : client->pull_chat_messages())
                 if (received.context.mode == MessageContext::CommandResult)
                     networkReplies.push_back(std::move(received.text));
         }
-        ASSERT_EQ(networkReplies.size(), 1u);
+        ASSERT_EQ(networkReplies.size(), 2u);
         EXPECT_TRUE(networkReplies.front().utf8().starts_with("Server: You are "));
+        EXPECT_EQ(networkReplies.back(),
+                  "Unknown command '/NotACommand'. Type /help for a list of available commands.");
         ASSERT_TRUE((*universe)->close());
     });
 

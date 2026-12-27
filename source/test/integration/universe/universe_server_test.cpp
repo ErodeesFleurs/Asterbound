@@ -145,12 +145,19 @@ const GameTestRegistration
   ])"),
                                      File::relative_to(overlay, "help.config.patch")));
         ASSERT_TRUE(File::write_file(String(R"([
-    {"op":"replace","path":"/commandProcessorScripts","value":["/command_probe.lua"]}
+    {"op":"replace","path":"/commandProcessorScripts","value":[
+      "/command_probe.lua", "/scripts/asterbound/servercommands/servercommands.lua"
+    ]}
   ])"),
                                      File::relative_to(overlay, "universe_server.config.patch")));
         ASSERT_TRUE(File::write_file(String(R"(
     function command(name, id, args)
-      return name .. ":" .. table.concat(args, "|")
+      if name == "LuaProbe" then return name .. ":" .. table.concat(args, "|") end
+      if name == "declined" then return nil end
+      if name == "silent" then return "" end
+      if name == "literal" then return "nil" end
+      if name == "negative" then return false end
+      if name == "zero" then return 0 end
     end
   )"),
                                      File::relative_to(overlay, "command_probe.lua")));
@@ -199,6 +206,15 @@ const GameTestRegistration
         expectReply(admin("WHEREAMI", "@nobody"), "No user with specifier @nobody found.");
         expectReply(admin("WhereIs", "@nobody"), "No user with specifier @nobody found.");
         expectReply(admin("LuaProbe", R"('first two' '' three)"), "LuaProbe:first two||three");
+        expectReply(user("declined", "private argument"),
+                    "Unknown command '/declined'. Type /help for a list of available commands.");
+        expectReply(admin("absent", ""),
+                    "Unknown command '/absent'. Type /help for a list of available commands.");
+        expectReply(user("silent", ""), "");
+        expectReply(user("literal", ""), "nil");
+        expectReply(user("negative", ""), "false");
+        expectReply(user("zero", ""), "0");
+        expectReply(admin("eval", "return nil"), "nil");
 
         expectReply(admin("TiMeWaRp", ""), "Not enough arguments to /timewarp");
         expectReply(admin("timewarp", "later"),

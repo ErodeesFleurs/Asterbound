@@ -4,6 +4,11 @@
 
 The command processor has a single binding for performing admin checks, available on the *CommandProcessor* table.
 
+Server scripts in `commandProcessorScripts` can define `command(commandName, connectionId, args)`.
+Return `nil` or omit the return value to leave a command unhandled. If no handler claims it,
+the server reports the unknown command and suggests `/help`. Return `""` to handle a command
+silently. Other synchronous results, including `false`, `0` and the string `"nil"`, are displayed.
+
 ---
 
 #### `String` CommandProcessor.adminCheck(`ConnectionId` connectionId, `String` actionDescription)

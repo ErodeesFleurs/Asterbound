@@ -83,8 +83,10 @@ end
 
 local _command = type(command) == "function" and command
 function command(commandName, connectionId, args)
-  local previousResult = _command and _command(commandName, connectionId, args)
-  if previousResult then return previousResult end
+  if _command then
+    local previousResult = _command(commandName, connectionId, args)
+    if previousResult ~= nil then return previousResult end
+  end
 
   local command = commands[commandName:lower()]
   if command then

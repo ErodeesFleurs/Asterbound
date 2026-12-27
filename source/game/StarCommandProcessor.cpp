@@ -1957,12 +1957,15 @@ CommandProcessor::handle_command_(ConnectionId connectionId, String const& comma
                 return std::unexpected(std::move(wrapped.error()));
             return ServerCommandResult(std::move(*wrapped));
         }
-        auto printed = Star::print_lua_value(std::get<LuaValue>(result));
-        if (!printed)
-            return std::unexpected(std::move(printed.error()));
-        return ServerCommandResult(std::move(*printed));
+        auto const& value = std::get<LuaValue>(result);
+        if (!std::holds_alternative<LuaNilType>(value)) {
+            auto printed = Star::print_lua_value(value);
+            if (!printed)
+                return std::unexpected(std::move(printed.error()));
+            return ServerCommandResult(std::move(*printed));
+        }
     }
-    return ServerCommandResult(Star::format("No such command {}", command));
+    return ServerCommandResult(ChatProcessor::unknown_command(command));
 }
 
 std::expected<std::optional<String>, StarException>

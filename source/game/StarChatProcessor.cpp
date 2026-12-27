@@ -369,6 +369,11 @@ ChatProcessor::pull_pending_messages(ConnectionId clientId) {
     return List<ChatReceivedMessage>{};
 }
 
+String ChatProcessor::unknown_command(String const& command) {
+    return Star::format("Unknown command '/{}'. Type /help for a list of available commands.",
+                        command);
+}
+
 void ChatProcessor::set_command_handler(CommandHandler handler) {
     auto next = handler ? std::make_shared<InstalledHandler>(std::move(handler)) : nullptr;
     std::shared_ptr<InstalledHandler> retired;
@@ -428,7 +433,7 @@ ChatProcessor::handle_command_(std::unique_lock<std::recursive_mutex>& guard, Co
         }
         response = std::get<String>(std::move(*result));
     } else {
-        response = Star::format("No such command {}", *command);
+        response = unknown_command(*command);
     }
     if (!response.empty()) {
         if (auto client = recipient.lock())

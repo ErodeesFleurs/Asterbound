@@ -31,6 +31,8 @@ public:
         return bytes;
     }
 
+    static String unknown_command(String const& command);
+
     // CommandHandler is passed the origin connection, the command portion
     // excluding the '/' character, and the remaining command line in full.
     using CommandHandler =

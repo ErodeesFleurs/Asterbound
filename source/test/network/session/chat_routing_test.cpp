@@ -254,7 +254,7 @@ TEST(ChatRouting, HandlerCanReplaceItselfAndRouteBeforeReturning) {
     expect_inbox(chat, 1, {"first", "before", "nested result", "outer result"});
     chat.clear_command_handler();
     ASSERT_TRUE(chat.broadcast(1, "/gone"));
-    expect_inbox(chat, 1, {"No such command gone"});
+    expect_inbox(chat, 1, {"Unknown command '/gone'. Type /help for a list of available commands."});
 }
 
 TEST(ChatRouting, ResultsBelongToSessionBeforeHandlerReentry) {
