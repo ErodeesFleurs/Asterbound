@@ -63,6 +63,59 @@ function root.assetFrames(imagePath) end
 ---@return JsonArray
 function root.assetPatches(asset) end
 
+---@class AsterboundFaultLocation
+---@field source? string Script basename
+---@field line? integer
+---@field provider? string
+---@field api? string Image requester only
+
+---@class AsterboundFaultRender
+---@field id? integer Rendering entity ID
+---@field type? string
+---@field mode? string
+---@field layer? integer
+---@field layerName? string
+---@field part? string
+---@field slot? string
+---@field item? string
+
+---@class AsterboundFaultEntity
+---@field id? integer Gameplay entity ID
+---@field type? string
+---@field mode? string
+---@field name? string
+---@field stage? string
+---@field position? Vec2F Captured position, not a live query
+---@field configPath? string
+---@field configProvider? string
+---@field imagePath? string
+---@field imageProvider? string
+
+---@class AsterboundFault
+---@field id integer Notification number, not an entity ID
+---@field level "Warn"|"Error"
+---@field count integer
+---@field trips integer
+---@field reason string
+---@field operation? string
+---@field asset? string
+---@field assetProvider? string
+---@field referrer? string
+---@field referrerProvider? string
+---@field patch? string
+---@field patchProvider? string
+---@field frames? string
+---@field framesProvider? string
+---@field locations? AsterboundFaultLocation[]
+---@field imageCall? AsterboundFaultLocation
+---@field render? AsterboundFaultRender
+---@field entity? AsterboundFaultEntity
+
+--- Local snapshot, newest observation first. Does not consume the history or query a remote server.
+---@param limit? integer Defaults to 10; non-positive returns no records. At most 128 are retained.
+---@return AsterboundFault[]
+function root.recentFaults(limit) end
+
 --- Gets a value from the active runtime configuration. ---
 ---@param key string
 ---@return Json

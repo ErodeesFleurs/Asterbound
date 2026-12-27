@@ -17,7 +17,7 @@ import star.json_rpc;
 import star.strong_typedef;
 import star.vector;
 import star.string;
-import star.unicode;
+import star.fault_display;
 import star.byte_array;
 import star.encode;
 import star.bytes;
@@ -33,7 +33,6 @@ import star.image_processing;
 import star.hash;
 import star.string_view;
 import star.directives;
-import star.text;
 import star.asset_path;
 import star.listener;
 import star.set;
@@ -272,75 +271,16 @@ const std::expected<CaseInsensitiveStringMap<ClientCommandProcessor::BuiltinComm
     ClientCommandProcessor::BUILTIN_COMMANDS = make_builtin_commands_();
 
 namespace {
-// Chat renders rich text and is also readable through Lua. Never pass an
-// exception dump, a package path or an unvalidated byte sequence to it.
-std::string fault_text(std::string_view text, std::size_t limit) {
-    std::string result;
-    for (; !text.empty() && limit; --limit) {
-        if (text.front() == '^' || text.front() == '\x1b') {
-            auto command = Star::text::find_next_command(text.substr(0, 256), 0, true);
-            if (command && !command->begin &&
-                text.substr(0, command->end).find_first_of("\r\n") == text.npos) {
-                text.remove_prefix(command->end);
-                continue;
-            }
-        }
-        char32_t ch;
-        auto width = utf8_decode_char(text, ch);
-        if (!width || ch == '/' || ch == '\\' || ch == '\r' || ch == '\n' ||
-            ch == 0x2028 || ch == 0x2029)
-            break;
-        if (ch == '^' || ch < 0x20 || (ch >= 0x7f && ch <= 0x9f) ||
-            (ch >= 0x202a && ch <= 0x202e) || (ch >= 0x2066 && ch <= 0x2069))
-            result += ' ';
-        else
-            result.append(text.substr(0, *width));
-        text.remove_prefix(*width);
-    }
-    if (!text.empty() && !result.empty())
-        result += "...";
-    return result;
-}
-
-// Assets::source_diagnostic stores the physical source first. Use only the
-// metadata fields on the held provider, never today's winner of a path lookup.
-std::string fault_provider(std::string_view provider) {
-    if (!provider.ends_with('\''))
-        return {};
-    provider.remove_suffix(1);
-    constexpr std::string_view NAME = "', name '";
-    constexpr std::string_view FRIENDLY = "', friendlyName '";
-    std::string_view name;
-    if (auto pos = provider.rfind(NAME); pos != provider.npos) {
-        name = provider.substr(pos + NAME.size());
-        provider = provider.substr(0, pos);
-    }
-    if (auto pos = provider.rfind(FRIENDLY); pos != provider.npos) {
-        auto label = fault_text(provider.substr(pos + FRIENDLY.size()), 26);
-        if (!label.empty())
-            return label;
-    }
-    return fault_text(name, 26);
-}
-
 void append_fault(std::string& out, FaultRecord const& record) {
     auto const& summary = *record.summary;
-    auto reason = std::string_view(summary.reason);
-    // Lua's standard chunk:line: prefix often starts with a virtual path.
-    // The structured script location below carries that information separately.
-    if (!summary.locations.empty()) {
-        auto end = reason.find(": ");
-        if (end != reason.npos && end && reason[end - 1] >= '0' && reason[end - 1] <= '9')
-            reason.remove_prefix(end + 2);
-    }
-    auto message = fault_text(reason, 68);
+    auto message = fault_reason(summary, 68);
     auto operation = fault_text(record.operation, 34);
     std::format_to(std::back_inserter(out), "{} x{} | trips: {} | {}\n{}\n",
                    record.level == LogLevel::Error ? "Error" : "Warn", record.count, record.trips,
-                   operation, message.empty() ? fault_text(summary.category, 40) : message);
+                   operation, message);
 
-    auto location = [&](std::string_view role, std::string_view source,
-                        std::string_view provider, int line = -1) {
+    auto location = [&](std::string_view role, std::string_view source, std::string_view provider,
+                        int line = -1) {
         if (source.empty() && provider.empty())
             return;
         source = source.substr(0, source.find_first_of("?\r\n"));
@@ -365,7 +305,8 @@ void append_fault(std::string& out, FaultRecord const& record) {
     if (!summary.locations.empty()) {
         auto const& script = summary.locations.front();
         if (!summary.imageCall || script.source != summary.imageCall->source ||
-            script.provider != summary.imageCall->provider || script.line != summary.imageCall->line)
+            script.provider != summary.imageCall->provider ||
+            script.line != summary.imageCall->line)
             location("Script", script.source, script.provider, script.line);
         if (summary.locations.size() > 1) {
             auto const& caller = summary.locations[1];

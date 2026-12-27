@@ -151,6 +151,46 @@ Returns a list of asset sources which patch the specified asset and the paths to
 
 ---
 
+#### `JsonArray` root.recentFaults([`int` limit])
+
+Returns a detached snapshot of the local [fault history](../../modding.md#summaries-full-details-and-failure-limits),
+most recently observed first. The default limit is 10. Non-positive limits
+return an empty array; at most 128 records are retained. Reading does not
+consume reports, query a remote server or require the debug overlay.
+Poll occasionally, not on every draw.
+
+- `id` is the **notification number**, not an entity ID. A new record or a
+  circuit opening can advance it; ordinary repeats can change `count` without
+  changing `id`. `trips` counts suspensions. `level` is `Warn` or `Error`.
+- `reason` is a short plain-text diagnostic. `operation` identifies the
+  failing operation (for example `replace`), falling back to the log context.
+- `asset`, `referrer`, `patch` and `frames` are virtual paths without image
+  directives. Their `Provider` suffix fields contain package labels, **not**
+  a determination of blame. `locations` lists up to eight Lua sites (`source`
+  basename, `line`, `provider`); `imageCall` can also include `api`.
+- `render` describes the draw request: `id`, `type`, `mode`, `layer`,
+  `layerName`, `part`, `slot`, `item`. A replica can have `mode = "Slave"`.
+- `entity` describes the gameplay context, which may differ from `render`:
+  `id`, `type`, `mode`, `name`, `stage`, `position` at capture,
+  `configPath`, `configProvider`, `imagePath`, `imageProvider`.
+
+Missing context is omitted. Text can be shortened; no full stacks, package
+directories or entity UUID fields are returned. IDs can be negative, disappear
+or be reused across worlds. Resolve the current position only for a matching
+live instance and never substitute the notification number for a missing ID.
+
+```lua
+for _, fault in ipairs(root.recentFaults(16)) do
+  local target = fault.render or fault.entity
+  if target and target.id and target.type and world.entityType(target.id) == target.type then
+    local pos = world.entityPosition(target.id)
+    if pos then world.debugText("%s", fault.reason, pos, {255, 125, 98}) end
+  end
+end
+```
+
+---
+
 #### `Json` root.getConfiguration(`String` key)
 
 Gets a value from the active runtime configuration.

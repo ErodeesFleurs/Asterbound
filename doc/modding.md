@@ -507,6 +507,9 @@ local to this client, not a query to
 the multiplayer server. Look for the operation, reason and available sources.
 A package supplying an asset is not necessarily responsible for the request
 that failed. Keep the log for the full report.
+Lua overlays can use [`root.recentFaults()`](lua/asterbound/root.md#jsonarray-rootrecentfaultsint-limit)
+to read structured records, including the rendering entity ID when known,
+instead of parsing chat text.
 
 Structured warnings and errors from native content, Lua and patches share
 a history of up to 128 distinct faults. Matching repeats are counted; the

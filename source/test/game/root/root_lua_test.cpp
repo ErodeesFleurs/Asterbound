@@ -8,6 +8,7 @@ import star.hash;
 import star.data_stream;
 import star.string_view;
 import star.asset_path;
+import star.image;
 import star.logging;
 import star.listener;
 import star.path_embed;
@@ -58,6 +59,111 @@ using namespace Star;
 using namespace Star::root_test_support;
 
 namespace {
+
+const GameTestRegistration LUA_RECENT_FAULTS("RootTest", "LuaRecentFaults", [](GameTest& fixture) {
+    TestDirectory directory(fixture.root().random());
+    ASSERT_TRUE(directory);
+    auto settings = private_root_settings(fixture.root_settings(), *directory);
+    String const sprite =
+        "/objects/protectorate/objects/protectoratetentacle2/protectoratetentacle2.png";
+    settings.assetsSettings.missingImage = sprite;
+    auto owned = Root::create(std::move(settings));
+    ASSERT_TRUE(owned) << owned.error().what();
+    auto& root = **owned;
+    auto sink =
+        FileLogSink::create(File::relative_to(*directory, "faults.log"), LogLevel::Warn, true);
+    ASSERT_TRUE(sink) << sink.error().what();
+    root.logger().add_sink(*sink);
+    auto lua = isolation_lua(root);
+    ASSERT_TRUE(lua) << lua.error().what();
+    auto context = (*lua)->create_context(StringList{});
+    ASSERT_TRUE(context) << context.error().what();
+    auto& logger = root.logger();
+    logger.reset_exception_repeats();
+    ASSERT_EQ(context->eval<int>("#root.recentFaults()"), 0);
+
+    ExceptionSummary image;
+    image.operation = "replace";
+    image.reason = "Invalid hex digit in color '5e270f.7'";
+    image.asset = "/objects/tentacle.png?replace;private";
+    image.referrer = "/objects/tentacle.object";
+    image.assetProvider =
+        "asset source '/home/private/packed.pak', friendlyName 'Base', name 'base'";
+    image.render =
+        std::make_shared<ExceptionSummary::RenderDetail>("object", 5823, "Slave", 1879048204u,
+                                                         "Player", "", "", "");
+    auto error = StarException("hidden").with_summary(std::move(image));
+    FaultCircuit circuit;
+    for (unsigned i = 0; i < 3; ++i)
+        ASSERT_TRUE(circuit.failure(logger, "load image", error, LogLevel::Error));
+
+    ExceptionSummary script;
+    script.reason = "/scripts/bad.lua:11: ^red;bad value at /home/private\ntrace";
+    script.locations.push_back({"/scripts/bad.lua", 11, "asset source '/private', name 'Test'"});
+    auto owner = std::make_shared<ExceptionSummary::EntityDetail>();
+    owner->type = "npc";
+    owner->id = -42;
+    owner->position = std::array{3.5f, -2.0f};
+    owner->uniqueId = "private";
+    script.entity = std::move(owner);
+    ASSERT_TRUE(
+        logger.warn_exception("update", StarException("hidden").with_summary(std::move(script))));
+    auto checked = context->eval(R"LUA(
+            assert(#root.recentFaults(-1) == 0 and #root.recentFaults(0) == 0)
+            local first = root.recentFaults(1)
+            assert(#first == 1 and first[1].level == "Warn")
+            local a = first[1]
+            assert(a.entity.id == -42 and a.entity.type == "npc" and a.render == nil)
+            assert(a.entity.position[1] == 3.5 and a.entity.position[2] == -2)
+            assert(a.entity.uniqueId == nil and a.reason == "bad value at ...")
+            assert(a.locations[1].source == "bad.lua" and a.locations[1].line == 11)
+            assert(a.locations[1].provider == "Test")
+            local rows = root.recentFaults(1000)
+            assert(#rows == 2 and rows[1].id == a.id and rows[2].id ~= a.id)
+            local b = rows[2]
+            assert(b.operation == "replace" and b.reason == "Invalid hex digit in color '5e270f.7'")
+            assert(b.count == 3 and b.trips == 1 and b.level == "Error")
+            assert(b.asset == "/objects/tentacle.png" and b.assetProvider == "Base")
+            assert(b.referrer == "/objects/tentacle.object" and b.entity == nil)
+            assert(b.render.id == 5823 and b.render.type == "object" and b.render.mode == "Slave")
+            assert(b.render.layer == 1879048204 and b.render.layerName == "Player")
+            b.render.id = 1
+            assert(root.recentFaults()[2].render.id == 5823)
+        )LUA");
+    ASSERT_TRUE(checked) << checked.error().what();
+    logger.reset_exception_repeats();
+    EXPECT_EQ(context->eval<int>("#root.recentFaults()"), 0);
+
+    // Distinct malformed directives on one replica share an entity, not a fault ID.
+    auto assets = root.assets();
+    ASSERT_TRUE(assets);
+    {
+        AssetRenderScope scope(AssetRenderContext{.part = {},
+                                                  .type = "object",
+                                                  .id = 5823,
+                                                  .master = false,
+                                                  .layer = 1879048204u,
+                                                  .layerName = "Player"});
+        for (int digit : {7, 8, 0, 4, 3}) {
+            auto path = sprite + String(Star::format("?replace;110=5e270f.{}", digit));
+            auto fallback = (*assets)->image(path);
+            ASSERT_TRUE(fallback) << fallback.error().what();
+        }
+    }
+    auto observed = context->eval(R"LUA(
+        local seen = {}
+        for _, row in ipairs(root.recentFaults()) do
+          if row.render and row.render.id == 5823 then
+            assert(row.render.mode == "Slave" and row.operation == "replace")
+            local digit = row.reason:match("Invalid hex digit in color '5e270f%.(%d)'")
+            assert(digit and not seen[digit], row.reason)
+            seen[digit] = true
+          end
+        end
+        for digit in ("78043"):gmatch(".") do assert(seen[digit], digit) end
+    )LUA");
+    ASSERT_TRUE(observed) << observed.error().what();
+});
 
 const GameTestRegistration SIGNED_BROADCAST_LIFECYCLE(
     "RootTest", "SignedBroadcastPublicationAndKeyReplacement", [](GameTest& fixture) {

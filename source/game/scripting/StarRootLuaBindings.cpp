@@ -39,6 +39,8 @@ import star.color;
 import star.io_device;
 import star.ref_ptr;
 import star.logging;
+import star.fault_display;
+import star.math_common;
 import star.listener;
 import std;
 import star.format;
@@ -293,6 +295,100 @@ static auto mod_storage_callback(Root& root) {
     };
 }
 
+namespace {
+
+void add_fault_field(JsonObject& object, String const& key, std::string value) {
+    if (!value.empty())
+        object.set(key, String(std::move(value)));
+}
+
+void add_fault_asset(JsonObject& object, String const& key, String const& providerKey,
+                     std::string_view path, std::string_view provider) {
+    // Only asset-system fields are virtual paths. Never expose image directives.
+    if (path.starts_with('/'))
+        add_fault_field(object, key, fault_text(path.substr(0, path.find('?')), 512, true));
+    add_fault_field(object, providerKey, fault_provider(provider, 96));
+}
+
+JsonObject fault_location(std::string_view source, int line, std::string_view provider) {
+    // A Lua chunk name can also be a host filename or inline code.
+    JsonObject location;
+    source = source.substr(0, source.find_first_of("?\r\n"));
+    add_fault_field(location, "source",
+                    fault_text(source.substr(source.find_last_of("/\\") + 1), 128));
+    add_fault_field(location, "provider", fault_provider(provider, 96));
+    if (line > 0)
+        location.set("line", line);
+    return location;
+}
+
+JsonObject fault_snapshot(FaultRecord const& record) {
+    auto const& summary = *record.summary;
+    JsonObject row{{"id", record.id},
+                   {"level", record.level == LogLevel::Error ? Json("Error") : Json("Warn")},
+                   {"count", record.count},
+                   {"trips", record.trips},
+                   {"reason", String(fault_reason(summary, 256))}};
+    add_fault_field(row, "operation",
+                    fault_text(summary.operation.empty() ? record.operation : summary.operation,
+                               128));
+    add_fault_asset(row, "asset", "assetProvider", summary.asset, summary.assetProvider);
+    add_fault_asset(row, "referrer", "referrerProvider", summary.referrer,
+                    summary.referrerProvider);
+    add_fault_asset(row, "patch", "patchProvider", summary.patch, summary.patchProvider);
+    if (auto const& media = summary.media)
+        add_fault_asset(row, "frames", "framesProvider", media->frames, media->framesProvider);
+    if (auto const& call = summary.imageCall) {
+        auto requester = fault_location(call->source, call->line, call->provider);
+        add_fault_field(requester, "api", fault_text(call->api, 64));
+        row.set("imageCall", std::move(requester));
+    }
+    if (!summary.locations.empty()) {
+        JsonArray locations;
+        auto count = std::min<std::size_t>(summary.locations.size(), 8);
+        locations.reserve(count);
+        for (std::size_t i = 0; i < count; ++i) {
+            auto const& site = summary.locations[i];
+            locations.emplace_back(fault_location(site.source, site.line, site.provider));
+        }
+        row.set("locations", std::move(locations));
+    }
+    // A render requester and a gameplay script owner can be different entities.
+    if (auto const& render = summary.render) {
+        JsonObject target;
+        if (render->id)
+            target.set("id", render->id);
+        add_fault_field(target, "type", fault_text(render->type, 64));
+        add_fault_field(target, "mode", fault_text(render->mode, 32));
+        if (render->layer)
+            target.set("layer", *render->layer);
+        add_fault_field(target, "layerName", fault_text(render->layerName, 64));
+        add_fault_field(target, "part", fault_text(render->part, 128));
+        add_fault_field(target, "slot", fault_text(render->slot, 128));
+        add_fault_field(target, "item", fault_text(render->item, 128));
+        row.set("render", std::move(target));
+    }
+    if (auto const& entity = summary.entity) {
+        JsonObject owner;
+        if (entity->id)
+            owner.set("id", *entity->id);
+        add_fault_field(owner, "type", fault_text(entity->type, 64));
+        add_fault_field(owner, "mode", fault_text(entity->mode, 32));
+        add_fault_field(owner, "name", fault_text(entity->name, 128));
+        add_fault_field(owner, "stage", fault_text(entity->stage, 64));
+        if (auto const& p = entity->position; p && is_finite((*p)[0]) && is_finite((*p)[1]))
+            owner.set("position", JsonArray{(*p)[0], (*p)[1]});
+        add_fault_asset(owner, "configPath", "configProvider", entity->configPath,
+                        entity->configProvider);
+        add_fault_asset(owner, "imagePath", "imageProvider", entity->imagePath,
+                        entity->imageProvider);
+        row.set("entity", std::move(owner));
+    }
+    return row;
+}
+
+}  // namespace
+
 std::expected<LuaCallbacks, StarException> lua_bindings::make_root_callbacks(
     Root& root, std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog) {
     LuaCallbacks callbacks;
@@ -323,6 +419,18 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_root_callbacks(
         };
     };
 
+    if (auto r = callbacks.register_callback("recentFaults",
+                                             [&root](std::optional<std::int64_t> limit) {
+                                                 auto records = root.logger().recent_faults(
+                                                     std::max<std::int64_t>(0, limit.value_or(10)));
+                                                 JsonArray rows;
+                                                 rows.reserve(records.size());
+                                                 for (auto const& record : records)
+                                                     rows.emplace_back(fault_snapshot(record));
+                                                 return rows;
+                                             });
+        !r)
+        return std::unexpected(std::move(r.error()));
     if (auto r =
             callbacks.register_callback("getModStorage",
                                         mod_storage_callback<StorageAccess::Read, &ModStorage::get,

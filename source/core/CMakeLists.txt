@@ -80,6 +80,7 @@ target_sources(
         StarSimd.cppm
         StarJson.cppm
         StarLogging.cppm
+        StarFaultDisplay.cppm
         StarLua.cppm
         StarSha256.cppm
         StarImageScaling.cppm
