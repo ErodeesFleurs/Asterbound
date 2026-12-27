@@ -57,6 +57,9 @@ import star.celestial_coordinate;
 import star.camera_lua_bindings;
 import star.widget_lua_bindings;
 import star.world_camera;
+import star.world_geometry;
+import star.world_render_data;
+import star.entity_rendering_types;
 import star.poly;
 import star.json_extra;
 import star.widget_parsing;
@@ -68,6 +71,45 @@ using namespace Star;
 using namespace Star::frontend_test;
 
 namespace {
+
+const GameTestRegistration LUA_FRAME_SAMPLE(
+    "LuaRenderFrame", "NestedDrawsRestoreTimingAndCameraWithoutLeakingIntoLogic",
+    [](GameTest& fixture) {
+        auto root = LuaRoot::create(fixture.root());
+        ASSERT_TRUE(root);
+        auto script = (*root)->lua_engine().create_context();
+        ASSERT_TRUE(script);
+        WorldCamera camera;
+        camera.set_world_geometry(WorldGeometry(Vec2U{1000, 1000}));
+        camera.set_screen_size({800, 600});
+        camera.set_center_world_position({100, 100});
+        auto callbacks = lua_bindings::make_camera_callbacks(fixture.root(), camera);
+        ASSERT_TRUE(callbacks);
+        ASSERT_TRUE(script->set_callbacks("camera", *callbacks));
+        auto check = [&](JsonArray const& expected) {
+            auto result = script->eval<Json>(R"LUA(
+                return {camera.renderTime(), camera.renderDelta(), camera.renderInterpolation(),
+                        camera.position()[1], camera.worldToScreen({101,100})[1],
+                        camera.screenToWorld({400,300})[1], camera.pixelRatio()}
+            )LUA");
+            ASSERT_TRUE(result) << result.error().what();
+            EXPECT_EQ(*result, Json(expected));
+        };
+        WorldFrameView outer{camera.render_transform(), PresentationContext(.25f), 4, .125};
+        {
+            lua_bindings::RenderFrameScope frame(outer, {}, {});
+            camera.set_pixel_ratio(2);
+            camera.set_center_world_position({101, 100});
+            check({4, .125, .25, 100, 408, 100, 1});
+            WorldFrameView inner{camera.render_transform(), PresentationContext(.5f), 5, .25};
+            {
+                lua_bindings::RenderFrameScope nested(inner, {}, {});
+                check({5, .25, .5, 101, 400, 101, 2});
+            }
+            check({4, .125, .25, 100, 408, 100, 1});
+        }
+        check({0, 0, 1, 101, 400, 101, 2});
+    });
 
 const GameTestRegistration STATUS_PRESENTATION(
     "LuaStatusPresentation", "LayoutMasksAndOverlappingTooltips", [](GameTest& fixture) {

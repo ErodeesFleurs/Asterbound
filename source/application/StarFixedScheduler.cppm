@@ -6,6 +6,32 @@ export module star.fixed_scheduler;
 
 export namespace Star {
 
+// Simulation endpoints advance only on ticks. Display intervals use real
+// elapsed time, including when several frames share the same paused pose.
+class RenderTimeline {
+public:
+    struct Sample {
+        double time;
+        double delta;
+    };
+
+    void update(double step) {
+        previous_ = current_;
+        current_ += step;
+    }
+
+    Sample sample(float interpolation, std::chrono::steady_clock::time_point now) {
+        double delta = lastFrame_ ? std::chrono::duration<double>(now - *lastFrame_).count() : 0;
+        lastFrame_ = now;
+        return {std::lerp(previous_, current_, static_cast<double>(interpolation)), delta};
+    }
+
+private:
+    double previous_ = 0;
+    double current_ = 0;
+    std::optional<std::chrono::steady_clock::time_point> lastFrame_;
+};
+
 // Owner-thread deadline bookkeeping only; callers supply a monotonic time point.
 // Double-second deadlines preserve the original absolute-second rounding after
 // conversion from the caller's quantized microseconds. No clock reads live here.

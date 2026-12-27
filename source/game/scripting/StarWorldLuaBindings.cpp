@@ -168,6 +168,8 @@ import star.world_structure;
 import star.sky_render_data;
 import star.parallax;
 import star.world_render_data;
+import star.world_camera;
+import star.entity_rendering_types;
 import star.world_client_state;
 import star.interpolation_tracker;
 import star.spawner;
@@ -580,31 +582,49 @@ bool is_tile_protected(World& world, Vec2F const& position);
 namespace Star { namespace lua_bindings {
 
 namespace {
-thread_local RenderPositionScope const* gRenderPositions = nullptr;
+thread_local RenderFrameScope const* gRenderFrame = nullptr;
 }
 
-RenderPositionScope::RenderPositionScope(WorldClient const* world, Player* player,
-                                         PresentationContext presentation)
-    : previous_(gRenderPositions), world_(world), player_(player), presentation_(presentation) {
-    gRenderPositions = this;
+RenderFrameScope::RenderFrameScope(WorldFrameView const& view,
+                                   std::shared_ptr<WorldClient> const& world,
+                                   std::shared_ptr<Player> const& player)
+    : previous_(gRenderFrame), view_(view), world_(world.get()), player_(player.get()) {
+    camera_.restore_render_transform(view.camera);
+    gRenderFrame = this;
 }
 
-RenderPositionScope::~RenderPositionScope() {
-    gRenderPositions = previous_;
+RenderFrameScope::~RenderFrameScope() {
+    gRenderFrame = previous_;
 }
 
-Vec2F RenderPositionScope::position(Entity const& entity) {
+double RenderFrameScope::time() {
+    return gRenderFrame ? gRenderFrame->view_.renderTime : 0;
+}
+
+double RenderFrameScope::delta() {
+    return gRenderFrame ? gRenderFrame->view_.renderDelta : 0;
+}
+
+float RenderFrameScope::interpolation() {
+    return gRenderFrame ? gRenderFrame->view_.presentation.interpolation() : 1.0f;
+}
+
+WorldCamera const& RenderFrameScope::camera(WorldCamera const& live) {
+    return gRenderFrame ? gRenderFrame->camera_ : live;
+}
+
+Vec2F RenderFrameScope::position(Entity const& entity) {
     auto position = entity.position();
-    if (auto scope = gRenderPositions; scope && scope->world_)
-        position += scope->world_->sample_entity(entity, scope->presentation_).offset;
+    if (auto scope = gRenderFrame; scope && scope->world_)
+        position += scope->world_->sample_entity(entity, scope->view_.presentation).offset;
     return position;
 }
 
-Vec2F RenderPositionScope::position(MovementController const& controller) {
+Vec2F RenderFrameScope::position(MovementController const& controller) {
     auto position = controller.position();
-    if (auto scope = gRenderPositions; scope && scope->world_ && scope->player_ &&
+    if (auto scope = gRenderFrame; scope && scope->world_ && scope->player_ &&
                                       &scope->player_->movement_controller() == &controller)
-        position += scope->world_->sample_entity(*scope->player_, scope->presentation_).offset;
+        position += scope->world_->sample_entity(*scope->player_, scope->view_.presentation).offset;
     return position;
 }
 
@@ -5095,7 +5115,7 @@ world_entity_callbacks::entity_type(World& world, LuaEngine& engine, EntityId en
 std::expected<std::optional<Vec2F>, StarException>
 world_entity_callbacks::entity_position(World& world, EntityId entityId) {
     if (auto entity = world.entity(entityId)) {
-        return RenderPositionScope::position(*entity);
+        return RenderFrameScope::position(*entity);
     } else {
         return {};
     }

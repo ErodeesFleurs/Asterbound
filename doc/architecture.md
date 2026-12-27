@@ -256,6 +256,13 @@ to `false` in `starbound.config` to show the latest tick for both the world
 and camera. This does not cap the display rate, change simulation speed or
 override a script's own animation clock. The default is `true`.
 
+Gameplay Lua drawing shares the world's camera, entity sample and display
+fraction. Use `camera.renderInterpolation()` between cached poses,
+`camera.renderTime()` for animations that follow simulation time, and
+`camera.renderDelta()` for real seconds between frames, including while
+paused. These values are sampled once per frame, not per pane or clock read.
+Lua's `os.clock()` remains a CPU timer.
+
 A scheduler pass runs at most `maxFrameSkip + 1` due simulation ticks. A backward
 clock change or more than 250 ms of debt resynchronizes deadlines with one
 immediately due tick. While a frame is in flight, logic deadlines and completion

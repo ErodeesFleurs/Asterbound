@@ -32,6 +32,7 @@ import star.configuration;
 import star.root;
 
 import star.world_camera;
+import star.world_lua_bindings;
 
 module star.camera_lua_bindings;
 
@@ -40,25 +41,32 @@ namespace Star {
 std::expected<LuaCallbacks, StarException>
 lua_bindings::make_camera_callbacks(Root& root, WorldCamera& camera) {
     LuaCallbacks callbacks;
-
-    if (auto result = callbacks.register_callback_with_signature<
-                      Vec2F>("position", [&camera]() { return camera.center_world_position(); });
+    if (auto result = callbacks.register_callback("renderTime", [] { return RenderFrameScope::time(); });
         !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback_with_signature<float>("pixelRatio",
-                                                              [&camera]() {
-                                                                  return camera.pixel_ratio();
-                                                              });
+    if (auto result = callbacks.register_callback("renderDelta", [] { return RenderFrameScope::delta(); });
         !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = callbacks.register_callback("renderInterpolation",
+                                                  [] { return RenderFrameScope::interpolation(); });
+        !result)
+        return std::unexpected(std::move(result.error()));
+
+    auto displayed = [&camera]() -> WorldCamera const& { return RenderFrameScope::camera(camera); };
+    if (auto result = callbacks.register_callback("position", [displayed] {
+            return displayed().center_world_position();
+        }); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = callbacks.register_callback("pixelRatio", [displayed] {
+            return displayed().pixel_ratio();
+        }); !result)
         return std::unexpected(std::move(result.error()));
     if (auto result =
             callbacks.register_callback("setPixelRatio",
                                         [&root, &camera](float pixelRatio,
                                                          std::optional<bool> smooth)
                                             -> std::expected<void, StarException> {
-                                            // The direct setter changes the displayed transform before the next
-                                            // configuration observation, so reject invalid zoom here as well.
+                                            // Write to the live camera, never the active frame snapshot.
                                             if (!is_finite(pixelRatio) || pixelRatio < 0.25f ||
                                                 pixelRatio > 1000000.f)
                                                 return std::unexpected(StarException(
@@ -77,51 +85,29 @@ lua_bindings::make_camera_callbacks(Root& root, WorldCamera& camera) {
         !result)
         return std::unexpected(std::move(result.error()));
 
-    if (auto result =
-            callbacks.register_callback_with_signature<Vec2U>("screenSize",
-                                                              [&camera]() {
-                                                                  return camera.screen_size();
-                                                              });
-        !result)
+    if (auto result = callbacks.register_callback("screenSize", [displayed] {
+            return displayed().screen_size();
+        }); !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback_with_signature<RectF>("worldScreenRect",
-                                                              [&camera]() {
-                                                                  return camera.world_screen_rect();
-                                                              });
-        !result)
+    if (auto result = callbacks.register_callback("worldScreenRect", [displayed] {
+            return displayed().world_screen_rect();
+        }); !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback_with_signature<RectI>("worldTileRect",
-                                                              [&camera]() {
-                                                                  return camera.world_tile_rect();
-                                                              });
-        !result)
+    if (auto result = callbacks.register_callback("worldTileRect", [displayed] {
+            return displayed().world_tile_rect();
+        }); !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback_with_signature<Vec2F>("tileMinScreen",
-                                                              [&camera]() {
-                                                                  return camera.tile_min_screen();
-                                                              });
-        !result)
+    if (auto result = callbacks.register_callback("tileMinScreen", [displayed] {
+            return displayed().tile_min_screen();
+        }); !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback_with_signature<Vec2F, Vec2F>("screenToWorld",
-                                                                     [&camera](Vec2F position) {
-                                                                         return camera
-                                                                             .screen_to_world(
-                                                                                 position);
-                                                                     });
-        !result)
+    if (auto result = callbacks.register_callback("screenToWorld", [displayed](Vec2F position) {
+            return displayed().screen_to_world(position);
+        }); !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback_with_signature<Vec2F, Vec2F>("worldToScreen",
-                                                                     [&camera](Vec2F position) {
-                                                                         return camera
-                                                                             .world_to_screen(
-                                                                                 position);
-                                                                     });
-        !result)
+    if (auto result = callbacks.register_callback("worldToScreen", [displayed](Vec2F position) {
+            return displayed().world_to_screen(position);
+        }); !result)
         return std::unexpected(std::move(result.error()));
 
     return callbacks;

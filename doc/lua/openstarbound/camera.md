@@ -15,6 +15,33 @@ time), or write display positions back into movement controllers.
 
 ---
 
+#### `Double` camera.renderTime()
+
+Returns the sampled simulation time in seconds since the gameplay session
+started. It follows time scaling, holds while paused and uses the same
+interpolation fraction as the world. All draws in one frame see one value.
+Returns 0 outside gameplay rendering. This is not a profiling clock.
+
+---
+
+#### `Double` camera.renderDelta()
+
+Returns real seconds between the starts of successive gameplay draw frames,
+including while paused. Returns 0 on the first frame and outside gameplay
+rendering. This is not the time since a particular pane last rendered.
+Prefer `renderTime()` for animations that should pause with the world.
+
+---
+
+#### `Float` camera.renderInterpolation()
+
+During gameplay rendering, returns the world's display fraction from the
+previous tick (0) to the current tick (1). Returns 1 outside that scope or
+with world interpolation disabled. Use this for your own cached endpoints,
+not positions already sampled by the engine.
+
+---
+
 #### `Vec2F` camera.position()
 
 Returns the center world position of the camera.
@@ -30,6 +57,8 @@ Returns the current pixel ratio (zoom level) of the camera.
 #### `void` camera.setPixelRatio(`Float` pixelRatio, [`Bool` smooth])
 
 Sets the pixel ratio (zoom level) of the camera. If smooth is `true`, the camera will smoothly transition to the new zoom level.
+Changing zoom during a draw does not change the camera read by other callbacks
+in that frame.
 
 ---
 

@@ -285,6 +285,8 @@ inline void WorldRenderData::prepare_frame() {
 struct WorldFrameView {
     WorldCamera::RenderTransform camera{};
     PresentationContext presentation{};
+    double renderTime = 0;
+    double renderDelta = 0;
 };
 
 // One presentation owner, any number of readers. Only the last reader can

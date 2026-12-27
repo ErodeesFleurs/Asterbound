@@ -12,6 +12,36 @@ constexpr auto scheduler_time(double seconds) {
 }
 }  // namespace
 
+TEST(RenderTimelineTest, RepeatedFramesAndCatchUpUseOnlyTheLastTickInterval) {
+    RenderTimeline timeline;
+    auto now = std::chrono::steady_clock::time_point{};
+    timeline.update(.02);
+    auto first = timeline.sample(.25f, now);
+    EXPECT_DOUBLE_EQ(first.time, .005);
+    EXPECT_DOUBLE_EQ(first.delta, 0);
+    auto repeated = timeline.sample(.75f, now + std::chrono::milliseconds(8));
+    EXPECT_DOUBLE_EQ(repeated.time, .015);
+    EXPECT_DOUBLE_EQ(repeated.delta, .008);
+    timeline.update(.02);
+    timeline.update(.01);
+    auto caughtUp = timeline.sample(.5f, now + std::chrono::milliseconds(41));
+    EXPECT_DOUBLE_EQ(caughtUp.time, .045);
+    EXPECT_DOUBLE_EQ(caughtUp.delta, .033);
+}
+
+TEST(RenderTimelineTest, PausingHoldsThePoseNotTheDisplayInterval) {
+    RenderTimeline timeline;
+    auto now = std::chrono::steady_clock::time_point{};
+    timeline.update(.02);
+    EXPECT_DOUBLE_EQ(timeline.sample(1, now).time, .02);
+    timeline.update(0);
+    auto paused = timeline.sample(1, now + std::chrono::milliseconds(50));
+    EXPECT_DOUBLE_EQ(paused.time, .02);
+    EXPECT_DOUBLE_EQ(paused.delta, .05);
+    timeline.update(.01);
+    EXPECT_DOUBLE_EQ(timeline.sample(.5f, now + std::chrono::milliseconds(60)).time, .025);
+}
+
 TEST(FixedSchedulerTest, HighRefreshCanRenderWithoutAnyLogicTick) {
     FixedScheduler scheduler(64.0, 256.0);
     scheduler.reset(scheduler_time(10.0));

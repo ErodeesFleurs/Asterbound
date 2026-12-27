@@ -9,6 +9,7 @@
 #include "imgui_freetype.h"
 import star.imgui_bindings;
 import star.lua;
+import star.fixed_scheduler;
 import std;
 import star.optional;
 import star.world_lua_bindings;
@@ -1111,9 +1112,11 @@ std::expected<void, StarException> ClientApplication::render() {
         PresentationContext const presentation(
             interpolate ? app_controller()->render_interpolation() : 1.0f,
             app_controller()->render_epoch());
+        auto const timing = renderTimeline_.sample(presentation.interpolation(),
+                                                   std::chrono::steady_clock::now());
+        auto& camera = worldPainter_->camera();
+        auto playerEpoch = player_ ? player_->presentation_epoch() : 0;
         if (worldClient) {
-            auto& camera = worldPainter_->camera();
-            auto playerEpoch = player_ ? player_->presentation_epoch() : 0;
             auto renderEpoch = presentation.epoch();
             bool const viewChanged = presentedWorld_.lock() != worldClient ||
                                      presentedPlayer_.lock() != player_ ||
@@ -1131,6 +1134,10 @@ std::expected<void, StarException> ClientApplication::render() {
             }
             camera.set_screen_size(renderer->screen_size());
             camera.set_render_interpolation(presentation.interpolation());
+        }
+        WorldFrameView const view{camera.render_transform(), presentation, timing.time, timing.delta};
+        lua_bindings::RenderFrameScope renderScope(view, worldClient, player_);
+        if (worldClient) {
             auto totalStart = std::chrono::time_point_cast<std::chrono::microseconds>(
                 std::chrono::steady_clock::now() + std::chrono::nanoseconds(500));
             auto worldEffect = renderer->switch_effect_config("world");
@@ -1148,7 +1155,7 @@ std::expected<void, StarException> ClientApplication::render() {
             }
             auto clientStart = totalStart;
             auto rendered =
-                frames_.publish(worldClient->snapshot(), {camera.render_transform(), presentation},
+                frames_.publish(worldClient->snapshot(), view,
                                 [&](WorldRenderData& data) -> std::expected<void, StarException> {
                                     if (auto result =
                                             worldClient->render(data, TilePainter::BORDER_TILE_SIZE,
@@ -1233,8 +1240,6 @@ std::expected<void, StarException> ClientApplication::render() {
                     return std::unexpected(std::move(inWorld.error()));
             } else if (pass == ui) {
                 // Keep world labels and panes in the same ordered interface batch.
-                lua_bindings::RenderPositionScope positions(worldClient.get(), player_.get(),
-                                                            presentation);
                 auto interfaceRendered = mainInterface_->render();
                 if (!interfaceRendered)
                     return std::unexpected(std::move(interfaceRendered.error()));
@@ -2099,6 +2104,7 @@ std::expected<void, StarException> ClientApplication::prepare_session_interface_
     auto configuration = root_->configuration();
     if (!configuration)
         return std::unexpected(std::move(configuration.error()));
+    renderTimeline_ = {};
     auto enable = (*configuration)->get_path("safe.enableImGui");
     if (!enable)
         return std::unexpected(std::move(enable.error()));
@@ -2754,6 +2760,8 @@ std::expected<void, StarException> ClientApplication::update_running_(float dt) 
         return std::unexpected(std::move(disconnected.error()));
     if (*disconnected)
         return {};
+    // Incoming packets can change the pause state before the world tick.
+    renderTimeline_.update(universeClient_->paused() ? 0.0 : dt);
 
     if (worldClient) {
         worldPainter_->update(dt);

@@ -113,6 +113,7 @@ public:
                           (previousPosition_ && discontinuous_(position - *previousPosition_));
         previousPosition_ = position;
         current_.clear();
+        outputs_.clear();
         for (std::size_t i = 0; i < submissions_.size(); ++i) {
             auto& part = submissions_[i];
             auto const origin = part.origin.value_or(position);
@@ -126,28 +127,54 @@ public:
             part.updating = false;
             part.delta = !reset && beforeMove ? previousShift_.value_or(shift) - part.offset
                                               : Vec2F{};
+            auto const& [drawable, layer] = drawables[i];
+            Pose pose{drawable.position, part.offset, i, part.id};
+            // Frame names and directives may change within one sprite sheet.
+            // A repeated signature on either tick is never paired by draw order.
+            Output key{layer.value_or(RENDER_LAYER_PLAYER), drawable.part.index(),
+                       drawable.is_image() ? drawable.image_part().image.basePath : String{}};
+            auto [output, unique] = outputs_.try_emplace(std::move(key), pose);
+            if (!unique || (reset && !snap))
+                output->second.reset();
             if (!part.id)
                 continue;
-            auto [it, inserted] = current_.try_emplace(
-                part.id, Pose{drawables[i].first.position, part.offset, i});
+            auto [it, inserted] = current_.try_emplace(part.id, pose);
             if (!inserted || (reset && !snap))
                 it->second.reset(); // Ambiguous or discontinuous samples have no trajectory.
         }
         previousShift_ = snap ? Vec2F{} : shift;
         if (!snap) {
+            auto interpolate = [&](Pose const& old, Pose const& pose) {
+                auto const relative = old.position - pose.position;
+                if (!discontinuous_(relative))
+                    submissions_[pose.index].delta = relative + (old.offset - pose.offset);
+            };
             for (auto const& [id, pose] : current_) {
                 if (!pose)
                     continue;
                 auto old = previous_.find(id);
                 if (old == previous_.end() || !old->second)
                     continue;
-                auto const relative = old->second->position - pose->position;
-                if (!discontinuous_(relative))
-                    submissions_[pose->index].delta =
-                        relative + (old->second->offset - pose->offset);
+                interpolate(*old->second, *pose);
+            }
+            for (auto const& [key, pose] : outputs_) {
+                // A known table returning after a gap must not inherit another pose.
+                if (!pose || (pose->id && (pose->id <= capturedId_ ||
+                                           !current_.find(pose->id)->second)))
+                    continue;
+                auto old = previousOutputs_.find(key);
+                if (old == previousOutputs_.end() || !old->second)
+                    continue;
+                // Don't steal an old pose from a continuing table or a scratch table.
+                auto id = old->second->id;
+                if (id && (current_.contains(id) || !previous_.find(id)->second))
+                    continue;
+                interpolate(*old->second, *pose);
             }
         }
         std::swap(previous_, current_);
+        std::swap(previousOutputs_, outputs_);
+        capturedId_ = lastId_;
     }
 
     Vec2F offset(std::size_t index, float alpha) const {
@@ -169,9 +196,14 @@ private:
         Vec2F position;
         Vec2F offset;
         std::size_t index;
+        LuaInt id;
     };
+    using Output = std::tuple<EntityRenderLayer, std::size_t, String>;
+    HashMap<Output, std::optional<Pose>> previousOutputs_;
+    HashMap<Output, std::optional<Pose>> outputs_;
     std::optional<LuaTable> identities_;
     LuaInt lastId_ = 0;
+    LuaInt capturedId_ = 0;
     std::optional<Vec2F> previousPosition_;
     std::optional<Vec2F> previousShift_;
     List<Submission> submissions_;

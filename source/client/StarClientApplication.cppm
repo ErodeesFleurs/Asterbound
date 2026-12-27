@@ -6,6 +6,7 @@ import star.list;
 import star.vector;
 import star.byte_array;
 import star.application;
+import star.fixed_scheduler;
 import star.input_event;
 import star.host_address;
 import star.p2p_networking_service;
@@ -214,6 +215,7 @@ private:
     std::shared_ptr<Player> player_;
     std::shared_ptr<WorldPainter> worldPainter_;
     WorldFrames frames_;
+    RenderTimeline renderTimeline_;
     std::unique_ptr<MainInterface> mainInterface_;
 
     StringMap<PostProcessGroup> postProcessGroups_;

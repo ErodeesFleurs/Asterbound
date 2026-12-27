@@ -341,8 +341,9 @@ const GameTestRegistration DEPLOYMENT_DRAWABLE_MOTION(
         draw(moving, 2)
       else
         local p = entity.position()
-        fixed.position = {15 - p[1], 30 - p[2]}
-        localAnimator.addDrawable(fixed)
+        local fresh = part()
+        fresh.position = {15 - p[1], 30 - p[2]}
+        localAnimator.addDrawable(fresh, "overlay")
       end
     end
   )LUA"),

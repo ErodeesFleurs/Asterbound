@@ -4,6 +4,18 @@
 ---@class camera
 camera = {}
 
+--- Sampled gameplay seconds, frozen while paused. Zero outside rendering.
+---@return number
+function camera.renderTime() end
+
+--- Real seconds between gameplay draws, even while paused. Zero on the first frame or outside rendering.
+---@return number
+function camera.renderDelta() end
+
+--- World display fraction during gameplay rendering, otherwise 1.
+---@return Float
+function camera.renderInterpolation() end
+
 --- Returns the center world position of the camera. ---
 ---@return Vec2F
 function camera.position() end

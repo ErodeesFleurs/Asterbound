@@ -24,7 +24,7 @@ Adds the specified drawable to the animator's list of drawables to be rendered. 
 
 Player deployment drawables follow the interpolated player position, even with a new table every tick. Each call uses the player position at submission, so callbacks before and after movement can share the same animator.
 
-When the same table appears once in each of two consecutive ticks, the engine also interpolates its relative `position`, even if draw order changes. This keeps a part at `worldPos - entity.position()` stationary during jumps. New or repeated tables use the current relative position. Moves greater than eight tiles snap rather than interpolate. The engine does not modify the table.
+When the same table appears once in each of two consecutive ticks, the engine also interpolates its relative `position`, even if draw order changes. For fresh tables, a unique match on both ticks by layer, drawable type and image base path can also preserve motion across animation frames. This keeps a matching part at `worldPos - entity.position()` stationary during jumps. Ambiguous matches and repeated tables use the current relative position. Moves greater than eight tiles snap rather than interpolate. The engine does not modify the table.
 
 The drawable object must specify exactly one of the following keys to define its type:
 

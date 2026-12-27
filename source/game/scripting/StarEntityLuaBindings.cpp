@@ -164,7 +164,7 @@ lua_bindings::make_entity_callbacks(Entity const& entity) {
 
     if (auto registration =
             callbacks.register_callback("position", [&entity]() {
-                return lua_bindings::RenderPositionScope::position(entity);
+                return lua_bindings::RenderFrameScope::position(entity);
             });
         !registration)
         return std::unexpected(std::move(registration.error()));

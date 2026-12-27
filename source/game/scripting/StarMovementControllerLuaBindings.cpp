@@ -111,7 +111,7 @@ lua_bindings::make_movement_controller_callbacks(MovementController& movementCon
 
     if (auto registration = callbacks.register_callback_with_signature<Vec2F>(
             "position", [&movementController]() {
-                return lua_bindings::RenderPositionScope::position(movementController);
+                return lua_bindings::RenderFrameScope::position(movementController);
             });
         !registration)
         return std::unexpected(std::move(registration.error()));
