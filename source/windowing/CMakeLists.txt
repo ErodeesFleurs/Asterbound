@@ -1,4 +1,5 @@
 add_library(star_windowing_module_interfaces OBJECT)
+set_target_properties(star_windowing_module_interfaces PROPERTIES CXX_SCAN_FOR_MODULES ON)
 target_sources(
   star_windowing_module_interfaces
   PUBLIC

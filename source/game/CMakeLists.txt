@@ -91,6 +91,7 @@ target_link_libraries(
 set_target_properties(star_content_contracts PROPERTIES CXX_SCAN_FOR_MODULES ON)
 
 add_library(star_game_module_interfaces OBJECT)
+set_target_properties(star_game_module_interfaces PROPERTIES CXX_SCAN_FOR_MODULES ON)
 target_sources(
   star_game_module_interfaces
   PUBLIC

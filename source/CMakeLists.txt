@@ -76,7 +76,8 @@ if(NOT DEFINED CMAKE_BUILD_RPATH AND DEFINED ENV{ASTERBOUND_BUILD_RPATH})
 endif()
 # Compiler probes and third-party sources don't import modules. Avoid pulling
 # in CMake 4.5's implicit std target before selecting the target manifest.
-# Engine importers opt in; module file sets are always scanned.
+# Module file sets are always scanned, but CMake 4.5 also needs target scanning
+# enabled to supply the implicit std module to interface-only targets.
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 project(starbound)
 

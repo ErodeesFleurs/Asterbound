@@ -29,6 +29,7 @@ target_include_directories(
     ${STAR_FRONTEND_INCLUDES}
 )
 add_library(star_client_module_interfaces OBJECT)
+set_target_properties(star_client_module_interfaces PROPERTIES CXX_SCAN_FOR_MODULES ON)
 target_sources(
   star_client_module_interfaces
   PUBLIC

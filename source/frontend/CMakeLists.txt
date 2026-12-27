@@ -12,6 +12,7 @@ target_link_libraries(
 set_target_properties(star_http_modules PROPERTIES CXX_SCAN_FOR_MODULES ON)
 
 add_library(star_frontend_module_interfaces OBJECT)
+set_target_properties(star_frontend_module_interfaces PROPERTIES CXX_SCAN_FOR_MODULES ON)
 target_sources(
   star_frontend_module_interfaces
   PUBLIC
