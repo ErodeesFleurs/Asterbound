@@ -281,9 +281,17 @@ int broken_stdout_pipe() {
     if (!output || !duplicate_to(descriptor(output.get()), descriptor(stdout)))
         return 107;
     clearerr(stdout);
+    // dup2 changes the descriptor, not the FILE buffer. Drain any bytes retained
+    // after EPIPE before measuring what the next log call writes.
+    if (fflush(stdout) != 0 || fseek(output.get(), 0, SEEK_END) != 0)
+        return 111;
+    auto const before = ftell(output.get());
+    if (before < 0)
+        return 112;
     logger.set_stdout_level(LogLevel::Info);
     if (!logger.error_exception("after chat", ExceptionDiagnostic(IOException("marker", false))) ||
-        fflush(stdout) != 0 || fseek(output.get(), 0, SEEK_END) != 0 || ftell(output.get()) != 0)
+        fflush(stdout) != 0 || fseek(output.get(), 0, SEEK_END) != 0 ||
+        ftell(output.get()) != before)
         return 108;
     auto contents = File::read_file_string(path);
     if (!contents)
