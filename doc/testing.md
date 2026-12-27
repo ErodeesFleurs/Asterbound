@@ -302,6 +302,19 @@ sector finalization, not successful entity spawns. Compare generated sector coun
 and successful draws before comparing timings; older candidate totals also
 included ordinary decorations.
 
+`generation_waves` reports multi-sector base joins only. `stage,base` calls
+still count sectors. Base time now includes speculative natural building and
+decoration sampling; compare the whole route, not the base stage alone.
+`-lanes 1`, `2`, `4` or `8` limits shared world computation including the owner
+by reserving spare helper capacity, not by resizing asset or IO pools. Compare
+identical seeds, routes, placement records and stage counts. `tasks` counts
+logical strips, `peak_lanes` the maximum number of participating threads per
+wave. `join_ms` includes dispatch and waiting. `busy_ms` sums overlapping
+task wall times, `busiest_ms` sums the busiest thread per wave; their ratio
+estimates effective load distribution, not CPU utilization. `micro_hits` and
+`decoration_hits` count sectors reusing natural candidates; live occupancy,
+queue requests, template edits and reloads can change reuse.
+
 `terrain_cache` counts full block requests with a layout, ready-cell hits,
 shared page lookups, allocations and contended lookups (failed try-lock).
 `wait_ms` sums time waiting after those failures. Resident and capacity bytes

@@ -6,6 +6,9 @@ import star.celestial_parameters;
 import star.file;
 import star.format;
 import star.generation_profile;
+import star.engine_kernel;
+import star.execution;
+import star.simulation_batches;
 import star.io_device;
 import star.json;
 import star.logging;
@@ -262,6 +265,14 @@ std::expected<void, StarException> report(std::string_view phase, Clock::duratio
             return std::unexpected(std::move(written.error()));
     }
     if (generation::gDetails) {
+        if (auto written = Star::print(
+                "generation_waves,{},waves,{},sectors,{},tasks,{},peak_lanes,{},join_ms,{},"
+                "busy_ms,{},busiest_ms,{},micro_hits,{},decoration_hits,{}\n",
+                phase, profile.waves, profile.waveSectors, profile.waveTasks, profile.peakLanes,
+                ms(profile.waveTime), ms(profile.busy), ms(profile.busiest), profile.microHits,
+                profile.decorationHits);
+            !written)
+            return written;
         auto terrain = world.take_sampling_stats();
         if (auto written = Star::
                 print("terrain_cache,{},requests,{},hits,{},lookups,{},allocations,{},contended,{},"
@@ -435,6 +446,7 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
                              {"seed", "fixture seed (default 1234)"},
                              {"route", "surface or random (default surface)"},
                              {"detail", "terrain and dungeon breakdown: 0 (default) or 1"},
+                             {"lanes", "cap shared world computation including owner (1-8)"},
                              {"terraincheck", "compare legacy and current surface bands instead: 0 or 1"},
                              {"cavecheck", "compare cave sampling versions 1 and 2 instead: 0 or 1"},
                              {"regions", "number of requests (default 16, zero for creation only)"},
@@ -482,6 +494,19 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
     bool random = route && route->get() == "random";
     if (route && !random && route->get() != "surface")
         return std::unexpected(StarException("Expected -route surface or random"));
+
+    // Model contention through the normal world budget; leave the asset
+    // workers and IO pools unchanged. The owner always supplies one lane.
+    std::optional<WorldBudget::Helpers> reserved;
+    if (options.first_parameter("lanes")) {
+        auto lanes = numeric_option(options, "lanes", 0u, EmptyParameterList::Reject);
+        if (!lanes || !*lanes || *lanes > SimulationBatches::MAX_PARTITIONS)
+            return std::unexpected(StarException("Expected -lanes 1 to 8"));
+        reserved.emplace(root->kernel().execution().world_budget(),
+                         std::numeric_limits<std::size_t>::max());
+        auto helpers = std::min<std::size_t>(*lanes - 1, reserved->count());
+        reserved->retain(reserved->count() - helpers);
+    }
 
     auto storage = File::ephemeral_file(root->random());
     if (!storage)

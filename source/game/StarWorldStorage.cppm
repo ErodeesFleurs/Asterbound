@@ -126,6 +126,11 @@ struct WorldGeneratorFacade {
     generation_dependencies(WorldStorage const& storage, Sector const& sector,
                             SectorGenerationLevel level) const = 0;
 
+    // A cold dependency wave. All cells are loaded and distinct. Publish no
+    // tile writes on failure; storage publishes the levels after the join.
+    [[nodiscard]] virtual std::expected<void, StarException>
+    generate_base_wave(WorldStorage& storage, std::span<Sector const> sectors) = 0;
+
     // Should bring a given sector from generationLevel - 1 to generationLevel.
     [[nodiscard]] virtual std::expected<void, StarException>
     generate_sector_level(WorldStorage& storage, Sector const& sector,

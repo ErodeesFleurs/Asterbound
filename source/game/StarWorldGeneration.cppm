@@ -241,6 +241,8 @@ public:
                             SectorGenerationLevel level) const override;
 
     [[nodiscard]] std::expected<void, StarException>
+    generate_base_wave(WorldStorage& storage, std::span<Sector const> sectors) override;
+    [[nodiscard]] std::expected<void, StarException>
     generate_sector_level(WorldStorage& worldStorage, Sector const& sector,
                           SectorGenerationLevel generationLevel) override;
     [[nodiscard]] std::expected<void, StarException>
@@ -290,9 +292,17 @@ private:
         std::optional<std::reference_wrapper<ActiveMicroDungeonSector const>> previous;
     };
 
-    [[nodiscard]] std::expected<void, StarException> prepare_tiles_(ContentSnapshot const& content,
-                                                                    WorldStorage& worldStorage,
-                                                                    Sector const& sector);
+    struct Candidates {
+        std::uint64_t revision;
+        std::optional<List<WorldTemplate::MicroDungeonItem>> trials;
+        List<BiomeItemPlacement> decorations;
+    };
+    // Pure hints only. Missing, stale or evicted entries use the ordinary stage.
+    HashLruCache<Sector, Candidates> candidates_{32};
+
+    [[nodiscard]] std::expected<void, StarException>
+    prepare_tiles_(ContentSnapshot const& content, WorldStorage& worldStorage,
+                   std::span<Sector const> sectors);
     [[nodiscard]] std::expected<void, StarException>
     generate_micro_dungeons_(WorldStorage& worldStorage, Sector const& sector);
     [[nodiscard]] std::expected<void, StarException>

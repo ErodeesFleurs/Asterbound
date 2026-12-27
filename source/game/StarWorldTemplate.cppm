@@ -205,6 +205,11 @@ private:
              std::optional<std::reference_wrapper<BlockSampler>> batch);
     };
 public:
+    // Owner-thread generation hints are invalidated with the block pages.
+    std::uint64_t block_revision() const {
+        return blockRevision_;
+    }
+
     // Pin the common page before dispatch. No terrain is evaluated here.
     class BlockBatch {
         friend class WorldTemplate;

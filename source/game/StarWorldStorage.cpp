@@ -2502,6 +2502,47 @@ WorldStorage::generate_sector_to_level_(SectorResources& resources, Sector const
                 step.dependencies = std::move(*neighbors);
             }
             auto required = static_cast<Level>(std::to_underlying(step.pending) - 1);
+            // Only siblings of a liquid barrier have independent base work.
+            // Leave their actual dungeon turns in DFS order. Reserve enough
+            // budget for each earlier sibling's remaining stage as well.
+            if (required == Level::MicroDungeons && step.cursor == 0 &&
+                sectorGenerationLevelLimit - generated >= 4) {
+                SmallList<Sector, 8> cold;
+                auto available = sectorGenerationLevelLimit - generated;
+                for (auto const& neighbor : step.dependencies) {
+                    auto state = sectorMetadata_.find_ref(neighbor);
+                    auto level = state ? state->get().generationLevel : Level::None;
+                    if (level >= required)
+                        continue;
+                    auto cost = level == Level::None ? 2u : 1u;
+                    if (cost > available)
+                        break;
+                    available -= cost;
+                    if (level == Level::None)
+                        cold.push_back(neighbor);
+                }
+                if (cold.size() > 1) {
+                    // Entity loading may reenter activation. Keep only keys,
+                    // then revalidate the *whole* set after the last callback.
+                    for (auto const& key : cold) {
+                        if (auto loaded = load_sector_to_level_(resources, key, SectorLoadLevel::Loaded);
+                            !loaded)
+                            return std::unexpected(std::move(loaded.error()));
+                    }
+                    auto stale = std::ranges::remove_if(cold, [&](Sector const& key) {
+                        return sector_load_level(key) != SectorLoadLevel::Loaded ||
+                               sector_generation_level(key) != Level::None;
+                    });
+                    cold.erase(stale.begin(), stale.end());
+                    if (cold.size() > 1 && sector_generation_level(step.sector) < step.pending) {
+                        if (auto done = generatorFacade_->generate_base_wave(*this, cold); !done)
+                            return std::unexpected(std::move(done.error()));
+                        for (auto const& key : cold)
+                            sectorMetadata_[key].generationLevel = Level::BaseTiles;
+                        generated += cold.size();
+                    }
+                }
+            }
             while (step.cursor < step.dependencies.size()) {
                 auto neighbor = step.dependencies[step.cursor];
                 auto state = sectorMetadata_.find_ref(neighbor);

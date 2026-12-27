@@ -61,6 +61,7 @@ import star.json_extra;
 import star.material_types;
 import star.material_database;
 import star.world_generation;
+import star.generation_profile;
 import star.actor_movement_controller;
 import star.movement_controller;
 import star.net_compatibility;
@@ -1415,6 +1416,18 @@ const GameTestRegistration PARALLEL_BASE_TILES_PURE_PRECOMPUTE(
         auto failingLayout = WorldLayout::create(root, layoutStore(true));
         ASSERT_TRUE(failingLayout) << failingLayout.error().what();
         (*world)->world_template()->set_world_layout(std::move(*failingLayout));
+        // The second sector straddles the invalid selector. A successful
+        // sibling must not commit its runs before the whole wave joins.
+        WorldStorage::Sector const sibling{0, 1};
+        ASSERT_TRUE(storage.load_sector(sibling));
+        Vec2I const sentinel{20, 44};
+        tileArray->modify_tile(sentinel)->get().blockBiomeIndex = 251;
+        std::array const wave{sibling, sector};
+        auto failedWave = generator.generate_base_wave(storage, wave);
+        ASSERT_FALSE(failedWave);
+        EXPECT_TRUE(failedWave.error().is<PerlinException>());
+        EXPECT_EQ(tileArray->tile(sentinel).blockBiomeIndex, 251);
+        EXPECT_EQ(tileArray->tile(probe).blockBiomeIndex, 250);
         auto failed =
             generator.generate_sector_level(storage, sector, SectorGenerationLevel::BaseTiles);
         ASSERT_FALSE(failed);
@@ -1429,9 +1442,9 @@ const GameTestRegistration PARALLEL_BASE_TILES_PURE_PRECOMPUTE(
         auto validLayout = WorldLayout::create(root, layoutStore(false));
         ASSERT_TRUE(validLayout) << validLayout.error().what();
         (*world)->world_template()->set_world_layout(std::move(*validLayout));
-        auto prepared =
-            generator.generate_sector_level(storage, sector, SectorGenerationLevel::BaseTiles);
+        auto prepared = generator.generate_base_wave(storage, wave);
         ASSERT_TRUE(prepared) << prepared.error().what();
+        EXPECT_EQ(tileArray->tile(sentinel).blockBiomeIndex, 1);
         EXPECT_EQ(tileArray->tile(probe).blockBiomeIndex, 1);
         EXPECT_EQ(tileArray->tile(pool).foreground, EMPTY_MATERIAL_ID);
         EXPECT_EQ(tileArray->tile(pool).background, EMPTY_MATERIAL_ID);
@@ -1443,9 +1456,20 @@ const GameTestRegistration PARALLEL_BASE_TILES_PURE_PRECOMPUTE(
             EXPECT_EQ(neighbor.background, *dirt);
             EXPECT_FALSE(neighbor.liquid.source);
         }
+        // A layout replacement must discard hints, even though this sector
+        // and all loaded tile addresses remain the same.
+        auto replacement = WorldLayout::create(root, layoutStore(false));
+        ASSERT_TRUE(replacement);
+        (*world)->world_template()->set_world_layout(std::move(*replacement));
+        generation::gProfile.emplace();
+        auto stopProfile = make_scope_exit([] { generation::gProfile.reset(); });
+        ASSERT_TRUE(generator.generate_sector_level(storage, sector,
+                                                    SectorGenerationLevel::MicroDungeons));
         auto finalized =
             generator.generate_sector_level(storage, sector, SectorGenerationLevel::Finalize);
         ASSERT_TRUE(finalized) << finalized.error().what();
+        EXPECT_EQ(generation::gProfile->microHits, 0u);
+        EXPECT_EQ(generation::gProfile->decorationHits, 0u);
         EXPECT_EQ(tileArray->tile(probe).foreground, *dirt);
         EXPECT_EQ(tileArray->tile(probe).background, *dirt);
     });
@@ -1613,7 +1637,20 @@ const GameTestRegistration MICRO_DUNGEON_SECTOR_CROSSINGS(
                 ASSERT_TRUE(advanced) << advanced.error().what();
             }
             ASSERT_TRUE(storage.sector_active(seam));
-            ASSERT_TRUE(storage.activate_sector(side(storage, 512, neighborFirst)));
+            generation::gProfile.emplace();
+            auto stopProfile = make_scope_exit([] { generation::gProfile.reset(); });
+            auto middle = side(storage, 512, neighborFirst);
+            ASSERT_TRUE(storage.queue_sector_activation(middle));
+            ASSERT_TRUE(storage.generate_queue(0));
+            EXPECT_EQ(generation::gProfile->baseTiles, 0u);
+            // A cold owner consumes two levels. Two more siblings each get
+            // base + micro; the owner must not seal or finalize yet.
+            ASSERT_TRUE(storage.generate_queue(6));
+            EXPECT_EQ(storage.sector_generation_level(middle), SectorGenerationLevel::MicroDungeons);
+            EXPECT_EQ(generation::gProfile->waveSectors, 2u);
+            EXPECT_EQ(generation::gProfile->microHits, 2u);
+            ASSERT_TRUE(storage.generate_queue(std::nullopt));
+            ASSERT_TRUE(storage.sector_active(middle));
             ASSERT_TRUE(storage.load_sector(side(storage, 256, true)));
             auto block = world.modify_server_tile(construction, false);
             ASSERT_TRUE(block && *block);
