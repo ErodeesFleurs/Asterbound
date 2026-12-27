@@ -623,6 +623,7 @@ public:
         if (obsoleteJournal_)
             obsoleteJournal_->detach();
         auto committed = candidate_.bind();
+        root_.logger().reset_exception_repeats();
         if (auto notified = root_.reloadListeners_.trigger(); !notified)
             result->notificationError = std::move(notified.error());
         return result;

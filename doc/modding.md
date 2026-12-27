@@ -453,11 +453,29 @@ Ordinary entity messages are capped at 8 KiB before the prefix. Debug includes
 original exception chains, Lua tracebacks and native stacks, not discarded
 trigger history. Bootstrap failures can precede log settings. See [log rotation](building.md#configuration-and-logs).
 
-The first structured Lua or patch failure is logged. Matching repeats are
-counted; the next match after five seconds reports the additional count. A
-different trigger chain gets a separate report. Reload, Lua restart or enabling
-Debug can produce a fresh first report. Ordinary `sb.log*` messages are not
-deduplicated. Aggregation changes output only, not recovery or `pcall`.
+Use `/faults` in game to review the two most recent warnings or errors;
+`/faults 2` shows the next page. The count is the number of occurrences,
+and `trips` counts how often an operation was suspended. New alerts share
+a five-second HUD notice, at most once every 15 seconds. The history is
+local to this client, not a query to
+the multiplayer server. Look for the operation, reason and available sources.
+A package supplying an asset is not necessarily responsible for the request
+that failed. Keep the log for the full report.
+
+Structured warnings and errors from native content, Lua and patches share
+a history of up to 128 distinct faults. Matching repeats are counted; the
+next match after five seconds reports the additional count. A different
+provider, script line or trigger chain gets a separate report. Moving an
+entity does not by itself create another report. Reload, Lua restart or
+enabling Debug can produce a fresh first report. Ordinary `sb.log*` messages,
+plain I/O failures and errors combined with cleanup failures are not folded.
+
+After three consecutive matching failures, a repeatedly failing visual
+operation can pause for five seconds. A failed retry extends the pause.
+Recreating the component, changing equipment on the affected character
+or reloading content can allow an earlier retry. Counts reflect reported
+failures, not skipped frames. This does not pause gameplay, retry consumed
+events or change `pcall`.
 
 ## Script failure isolation
 

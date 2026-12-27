@@ -288,6 +288,11 @@ public:
     virtual std::uint64_t presentation_epoch() const;
     void reset_presentation();
 
+    // Equipment changes invalidate failing visual work, not motion interpolation.
+    virtual std::uint64_t equipment_revision() const noexcept {
+        return 0;
+    }
+
     [[nodiscard]] virtual std::expected<void, StarException> render(RenderCallback& renderer);
 
     [[nodiscard]] virtual std::expected<void, StarException>

@@ -262,8 +262,67 @@ std::expected<void, StarException> Logger::log(LogLevel level, std::string_view 
     return dispatch_(*sinks, level, msg);
 }
 
+namespace {
+
+constexpr auto REPORT_INTERVAL = std::chrono::seconds(5);
+constexpr unsigned TRIP_THRESHOLD = 3;
+
+// Compare the structured origin, not rendered text (positions, stacks and
+// other live state vary). Shared payloads take the pointer equality path.
+bool same_fault(ExceptionSummary const& a, ExceptionSummary const& b) {
+    auto equal = [](auto const& left, auto const& right) {
+        return left == right || (left && right && *left == *right);
+    };
+    return &a == &b ||
+           (a.kind == b.kind && a.category == b.category && a.reason == b.reason &&
+            a.operation == b.operation && a.asset == b.asset && a.assetProvider == b.assetProvider &&
+            a.referrer == b.referrer && a.referrerProvider == b.referrerProvider &&
+            a.patch == b.patch && a.patchProvider == b.patchProvider &&
+            a.directiveGroup == b.directiveGroup && equal(a.imageCall, b.imageCall) &&
+            equal(a.render, b.render) && equal(a.triggers, b.triggers) &&
+            equal(a.media, b.media) && equal(a.json, b.json) &&
+            (a.entity == b.entity ||
+             (a.entity && b.entity && a.entity->same_origin(*b.entity))) &&
+            std::ranges::equal(a.locations, b.locations, [](auto const& x, auto const& y) {
+                return x.source == y.source && x.line == y.line && x.provider == y.provider;
+            }));
+}
+
+}  // namespace
+
+bool FaultCircuit::blocked(Logger const& logger, std::uint64_t revision) noexcept {
+    if (state_ && (revision != revision_ || state_->epoch != logger.fault_epoch()))
+        success();
+    revision_ = revision;
+    return state_ && state_->streak == TRIP_THRESHOLD &&
+           std::chrono::steady_clock::now() < state_->retry;
+}
+
+std::expected<void, StarException> FaultCircuit::failure(Logger& logger, std::string_view operation,
+                                                          ExceptionDiagnostic const& error,
+                                                          LogLevel level) {
+    auto const& summary = error.diagnostic_summary();
+    auto epoch = logger.fault_epoch();
+    bool same = state_ && epoch == state_->epoch && state_->operation == operation &&
+                same_fault(*state_->summary, *summary);
+    unsigned prior = same ? state_->streak : 0;
+    unsigned streak = std::min(prior + 1, TRIP_THRESHOLD);
+    // A failed probe extends the cooldown, not the stream of notifications.
+    auto trip = streak == TRIP_THRESHOLD && prior < TRIP_THRESHOLD;
+    auto logged = logger.report_(level, operation, error, trip);
+    if (logged)
+        state_ = std::make_shared<Failure>(summary, std::string(operation), epoch,
+                                           std::chrono::steady_clock::now() + REPORT_INTERVAL, streak);
+    return logged;
+}
+
 std::expected<void, StarException> Logger::log_exception(LogLevel level, std::string_view operation,
                                                          ExceptionDiagnostic const& diagnostic) {
+    return report_(level, operation, diagnostic, false);
+}
+
+std::expected<void, StarException> Logger::report_(LogLevel level, std::string_view operation,
+                                                   ExceptionDiagnostic const& diagnostic, bool trip) {
     auto sinks = sink_snapshot_(level);
     if (!sinks)
         return {};
@@ -273,71 +332,59 @@ std::expected<void, StarException> Logger::log_exception(LogLevel level, std::st
     if (!accepts_(*sinks, level))
         return {};
     auto const& summary = diagnostic.diagnostic_summary();
-    bool limited = summary->kind == ExceptionSummaryKind::ScriptRuntime ||
-                   summary->kind == ExceptionSummaryKind::ScriptSyntax ||
-                   summary->kind == ExceptionSummaryKind::PatchRuntime ||
-                   summary->kind == ExceptionSummaryKind::PatchSyntax;
+    // Never collapse cleanup errors or plain I/O failures such as failed
+    // storage writes. Media decoder errors have their own structured origin.
+    bool limited = level >= LogLevel::Warn && !diagnostic.has_related_error() &&
+                   (!diagnostic.is<IOException>() || summary->media);
     std::uint64_t deliveryId = 0;
     std::uint64_t repeats = 0;
     if (limited) {
         bool debug = accepts_(*sinks, LogLevel::Debug);
         auto matches = [&](RepeatedException const& entry) {
-            auto const& other = *entry.summary;
-            return entry.level == level && entry.debug == debug && entry.operation == operation &&
-                   other.kind == summary->kind && other.category == summary->category &&
-                   other.reason == summary->reason && other.operation == summary->operation &&
-                   other.asset == summary->asset && other.assetProvider == summary->assetProvider &&
-                   other.referrer == summary->referrer &&
-                   other.referrerProvider == summary->referrerProvider &&
-                   (other.imageCall == summary->imageCall ||
-                    (other.imageCall && summary->imageCall &&
-                     *other.imageCall == *summary->imageCall)) &&
-                   (other.render == summary->render ||
-                    (other.render && summary->render && *other.render == *summary->render)) &&
-                   other.patch == summary->patch && other.patchProvider == summary->patchProvider &&
-                   (other.entity == summary->entity ||
-                    (other.entity && summary->entity &&
-                     other.entity->same_origin(*summary->entity))) &&
-                   (other.triggers == summary->triggers ||
-                    (other.triggers && summary->triggers &&
-                     *other.triggers == *summary->triggers)) &&
-                   (other.media == summary->media ||
-                    (other.media && summary->media && *other.media == *summary->media)) &&
-                   (other.json == summary->json ||
-                    (other.json && summary->json && *other.json == *summary->json)) &&
-                   std::ranges::equal(other.locations, summary->locations,
-                                      [](ExceptionSummary::Location const& a,
-                                         ExceptionSummary::Location const& b) {
-                                          return a.source == b.source && a.line == b.line &&
-                                                 a.provider == b.provider;
-                                      });
+            auto const& record = entry.record;
+            return record.level == level && entry.debug == debug && record.operation == operation &&
+                   same_fault(*record.summary, *summary);
         };
         auto now = std::chrono::steady_clock::now();
         auto entry = std::ranges::find_if(repeatedExceptions_, matches);
+        auto increment = [](std::uint64_t& n) {
+            if (n != std::numeric_limits<std::uint64_t>::max())
+                ++n;
+        };
+        auto sequence = ++sequence_;
         if (entry != repeatedExceptions_.end()) {
-            if (entry->repeats != std::numeric_limits<std::uint64_t>::max())
-                ++entry->repeats;
-            if (now - entry->reported < std::chrono::seconds(5))
+            entry->seen = sequence;
+            increment(entry->record.count);
+            increment(entry->repeats);
+            // Many instances can hit the same bad part on the same frame.
+            // Announce the first trip immediately, then share the normal window.
+            if (now - entry->reported < REPORT_INTERVAL && (!trip || entry->record.trips)) {
+                if (trip)
+                    increment(entry->record.trips);
                 return {};
+            }
             repeats = std::exchange(entry->repeats, 0);
             entry->reported = now;
         } else {
-            // Bound retained identities; never retain full exception stacks.
-            if (repeatedExceptions_.size() == 128) {
-                auto oldest =
-                    std::ranges::min_element(repeatedExceptions_, {}, &RepeatedException::reported);
-                repeatedExceptions_.erase(oldest);
-            }
-            repeatedExceptions_.push_back({level, debug, std::string(operation), summary, now});
+            if (repeatedExceptions_.size() == 128)
+                repeatedExceptions_.erase(
+                    std::ranges::min_element(repeatedExceptions_, {}, &RepeatedException::seen));
+            repeatedExceptions_.push_back(
+                {{0, level, std::string(operation), summary}, debug, now, sequence});
             entry = std::prev(repeatedExceptions_.end());
         }
-        deliveryId = ++deliverySequence_;
-        entry->deliveryId = deliveryId;
+        if (trip)
+            increment(entry->record.trips);
+        if (!entry->record.id || trip)
+            entry->record.id = ++notification_;
+        entry->deliveryId = deliveryId = sequence;
     }
     auto message = repeats == 0
                        ? Star::format("{}: {}", operation, Star::exception_summary(diagnostic))
                        : Star::format("{}: repeated {} additional times: {}", operation, repeats,
                                       Star::exception_summary(diagnostic));
+    if (trip)
+        message += "\n  Repeated failure: suspending this operation for 5 seconds";
     constexpr std::size_t MAX_ENTITY_REPORT = 8192;
     if ((summary->entity || summary->triggers) && message.size() > MAX_ENTITY_REPORT) {
         constexpr std::string_view SUFFIX = "\n  ... truncated; see Debug details";
@@ -362,6 +409,24 @@ std::expected<void, StarException> Logger::log_exception(LogLevel level, std::st
 void Logger::reset_exception_repeats() {
     std::lock_guard locker(dispatchMutex_);
     repeatedExceptions_.clear();
+    ++epoch_;
+}
+
+std::vector<FaultRecord> Logger::recent_faults(std::size_t limit) {
+    std::lock_guard locker(dispatchMutex_);
+    limit = std::min(limit, repeatedExceptions_.size());
+    std::vector<FaultRecord> records;
+    if (limit == 0)
+        return records;
+    std::vector<std::reference_wrapper<RepeatedException const>> order;
+    order.reserve(repeatedExceptions_.size());
+    for (auto const& entry : repeatedExceptions_)
+        order.emplace_back(entry);
+    std::ranges::partial_sort(order, order.begin() + limit, std::greater{}, &RepeatedException::seen);
+    records.reserve(limit);
+    for (std::size_t i = 0; i < limit; ++i)
+        records.push_back(order[i].get().record);
+    return records;
 }
 
 std::expected<void, StarException> Logger::error_exception(std::string_view operation,

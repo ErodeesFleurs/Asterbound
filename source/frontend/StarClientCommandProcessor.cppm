@@ -112,6 +112,7 @@ private:
 
     [[nodiscard]] std::expected<String, StarException> reload_();
     [[nodiscard]] std::expected<String, StarException> hot_reload_();
+    [[nodiscard]] std::expected<String, StarException> faults_(String const& argumentsString);
     [[nodiscard]] std::expected<String, StarException> whoami_();
     [[nodiscard]] std::expected<String, StarException> gravity_();
     [[nodiscard]] std::expected<String, StarException> debug_(String const& argumentsString);

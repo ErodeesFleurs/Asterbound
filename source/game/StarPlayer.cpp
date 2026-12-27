@@ -1936,6 +1936,10 @@ std::uint64_t Player::presentation_epoch() const {
     return Entity::presentation_epoch() + movementController_->presentation_epoch();
 }
 
+std::uint64_t Player::equipment_revision() const noexcept {
+    return tools_->equipment_revision() + armor_->equipment_revision();
+}
+
 std::expected<void, StarException> Player::collect_render_events(RenderCallback& callback) {
     NullRenderCallback discard(hiddenLoopAudios_);
     bool hidden = invisible();

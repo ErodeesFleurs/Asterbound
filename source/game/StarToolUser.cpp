@@ -1177,6 +1177,7 @@ ToolUser::NetItem::presentation() const {
 }
 
 void ToolUser::NetItem::item_changed_() {
+    ++revision_;
     newItem_ = true;
     presentation_ = {};
     if (!item_) {

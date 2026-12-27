@@ -2504,6 +2504,7 @@ std::expected<void, StarException> Assets::stop_workers_() {
 }
 
 void Assets::hot_reload() {
+    auto resetFaults = make_scope_exit([&] { logger_.reset_exception_repeats(); });
     CacheIndex retired;
     std::lock_guard lock(assetsMutex_);
     retired = std::move(assetsCache_);

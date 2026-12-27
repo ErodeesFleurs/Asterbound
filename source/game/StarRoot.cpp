@@ -188,7 +188,6 @@ Task<ReloadResult> Root::reload_async(std::optional<StringList> paths) {
 }
 
 std::expected<void, StarException> Root::reload_resources_(std::optional<StringList> directories) {
-    logger().reset_exception_repeats();
     auto logged = logger().info("Root: Reloading from disk");
     if (!logged)
         return std::unexpected(std::move(logged.error()));

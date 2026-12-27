@@ -408,12 +408,6 @@ private:
                                                               float dt) const;
     };
 
-    struct DurationWarning {
-        String name;
-        std::optional<EntityId> source;
-        std::string_view operation;
-        std::partial_ordering sign;
-    };
     [[nodiscard]] std::expected<std::optional<float>, StarException>
     checked_duration_(float value, float maximum, UniqueStatusEffectConfig const& definition,
                       std::optional<EntityId> source, std::string_view operation);
@@ -472,7 +466,6 @@ private:
     std::shared_ptr<EffectSnapshot const> effectSnapshot_;
     // A message can shorten a timer whose update slot has already passed.
     bool expiryRequested_ = false;
-    std::vector<DurationWarning> durationWarnings_;
     std::uint64_t persistentRevision_ = 0;
     bool persistentEffectsCurrent_ = true;
     bool runEffectScripts_ = false;

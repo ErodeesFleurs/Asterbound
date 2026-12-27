@@ -420,8 +420,16 @@ const GameTestRegistration FROZEN_DIRECTORY_GENERATIONS(
         ASSERT_TRUE(write("cold.txt", "new"));
         ASSERT_TRUE(File::remove(File::relative_to(source, "removed.txt")));
         ASSERT_TRUE(write("preload.config", "{"));
+        FaultCircuit circuit;
+        auto& logger = (*root)->logger();
+        for (int i = 0; i < 3; ++i) {
+            ASSERT_FALSE(circuit.blocked(logger));
+            ASSERT_TRUE(circuit.failure(logger, "Stale visual", StarException("bad part", false)));
+        }
+        ASSERT_TRUE(circuit.blocked(logger));
         EXPECT_FALSE((*root)->hot_reload());
         ASSERT_EQ((*root)->assets(), *before);
+        EXPECT_TRUE(circuit.blocked(logger));
         (*before)->clear_cache();
         EXPECT_EQ((*before)->json("/target.json:patch"), Json(1));
         EXPECT_EQ((*before)->json("/made.json:n"), Json(1));
@@ -435,6 +443,7 @@ const GameTestRegistration FROZEN_DIRECTORY_GENERATIONS(
 
         ASSERT_TRUE(write("preload.config", "[]"));
         ASSERT_TRUE((*root)->reload_changed({"/input.json"}));
+        EXPECT_FALSE(circuit.blocked(logger));
         auto after = (*root)->assets();
         ASSERT_TRUE(after) << after.error().what();
         EXPECT_EQ((*after)->json("/target.json:patch"), Json(2));

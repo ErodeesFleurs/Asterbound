@@ -505,8 +505,8 @@ std::expected<bool, StarException> PaneManager::send_input_event(InputEvent cons
                 return std::unexpected(handled.error().with_related(
                     removed.error(), "Dismissing failed input pane also failed"));
         }
-        auto logged = context_.root().logger().warn("Rejected input in {}: {}",
-                                                    pane->dynamic_type_name(), handled.error().what());
+        auto logged = context_.root().logger().warn_exception(
+            Star::format("Rejected input in {}", pane->dynamic_type_name()), handled.error());
         if (!logged)
             return std::unexpected(std::move(logged.error()));
         return true;

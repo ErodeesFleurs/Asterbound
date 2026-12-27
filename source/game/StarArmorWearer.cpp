@@ -194,6 +194,7 @@ std::expected<void, StarException> ArmorWearer::effects(EffectEmitter& effectEmi
 }
 
 void ArmorWearer::reset() {
+    ++equipmentRevision_;
     for (auto& armor : armors_) {
         armor.item.reset();
         armor.needsStore = true;
@@ -284,13 +285,17 @@ bool ArmorWearer::set_item(std::size_t slot, std::shared_ptr<ArmorItem> item, bo
         return false;
     auto& armor = armors_[slot];
 
-    bool const itemChanged =
-        armor.item != item && !Item::items_equal(optional_ref(armor.item), optional_ref(item));
-    if (!itemChanged && armor.visible == visible)
+    if (armor.item == item && armor.visible == visible)
         return false;
 
-    if (itemChanged)
-        armor.item = std::move(item);
+    ++equipmentRevision_;
+    // Follow instance replacement even for an equivalent descriptor. A refresh
+    // with that same instance must not keep reopening a broken visual every tick.
+    bool const appearanceChanged =
+        armor.visible != visible || !Item::items_equal(optional_ref(armor.item), optional_ref(item));
+    armor.item = std::move(item);
+    if (!appearanceChanged)
+        return false;
     armor.visible = visible;
     armor.needsStore = true;
     appearance_.changedItems_ |= std::uint32_t{1} << slot;
@@ -328,6 +333,7 @@ std::expected<void, StarException> ArmorWearer::net_elements_need_load(bool) {
         if (!loaded)
             return std::unexpected(std::move(loaded.error()));
         if (*loaded) {
+            ++equipmentRevision_;
             armor.needsStore = true;
             appearance_.changedItems_ |= std::uint32_t{1} << slot;
             appearance_.dirty_ = true;

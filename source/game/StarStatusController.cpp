@@ -679,20 +679,22 @@ float capped_duration() {
     return std::nextafter(DURATION_LIMIT, 0.0f);
 }
 
-std::string effect_detail(std::string_view operation, std::string_view name, float duration,
-                          float maximum, std::optional<EntityId> source) {
-    return Star::format("{} '{}' (duration={}, maxDuration={}, sourceEntityId={})", operation, name,
-                        duration, maximum, source ? std::to_string(*source) : "owner");
-}
-
-StarException with_effect_detail(StarException error, std::string detail,
+StarException with_effect_detail(StarException error, std::string_view operation,
+                                 std::string_view name, float duration, float maximum,
+                                 std::optional<EntityId> source,
                                  std::shared_ptr<AssetOrigin const> const& origin,
                                  EntityTrace const& trace = {}) {
     auto summary = *error.diagnostic_summary();
     if (!summary.triggers)
         summary.triggers = trace;
-    if (summary.operation.empty())
+    auto detail = Star::format("{} '{}' (sourceEntityId={})", operation, name,
+                               source ? std::to_string(*source) : "owner");
+    auto values = Star::format("duration={}, maxDuration={}", duration, maximum);
+    if (summary.operation.empty()) {
         summary.operation = detail;
+        summary.observation = values;
+    }
+    detail += Star::format(" ({})", values);
     if (origin) {
         auto provider = origin->provider_diagnostic();
         detail += Star::format("\n  Status effect: {} from {}", origin->path, provider);
@@ -730,33 +732,19 @@ StatusController::checked_duration_(float value, float maximum,
     if (!ignored)
         result = sign > 0 ? capped_duration() : 0.0f;
 
-    // A held item may renew every tick. Retain only a bounded set of failures,
-    // never a reference to the applying script, entity or catalog definition.
-    if (durationWarnings_.size() < 32 &&
-        !std::ranges::any_of(durationWarnings_, [&](DurationWarning const& warning) {
-            return warning.operation == operation && warning.sign == sign &&
-                   warning.source == source && warning.name == definition.name;
-        })) {
-        auto frame = effect_source(parentEntity_, source, definition.name);
-        auto diagnostic =
-            with_effect_detail(StarException(ignored ? "Ignored NaN status effect duration"
-                                                     : Star::format("Clamped status effect "
-                                                                    "duration to {}",
-                                                                    *result),
-                                             false),
-                               effect_detail(operation, definition.name.utf8(), value, maximum,
-                                             source),
-                               definition.origin);
-        if (parentEntity_)
-            diagnostic =
-                with_entity_context(std::move(diagnostic), parentEntity_->get(), operation);
-        else
-            diagnostic = with_entity_trace(std::move(diagnostic));
-        if (auto logged = root_.logger().warn_exception("Status effect duration", diagnostic);
-            !logged)
-            return std::unexpected(std::move(logged.error()));
-        durationWarnings_.push_back({definition.name, source, operation, sign});
-    }
+    auto frame = effect_source(parentEntity_, source, definition.name);
+    auto diagnostic =
+        with_effect_detail(StarException(ignored ? "Ignored NaN status effect duration"
+                                                 : Star::format("Clamped status effect duration to {}",
+                                                                *result),
+                                         false),
+                           operation, definition.name.utf8(), value, maximum, source, definition.origin);
+    if (parentEntity_)
+        diagnostic = with_entity_context(std::move(diagnostic), parentEntity_->get(), operation);
+    else
+        diagnostic = with_entity_trace(std::move(diagnostic));
+    if (auto logged = root_.logger().warn_exception("Status effect duration", diagnostic); !logged)
+        return std::unexpected(std::move(logged.error()));
     return result;
 }
 
@@ -1549,9 +1537,10 @@ StatusController::UniqueEffectMetadata::write_net_delta(DataStream& ds, std::uin
 
 StarException StatusController::UniqueEffectMetadata::write_error(StarException error,
                                                                   std::string_view stage) const {
-    auto detail = effect_detail(stage, name ? std::string_view(name->utf8()) : "<unnamed>",
-                                duration.value_or(-1.0f), maxDuration.get(), sourceEntityId.get());
-    return with_effect_detail(std::move(error), std::move(detail), origin, trace);
+    return with_effect_detail(std::move(error), stage,
+                              name ? std::string_view(name->utf8()) : "<unnamed>",
+                              duration.value_or(-1.0f), maxDuration.get(), sourceEntityId.get(),
+                              origin, trace);
 }
 
 std::expected<void, StarException>

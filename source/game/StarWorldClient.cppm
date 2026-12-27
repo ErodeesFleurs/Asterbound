@@ -534,6 +534,23 @@ private:
         List<OverheadBar> overheadBars;
     };
 
+    struct VisualFaults {
+        FaultCircuit render;
+        FaultCircuit directives;
+        FaultCircuit marker;
+        FaultCircuit lights;
+        FaultCircuit highlight;
+    };
+
+    struct VisibleSample : EntityRenderSample {
+        // Pin only the cold fault state, never a movable registry row, across callbacks.
+        std::shared_ptr<VisualFaults> faults;
+
+        [[nodiscard]] std::expected<void, StarException>
+        fail(WorldClient& client, EntityHandle handle, FaultCircuit VisualFaults::*pass,
+             std::uint64_t revision, StarException const& error);
+    };
+
     struct EntityPresentation {
         bool continues(Entity const& entity);
         bool unchanged() const {
@@ -546,6 +563,7 @@ private:
         // Borrowed from the pinned entity, never from another movable pool.
         std::optional<std::reference_wrapper<EntityChanges const>> geometry;
         EntityChanges::Cursor sampled;
+        std::shared_ptr<VisualFaults> faults;
         std::optional<std::uint64_t> epoch;
         PresentationPosition position;
         float speed = 0;
@@ -582,7 +600,7 @@ private:
 
     [[nodiscard]] std::expected<void, StarException> collect_detached_projectile_effects_();
     [[nodiscard]] std::expected<void, StarException>
-    report_entity_failure_(StarException const& error, bool once);
+    report_entity_failure_(StarException const& error);
 
     struct DamageNumber {
         float amount;
@@ -682,7 +700,7 @@ private:
         finish_update(EntityMap& entities, WorldGeometry const& geometry, float dt,
                       SimulationBatches batches);
         void reset(std::shared_ptr<Sky> const& sky);
-        static std::optional<EntityRenderSample>
+        static std::optional<VisibleSample>
         visible_sample(WorldGeometry const& geometry, EntityRegistry const& registry,
                        EntityHandle handle, Entity const& entity, PresentationContext context);
         void publish_events(ClientRenderCallback& events,
@@ -1017,9 +1035,6 @@ private:
     WorldPermissions permissions_;
 
     List<PhysicsForceRegion> forceRegions_;
-
-    // used to keep track of already-printed stack traces caused by remote entities, so they don't clog the log
-    HashSet<std::uint64_t> entityExceptionsLogged_;
 
     GameTimer expiryTimer_;
 

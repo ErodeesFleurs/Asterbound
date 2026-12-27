@@ -324,11 +324,8 @@ std::expected<void, StarException> reject_pane(MainInterface& ui, std::string_vi
     if (!recoverable_content_error<WidgetParserException, GUIBuilderException, GuiException,
                                    MapException, ColorException, ItemException>(error))
         return std::unexpected(std::move(error));
-    auto logged = ui.context().root().logger().warn("Ignoring malformed {} from entity {}: {}",
-                                                   kind, source, error.what());
-    if (!logged)
-        return logged;
-    return ui.queue_message("Could not open interface. Check the log for details.");
+    return ui.context().root().logger().warn_exception(
+        Star::format("Ignoring malformed {} from entity {}", kind, source), error);
 }
 
 std::expected<float, StarException> adjacent_gap(GuiContext& context) {
@@ -361,6 +358,7 @@ MainInterface::MainInterface(GuiContext& guiContext, std::shared_ptr<UniverseCli
       worldPainter_(std::move(painter)),
       cinematicOverlay_(std::move(cinematicOverlay)),
       paneManager_(guiContext),
+      faultNotifications_(guiContext.root().logger()),
       containerInteractor_(std::make_shared<ContainerInteractor>()) {}
 
 std::expected<std::unique_ptr<MainInterface>, StarException>
@@ -1559,7 +1557,7 @@ MainInterface::handle_interact_action(InteractAction interactAction) {
     } else if (interactAction.type == InteractActionType::SitDown) {
         auto index = interactAction.data.as<std::uint64_t>();
         if (!index)
-            return context().root().logger().warn("Ignoring malformed SitDown: {}", index.error().what());
+            return context().root().logger().warn_exception("Ignoring malformed SitDown", index.error());
         auto lounged = client_->main_player()->lounge(interactAction.entityId, *index);
         if (!lounged)
             return std::unexpected(std::move(lounged.error()));
@@ -1588,8 +1586,8 @@ MainInterface::handle_interact_action(InteractAction interactAction) {
             return {};
         TeleportBookmark currentLocation;
         auto reject = [&](StarException const& error) {
-            return context().root().logger().warn("Ignoring malformed OpenTeleportDialog: {}",
-                                                  error.what());
+            return context().root().logger().warn_exception("Ignoring malformed OpenTeleportDialog",
+                                                            error);
         };
         auto assets = context().root().assets();
         if (!assets)
@@ -1691,7 +1689,7 @@ MainInterface::handle_interact_action(InteractAction interactAction) {
         }
     } else if (interactAction.type == InteractActionType::ShowPopup) {
         auto reject = [&](StarException const& error) {
-            return context().root().logger().warn("Ignoring malformed ShowPopup: {}", error.what());
+            return context().root().logger().warn_exception("Ignoring malformed ShowPopup", error);
         };
         auto message = interactAction.data.get<String>("message");
         if (!message)
@@ -1720,11 +1718,11 @@ MainInterface::handle_interact_action(InteractAction interactAction) {
     } else if (interactAction.type == InteractActionType::Message) {
         auto type = interactAction.data.get<String>("messageType");
         if (!type)
-            return context().root().logger().warn("Ignoring malformed Message: {}", type.error().what());
+            return context().root().logger().warn_exception("Ignoring malformed Message", type.error());
         auto arguments = interactAction.data.get<JsonArray>("messageArgs");
         if (!arguments)
-            return context().root().logger().warn("Ignoring malformed Message: {}",
-                                                  arguments.error().what());
+            return context().root().logger().warn_exception("Ignoring malformed Message",
+                                                            arguments.error());
         auto owner = connection_for_entity(interactAction.entityId);
         if (!owner)
             return context()
@@ -1798,6 +1796,15 @@ std::expected<void, StarException> MainInterface::update(float dt) {
     if (containerPane_ && !containerInteractor_->container_open()) {
         if (auto dismissed = paneManager_.dismiss_pane(containerPane_); !dismissed)
             return std::unexpected(std::move(dismissed.error()));
+    }
+
+    if (uiInWorld_ && hud_visible() && (!cinematicOverlay_ || !cinematic_active())) {
+        if (auto count = faultNotifications_.poll(context().root().logger(), dt)) {
+            auto queued = queue_message(Star::format("{} alert{} - /faults", count,
+                                                     count == 1 ? "" : "s"), 5.0f, 0.0f);
+            if (!queued)
+                return queued;
+        }
     }
 
     for (auto const& message : client_->main_player()->pull_queued_messages()) {

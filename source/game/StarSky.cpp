@@ -473,8 +473,8 @@ std::expected<List<std::shared_ptr<AudioInstance>>, StarException> Sky::pull_sou
                         });
     if (instance)
         res.push_back(std::move(*instance));
-    else if (auto logged =
-                 root_.logger().warn("Skipping sky cue '{}': {}", cue, instance.error().what());
+    else if (auto logged = root_.logger().warn_exception(
+                 Star::format("Skipping sky cue '{}'", cue), instance.error());
              !logged)
         return std::unexpected(std::move(logged.error()));
     return res;
@@ -1077,16 +1077,24 @@ std::expected<Sky::PreparedSky, StarException> Sky::prepare_sky_(SkyParameters p
                           std::numeric_limits<std::size_t>::max() / starFrames)
         return std::unexpected(SkyException("Sky star texture count is out of range"));
 
-    auto audioLeadIn = [&](String const& key) -> std::optional<float> {
+    auto audioLeadIn = [&](String const& key, std::optional<float>& target)
+        -> std::expected<void, StarException> {
         auto lead = settings.get<float>(key);
-        if (lead && is_finite(*lead))
-            return *lead;
-        (void)root_.logger().warn("Skipping sky cue with invalid '{}': {}", key,
-                                  lead ? "non-finite lead-in" : lead.error().what());
-        return {};
+        if (lead && is_finite(*lead)) {
+            target = *lead;
+            return {};
+        }
+        target.reset();
+        return root_.logger().warn_exception(
+            Star::format("Skipping sky cue with invalid '{}'", key),
+            lead ? StarException("non-finite lead-in", false) : std::move(lead.error()));
     };
-    numeric.enterHyperspaceAudioLeadIn = audioLeadIn("enterHyperspaceAudioLeadIn");
-    numeric.exitHyperspaceAudioLeadIn = audioLeadIn("exitHyperspaceAudioLeadIn");
+    if (auto result = audioLeadIn("enterHyperspaceAudioLeadIn", numeric.enterHyperspaceAudioLeadIn);
+        !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = audioLeadIn("exitHyperspaceAudioLeadIn", numeric.exitHyperspaceAudioLeadIn);
+        !result)
+        return std::unexpected(std::move(result.error()));
 
     auto definition =
         std::make_shared<SkyRenderDefinition const>(std::move(settings), std::move(parameters),

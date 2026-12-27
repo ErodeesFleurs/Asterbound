@@ -1320,6 +1320,9 @@ const GameTestRegistration STATUS_DURATION_LIMITS(
                                          ASSERT_TRUE(
                                              status.add_ephemeral_effect({"lease", BOUNDARY}, 36));
                                      ASSERT_EQ(sink->messages.size(), before + 1);
+                                     auto records = root.logger().recent_faults(1);
+                                     ASSERT_EQ(records.size(), 1u);
+                                     EXPECT_EQ(records.front().count, 3u);
                                      auto const& warning = sink->messages.back();
                                      for (auto field :
                                           {"refreshEphemeralEffect", "maxDuration=4",

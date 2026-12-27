@@ -1542,11 +1542,11 @@ std::expected<void, StarException> EntityMap::for_each_checked(LiveCallback cons
                 if (!name)
                     return std::unexpected(
                         result.error().with_related(name.error(), "Naming the failing entity"));
-                auto logged = entity->root()
-                                  .logger()
-                                  .error("[EntityMap] Exception caught running for_all_entities "
-                                         "callback for {} entity {} (named \"{}\")",
-                                         *type, entity->entity_id(), *name);
+                auto logged = entity->root().logger().error_exception(
+                    Star::format("[EntityMap] Exception caught running for_all_entities "
+                                 "callback for {} entity {} (named \"{}\")",
+                                 *type, entity->entity_id(), *name),
+                    result.error());
                 if (!logged)
                     return std::unexpected(
                         result.error().with_related(logged.error(),

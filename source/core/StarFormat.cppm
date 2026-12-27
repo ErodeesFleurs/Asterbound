@@ -223,6 +223,8 @@ struct ExceptionSummary {
         void append_to(TextBuffer& buffer) const;
     };
     std::shared_ptr<TriggerChain const> triggers;
+    // Sampled state is diagnostic context, not part of the fault identity.
+    std::string observation;
 };
 
 // Render the completed context only once, not at every intermediate cause.
@@ -333,6 +335,13 @@ inline void append_diagnostic_details(TextBuffer& buffer, ExceptionSummary const
 class ExceptionDiagnostic {
 public:
     ExceptionDiagnostic(StarException const& exception);
+    bool has_related_error() const noexcept {
+        return payload_->related;
+    }
+    template <error_category Error>
+    bool is() const noexcept {
+        return payload_->matcher(type_key<Error>());
+    }
     std::shared_ptr<ExceptionSummary const> const& diagnostic_summary() const& noexcept {
         return payload_->summary;
     }
@@ -550,6 +559,7 @@ inline void append_exception_summary(TextBuffer& buffer,
     };
     appendField(": ", reason);
     appendField("\n  Operation: ", summary->operation);
+    appendField("\n  Observed: ", summary->observation);
     appendField("\n  Asset: ", summary->asset);
     if (summary->media || summary->assetProvider != summary->patchProvider)
         appendField("\n  Asset provider: ", summary->assetProvider);

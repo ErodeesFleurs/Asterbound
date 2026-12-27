@@ -11,6 +11,7 @@ import star.data_stream;
 import star.poly;
 import star.color;
 import star.list;
+import star.logging;
 import star.rect;
 import star.image_processing;
 import star.hash;
@@ -635,6 +636,31 @@ private:
         float yShearAnimation;
     };
 
+    // Only a tripped circuit needs the discrete pose that failed. Never copy
+    // presentation failures into an animator cloned from the same configuration.
+    struct TransformCircuit {
+        struct Frame {
+            std::shared_ptr<AnimatedPartSet::State const> state;
+            unsigned current;
+            unsigned next;
+        };
+        FaultCircuit circuit;
+        std::vector<Frame> frames;
+        bool sampled = false;
+
+        TransformCircuit() = default;
+        TransformCircuit(TransformCircuit const&) {}
+        TransformCircuit& operator=(TransformCircuit const&) {
+            circuit.success();
+            frames.clear();
+            return *this;
+        }
+    };
+    template <typename Prepare>
+    [[nodiscard]] std::expected<bool, StarException>
+    prepare_transform_(TransformCircuit& fault, SampleView sample, std::string_view operation,
+                       Prepare&& prepare) const;
+
     struct ParticleEmitter {
         struct ParticleConfig {
             ParticleVariantCreator creator;
@@ -660,6 +686,7 @@ private:
 
         float timer = 0;
         bool invalidConfig = false;
+        TransformCircuit transformFault;
     };
 
     struct Light {
@@ -677,6 +704,7 @@ private:
         bool pointLight;
         float pointBeam;
         float beamAmbience;
+        mutable TransformCircuit transformFault;
     };
 
     enum class SoundSignal { Play, StopAll };

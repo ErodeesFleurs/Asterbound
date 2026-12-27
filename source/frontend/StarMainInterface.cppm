@@ -1,6 +1,7 @@
 module;
 import std;
 import star.format;
+import star.logging;
 import star.json;
 import star.id_map;
 import star.game_types;
@@ -121,6 +122,35 @@ class ContainerInteractor;
 class ScriptPane;
 class ChatBubbleManager;
 class CanvasWidget;
+
+// A session starts after asset loading. Only new reports and circuit openings
+// advance the notification cursor; ordinary repeats stay in /faults.
+class FaultNotifications {
+public:
+    explicit FaultNotifications(Logger const& logger)
+        : epoch_(logger.fault_epoch()), shown_(logger.last_fault_id()) {}
+
+    std::uint64_t poll(Logger const& logger, float dt) {
+        if (epoch_ != logger.fault_epoch()) {
+            *this = FaultNotifications(logger);
+            return 0;
+        }
+        if (delay_ > 0.0f) {
+            delay_ -= dt;
+            if (delay_ > 0.0f)
+                return 0;
+        }
+        auto latest = logger.last_fault_id();
+        if (latest == shown_)
+            return 0;
+        delay_ = 15.0f;
+        return latest - std::exchange(shown_, latest);
+    }
+private:
+    std::uint64_t epoch_;
+    std::uint64_t shown_;
+    float delay_ = 1.0f;
+};
 
 class MainInterface {
 public:
@@ -281,6 +311,7 @@ private:
     std::shared_ptr<Cinematic> cinematicOverlay_;
 
     MainInterfacePaneManager paneManager_;
+    FaultNotifications faultNotifications_;
     std::stop_source callbackStopSource_;
     std::vector<std::weak_ptr<TeleportDialog>> teleportDialogs_;
 
@@ -373,5 +404,6 @@ using ::Star::ContainerInteractor;
 using ::Star::ScriptPane;
 using ::Star::ChatBubbleManager;
 using ::Star::CanvasWidget;
+using ::Star::FaultNotifications;
 using ::Star::MainInterface;
 }  // namespace Star

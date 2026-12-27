@@ -544,7 +544,7 @@ const GameTestRegistration PROJECTILE_MEDIA_ISOLATION(
         // must still interrupt the action cursor, without caching the rejection.
         auto remote = Json::parse(R"({"actionOnReap":[
             {"action":"spawnmonster","type":"unused","particle":false},
-            {"action":"particle","specification":"missing-media-probe"},
+            {"action":"particle","specification":"missing-media-probe-replica"},
             {"action":"particle","specification":{"type":"text","text":"replica"}}
         ]})");
         ASSERT_TRUE(remote);

@@ -23,6 +23,7 @@ import star.json;
 import star.light_source;
 import star.line;
 import star.list;
+import star.logging;
 import star.lua;
 import star.lua_root;
 import star.matrix3;
@@ -359,11 +360,11 @@ const GameTestRegistration ANIMATOR_SEMANTIC_SAMPLING(
             if (!fixture.check(bool(animator.set_light_active("zBroken", true)),
                                "enable the invalid light"))
                 return;
-            fixture.check(!sample.append_light_sources(appended, translation),
-                          "invalid anchor fails the append");
-            fixture.check(appended.size() == 4u, "failed append rolls back new lights");
-            fixture.check(!appended.empty() && appended[0].position == beam.position,
-                          "failed append preserves the original light");
+            ASSERT_TRUE(sample.append_light_sources(appended, translation));
+            ASSERT_EQ(appended.size(), 7u);
+            EXPECT_EQ(appended[0].position, beam.position);
+            for (std::size_t i = 1; i <= 3; ++i)
+                EXPECT_EQ(appended[i + 3].position, appended[i].position);
             if (!fixture.check(bool(animator.set_light_active("zBroken", false)),
                                "disable the invalid light"))
                 return;
@@ -671,9 +672,8 @@ const GameTestRegistration ANIMATOR_ANCHOR_CYCLES(
                                          .contains("tail -> pivot -> tail"),
                           "sample point query reports its cyclic frame");
             auto lights = cyclic.light_sources();
-            fixture.check(!lights && std::string_view(lights.error().what())
-                                         .contains("tail -> pivot -> tail"),
-                          "light query retries and reports the same path");
+            ASSERT_TRUE(lights);
+            EXPECT_TRUE(lights->empty()) << "omit only the cyclic light, not the sampled pose";
             if (!fixture.check(cyclic.set_local_state("pose", "idle") == true,
                                "restore acyclic sampled frame"))
                 return;
@@ -699,6 +699,98 @@ const GameTestRegistration ANIMATOR_ANCHOR_CYCLES(
                       "same animator retries cycle successfully");
         checkPosition(animator.sample(1.f).part_transformation("tail"), {4, 2},
                       "reused sample slot remains valid");
+    });
+
+const GameTestRegistration ANIMATOR_TRANSFORM_CIRCUITS(
+    "HumanoidRenderTest", "AnimatorFaultsRetryChangedPosesWithoutReplayingBursts",
+    [](GameTest& fixture) {
+        auto config = Json::parse(R"({
+          "animatedParts":{
+            "stateTypes":{"pose":{"default":"blink","states":{
+              "blink":{"frames":2,"cycle":1,"mode":"loop"},"fixed":{}
+            }}},
+            "parts":{"pivot":{"properties":{"offset":[2,3]},"partStates":{"pose":{
+              "blink":{"frameProperties":{"anchorPart":["pivot","base"]}}
+            }}},"base":{"properties":{"offset":[1,0]}}}
+          },
+          "lights":{"bad":{"anchorPart":"pivot"},"ok":{"position":[7,8]},
+                    "zMissing":{"active":false,"rotationGroup":"missingCircuitProbeRotation"}},
+          "particleEmitters":{
+            "bad":{"anchorPart":"pivot","particles":[{"particle":{"type":"text","text":"pivot"}}]},
+            "ok":{"particles":[{"particle":{"type":"text","text":"ok"}}]}
+          }
+        })");
+        ASSERT_TRUE(config);
+        auto made = NetworkedAnimator::create(fixture.root(), *config);
+        ASSERT_TRUE(made) << made.error().what();
+        auto& animator = **made;
+        auto& logger = fixture.root().logger();
+        class WarningProbe final : public LogSink {
+        public:
+            std::expected<void, StarException> log(std::string_view message, LogLevel level) override {
+                if (level == LogLevel::Warn && message.contains("Transforming animator light") &&
+                    rejectLights.load())
+                    return std::unexpected(StarException("light warning unavailable"));
+                return {};
+            }
+            std::atomic<bool> rejectLights = false;
+        };
+        auto probe = std::make_shared<WarningProbe>();
+        probe->set_level(LogLevel::Warn);
+        logger.add_sink(probe);
+        auto remove = make_scope_exit([&] { logger.remove_sink(probe); });
+        auto before = logger.last_fault_id();
+        NetworkedAnimator::DynamicTarget events;
+        for (unsigned i = 0; i < 6; ++i) {
+            ASSERT_TRUE(animator.burst_particle_emitter("bad"));
+            ASSERT_TRUE(animator.burst_particle_emitter("ok"));
+            ASSERT_TRUE(animator.update(0, std::ref(events)));
+            auto emitted = events.pull_new_particles();
+            ASSERT_EQ(emitted.size(), 1u);
+            EXPECT_EQ(emitted.front().string, "ok");
+            auto lights = animator.sample(1.f).light_sources();
+            ASSERT_TRUE(lights);
+            ASSERT_EQ(lights->size(), 1u);
+            EXPECT_EQ(lights->front().position, Vec2F(7, 8));
+        }
+        auto faults = logger.recent_faults();
+        for (auto operation :
+             {"Transforming animator light", "Transforming animator particle emitter"}) {
+            auto fault = std::ranges::find_if(faults, [&](auto const& record) {
+                return record.id > before && record.operation == operation;
+            });
+            ASSERT_NE(fault, faults.end()) << operation;
+            EXPECT_EQ(fault->count, 3u);
+            EXPECT_EQ(fault->trips, 1u);
+        }
+        EXPECT_FALSE(animator.part_transformation("pivot"));
+        // A sibling with a different, failing diagnostic must still reach the sink.
+        // Infrastructure failure rolls back the healthy prefix of this append.
+        ASSERT_TRUE(animator.set_light_active("zMissing", true));
+        List<LightSource> lightsBefore;
+        probe->rejectLights = true;
+        auto failure = animator.sample(1.f).append_light_sources(lightsBefore);
+        probe->rejectLights = false;
+        ASSERT_FALSE(failure);
+        EXPECT_TRUE(failure.error().what().contains("light warning unavailable"));
+        EXPECT_TRUE(lightsBefore.empty());
+        ASSERT_TRUE(animator.set_light_active("zMissing", false));
+        {
+            auto repaired = animator.sample(1.f);
+            ASSERT_TRUE(repaired.set_local_state("pose", "fixed"));
+            auto lights = repaired.light_sources();
+            ASSERT_TRUE(lights);
+            ASSERT_EQ(lights->size(), 2u);
+            EXPECT_EQ(lights->front().position, Vec2F(2, 3));
+        }
+        ASSERT_TRUE(animator.update(.6f, std::ref(events)));
+        EXPECT_TRUE(events.pull_new_particles().empty());
+        ASSERT_TRUE(animator.burst_particle_emitter("bad"));
+        ASSERT_TRUE(animator.update(0, std::ref(events)));
+        auto emitted = events.pull_new_particles();
+        ASSERT_EQ(emitted.size(), 1u);
+        EXPECT_EQ(emitted.front().string, "pivot");
+        EXPECT_EQ(emitted.front().position, Vec2F(3, 3));
     });
 
 const GameTestRegistration HUMANOID_SEMANTIC_SAMPLING(

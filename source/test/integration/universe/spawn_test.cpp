@@ -54,6 +54,12 @@ import star.test_universe;
 import star.universe_client;
 import star.player;
 import star.player_log;
+import star.player_inventory;
+import star.inventory_types;
+import star.item;
+import star.item_database;
+import star.item_descriptor;
+import star.inspectable_entity;
 import star.entity;
 import star.entity_map;
 import star.entity_registry;
@@ -723,8 +729,10 @@ const GameTestRegistration PRESENTATION_FAILURES(
             using PresentationLifecycleEntity::PresentationLifecycleEntity;
             bool broken = false;
             bool fatal = false;
+            unsigned draws = 0;
 
             std::expected<void, StarException> render(RenderCallback& renderer) override {
+                ++draws;
                 Drawable marker;
                 marker.position = position();
                 if (auto added = renderer.add_drawable(std::move(marker), FIXTURE_LAYER); !added)
@@ -778,10 +786,9 @@ const GameTestRegistration PRESENTATION_FAILURES(
         ASSERT_TRUE(world.update(1.f / 60));
 
         WorldRenderData frame;
-        for (bool master : {false, true}) {
-            if (master) {
+        for (unsigned turn = 0; turn != 6; ++turn) {
+            if (turn == 1)
                 ASSERT_TRUE(bad->promote(world));
-            }
             auto rendered = world.render(frame, 0, std::nullopt, PresentationContext());
             ASSERT_TRUE(rendered) << rendered.error().what();
             List<Vec2F> positions;
@@ -804,6 +811,13 @@ const GameTestRegistration PRESENTATION_FAILURES(
                       lights.end());
         }
 
+        // The replica and master have distinct diagnostics. Both visual passes
+        // stop after three master failures, without dropping the marker or peer.
+        EXPECT_EQ(good->draws, 6u);
+        EXPECT_EQ(good->lightCollections, 6u);
+        EXPECT_EQ(bad->draws, 4u);
+        EXPECT_EQ(bad->lightCollections, 4u);
+        (*root)->logger().reset_exception_repeats();
         bad->broken = false;
         bad->fatal = true;
         EXPECT_FALSE(world.render(frame, 0, std::nullopt, PresentationContext()));
@@ -812,6 +826,155 @@ const GameTestRegistration PRESENTATION_FAILURES(
         auto lights = std::span(frame.surfaceLightEmitters).first(frame.surfaceLightEmitterCount);
         EXPECT_NE(std::ranges::find(lights, bad->light->color, &SurfaceLightEmitter::color),
                   lights.end());
+    });
+
+const GameTestRegistration DIRECTIVE_FAULTS(
+    "WorldClientTest", "DirectiveCooldownKeepsMarkerUntilWorldDirectiveChanges",
+    [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto settings = private_root_settings(fixture.root_settings(), *directory);
+        settings.assetsSettings.missingImage = {};
+        auto root = Root::create(std::move(settings));
+        ASSERT_TRUE(root);
+        TestClientWorld scene(**root);
+        ASSERT_TRUE(scene.start());
+        auto& world = *scene.world();
+        world.set_full_bright(true);
+        world.set_async_lighting(false);
+        world.set_client_window(RectI(60, 60, 68, 68));
+        auto parameters = std::make_shared<FloatingDungeonWorldParameters>();
+        parameters->worldSize = world.current_template()->size();
+        parameters->beamUpRule = BeamUpRule::Anywhere;
+        auto install = [&](Directives directive) {
+            parameters->globalDirectives = List<Directives>{std::move(directive)};
+            auto encoded = net_store_visitable_world_parameters(parameters);
+            ASSERT_TRUE(encoded);
+            ASSERT_TRUE(world.handle_incoming_packets(
+                {std::make_shared<WorldParametersUpdatePacket>(std::move(*encoded))}));
+        };
+        install(Directives("?flipx"));
+        auto probe = std::make_shared<PresentationLifecycleEntity>(**root);
+        probe->currentPosition = {66, 64};
+        auto metadata = (*root)->content().get<ImageMetadataDatabase>();
+        ASSERT_TRUE(metadata);
+        auto image = Drawable::make_image(**metadata, "/rendering/sprites/error.png", 1.f, false,
+                                          probe->position());
+        ASSERT_TRUE(image);
+        probe->image = *image;
+        probe->image->image_part().image = AssetPath("/missing-directive-probe.png");
+        ASSERT_TRUE(world.add_entity(probe, 304));
+
+        WorldRenderData frame;
+        for (unsigned turn = 0; turn != 5; ++turn) {
+            if (turn == 3)
+                probe->image = *image;
+            if (turn == 4)
+                install(Directives("?flipy"));
+            auto rendered = world.render(frame, 0, std::nullopt, PresentationContext());
+            ASSERT_TRUE(rendered) << rendered.error().what();
+            unsigned found = 0;
+            for (auto const& entity : frame.entityDrawables)
+                for (auto const& [layer, values] : entity.layers)
+                    for (auto const& drawable : values)
+                        if (drawable.position == probe->position() && drawable.is_image()) {
+                            ++found;
+                            EXPECT_EQ(drawable.fullbright, turn < 4);
+                            EXPECT_EQ(layer, turn < 4 ? RENDER_LAYER_MIDDLE_PARTICLE
+                                                     : PresentationLifecycleEntity::FIXTURE_LAYER);
+                            EXPECT_EQ(drawable.image_part().image.directives.to_string(),
+                                      turn < 4 ? String() : String("?flipy"));
+                        }
+            EXPECT_EQ(found, 1u);
+        }
+    });
+
+const GameTestRegistration INSPECTION_FAULTS(
+    "WorldClientTest", "ScannerAndArmorReplacementReopenOnlyFailingInspection",
+    [](GameTest& fixture) {
+        struct Target final : InspectableEntity {
+            explicit Target(Root& root) : Entity(root) {}
+            std::expected<void, StarException> init(World& world, EntityId id, EntityMode) override {
+                return Entity::init(world, id, EntityMode::Slave);
+            }
+            EntityType entity_type() const override {
+                return EntityType::Stagehand;
+            }
+            ClientEntityMode client_entity_mode() const override {
+                return ClientEntityMode::ClientMasterAllowed;
+            }
+            Vec2F position() const override {
+                return {65, 64};
+            }
+            RectF meta_bound_box() const override {
+                return RectF::with_size({}, {1, 1});
+            }
+            mutable unsigned inspections = 0;
+            unsigned draws = 0;
+            bool broken = true;
+            std::expected<std::optional<String>, StarException> inspection_log_name() const override {
+                ++inspections;
+                if (broken)
+                    return std::unexpected(AssetException("bad inspection data"));
+                return {};
+            }
+            std::expected<void, StarException> render(RenderCallback& renderer) override {
+                ++draws;
+                Drawable image;
+                image.position = position();
+                return renderer.add_drawable(std::move(image),
+                                             PresentationLifecycleEntity::FIXTURE_LAYER);
+            }
+        };
+
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto root = Root::create(private_root_settings(fixture.root_settings(), *directory));
+        ASSERT_TRUE(root);
+        TestClientWorld scene(**root);
+        ASSERT_TRUE(scene.start());
+        auto& world = *scene.world();
+        world.set_full_bright(true);
+        world.set_async_lighting(false);
+        world.set_client_window(RectI(60, 60, 68, 68));
+        auto target = std::make_shared<Target>(**root);
+        ASSERT_TRUE(world.add_entity(target, 303));
+        auto& player = scene.player();
+        auto inventory = player.inventory();
+        auto items = (*root)->content().get<ItemDatabase>();
+        ASSERT_TRUE(items);
+        auto scan = ItemDescriptor::create("scanmode", 1, JsonObject{});
+        auto head = ItemDescriptor::create("apextier1head", 1, JsonObject{});
+        ASSERT_TRUE(scan && head);
+        ASSERT_TRUE(inventory->select_action_bar_location(EssentialItem::InspectionTool));
+        WorldRenderData frame;
+        auto draw = [&] { return world.render(frame, 0, std::nullopt, PresentationContext()); };
+        for (unsigned round = 0; round != 3; ++round) {
+            if (round < 2) {
+                auto tool = (*items)->item(*scan);
+                ASSERT_TRUE(tool && *tool);
+                inventory->set_essential_item(EssentialItem::InspectionTool, std::move(*tool));
+            }
+            if (round != 1) {
+                auto armor = (*items)->item(*head);
+                ASSERT_TRUE(armor && *armor);
+                ASSERT_EQ(inventory->set_item(EquipmentSlot::HeadCosmetic, *armor), true);
+            }
+            for (unsigned i = 0; i != 5; ++i) {
+                ASSERT_TRUE(player.refresh_equipment());
+                ASSERT_TRUE(player.inspecting());
+                ASSERT_TRUE(draw());
+                EXPECT_EQ(target->inspections, round * 3 + std::min(i + 1, 3u));
+                EXPECT_EQ(target->draws, round * 5 + i + 1);
+            }
+        }
+        // Numeric IDs are reusable. A new registration must not inherit the cooldown.
+        ASSERT_TRUE(world.remove_entity(303, false));
+        auto replacement = std::make_shared<Target>(**root);
+        replacement->broken = false;
+        ASSERT_TRUE(world.add_entity(replacement, 303));
+        ASSERT_TRUE(draw());
+        EXPECT_EQ(replacement->inspections, 1u);
     });
 
 const GameTestRegistration PRESENTATION_HISTORY(
@@ -1052,15 +1215,22 @@ const GameTestRegistration DENSE_PRESENTATION_HISTORY(
     });
 
 const GameTestRegistration CLIENT_ENTITY_FAILURES(
-    "EntityDiagnostic", "ClientLogsReplicaErrorsAndPropagatesMasterRenderFailure",
+    "EntityDiagnostic", "ClientLogsContentFailuresButPropagatesInfrastructureErrors",
     [](GameTest& fixture) {
         struct Failure final : PresentationLifecycleEntity {
             using PresentationLifecycleEntity::PresentationLifecycleEntity;
+            unsigned updates = 0;
+            unsigned draws = 0;
+            bool fatal = false;
             std::expected<void, StarException> update(float, std::uint64_t) override {
+                ++updates;
                 return std::unexpected(EntityException("replica update failed", false));
             }
             std::expected<void, StarException> render(RenderCallback&) override {
-                return std::unexpected(EntityException("sprite failed", false));
+                ++draws;
+                if (fatal)
+                    return std::unexpected(EntityException("display invariant failed", false));
+                return std::unexpected(AssetException("sprite failed"));
             }
         };
         struct Capture final : LogSink {
@@ -1105,6 +1275,32 @@ const GameTestRegistration CLIENT_ENTITY_FAILURES(
                     fallback |= drawable.is_image() && drawable.image_part().image.basePath ==
                                                            "/rendering/sprites/error.png";
         EXPECT_TRUE(fallback);
+        auto initialCollections = entity->collections;
+        for (unsigned repeat = 0; repeat != 4; ++repeat) {
+            ASSERT_TRUE(world->update(1.0f / 60));
+            ASSERT_TRUE(draw());
+        }
+        EXPECT_EQ(entity->updates, 5u);
+        EXPECT_EQ(entity->collections, initialCollections + 4);
+        EXPECT_EQ(entity->draws, 3u);
+        ASSERT_EQ(sink->reports.size(), 3u);
+        EXPECT_TRUE(sink->reports.back().contains("Stage: render"));
+        auto faults = (*root)->logger().recent_faults();
+        for (auto const& [stage, attempts, trips] :
+             {std::tuple{"update", 5u, 0u}, std::tuple{"render", 3u, 1u}}) {
+            auto found = std::ranges::find_if(faults, [&](auto const& fault) {
+                auto const& detail = fault.summary->entity;
+                return detail && detail->id == id && detail->stage == stage;
+            });
+            ASSERT_NE(found, faults.end());
+            EXPECT_EQ(found->count, attempts);
+            EXPECT_EQ(found->trips, trips);
+        }
+        (*root)->logger().reset_exception_repeats();
+        entity->fatal = true;
+        auto replica = draw();
+        ASSERT_FALSE(replica);
+        EXPECT_TRUE(replica.error().is<EntityException>());
         ASSERT_TRUE(entity->promote(*world));
         auto failed = draw();
         ASSERT_FALSE(failed);
@@ -1113,7 +1309,10 @@ const GameTestRegistration CLIENT_ENTITY_FAILURES(
         EXPECT_EQ(detail->stage, "render");
         EXPECT_EQ(detail->id, id);
         EXPECT_EQ(detail->mode, "Master");
-        EXPECT_EQ(sink->reports.size(), 2u);
+        EXPECT_EQ(sink->reports.size(), 3u);
+        auto update = world->update(1.0f / 60);
+        ASSERT_FALSE(update);
+        EXPECT_TRUE(update.error().is<EntityException>());
         ASSERT_TRUE(world->remove_entity(id, false));
     });
 

@@ -17,6 +17,7 @@ import star.json_rpc;
 import star.strong_typedef;
 import star.vector;
 import star.string;
+import star.unicode;
 import star.byte_array;
 import star.encode;
 import star.bytes;
@@ -221,6 +222,7 @@ ClientCommandProcessor::make_builtin_commands_() {
     std::pair<std::string_view, BuiltinCommand> const entries[] =
         {{"reload", invoke_builtin_<&ClientCommandProcessor::reload_>},
          {"hotReload", invoke_builtin_<&ClientCommandProcessor::hot_reload_>},
+         {"faults", invoke_builtin_<&ClientCommandProcessor::faults_>},
          {"whoami", invoke_builtin_<&ClientCommandProcessor::whoami_>},
          {"gravity", invoke_builtin_<&ClientCommandProcessor::gravity_>},
          {"debug", invoke_builtin_<&ClientCommandProcessor::debug_>},
@@ -268,6 +270,151 @@ ClientCommandProcessor::make_builtin_commands_() {
 
 const std::expected<CaseInsensitiveStringMap<ClientCommandProcessor::BuiltinCommand>, StarException>
     ClientCommandProcessor::BUILTIN_COMMANDS = make_builtin_commands_();
+
+namespace {
+// Chat renders rich text and is also readable through Lua. Never pass an
+// exception dump, a package path or an unvalidated byte sequence to it.
+std::string fault_text(std::string_view text, std::size_t limit) {
+    std::string result;
+    for (; !text.empty() && limit; --limit) {
+        if (text.front() == '^' || text.front() == '\x1b') {
+            auto command = Star::text::find_next_command(text.substr(0, 256), 0, true);
+            if (command && !command->begin &&
+                text.substr(0, command->end).find_first_of("\r\n") == text.npos) {
+                text.remove_prefix(command->end);
+                continue;
+            }
+        }
+        char32_t ch;
+        auto width = utf8_decode_char(text, ch);
+        if (!width || ch == '/' || ch == '\\' || ch == '\r' || ch == '\n' ||
+            ch == 0x2028 || ch == 0x2029)
+            break;
+        if (ch == '^' || ch < 0x20 || (ch >= 0x7f && ch <= 0x9f) ||
+            (ch >= 0x202a && ch <= 0x202e) || (ch >= 0x2066 && ch <= 0x2069))
+            result += ' ';
+        else
+            result.append(text.substr(0, *width));
+        text.remove_prefix(*width);
+    }
+    if (!text.empty() && !result.empty())
+        result += "...";
+    return result;
+}
+
+// Assets::source_diagnostic stores the physical source first. Use only the
+// metadata fields on the held provider, never today's winner of a path lookup.
+std::string fault_provider(std::string_view provider) {
+    if (!provider.ends_with('\''))
+        return {};
+    provider.remove_suffix(1);
+    constexpr std::string_view NAME = "', name '";
+    constexpr std::string_view FRIENDLY = "', friendlyName '";
+    std::string_view name;
+    if (auto pos = provider.rfind(NAME); pos != provider.npos) {
+        name = provider.substr(pos + NAME.size());
+        provider = provider.substr(0, pos);
+    }
+    if (auto pos = provider.rfind(FRIENDLY); pos != provider.npos) {
+        auto label = fault_text(provider.substr(pos + FRIENDLY.size()), 26);
+        if (!label.empty())
+            return label;
+    }
+    return fault_text(name, 26);
+}
+
+void append_fault(std::string& out, FaultRecord const& record) {
+    auto const& summary = *record.summary;
+    auto reason = std::string_view(summary.reason);
+    // Lua's standard chunk:line: prefix often starts with a virtual path.
+    // The structured script location below carries that information separately.
+    if (!summary.locations.empty()) {
+        auto end = reason.find(": ");
+        if (end != reason.npos && end && reason[end - 1] >= '0' && reason[end - 1] <= '9')
+            reason.remove_prefix(end + 2);
+    }
+    auto message = fault_text(reason, 68);
+    auto operation = fault_text(record.operation, 34);
+    std::format_to(std::back_inserter(out), "{} x{} | trips: {} | {}\n{}\n",
+                   record.level == LogLevel::Error ? "Error" : "Warn", record.count, record.trips,
+                   operation, message.empty() ? fault_text(summary.category, 40) : message);
+
+    auto location = [&](std::string_view role, std::string_view source,
+                        std::string_view provider, int line = -1) {
+        if (source.empty() && provider.empty())
+            return;
+        source = source.substr(0, source.find_first_of("?\r\n"));
+        auto leaf = fault_text(source.substr(source.find_last_of("/\\") + 1), 30);
+        auto label = fault_provider(provider);
+        std::format_to(std::back_inserter(out), "{}: {}", role, leaf.empty() ? "?" : leaf);
+        if (line > 0)
+            std::format_to(std::back_inserter(out), ":{}", line);
+        if (!label.empty())
+            std::format_to(std::back_inserter(out), " (provider: {})", label);
+        out += '\n';
+    };
+    location("Asset", summary.asset, summary.assetProvider);
+    location("Patch", summary.patch, summary.patchProvider);
+    if (summary.media)
+        location("Frames", summary.media->frames, summary.media->framesProvider);
+    if (summary.imageCall) {
+        auto const& call = *summary.imageCall;
+        location("Requester", call.source, call.provider, call.line);
+    }
+    location("Referrer", summary.referrer, summary.referrerProvider);
+    if (!summary.locations.empty()) {
+        auto const& script = summary.locations.front();
+        if (!summary.imageCall || script.source != summary.imageCall->source ||
+            script.provider != summary.imageCall->provider || script.line != summary.imageCall->line)
+            location("Script", script.source, script.provider, script.line);
+        if (summary.locations.size() > 1) {
+            auto const& caller = summary.locations[1];
+            location("Caller", caller.source, caller.provider, caller.line);
+        }
+    }
+    if (summary.entity) {
+        auto const& entity = *summary.entity;
+        if (entity.configPath != summary.asset || entity.configProvider != summary.assetProvider)
+            location("Definition", entity.configPath, entity.configProvider);
+        if (entity.imagePath != summary.asset || entity.imageProvider != summary.assetProvider)
+            location("Image", entity.imagePath, entity.imageProvider);
+    }
+}
+}  // namespace
+
+std::expected<String, StarException>
+ClientCommandProcessor::faults_(String const& argumentsString) {
+    auto args = argumentsString.trim();
+    if (!args)
+        return std::unexpected(std::move(args.error()));
+    std::size_t page = 1;
+    if (!args->empty()) {
+        auto const& text = args->utf8();
+        auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), page);
+        if (error != std::errc{} || end != text.data() + text.size() || !page)
+            return "Usage: /faults [page number]";
+    }
+
+    constexpr std::size_t PAGE_SIZE = 2;
+    if (page > (std::numeric_limits<std::size_t>::max() - 1) / PAGE_SIZE)
+        return "Usage: /faults [page number]";
+    auto end = page * PAGE_SIZE;
+    auto records = context_.root().logger().recent_faults(end + 1);
+    if (records.empty())
+        return "No recent local faults.";
+    if (end - PAGE_SIZE >= records.size())
+        return Star::format("Local faults: use /faults 1 through /faults {}.",
+                            (records.size() + PAGE_SIZE - 1) / PAGE_SIZE);
+
+    // Chat is bottom anchored. Keep the newest reason next to the page controls.
+    std::string result;
+    for (auto i = std::min(end, records.size()); i > end - PAGE_SIZE; --i)
+        append_fault(result, records[i - 1]);
+    std::format_to(std::back_inserter(result), "Local faults: page {}", page);
+    if (end < records.size())
+        std::format_to(std::back_inserter(result), " | Older: /faults {}", page + 1);
+    return String(std::move(result));
+}
 
 std::expected<bool, StarException> ClientCommandProcessor::admin_command_allowed_() const {
     auto config = context_.root().configuration();

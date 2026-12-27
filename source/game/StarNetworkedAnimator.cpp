@@ -36,6 +36,7 @@ import star.net_element_containers;
 
 import star.animated_part_set;
 import star.event_isolation;
+import star.fault_isolation;
 import star.drawable;
 import star.animation;
 import star.particle;
@@ -2613,6 +2614,73 @@ std::expected<void, StarException> NetworkedAnimator::collect_drawables_(
     return {};
 }
 
+template <typename Prepare>
+std::expected<bool, StarException>
+NetworkedAnimator::prepare_transform_(TransformCircuit& fault, SampleView sample,
+                                      std::string_view operation, Prepare&& prepare) const {
+    auto& logger = root_.get().logger();
+    // The anchor chain can change on either endpoint of an interpolated frame,
+    // including through a sample-local override. Continuous motion changes the
+    // matrix, not the properties decoded to build it. Never memoize mutable parts.
+    auto pose = [&](bool capture) {
+        if (animatedParts_.mutablePartsExposed_)
+            return false;
+        if (capture) {
+            fault.sampled = sample.has_value();
+            fault.frames.clear();
+            fault.frames.reserve(animatedParts_.stateTypes_.size());
+        } else if (fault.sampled != sample.has_value() ||
+                   fault.frames.size() != animatedParts_.stateTypes_.size()) {
+            return false;
+        }
+        auto parts = sample.transform([](auto view) {
+            return std::ref(view.get().presentation_.get().parts);
+        });
+        std::size_t i = 0;
+        for (auto const& [name, type] : animatedParts_.stateTypes_) {
+            auto active = animatedParts_.resolve_state_(type, parts);
+            if (!active)
+                return false; // Unknown input: run the actual query rather than skip it.
+            auto const& state = parts ? parts->get().states[type.presentationIndex].propertyState
+                                      : type.activeStateReference;
+            auto const& cursor = active->get();
+            if (capture) {
+                fault.frames.push_back({state, cursor.frame, cursor.nextFrame});
+            } else {
+                auto const& frame = fault.frames[i++];
+                if (frame.state != state || frame.current != cursor.frame ||
+                    frame.next != cursor.nextFrame)
+                    return false;
+            }
+        }
+        return true;
+    };
+    if (fault.circuit.blocked(logger)) {
+        if (pose(false))
+            return false;
+        fault.circuit.success();
+    }
+    auto prepared = prepare();
+    if (prepared) {
+        fault.circuit.success();
+        return true;
+    }
+    auto& error = prepared.error();
+    if (animatedParts_.mutablePartsExposed_) {
+        if (auto result = recover_event_error<NetworkedAnimatorException>(logger, operation,
+                                                                          std::move(error)); !result)
+            return std::unexpected(std::move(result.error()));
+        return false;
+    }
+    if (!recoverable_content_error<MapException, NetworkedAnimatorException>(error))
+        return std::unexpected(std::move(error));
+    if (auto logged = fault.circuit.failure(logger, operation, error); !logged)
+        return std::unexpected(logged.error().with_related(error, "Rejected animation transform"));
+    if (fault.circuit.blocked(logger) && !pose(true))
+        fault.circuit.success();
+    return false;
+}
+
 std::expected<void, StarException>
 NetworkedAnimator::append_light_sources_(List<LightSource>& lights, Vec2F const& translate,
                                          SampleView sample) const {
@@ -2631,31 +2699,40 @@ NetworkedAnimator::append_light_sources_(List<LightSource>& lights, Vec2F const&
 
         Vec2F position = {light.xPosition.get(), light.yPosition.get()};
         float pointAngle = normalize_angle(light.pointAngle.get());
-        Mat3F transformation = Mat3F::identity();
-        if (light.anchorPart) {
-            auto anchor = query_part_transformation_(*light.anchorPart, sample, std::nullopt);
-            if (!anchor)
-                return rollback(std::move(anchor.error()));
-            transformation = *anchor;
-        }
-        auto group = query_group_transformation_(light.transformationGroups, sample);
-        if (!group)
-            return rollback(std::move(group.error()));
-        transformation = *group * transformation;
-        position = transformation.transform_point(position);
-        pointAngle = transformation.transform_angle(pointAngle);
-        if (light.rotationGroup) {
-            auto rotation = rotationGroups_.get(*light.rotationGroup);
-            if (!rotation)
-                return rollback(std::move(rotation.error()));
-            auto const& rg = rotation->get();
-            float angle = sample ? angle_lerp(sample->get().interpolation(), rg.previousAngle,
-                                              rg.currentAngle)
-                                 : rg.currentAngle;
-            Vec2F center = light.rotationCenter.value_or(rg.rotationCenter);
-            position = (position - center).rotate(angle) + center;
-            pointAngle += angle;
-        }
+        auto transform = [&]() -> std::expected<void, StarException> {
+            Mat3F transformation = Mat3F::identity();
+            if (light.anchorPart) {
+                auto anchor = query_part_transformation_(*light.anchorPart, sample, std::nullopt);
+                if (!anchor)
+                    return std::unexpected(std::move(anchor.error()));
+                transformation = *anchor;
+            }
+            auto group = query_group_transformation_(light.transformationGroups, sample);
+            if (!group)
+                return std::unexpected(std::move(group.error()));
+            transformation = *group * transformation;
+            position = transformation.transform_point(position);
+            pointAngle = transformation.transform_angle(pointAngle);
+            if (light.rotationGroup) {
+                auto rotation = rotationGroups_.get(*light.rotationGroup);
+                if (!rotation)
+                    return std::unexpected(std::move(rotation.error()));
+                auto const& rg = rotation->get();
+                float angle = sample ? angle_lerp(sample->get().interpolation(), rg.previousAngle,
+                                                  rg.currentAngle)
+                                     : rg.currentAngle;
+                Vec2F center = light.rotationCenter.value_or(rg.rotationCenter);
+                position = (position - center).rotate(angle) + center;
+                pointAngle += angle;
+            }
+            return {};
+        };
+        auto prepared = prepare_transform_(light.transformFault, sample,
+                                           "Transforming animator light", transform);
+        if (!prepared)
+            return rollback(std::move(prepared.error()));
+        if (!*prepared)
+            continue;
         if (!global)
             global.emplace(global_transformation());
         position = global->transform_point(position);
@@ -3079,8 +3156,8 @@ NetworkedAnimator::update(float dt,
                 continue;
             // Resolve the current pose only for due emissions. A broken frame consumes
             // its own bursts and timer cycle; a later frame may have a different anchor.
-            auto transform = [&]() -> std::expected<Mat3F, StarException> {
-                Mat3F matrix = Mat3F::identity();
+            Mat3F matrix = Mat3F::identity();
+            auto transform = [&]() -> std::expected<void, StarException> {
                 if (emitter.anchorPart) {
                     auto anchor = part_transformation(*emitter.anchorPart);
                     if (!anchor)
@@ -3099,19 +3176,18 @@ NetworkedAnimator::update(float dt,
                     Vec2F center = emitter.rotationCenter.value_or(rg.rotationCenter);
                     matrix = Mat3F::rotation(rg.currentAngle, center) * matrix;
                 }
-                return matrix;
-            }();
-            if (!transform) {
-                if (auto result = recover_event_error<NetworkedAnimatorException>(
-                        root_.get().logger(), "Transforming animator particle emitter",
-                        std::move(transform.error())); !result)
-                    return result;
+                return {};
+            };
+            auto prepared = prepare_transform_(emitter.transformFault, std::nullopt,
+                                               "Transforming animator particle emitter", transform);
+            if (!prepared)
+                return std::unexpected(std::move(prepared.error()));
+            if (!*prepared)
                 continue;
-            }
             if (bursts && count)
                 ++burstRevision_;
 
-            auto transformation = global_transformation() * *transform;
+            auto transformation = global_transformation() * matrix;
             auto const& offsetRegion = emitter.offsetRegion.get();
             bool hasOffset = !offsetRegion.is_null();
             bool flipped = transformation.determinant() < 0;

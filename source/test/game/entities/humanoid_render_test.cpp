@@ -1231,6 +1231,8 @@ const GameTestRegistration ANIMATOR_SOUND_ISOLATION(
                 return {};
             }
         };
+        // Exercise actual sink delivery, not a repeat of the previous rejected play.
+        (*root)->logger().reset_exception_repeats();
         ASSERT_TRUE(queueSignals());
         auto sink = std::make_shared<RejectWarning>();
         sink->set_level(LogLevel::Warn);

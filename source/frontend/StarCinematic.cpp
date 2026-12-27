@@ -199,7 +199,7 @@ std::expected<void, StarException> Cinematic::load(Json const& definition) {
 
 std::expected<void, StarException> Cinematic::reject_content_(StarException const& error) {
     stop();
-    return guiContext_.get().root().logger().warn("Skipping malformed cinematic: {}", error.what());
+    return guiContext_.get().root().logger().warn_exception("Skipping malformed cinematic", error);
 }
 
 std::expected<void, StarException>

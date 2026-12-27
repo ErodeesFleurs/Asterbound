@@ -1209,10 +1209,8 @@ WorldClient::update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove
             if (!updated) {
                 if (entity->is_master())
                     return updated;  // EntityMap attaches the failing update's origin.
-                auto logged =
-                    self.report_entity_failure_(with_entity_context(std::move(updated.error()),
-                                                                    *entity, "update"),
-                                                false);
+                auto logged = self.report_entity_failure_(
+                    with_entity_context(std::move(updated.error()), *entity, "update"));
                 if (!logged)
                     return logged;
             }
@@ -1871,7 +1869,6 @@ std::expected<void, StarException> WorldClient::clear_world_() {
     presentation_.lighting.reset();
     reset_presentation();
     presentation_.detachedPlantEffects.clear();
-    entityExceptionsLogged_.clear();
     replication_.broadcastVerifiers.clear();
     std::optional<StarException> error;
     auto remember = [&](auto result) {

@@ -250,6 +250,75 @@ const GameTestRegistration KEYBINDING_SINGLE_ACTION(
         EXPECT_FALSE(bindings->has_action_for_key(Key::B, InterfaceAction::GuiShifting));
     });
 
+TEST(FaultNotifications, IgnoresStartupAndCoalescesUntilVisibleCooldownExpires) {
+    Logger logger;
+    ASSERT_TRUE(logger.warn_exception("startup", StarException("old")));
+    FaultNotifications notices(logger);
+    EXPECT_EQ(notices.poll(logger, 2.0f), 0u);
+    ASSERT_TRUE(logger.warn_exception("render", StarException("first")));
+    EXPECT_EQ(notices.poll(logger, 0.1f), 1u);
+    ASSERT_TRUE(logger.warn_exception("render", StarException("first")));
+    ASSERT_TRUE(logger.warn_exception("render", StarException("second")));
+    ASSERT_TRUE(logger.warn_exception("render", StarException("third")));
+    EXPECT_EQ(notices.poll(logger, 10.0f), 0u);
+    EXPECT_EQ(notices.poll(logger, 5.0f), 2u);
+    EXPECT_EQ(notices.poll(logger, 20.0f), 0u);
+    ASSERT_TRUE(logger.warn_exception("render", StarException("pending")));
+    logger.reset_exception_repeats();
+    EXPECT_EQ(notices.poll(logger, 20.0f), 0u);
+}
+
+void exercise_local_faults(ClientCommandProcessor& commands, Logger& logger) {
+    logger.reset_exception_repeats();
+    auto empty = commands.handle_command("/faults");
+    ASSERT_TRUE(empty);
+    EXPECT_EQ(*empty, (StringList{"No recent local faults."}));
+    ASSERT_TRUE(logger.warn_exception("earlier", StarException("Older failure")));
+    std::string wide;
+    for (unsigned i = 0; i < 200; ++i)
+        wide += "雪";
+    ASSERT_TRUE(logger.warn_exception("middle", StarException(wide)));
+    ExceptionSummary summary;
+    summary.reason = "/scripts/tool.lua:12: Invalid ^red;value\x1b; at /home/private/file\nforged";
+    summary.asset = "/items/test.png?replace;abc=def";
+    summary.assetProvider = "asset source '/home/private/mod', friendlyName 'Art', name 'mod-art'";
+    summary.imageCall = std::make_shared<ExceptionSummary::ImageCall>(
+        "/scripts/tool.lua", 12, "asset source 'C:\\private\\mod', name 'Tool'", "imageSize");
+    summary.locations.push_back({"/scripts/tool.lua", 12, summary.imageCall->provider});
+    summary.locations.push_back({"/scripts/action.lua", 77,
+                                 "asset source '/private', friendlyName '^bad;\x1b;\nforged'"});
+    auto error = StarException("hidden").with_summary(std::move(summary));
+    FaultCircuit circuit;
+    for (unsigned i = 0; i < 3; ++i) {
+        ASSERT_FALSE(circuit.blocked(logger));
+        ASSERT_TRUE(circuit.failure(logger, "render\x1b;^red;\rforged", error));
+    }
+    auto newest = commands.handle_command("/FaUlTs");
+    ASSERT_TRUE(newest);
+    ASSERT_EQ(newest->size(), 1u);
+    auto const& text = newest->front().utf8();
+    EXPECT_NE(text.find("x3 | trips: 1"), text.npos);
+    EXPECT_NE(text.find("Invalid value"), text.npos);
+    EXPECT_NE(text.find("雪..."), text.npos);
+    EXPECT_EQ(text.find(wide), text.npos);
+    EXPECT_TRUE(utf8_length(text));
+    EXPECT_NE(text.find("Asset: test.png (provider: Art)"), text.npos);
+    EXPECT_NE(text.find("Requester: tool.lua:12 (provider: Tool)"), text.npos);
+    EXPECT_EQ(text.find_first_of("^\x1b\r\\"), text.npos);
+    EXPECT_EQ(text.find("forged"), text.npos);
+    EXPECT_EQ(text.find("private"), text.npos);
+    EXPECT_EQ(text.find("Older failure"), text.npos);
+    EXPECT_NE(text.find("/faults 2"), text.npos);
+    auto older = commands.handle_command("/faults 2");
+    ASSERT_TRUE(older);
+    ASSERT_EQ(older->size(), 1u);
+    EXPECT_NE(older->front().utf8().find("Older failure"), text.npos);
+    EXPECT_EQ(older->front().utf8().find("Invalid"), text.npos);
+    auto invalid = commands.handle_command("/faults 18446744073709551616^red;");
+    ASSERT_TRUE(invalid);
+    EXPECT_EQ(*invalid, (StringList{"Usage: /faults [page number]"}));
+}
+
 const GameTestRegistration CLIENT_COMMAND_ROUTING(
     "ClientCommandProcessor", "MacroPathAndLocalBeforeServerDispatch", [](GameTest& fixture) {
         TestDirectory directory(fixture.root().random());
@@ -262,7 +331,7 @@ const GameTestRegistration CLIENT_COMMAND_ROUTING(
             File::relative_to(overlay, "player.config.patch")));
         ASSERT_TRUE(File::write_file(String(R"LUA(
     function init()
-      for _, name in ipairs({"/DeBuG", "/Probe", "/probe"}) do
+      for _, name in ipairs({"/DeBuG", "/Probe", "/probe", "/faults"}) do
         message.setHandler(name, function(_, isLocal, args)
           assert(isLocal)
           return "local:" .. args
@@ -271,7 +340,10 @@ const GameTestRegistration CLIENT_COMMAND_ROUTING(
     end
   )LUA"),
                                      File::relative_to(overlay, "commandProbe.lua")));
-        auto owned = create_private_overlay_root(fixture.root_settings(), *directory, overlay,
+        auto settings = fixture.root_settings();
+        settings.quiet = false;
+        settings.logLevel = LogLevel::Warn;
+        auto owned = create_private_overlay_root(std::move(settings), *directory, overlay,
                                                  "commands.config");
         ASSERT_TRUE(owned) << owned.error().what();
         auto& root = **owned;
@@ -290,6 +362,7 @@ const GameTestRegistration CLIENT_COMMAND_ROUTING(
         ClientCommandProcessor
             commands(**context, client, {}, panes,
                      {{"DeBuG", {"shadowed builtin"}},
+                      {"FaUlTs", {"shadowed faults"}},
                       {"Probe", {"macro"}},
                       {"Cycle", {"before", "/Branch", "/swap", "/Branch", "after"}},
                       {"Branch", {"/Cycle", "/Probe", "/DeBuG", "/probe argument  with  spaces"}},
@@ -306,6 +379,8 @@ const GameTestRegistration CLIENT_COMMAND_ROUTING(
         auto self = commands.handle_command("/Self");
         ASSERT_TRUE(self);
         EXPECT_EQ(*self, (StringList{"Recursive client command macro: Self"}));
+
+        exercise_local_faults(commands, root.logger());
 
         auto forwarded = commands.handle_command("/serverwhoami");
         ASSERT_TRUE(forwarded);

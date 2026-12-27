@@ -169,6 +169,7 @@ public:
                                                             std::uint64_t currentVersion) override;
 
     std::uint64_t presentation_epoch() const override;
+    std::uint64_t equipment_revision() const noexcept override;
 
     [[nodiscard]] std::expected<void, StarException>
     collect_render_events(RenderCallback& renderCallback) override;

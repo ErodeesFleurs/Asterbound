@@ -719,6 +719,132 @@ TEST(LoggingDeathTest, ReentrantRegistryAndSnapshotsRetainRemovedSinks) {
 }
 #endif
 
+TEST(LoggingTest, NativeFaultRecordsCountByOriginAndRetireColdEntries) {
+    Logger logger;
+    logger.remove_stdout_sink();
+    auto sink = std::make_shared<CallbackLogSink>();
+    unsigned writes = 0;
+    sink->callback = [&](std::string_view, LogLevel) -> std::expected<void, StarException> {
+        ++writes;
+        return {};
+    };
+    logger.add_sink(sink);
+    ExceptionSummary summary;
+    summary.reason = "failed to draw";
+    summary.asset = "/lights.png";
+    summary.assetProvider = "lamps";
+    summary.referrerProvider = "props";
+    auto report = [&] {
+        return logger.warn_exception("render", StarException("details", false).with_summary(summary));
+    };
+    ASSERT_TRUE(report());
+    auto first = logger.last_fault_id();
+    ASSERT_NE(first, 0u);
+    for (unsigned i = 0; i < 99; ++i)
+        ASSERT_TRUE(report());
+    EXPECT_EQ(writes, 1u);
+    EXPECT_EQ(logger.last_fault_id(), first);
+    auto snapshot = logger.recent_faults(1);
+    ASSERT_EQ(snapshot.size(), 1u);
+    EXPECT_EQ(snapshot.front().count, 100u);
+    EXPECT_EQ(snapshot.front().summary->assetProvider, "lamps");
+    summary.referrerProvider = "other";
+    ASSERT_TRUE(report());
+    summary.directiveGroup = 1;
+    ASSERT_TRUE(report());
+    EXPECT_EQ(writes, 3u);
+    EXPECT_EQ(logger.recent_faults().front().summary->referrerProvider, "other");
+    EXPECT_TRUE(logger.recent_faults(0).empty());
+    for (unsigned i = 0; i < 125; ++i) {
+        summary.directiveGroup = i + 2;
+        ASSERT_TRUE(report());
+    }
+    summary.referrerProvider = "props";
+    summary.directiveGroup.reset();
+    ASSERT_TRUE(report());
+    EXPECT_EQ(logger.recent_faults(1).front().id, first);
+    summary.directiveGroup = 150;
+    ASSERT_TRUE(report());
+    auto retained = logger.recent_faults(200);
+    ASSERT_EQ(retained.size(), 128u);
+    EXPECT_EQ(retained[1].count, 101u);
+    EXPECT_EQ(retained[1].id, first);
+    logger.reset_exception_repeats();
+    EXPECT_TRUE(logger.recent_faults().empty());
+    ASSERT_TRUE(report());
+    EXPECT_GT(logger.last_fault_id(), retained.front().id);
+    EXPECT_EQ(snapshot.front().count, 100u);
+}
+
+TEST(LoggingTest, CircuitTracksConsecutiveFailuresPerOperationAndRevision) {
+    Logger logger;
+    logger.remove_stdout_sink();
+    auto sink = std::make_shared<CallbackLogSink>();
+    std::vector<std::string> messages;
+    sink->callback = [&](std::string_view text, LogLevel) -> std::expected<void, StarException> {
+        messages.emplace_back(text);
+        return {};
+    };
+    logger.add_sink(sink);
+    FaultCircuit part, sibling;
+    auto fail = [&](FaultCircuit& circuit, std::uint64_t revision) {
+        ASSERT_FALSE(circuit.blocked(logger, revision));
+        ASSERT_TRUE(circuit.failure(logger, "Drawing", StarException("bad part", false)));
+    };
+    fail(part, 1);
+    fail(part, 1);
+    part.success();
+    fail(part, 1);
+    ASSERT_TRUE(part.failure(logger, "Drawing", StarException("bad frame", false)));
+    fail(part, 1);
+    fail(part, 1);
+    EXPECT_FALSE(part.blocked(logger, 1));
+    fail(part, 1);
+    EXPECT_TRUE(part.blocked(logger, 1));
+    ASSERT_EQ(messages.size(), 3u);
+    EXPECT_TRUE(messages.back().contains("repeated 5 additional times"));
+    EXPECT_TRUE(messages.back().contains("suspending"));
+    for (int i = 0; i < 3; ++i)
+        fail(sibling, 1);
+    EXPECT_TRUE(sibling.blocked(logger, 1));
+    EXPECT_EQ(messages.size(), 3u);
+    auto report = logger.recent_faults(1);
+    ASSERT_EQ(report.size(), 1u);
+    EXPECT_EQ(report.front().trips, 2u);
+    EXPECT_EQ(report.front().count, 9u);
+    EXPECT_FALSE(part.blocked(logger, 2));
+    EXPECT_TRUE(sibling.blocked(logger, 1));
+    logger.reset_exception_repeats();
+    EXPECT_FALSE(sibling.blocked(logger, 1));
+}
+
+TEST(LoggingTest, FailedCircuitAnnouncementCannotHideDeliveryOrCleanupErrors) {
+    Logger logger;
+    logger.remove_stdout_sink();
+    auto sink = std::make_shared<CallbackLogSink>();
+    unsigned calls = 0;
+    sink->callback = [&](std::string_view, LogLevel) -> std::expected<void, StarException> {
+        if (++calls == 2)
+            return std::unexpected(IOException("no log", false));
+        return {};
+    };
+    logger.add_sink(sink);
+    FaultCircuit circuit;
+    StarException fault("bad frame", false);
+    ASSERT_TRUE(circuit.failure(logger, "Drawing", fault));
+    ASSERT_TRUE(circuit.failure(logger, "Drawing", fault));
+    auto failed = circuit.failure(logger, "Drawing", fault);
+    ASSERT_FALSE(failed);
+    EXPECT_TRUE(failed.error().is<IOException>());
+    EXPECT_FALSE(circuit.blocked(logger));
+    ASSERT_TRUE(circuit.failure(logger, "Drawing", fault));
+    EXPECT_TRUE(circuit.blocked(logger));
+    auto combined = fault.with_related(IOException("cleanup failed", false), "release");
+    ASSERT_TRUE(logger.error_exception("release", combined));
+    ASSERT_TRUE(logger.error_exception("release", combined));
+    EXPECT_EQ(calls, 5u);
+}
+
 TEST(LoggingTest, SummaryCallbackChangesVisibilityOfFullDiagnostics) {
     Logger logger;
     logger.remove_stdout_sink();

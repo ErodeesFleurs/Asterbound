@@ -71,6 +71,9 @@ public:
     std::shared_ptr<Item> alt_hand_item() const;
     ItemDescriptor primary_hand_item_descriptor() const;
     ItemDescriptor alt_hand_item_descriptor() const;
+    std::uint64_t equipment_revision() const noexcept {
+        return primaryHandItem_.revision() + altHandItem_.revision();
+    }
 
     [[nodiscard]] std::expected<void, StarException>
     append_light_sources(List<LightSource>& lights,
@@ -176,6 +179,9 @@ private:
         blank_net_delta(float interpolationTime) override;
 
         std::shared_ptr<Item> const& get() const;
+        std::uint64_t revision() const noexcept {
+            return revision_;
+        }
         AssetRenderPartPtr const& render_part() const {
             return renderPart_;
         }
@@ -199,6 +205,7 @@ private:
         bool netInterpolationEnabled_ = false;
         float netExtrapolationHint_ = 0;
         bool newItem_ = false;
+        std::uint64_t revision_ = 0;
         mutable DataStreamBuffer buffer_;
     };
 

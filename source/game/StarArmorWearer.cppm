@@ -51,6 +51,9 @@ public:
     status_effects(bool cosmeticOnly = false) const;
 
     void reset();
+    std::uint64_t equipment_revision() const noexcept {
+        return equipmentRevision_;
+    }
 
     [[nodiscard]] std::expected<Json, StarException> disk_store() const;
     [[nodiscard]] std::expected<void, StarException> disk_load(Json const& store);
@@ -105,6 +108,7 @@ private:
 
     Array<Armor, SLOT_COUNT> armors_;
     Appearance appearance_;
+    std::uint64_t equipmentRevision_ = 0;
 };
 
 // Commit armor before querying tools; failures preserve earlier category updates.

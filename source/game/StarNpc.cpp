@@ -995,6 +995,10 @@ std::uint64_t Npc::presentation_epoch() const {
     return Entity::presentation_epoch() + movementController_->presentation_epoch();
 }
 
+std::uint64_t Npc::equipment_revision() const noexcept {
+    return tools_->equipment_revision() + armor_->equipment_revision();
+}
+
 std::expected<void, StarException> Npc::collect_render_events(RenderCallback& renderCallback) {
     auto result246 = renderCallback.add_particles(humanoidDynamicTarget_.pull_new_particles());
     if (!result246)

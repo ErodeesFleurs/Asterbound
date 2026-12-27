@@ -85,6 +85,17 @@ private:
     std::mutex logMutex_;
 };
 
+// A snapshot owns only structured context, never the native stack or the
+// reporting object. The id advances on first report and circuit opening.
+struct FaultRecord {
+    std::uint64_t id;
+    LogLevel level;
+    std::string operation;
+    std::shared_ptr<ExceptionSummary const> summary;
+    std::uint64_t count = 1;
+    std::uint64_t trips = 0;
+};
+
 // A fixed-address log domain. Its sinks never affect another owner.
 // Accepted calls retain one immutable registry snapshot. Mutations from callbacks
 // affect later calls; removed sinks live until their in-flight snapshots retire.
@@ -131,6 +142,13 @@ public:
     warn_exception(std::string_view operation, ExceptionDiagnostic const& error);
     // Start a fresh diagnostic epoch after script/asset reload.
     void reset_exception_repeats();
+    [[nodiscard]] std::vector<FaultRecord> recent_faults(std::size_t limit = 10);
+    [[nodiscard]] std::uint64_t last_fault_id() const noexcept {
+        return notification_.load(std::memory_order_relaxed);
+    }
+    [[nodiscard]] std::uint64_t fault_epoch() const noexcept {
+        return epoch_.load(std::memory_order_relaxed);
+    }
     bool loggable(LogLevel level);
 private:
     using SinkRegistry = HashSet<std::shared_ptr<LogSink>>;
@@ -141,22 +159,49 @@ private:
     [[nodiscard]] static std::expected<void, StarException>
     dispatch_locked_(SinkRegistry const& sinks, LogLevel level, std::string_view message);
 
+    friend class FaultCircuit;
+    [[nodiscard]] std::expected<void, StarException>
+    report_(LogLevel level, std::string_view operation, ExceptionDiagnostic const& error, bool trip);
     struct RepeatedException {
-        LogLevel level;
+        FaultRecord record;
         bool debug;
-        std::string operation;
-        std::shared_ptr<ExceptionSummary const> summary;
         std::chrono::steady_clock::time_point reported;
+        std::uint64_t seen;
         std::uint64_t repeats = 0;
         std::uint64_t deliveryId = 0;
     };
     std::vector<RepeatedException> repeatedExceptions_;
-    std::uint64_t deliverySequence_ = 0;
+    std::uint64_t sequence_ = 0;
+    std::atomic<std::uint64_t> notification_{0};
+    std::atomic<std::uint64_t> epoch_{0};
 
     std::shared_ptr<StdoutLogSink> stdoutSink_;
     std::shared_ptr<SinkRegistry const> sinks_;
     std::mutex registryMutex_;
     std::recursive_mutex dispatchMutex_;
+};
+
+// Owned by one optional operation on one component. Check before work,
+// then report success or an already classified, rolled-back content failure.
+class FaultCircuit {
+public:
+    [[nodiscard]] bool blocked(Logger const& logger, std::uint64_t revision = 0) noexcept;
+    void success() noexcept {
+        state_.reset();
+    }
+    [[nodiscard]] std::expected<void, StarException>
+    failure(Logger& logger, std::string_view operation, ExceptionDiagnostic const& error,
+            LogLevel level = LogLevel::Warn);
+private:
+    struct Failure {
+        std::shared_ptr<ExceptionSummary const> summary;
+        std::string operation;
+        std::uint64_t epoch;
+        std::chrono::steady_clock::time_point retry;
+        unsigned streak;
+    };
+    std::shared_ptr<Failure const> state_;
+    std::uint64_t revision_ = 0;
 };
 
 // Stateless diagnostics for process/bootstrap code without a business owner.
@@ -315,6 +360,8 @@ using ::Star::LogSink;
 using ::Star::StdoutLogSink;
 using ::Star::FileLogSink;
 using ::Star::Logger;
+using ::Star::FaultRecord;
+using ::Star::FaultCircuit;
 using ::Star::EmergencyLog;
 using ::Star::LogMap;
 using ::Star::SpatialLogger;
