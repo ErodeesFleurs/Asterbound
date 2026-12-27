@@ -49,6 +49,8 @@ import star.application;
 import star.application_controller;
 import star.input;
 import star.gui_reader;
+import star.base_script_pane;
+import star.lua_root;
 import star.scroll_area;
 import star.tab_set;
 import star.gui_types;
@@ -1153,6 +1155,70 @@ const GameTestRegistration
     SCROLL_GEOMETRY("ScrollArea", "ContentClipLuaRangeAndThumbDragging", [](GameTest& fixture) {
         run_surface_scenario(fixture, exercise_scroll_geometry);
     });
+
+void exercise_custom_wheel(GameTest& fixture, Application const& application) {
+    auto& root = fixture.root();
+    auto configuration = root.configuration();
+    ASSERT_TRUE(configuration && (*configuration)->set("bindings", JsonObject{}));
+    auto input = Input::create(root);
+    ASSERT_TRUE(input);
+    auto context = make_creation_context(root, application, **input);
+    ASSERT_TRUE(context) << context.error().what();
+    auto lua = LuaRoot::create(root);
+    ASSERT_TRUE(lua);
+    PaneManager manager(**context);
+    auto layout = Json::parse(R"({
+        "view":{"type":"scrollArea","size":[100,80],
+            "horizontalScroll":false,"verticalScroll":false,
+            "children":{"content":{"type":"widget","size":[100,300]}}}
+    })");
+    ASSERT_TRUE(layout);
+    JsonObject config{{"gui", *layout}};
+    auto custom = BaseScriptPane::create(**context, config, true);
+    config.set("wheelFallback", true);
+    auto fallback = BaseScriptPane::create(**context, config, true);
+    ASSERT_TRUE(custom && fallback);
+    for (auto const& pane : {*custom, *fallback}) {
+        ASSERT_TRUE(pane->set_lua_root(*lua));
+        pane->set_anchor(PaneAnchor::BottomLeft);
+        ASSERT_TRUE(manager.display_pane(PaneLayer::Hud, pane));
+        ASSERT_TRUE(pane->render(pane->screen_bound_rect()));
+    }
+    auto view = (*custom)->require_child<ScrollArea>("view");
+    auto bar = (*fallback)->require_child<ScrollArea>("view");
+    ASSERT_TRUE(view && bar);
+    (*bar)->set_vertical_scroll(true);
+    Vec2I const initial{0, 100};
+    (*bar)->set_scroll_offset(initial);
+    (*view)->set_scroll_offset(initial);
+    auto const inside = Vec2F(40, 40) * (*context)->interface_scale();
+    auto const outside = Vec2F(120, 40) * (*context)->interface_scale();
+    for (auto wheel : {MouseWheel::Up, MouseWheel::Down}) {
+        ASSERT_EQ(manager.send_input_event(MouseWheelEvent{wheel, inside}), true);
+        EXPECT_EQ((*view)->scroll_offset(), initial);
+        EXPECT_EQ((*bar)->scroll_offset(), initial);
+        EXPECT_EQ(manager.send_input_event(MouseWheelEvent{wheel, outside}), false);
+    }
+    (*view)->set_horizontal_scroll(true);
+    ASSERT_EQ(manager.send_input_event(MouseWheelEvent{MouseWheel::Down, inside}), true);
+    EXPECT_LT((*bar)->scroll_offset()[1], initial[1]);
+    (*bar)->set_scroll_offset(initial);
+    ASSERT_TRUE((*view)->hide());
+    auto modal = Pane::create(**context);
+    ASSERT_TRUE(modal);
+    ASSERT_TRUE(manager.display_pane(PaneLayer::ModalWindow, *modal));
+    ASSERT_EQ(manager.send_input_event(MouseWheelEvent{MouseWheel::Up, inside}), false);
+    EXPECT_EQ((*bar)->scroll_offset(), initial);
+    ASSERT_TRUE(manager.dismiss_pane(*modal));
+    ASSERT_EQ(manager.send_input_event(MouseWheelEvent{MouseWheel::Up, inside}), true);
+    EXPECT_GT((*bar)->scroll_offset()[1], initial[1]);
+    ASSERT_TRUE(manager.dismiss_all_panes());
+}
+
+const GameTestRegistration CUSTOM_WHEEL("ScrollArea", "ScriptViewportPrecedesGlobalWheelFallback",
+                                        [](GameTest& fixture) {
+                                            run_surface_scenario(fixture, exercise_custom_wheel);
+                                        });
 
 void exercise_clipped_rows(GameTest& fixture, Application const& application) {
     auto configuration = fixture.root().configuration();

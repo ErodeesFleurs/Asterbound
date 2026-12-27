@@ -224,6 +224,12 @@ layout.
 
 ### ScrollArea helpers
 
+With both `horizontalScroll` and `verticalScroll` set to `false`, a visible
+`scrollArea` consumes wheel events inside its bounds without changing its offset.
+For custom scrolling, handle `wheel` in `onInput` and return `true` after
+updating the offset. Use `widget.inMember(name, event.screenPosition)` to
+respect clipping and let events outside the viewport pass through.
+
 #### `Maybe<Vec2I>` widget.getScrollOffset(`String` widgetName)
 
 Gets the current scroll offset of a ScrollArea widget. Returns `nil` if the widget is not a ScrollArea.

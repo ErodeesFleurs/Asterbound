@@ -131,6 +131,10 @@ std::expected<void, StarException> BaseScriptPane::init(Json config, bool constr
     if (!interactive)
         return std::unexpected(std::move(interactive.error()));
     paneInteractive = *interactive;
+    auto fallback = resolvedConfig.get<bool>("wheelFallback", false);
+    if (!fallback)
+        return std::unexpected(std::move(fallback.error()));
+    wheelFallback = *fallback;
     guiReader = std::make_shared<GuiReader>(context());
     guiReader->register_callback("close", [this](Widget&) -> std::expected<void, StarException> {
         dismiss();

@@ -556,8 +556,10 @@ std::expected<bool, StarException> ScrollArea::send_event(InputEvent const& even
         return true;
 
     if (wheel) {
+        // A script-controlled viewport owns the wheel without moving the content twice.
+        // A horizontal-only bar still lets a vertical parent scroll.
         if (!vertical_scroll())
-            return false;
+            return !horizontal_scroll();
         auto const delta =
             std::int64_t{buttonAdvance_} * (wheel->mouseWheel == MouseWheel::Up ? 3 : -3);
         scroll_input(*this, 1, delta);

@@ -237,6 +237,11 @@ Missing hooks do not consume input. This lets Lua handle submit/cancel actions
 while keeping real TextBox editing, keyboard capture, selection, and
 committed-text IME input.
 
+Set `"wheelFallback": true` in a pane config for a global wheel shortcut.
+The built-in ActionBar uses this so ordinary panes, including HUDs behind it,
+get the wheel first. Within each group the usual front-to-back order applies.
+Modal barriers, drawing order and other inputs are unchanged.
+
 The optional `onPointerCancel()` hook runs on window focus loss while the pane is
 visible and interactive. Clear any held pointer gesture such as a drag there.
 Focus loss does not generate a `buttonUp` event or complete a click.

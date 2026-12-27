@@ -163,6 +163,7 @@ protected:
     bool dragging{};
     Vec2I dragMouseOrigin{};
     bool lockPosition{};
+    bool wheelFallback{};
     Vec2I centerOffset{};
 
     std::shared_ptr<Widget> paneTitleIcon;

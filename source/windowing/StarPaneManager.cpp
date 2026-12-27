@@ -520,6 +520,20 @@ std::expected<bool, StarException> PaneManager::send_input_event(InputEvent cons
         auto position = context_.mouse_position(event);
         if (!position)
             return false;
+        if (std::holds_alternative<MouseWheelEvent>(event)) {
+            // Global wheel shortcuts run last, within the same modal/input snapshot.
+            for (bool fallback : {false, true}) {
+                for (auto const& display : input) {
+                    if (display->pane->wheelFallback != fallback || display == activeTooltip_ ||
+                        !display->accepts_input())
+                        continue;
+                    auto handled = dispatch(display->pane);
+                    if (!handled || *handled)
+                        return handled;
+                }
+            }
+            return false;
+        }
         if (moving)
             tooltipLastMousePos_ = *position;
         if (moving || releasing) {
