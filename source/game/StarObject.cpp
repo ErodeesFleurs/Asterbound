@@ -172,6 +172,7 @@ Object::Object(Root& rootContext)
       broken_(false),
       unbreakable_(false),
       orientationIndex_(npos),
+      placementOrientation_(npos),
       animationCenterLine_(0),
       clientEntityMode_(ClientEntityMode::ClientSlaveOnly) {
     track_footprint();
@@ -247,24 +248,28 @@ std::expected<void, StarException> Object::initialize(std::shared_ptr<ObjectConf
         set_team(config_->damageTeam);
     else
         set_team(EntityDamageTeam(TeamType::Environment));
+    static Json const EMPTY_ARRAY = JsonArray{};
+    static Json const EMPTY_OBJECT = JsonObject{};
     auto initializeNodes = [&](WireDirection direction, String const& positionsKey,
                                String const& configKey) -> std::expected<void, StarException> {
-        auto positions = config_value(positionsKey, JsonArray());
+        auto positions = config_value(positionsKey, EMPTY_ARRAY);
         if (!positions)
             return std::unexpected(std::move(positions.error()));
-        auto configs = config_value(configKey, JsonArray());
-        if (!configs)
-            return std::unexpected(std::move(configs.error()));
         auto count = positions->size();
         if (!count)
             return std::unexpected(std::move(count.error()));
+        if (!*count)
+            return {};
+        auto configs = config_value(configKey, EMPTY_ARRAY);
+        if (!configs)
+            return std::unexpected(std::move(configs.error()));
         auto& entries = nodes_(direction);
         entries.reserve(*count);
         for (std::size_t i = 0; i < *count; ++i) {
             auto position = positions->get(i);
             if (!position)
                 return std::unexpected(std::move(position.error()));
-            auto config = configs->get(i, JsonObject());
+            auto config = configs->get(i, EMPTY_OBJECT);
             if (!config)
                 return std::unexpected(std::move(config.error()));
             auto entry = Node::create(*position, *config, direction);
@@ -280,23 +285,22 @@ std::expected<void, StarException> Object::initialize(std::shared_ptr<ObjectConf
     if (auto output = initializeNodes(WireDirection::Output, "outputNodes", "outputNodesConfig");
         !output)
         return output;
-    auto offeredConfigResult = config_value("offeredQuests", JsonArray());
+    auto offeredConfigResult = config_value("offeredQuests", EMPTY_ARRAY);
     if (!offeredConfigResult)
         return std::unexpected(std::move(offeredConfigResult.error()));
-    auto offeredResult = offeredConfigResult->as<JsonArray>();
-    if (!offeredResult)
-        return std::unexpected(std::move(offeredResult.error()));
-    auto offered = std::move(*offeredResult);
+    auto offered = offeredConfigResult->array_ref();
+    if (!offered)
+        return std::unexpected(std::move(offered.error()));
     List<QuestArcDescriptor> quests;
-    quests.reserve(offered.size());
-    for (auto const& entry : offered) {
+    quests.reserve(offered->get().size());
+    for (auto const& entry : offered->get()) {
         auto questResult = QuestArcDescriptor::from_json(root(), entry);
         if (!questResult)
             return std::unexpected(std::move(questResult.error()));
         quests.push_back(std::move(*questResult));
     }
     offeredQuests_.set(std::move(quests));
-    auto turnInConfigResult = config_value("turnInQuests", JsonArray());
+    auto turnInConfigResult = config_value("turnInQuests", EMPTY_ARRAY);
     if (!turnInConfigResult)
         return std::unexpected(std::move(turnInConfigResult.error()));
     auto turnInResult = turnInConfigResult->as<StringSet>();
@@ -313,14 +317,13 @@ std::expected<void, StarException> Object::initialize(std::shared_ptr<ObjectConf
         return std::unexpected(std::move(colorResult.error()));
     auto color = std::move(*colorResult);
     imageKeys_.set("color", color.take_utf8());
-    auto keysConfigResult = config_value("imageKeys", JsonObject());
+    auto keysConfigResult = config_value("imageKeys", EMPTY_OBJECT);
     if (!keysConfigResult)
         return std::unexpected(std::move(keysConfigResult.error()));
-    auto keysResult = keysConfigResult->as<JsonObject>();
-    if (!keysResult)
-        return std::unexpected(std::move(keysResult.error()));
-    auto keys = std::move(*keysResult);
-    for (auto const& pair : keys) {
+    auto keys = keysConfigResult->object_ref();
+    if (!keys)
+        return std::unexpected(std::move(keys.error()));
+    for (auto const& pair : keys->get()) {
         auto valueResult = pair.second.as<String>();
         if (!valueResult)
             return std::unexpected(std::move(valueResult.error()));
@@ -448,27 +451,16 @@ std::expected<void, StarException> Object::init(World& world, EntityId entityId,
             colorDirectives_ = "";
             colorSuffix_ = "";
         }
-        directives_ = "";
-        auto directivesResult = config_value("");
-        if (!directivesResult)
-            return std::unexpected(std::move(directivesResult.error()));
-        auto directives = std::move(*directivesResult);
-        if (directives.is_type(Json::Type::String)) {
-            auto directiveStringResult = directives.as<String>();
-            if (!directiveStringResult)
-                return std::unexpected(std::move(directiveStringResult.error()));
-            directives_ = Directives(std::move(*directiveStringResult));
-        }
         if (is_master()) {
             set_image_key("color", colorName);
-            auto keysConfigResult = config_value("imageKeys", JsonObject());
+            static Json const EMPTY_OBJECT = JsonObject{};
+            auto keysConfigResult = config_value("imageKeys", EMPTY_OBJECT);
             if (!keysConfigResult)
                 return std::unexpected(std::move(keysConfigResult.error()));
-            auto keysResult = keysConfigResult->as<JsonObject>();
-            if (!keysResult)
-                return std::unexpected(std::move(keysResult.error()));
-            auto keys = std::move(*keysResult);
-            for (auto const& pair : keys) {
+            auto keys = keysConfigResult->object_ref();
+            if (!keys)
+                return std::unexpected(std::move(keys.error()));
+            for (auto const& pair : keys->get()) {
                 auto valueResult = pair.second.as<String>();
                 if (!valueResult)
                     return std::unexpected(std::move(valueResult.error()));
@@ -490,7 +482,8 @@ std::expected<void, StarException> Object::init(World& world, EntityId entityId,
             if (!keepAliveResult)
                 return std::unexpected(std::move(keepAliveResult.error()));
             set_keep_alive(*keepAliveResult);
-            auto scriptsConfigResult = config_value("scripts", JsonArray());
+            static Json const EMPTY_ARRAY = JsonArray{};
+            auto scriptsConfigResult = config_value("scripts", EMPTY_ARRAY);
             if (!scriptsConfigResult)
                 return std::unexpected(std::move(scriptsConfigResult.error()));
             auto scriptsConfig = std::move(*scriptsConfigResult);
@@ -785,13 +778,17 @@ std::expected<void, StarException> Object::update_orientation() {
     if (!currentWorld)
         return std::unexpected(std::move(currentWorld.error()));
     auto& attachedWorld = currentWorld->get();
-    auto index =
-        ObjectConfig::find_valid_orientation(get_orientations_(), attachedWorld,
-                                             attachedWorld.geometry().xwrap(tile_position()),
-                                             direction_.get());
-    if (!index)
-        return std::unexpected(std::move(index.error()));
-    if (auto changed = set_orientation_index(*index); !changed)
+    auto index = std::exchange(placementOrientation_, npos);
+    if (index == npos) {
+        auto selected =
+            ObjectConfig::find_valid_orientation(get_orientations_(), attachedWorld,
+                                                 attachedWorld.geometry().xwrap(tile_position()),
+                                                 direction_.get());
+        if (!selected)
+            return std::unexpected(std::move(selected.error()));
+        index = *selected;
+    }
+    if (auto changed = set_orientation_index(index); !changed)
         return changed;
     if (auto orientation = current_orientation()) {
         if (orientation->directionAffinity)
@@ -2530,8 +2527,6 @@ Object::orientation_layers_(std::size_t orientationIndex) const {
                 !added)
                 return std::unexpected(std::move(added.error()));
         }
-        if (auto added = imagePart.add_directives(**metadata, directives_); !added)
-            return std::unexpected(std::move(added.error()));
         if (orientation.flipImages) {
             auto bounds = drawable.bound_box(**metadata, false);
             if (!bounds)

@@ -1081,6 +1081,16 @@ ObjectDatabase::create_for_placement(
     World const& world, String const& objectName, Vec2I const& position, Direction direction,
     Json const& parameters,
     std::function<std::expected<bool, StarException>(RectI const&)> const& prepareTerrain) const {
+    return create_for_placement_(world, objectName, position, direction, parameters, prepareTerrain,
+                                 Placement::Deferred);
+}
+
+std::expected<std::shared_ptr<Object>, StarException>
+ObjectDatabase::create_for_placement_(
+    World const& world, String const& objectName, Vec2I const& position, Direction direction,
+    Json const& parameters,
+    std::function<std::expected<bool, StarException>(RectI const&)> const& prepareTerrain,
+    Placement placement) const {
     auto config = get_config(objectName);
     if (!config)
         return std::unexpected(std::move(config.error()));
@@ -1092,8 +1102,8 @@ ObjectDatabase::create_for_placement(
             // their support tiles. Inspect the same parsed variants used below.
             RectI offsets(Vec2I{}, Vec2I{});
             for (auto const& orientation : orientations) {
-                for (auto space : orientation->spaces)
-                    offsets.combine(space);
+                if (!orientation->spaces.empty())
+                    offsets.combine(orientation->boundBox);
                 for (auto const& material : orientation->materialSpaces)
                     offsets.combine(material.space);
                 for (auto const& anchor : orientation->anchors)
@@ -1112,29 +1122,32 @@ ObjectDatabase::create_for_placement(
         return ObjectConfig::find_valid_orientation(orientations, world, wrapped, direction);
     };
     auto custom = custom_orientation_overrides(parameters);
-    if (!custom) {
-        // Avoid constructing an object for a rejected ordinary placement.
-        auto index = findOrientation((*config)->orientations);
-        if (!index)
-            return std::unexpected(std::move(index.error()));
-        if (*index == npos)
-            return std::shared_ptr<Object>{};
-    }
-    auto object = construct_object_(*config, parameters);
-    if (!object)
-        return object;
+    std::shared_ptr<Object> object;
     if (custom) {
-        // Reuse the parsed instance orientations; reparsing may resample animated particle definitions.
-        auto index = findOrientation((*object)->get_orientations_());
-        if (!index)
-            return std::unexpected(std::move(index.error()));
-        if (*index == npos)
-            return std::shared_ptr<Object>{};
+        // Parse instance orientations once, including animated particle definitions.
+        auto created = construct_object_(*config, parameters);
+        if (!created)
+            return created;
+        object = std::move(*created);
     }
-    if (auto positioned = (*object)->set_tile_position(wrapped); !positioned)
+    auto index = findOrientation(object ? object->get_orientations_() : (*config)->orientations);
+    if (!index)
+        return std::unexpected(std::move(index.error()));
+    if (*index == npos)
+        return std::shared_ptr<Object>{};
+    if (!object) {
+        // Avoid constructing an object for a rejected ordinary placement.
+        auto created = construct_object_(*config, parameters);
+        if (!created)
+            return created;
+        object = std::move(*created);
+    }
+    if (auto positioned = object->set_tile_position(wrapped); !positioned)
         return std::unexpected(std::move(positioned.error()));
-    (*object)->set_direction(direction);
-    return std::move(*object);
+    object->set_direction(direction);
+    if (placement == Placement::Immediate)
+        object->placementOrientation_ = *index;
+    return object;
 }
 
 namespace {

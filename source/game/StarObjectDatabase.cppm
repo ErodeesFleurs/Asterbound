@@ -295,6 +295,15 @@ public:
 private:
     friend class Object;
     friend class ItemDatabase;
+    friend class DungeonGeneratorWorld;
+
+    enum class Placement { Deferred, Immediate };
+    [[nodiscard]] std::expected<std::shared_ptr<Object>, StarException>
+    create_for_placement_(World const& world, String const& objectName, Vec2I const& position,
+                          Direction direction, Json const& parameters,
+                          std::function<std::expected<bool, StarException>(RectI const&)> const&
+                              prepareTerrain,
+                          Placement placement) const;
 
     // Item catalog construction already owns these resources. Ordinary object
     // lookups acquire them only on a cache miss that reaches orientation parsing.

@@ -86,9 +86,9 @@ public:
                               prepareTerrain = {}) const;
 private:
     [[nodiscard]]
-    std::expected<List<std::shared_ptr<Item>>, StarException>
+    std::expected<void, StarException>
     create_treasure_(String const& treasurePool, float level, std::uint64_t seed,
-                     StringSet& activePools,
+                     StringSet& activePools, List<std::shared_ptr<Item>>& treasureItems,
                      std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog) const;
 
     using TreasureEntry = std::variant<String, ItemDescriptor>;

@@ -174,8 +174,13 @@ and player arrival still finish the requested region immediately.
 
 If a dungeon needs to find a resident before anyone visits it (for example, a
 quest looks up an ID assigned by `init`), set `"deferDungeonActors": false`
-in its `.dungeon` **metadata**. Per-instance overrides beyond `persistent` and
-NPCs configured with `keepAlive` already use immediate spawning. The flag
+in its `.dungeon` **metadata**. In addition to `persistent`, NPC brushes may
+tune these `scriptConfig` fields without forcing immediate spawning:
+`noticePlayersRadius`, `guard.patrolDistance`, `merchant` (`storeRadius`,
+`categories`, `priceVarianceRange`, `numItems`), `sit` (`searchRadius`,
+`moveTimeLimit`), `sleep` (`searchRadius`, `moveToBedTimeLimit`) and
+`work.searchDistance`. Other overrides, explicit identities and NPCs configured
+with `keepAlive` still use immediate spawning. The flag
 affects new placements only. Back up worlds before opening them in older
 engines: they do not know about residents still waiting in world metadata.
 

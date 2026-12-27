@@ -69,6 +69,14 @@ enum class Detail {
     Brush,
     PartScan,
     Prefetch,
+    Layout,
+    Clear,
+    Wiring,
+    Drops,
+    Liquids,
+    Variant,
+    ResidentSave,
+    Audit,
     // These nested details partition the existing Lua component self time.
     LuaContext,
     LuaScripts,
@@ -114,6 +122,15 @@ struct Details {
     std::uint64_t layoutHits{}, layoutBuilds{}, denseGids{}, layerBytes{}, tileReuses{};
     std::uint64_t declaredParts{}, compiledParts{}, prefetchGroups{}, prefetched{};
     Clock::duration prefetchWork{};
+    std::uint64_t layoutGroups{}, layoutParts{}, helperParts{}, tunedResidents{};
+    Clock::duration layoutWork{};
+    struct Building {
+        std::string name;
+        int x, y;
+        std::size_t parts, modified;
+        std::uint64_t marked{}, front{}, back{}, digest{};
+    };
+    std::span<Building> buildings;
 
     struct MicroPlacement {
         std::string dungeon;

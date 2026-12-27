@@ -14,6 +14,7 @@ import star.json;
 import star.liquid_types;
 import star.material_types;
 import star.micro_dungeon;
+import star.random;
 import star.rect;
 import star.set;
 import star.world_generation;
@@ -195,7 +196,8 @@ const GameTestRegistration CONNECTOR_PLACEMENT(
                                                    {"playerstart", "true"},
                                                    {"allowOverdrawing", "true"}}}};
         auto map = [&](String const& name, std::initializer_list<ConnectorTile> connectors,
-                       Vec2I paint = {}, bool overdraw = false) {
+                       Vec2I paint = {}, bool overdraw = false,
+                       std::initializer_list<Vec2I> extraPaint = {}) {
             auto layer = [](Vec2I pos, std::size_t gid) {
                 return JsonObject{{"type", "tilelayer"},
                                   {"name", "front"},
@@ -206,6 +208,8 @@ const GameTestRegistration CONNECTOR_PLACEMENT(
                                   {"data", JsonArray{gid}}};
             };
             JsonArray layers{layer(paint, overdraw ? 2 : 1)};
+            for (auto const& pos : extraPaint)
+                layers.push_back(layer(pos, 1));
             for (auto const& connector : connectors) {
                 auto const index = tileProperties.size();
                 tileProperties[String(std::to_string(index))] =
@@ -295,6 +299,29 @@ const GameTestRegistration CONNECTOR_PLACEMENT(
             !definition("alias_dungeon", 200, "edge_anchor",
                         {part("edge_anchor", true), part("edge_alias")}))
             return;
+        if (!map("occupied_anchor", {{"left", {-1, 0}, "any", true},
+                                      {"right", {1, 0}, "any", true},
+                                      {"backtrack", {2, 0}, "any", true},
+                                      {"adjacent", {3, 0}, "any", true}}) ||
+            !map("occupied_left", {{"left", {}}}, {}, false, {{1, 0}}) ||
+            !map("occupied_right", {{"right", {}}}) ||
+            !map("occupied_backtrack", {{"backtrack", {}}}, {}, false, {{-1, 0}}) ||
+            !map("occupied_adjacent", {{"adjacent", {}}}) ||
+            !definition("connector_occupied", 10, "occupied_anchor",
+                        {part("occupied_anchor"), part("occupied_left"), part("occupied_right"),
+                         part("occupied_backtrack"), part("occupied_adjacent")}))
+            return;
+        auto weighted = part("draw_high");
+        weighted["chance"] = 2.5f;
+        if (!map("draw_anchor", {{"draw", {3, 0}, "any", true}}) ||
+            !map("draw_collision", {{"draw", {}}}, {-3, 0}) ||
+            !map("draw_low", {{"draw", {}}}) || !map("draw_high", {{"draw", {}}}, {1, 0}) ||
+            !definition("connector_equal", 10, "draw_anchor",
+                        {part("draw_anchor"), part("draw_collision"), part("draw_low"),
+                         part("draw_high")}) ||
+            !definition("connector_weighted", 10, "draw_anchor",
+                        {part("draw_anchor"), part("draw_collision"), part("draw_low"), weighted}))
+            return;
         auto const tileCount = tileProperties.size();
         if (!put("connector_test_tiles.json",
                  JsonObject{{"tilecount", tileCount},
@@ -336,6 +363,53 @@ const GameTestRegistration CONNECTOR_PLACEMENT(
         expectPainted("connector_radius_one", {10, 11}, {{10, 10}, {11, 11}, {10, 11}});
         expectPainted("connector_radius_negative", {10, 11}, {{10, 10}});
         expectPainted("connector_limits", {FIRST, 1}, {{FIRST, 0}, {-1, 1}, {FIRST, 6}});
+        // A second layer collides first with the anchor at (-1,7), then with
+        // the newly placed (0,7). Other tiles in both blocks must remain free.
+        expectPainted("connector_occupied", {-1, 8}, {{-1, 7}, {0, 7}, {2, 7}});
+
+        // Compare forced placement against the original ordered roulette,
+        // including draws that first select the part overlapping the anchor.
+        for (String const& name : std::array<String, 2>{"connector_equal", "connector_weighted"}) {
+            bool retried = false;
+            for (std::uint64_t seed = 1; seed <= 16; ++seed) {
+                auto generator = DungeonGenerator::create(**root, name, seed, 0, 41);
+                if (!check_result(fixture, generator, "create draw generator"))
+                    return;
+                auto graph = generator->definition();
+                if (!check_result(fixture, graph, "load draw graph"))
+                    return;
+                auto const& parts = graph->get().parts();
+                auto const& anchor = *parts.find("draw_anchor")->second;
+                std::vector<std::reference_wrapper<dungeon::Part const>> remaining;
+                for (auto const& [partName, candidate] : parts)
+                    if (partName != anchor.name())
+                        remaining.push_back(std::cref(*candidate));
+                RandomSource random(seed);
+                Vec2I const origin{20, 20};
+                Vec2I selected;
+                do {
+                    float distribution = 0;
+                    for (auto candidate : remaining)
+                        distribution += candidate.get().chance();
+                    float pick = random.uniform_float() * distribution;
+                    auto choice = remaining.begin();
+                    while (choice + 1 != remaining.end() && (pick -= choice->get().chance()) > 0)
+                        ++choice;
+                    selected = origin + Vec2I{3, 0} + choice->get().occupied_offsets().front();
+                    remaining.erase(choice);
+                    retried |= selected == origin;
+                } while (selected == origin);
+
+                RecordingConnectorWorld facade(**world);
+                dungeon::DungeonGeneratorWriter writer(**root, facade, {}, {});
+                auto result = generator->build_dungeon(anchor, origin, writer, true);
+                if (!check_result(fixture, result, "draw from connector options"))
+                    return;
+                fixture.check(result->modifiedTiles == Set<Vec2I>{origin, selected},
+                              name.utf8() + ": preserve seeded draw order after rejection");
+            }
+            fixture.check(retried, name.utf8() + ": exercise a rejected first draw");
+        }
 
         RecordingConnectorWorld invalid(**world);
         fixture.check(!generate(invalid, "connector_radius_one", {LAST, 11}),

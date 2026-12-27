@@ -53,6 +53,10 @@ import star.plant_database;
 import star.plant_drop;
 import star.universe_client;
 import star.world_client;
+import star.dungeon_generator;
+import star.wiring;
+import star.world;
+import star.world_generation;
 import star.world_server;
 import star.net_packets;
 import star.warping;
@@ -860,6 +864,66 @@ const GameTestRegistration OBJECT_EFFECTIVE_ORIENTATION(
         EXPECT_TRUE(warnings->message.contains((*directory).utf8()));
     });
 
+const GameTestRegistration OBJECT_DUNGEON_WIRING(
+    "ObjectDatabase", "DungeonPlacementKeepsWrappedNodeIndicesAndLiveOrientations",
+    [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto isolated = effect_test_root(fixture, *directory, {{"dungeon-relay.object", R"({
+          "objectName":"dungeon-relay","hasObjectItem":false,
+          "orientations":[
+            {"imageLayers":[],"direction":"left","spaces":[[0,0]]},
+            {"imageLayers":[],"direction":"right","spaces":[[0,0],[1,0]]}
+          ]
+        })"}}, true);
+        ASSERT_TRUE(isolated) << isolated.error().what();
+        auto& root = **isolated;
+        auto storage = File::ephemeral_file(root.random());
+        ASSERT_TRUE(storage);
+        auto created = WorldServer::create(root, Vec2U(128, 128), std::move(*storage));
+        ASSERT_TRUE(created) << created.error().what();
+        auto& world = **created;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        ASSERT_TRUE(world.generate_region({{120, 60}, {136, 68}}));
+        world.set_tile_protection_enabled(false);
+
+        DungeonGeneratorWorld facade(world, false);
+        dungeon::DungeonGeneratorWriter writer(root, facade, {}, {});
+        Json const node = JsonArray{0, 1};
+        writer.place_object({-3, 64}, "dungeon-relay", Direction::Right,
+                            JsonObject{{"outputNodes", JsonArray{node, node}}});
+        writer.place_object({1, 64}, "dungeon-relay", Direction::Left,
+                            JsonObject{{"inputNodes", JsonArray{node}}});
+        writer.request_wire({-3, 65}, "relay", false);
+        writer.request_wire({1, 65}, "relay", false);
+        writer.finish_part();
+        auto flushed = writer.flush();
+        ASSERT_TRUE(flushed) << flushed.error().what();
+        auto outputs = world.at_tile<Object>({125, 64});
+        auto inputs = world.at_tile<Object>({1, 64});
+        ASSERT_TRUE(outputs && outputs->size() == 1);
+        ASSERT_TRUE(inputs && inputs->size() == 1);
+        EXPECT_EQ(outputs->front()->spaces(), (List<Vec2I>{{0, 0}, {1, 0}}));
+        auto sources = inputs->front()->connections_for_node({WireDirection::Input, 0});
+        ASSERT_TRUE(sources) << sources.error().what();
+        EXPECT_EQ(*sources, (List<WireConnection>{{{125, 64}, 0}, {{125, 64}, 1}}));
+        for (std::size_t i = 0; i < 2; ++i) {
+            auto target = outputs->front()->connections_for_node({WireDirection::Output, i});
+            ASSERT_TRUE(target) << target.error().what();
+            EXPECT_EQ(*target, (List<WireConnection>{{{1, 64}, 0}}));
+        }
+
+        // General callers may hold a placement and change its facing before registration.
+        auto objects = root.content().get<ObjectDatabase>();
+        ASSERT_TRUE(objects);
+        auto staged = (*objects)->create_for_placement(world, "dungeon-relay", {4, 64},
+                                                       Direction::Right);
+        ASSERT_TRUE(staged && *staged);
+        (*staged)->set_direction(Direction::Left);
+        ASSERT_TRUE(world.add_entity(*staged));
+        EXPECT_EQ((*staged)->spaces(), (List<Vec2I>{{0, 0}}));
+    });
+
 const GameTestRegistration OBJECT_PLACEHOLDER_RECOVERY(
     "ObjectDatabase", "RestoresMissingModObjectFromSavedPlaceholder", [](GameTest& fixture) {
         TestDirectory directory(fixture.root().random());
@@ -1056,7 +1120,8 @@ const GameTestRegistration OBJECT_TREASURE_CONSUMERS(
                 (*objects)->create_object("woodenchest",
                                           JsonObject{{"scripts", JsonArray{}},
                                                      {"slotCount", 3},
-                                                     {"initialItems", JsonArray{"plantfibre"}},
+                                                     {"initialItems",
+                                                      JsonArray{"plantfibre", "plantfibre"}},
                                                      {"treasureSeed", 123},
                                                      {"treasurePools",
                                                       hasPool ? JsonArray{"objectTreasureProbe"}
@@ -1081,6 +1146,7 @@ const GameTestRegistration OBJECT_TREASURE_CONSUMERS(
             ASSERT_EQ(slots.size(), 3u);
             ASSERT_TRUE(slots[0]);
             EXPECT_EQ(slots[0]->name(), String("plantfibre"));
+            EXPECT_EQ(slots[0]->count(), 2u);
             if (hasPool) {
                 ASSERT_TRUE(slots[1]);
                 EXPECT_EQ(slots[1]->name(), String("bandage"));

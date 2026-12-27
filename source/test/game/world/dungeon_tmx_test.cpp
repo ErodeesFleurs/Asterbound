@@ -7,6 +7,7 @@ import star.format;
 import star.game_test;
 import star.game_types;
 import star.json;
+import star.liquid_types;
 import star.list;
 import star.map;
 import star.material_database;
@@ -1043,6 +1044,156 @@ const GameTestRegistration WRITER_RESET(
         auto emptyFlush = writer.flush();
         fixture.check(emptyFlush && emptyFlush->empty(),
                       "discard the failed build's remaining staging");
+    });
+
+const GameTestRegistration WRITER_BATCHES(
+    "DungeonWriterTest", "BatchedLayersKeepWrappedOrderLiquidSourcesAndCollisionHalos",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto materials = root.content().get<MaterialDatabase>();
+        ASSERT_TRUE(materials);
+        auto dirt = (*materials)->material_id("dirt");
+        auto grass = (*materials)->mod_id("grass");
+        ASSERT_TRUE(dirt && grass);
+        auto storage = File::ephemeral_file(root.random());
+        ASSERT_TRUE(storage);
+        auto world = WorldServer::create(root, Vec2U{128, 128}, std::move(*storage));
+        ASSERT_TRUE(world);
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        RectI region({-4, 24}, {12, 40});
+        ASSERT_TRUE((*world)->generate_region(region));
+
+        Vec2I const upper{-1, 35}, lower{127, 29}, source{7, 32}, blocked{8, 32};
+        for (bool batch : {false, true}) {
+            SCOPED_TRACE(batch);
+            DungeonGeneratorWorld facade(**world, false);
+            if (batch)
+                facade.enable_tile_batches();
+            DungeonGeneratorWriter writer(root, facade, {}, {});
+            for (auto pos : {upper, lower, source, blocked}) {
+                auto cell = (*world)->modify_server_tile(pos);
+                ASSERT_TRUE(cell && *cell);
+                auto& tile = (*cell)->get();
+                tile.foreground = pos == blocked ? *dirt : EMPTY_MATERIAL_ID;
+                tile.background = EMPTY_MATERIAL_ID;
+                tile.foregroundMod = tile.backgroundMod = NO_MOD_ID;
+                tile.foregroundModHueShift = tile.backgroundModHueShift = 0;
+                tile.dungeonId = NO_DUNGEON_ID;
+                tile.update_collision(pos == blocked ? CollisionKind::Block : CollisionKind::None);
+                tile.liquid = pos == source ? LiquidStore::endless(1, 2.0f)
+                                            : LiquidStore::filled(1, 0.75f);
+            }
+            ASSERT_TRUE((*world)->collision_blocks_satisfy(
+                region, [](CollisionBlock const&) -> std::expected<bool, StarException> {
+                    return false;
+                }));
+
+            // Two x images of the same column restart at a lower row. Both
+            // runs must invalidate the neighboring sector on the far side.
+            writer.set_foreground_material(upper, *dirt, 7, 1);
+            writer.set_foreground_material(lower, *dirt, 8, 2);
+            writer.set_foreground_material({127, 35}, *dirt, 9, 3);
+            writer.set_background_material(upper, *dirt, 10, 4);
+            writer.set_foreground_mod(upper, *grass, 31);
+            writer.set_background_mod(upper, *grass, 42);
+            writer.set_dungeon_id(upper, 51);
+            writer.set_dungeon_id({127, 35}, 52);
+            writer.set_background_material(source, *dirt, 1, 0);
+            writer.set_background_material(blocked, *dirt, 2, 0);
+            writer.set_background_mod(source, *grass, 43);
+            writer.set_dungeon_id(source, 53);
+            ASSERT_TRUE(writer.flush());
+
+            auto painted = (*world)->get_server_tile(upper);
+            ASSERT_TRUE(painted);
+            auto const& tile = painted->get();
+            EXPECT_EQ(tile.foreground, *dirt);
+            EXPECT_EQ(tile.foregroundHueShift, 9);
+            EXPECT_EQ(tile.foregroundColorVariant, 3);
+            EXPECT_EQ(tile.background, *dirt);
+            EXPECT_EQ(tile.backgroundHueShift, 10);
+            EXPECT_EQ(tile.backgroundColorVariant, 4);
+            EXPECT_EQ(tile.foregroundMod, *grass);
+            EXPECT_EQ(tile.foregroundModHueShift, 31);
+            EXPECT_EQ(tile.backgroundMod, *grass);
+            EXPECT_EQ(tile.backgroundModHueShift, 42);
+            EXPECT_EQ(tile.dungeonId, 52);
+            EXPECT_EQ(tile.liquid.liquid, EMPTY_LIQUID_ID);
+            EXPECT_EQ(tile.get_collision(), CollisionKind::Block);
+            for (int y : {29, 35}) {
+                auto neighbor = (*world)->get_server_tile({0, y});
+                ASSERT_TRUE(neighbor);
+                EXPECT_TRUE(neighbor->get().collisionCacheDirty);
+            }
+            auto spring = (*world)->get_server_tile(source);
+            auto solid = (*world)->get_server_tile(blocked);
+            ASSERT_TRUE(spring && solid);
+            EXPECT_TRUE(spring->get().liquid.source);
+            EXPECT_EQ(spring->get().liquid.pressure, 2.0f);
+            EXPECT_EQ(spring->get().backgroundModHueShift, 43);
+            EXPECT_EQ(spring->get().dungeonId, 53);
+            EXPECT_EQ(solid->get().liquid.level, 0.75f);
+            if (batch)
+                EXPECT_FALSE(spring->get().collisionCacheDirty);
+        }
+    });
+
+const GameTestRegistration WRITER_BATCH_PREFIX(
+    "DungeonWriterTest", "FailedBatchPublishesEarlierCollisionButNotModsOrMarks",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto materials = root.content().get<MaterialDatabase>();
+        ASSERT_TRUE(materials);
+        auto dirt = (*materials)->material_id("dirt");
+        auto grass = (*materials)->mod_id("grass");
+        ASSERT_TRUE(dirt && grass);
+        MaterialId missing = 1;
+        while (is_real_material(missing) && (*materials)->is_valid_material_id(missing))
+            ++missing;
+        ASSERT_TRUE(is_real_material(missing));
+        auto storage = File::ephemeral_file(root.random());
+        ASSERT_TRUE(storage);
+        auto world = WorldServer::create(root, Vec2U{128, 128}, std::move(*storage));
+        ASSERT_TRUE(world);
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        RectI region({28, 28}, {36, 36});
+        ASSERT_TRUE((*world)->generate_region(region));
+        Vec2I const first{31, 31}, bad{32, 32}, later{33, 33};
+        for (auto pos : {first, bad, later}) {
+            auto cell = (*world)->modify_server_tile(pos);
+            ASSERT_TRUE(cell && *cell);
+            auto& tile = (*cell)->get();
+            tile.foreground = EMPTY_MATERIAL_ID;
+            tile.update_collision(CollisionKind::None);
+            tile.dungeonId = 12;
+        }
+        ASSERT_TRUE((*world)->collision_blocks_satisfy(
+            region, [](CollisionBlock const&) -> std::expected<bool, StarException> {
+                return false;
+            }));
+        DungeonGeneratorWorld facade(**world, false);
+        facade.enable_tile_batches();
+        DungeonGeneratorWriter writer(root, facade, {}, {});
+        writer.set_foreground_material(first, *dirt, 1, 0);
+        writer.set_foreground_material(bad, missing, 2, 0);
+        writer.set_foreground_material(later, *dirt, 3, 0);
+        writer.set_background_material(later, *dirt, 4, 0);
+        writer.set_foreground_mod(first, *grass, 5);
+        writer.set_dungeon_id(first, 13);
+        ASSERT_FALSE(writer.flush());
+        auto applied = (*world)->get_server_tile(first);
+        auto failed = (*world)->get_server_tile(bad);
+        auto pending = (*world)->get_server_tile(later);
+        auto neighbor = (*world)->get_server_tile({32, 31});
+        ASSERT_TRUE(applied && failed && pending && neighbor);
+        EXPECT_EQ(applied->get().get_collision(), CollisionKind::Block);
+        EXPECT_TRUE(neighbor->get().collisionCacheDirty);
+        EXPECT_EQ(applied->get().foregroundMod, NO_MOD_ID);
+        EXPECT_EQ(applied->get().dungeonId, 12);
+        EXPECT_EQ(failed->get().foreground, missing);
+        EXPECT_EQ(failed->get().get_collision(), CollisionKind::None);
+        EXPECT_EQ(pending->get().foreground, EMPTY_MATERIAL_ID);
+        EXPECT_EQ(pending->get().background, *dirt);
     });
 
 const GameTestRegistration WRITER_EDGES(

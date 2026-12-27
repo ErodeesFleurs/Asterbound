@@ -2340,6 +2340,81 @@ const GameTestRegistration PARTITION_SAMPLING_INVALIDATION(
         checkSurface(false);
     });
 
+const GameTestRegistration WRAPPED_FOUNDATION_CACHE(
+    "WorldTemplate", "WrappedFoundationEditsPreserveUnrelatedSamples", [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        ASSERT_TRUE(write_test_assets(overlay, {{"preload.config", "[]"},
+                                                {"world_template.config",
+                                                 R"({"blockCacheSize":65536,"customTerrainBlendSize":2,
+                                                     "customTerrainBlendWeight":100})"}}));
+        auto settings = private_root_settings(fixture.root_settings(), *directory);
+        settings.assetDirectories.clear();
+        settings.assetSources = {overlay};
+        auto root = Root::create(std::move(settings));
+        ASSERT_TRUE(root) << root.error().what();
+        Vec2U const size{513, 97};
+        auto world = WorldTemplate::create(**root, size);
+        ASSERT_TRUE(world) << world.error().what();
+        auto layout = WorldLayout::create(
+            **root, weighting_layout_store(size, 0, {weighting_layer(0, {WorldRegion{}.to_json()})}));
+        ASSERT_TRUE(layout) << layout.error().what();
+        (*world)->set_world_layout(std::move(*layout));
+        (*world)->enable_sampling_profile();
+
+        auto check = [&](int x, int y, bool solid) {
+            auto block = (*world)->block_info(x, y);
+            ASSERT_TRUE(block) << block.error().what();
+            EXPECT_EQ(block->terrain, solid) << x << "," << y;
+        };
+        auto unchanged = [&] {
+            check(8, 32, false);
+            check(0, 45, false);
+            check(256, 32, false);
+        };
+        auto checkReuse = [&] {
+            (void)(*world)->take_sampling_stats();
+            unchanged();
+            EXPECT_EQ((*world)->take_sampling_stats().hits, 3u);
+        };
+        unchanged();
+        for (int x : {-3, -1, 0, 3})
+            check(x, 32, false);
+        check(0, 35, false);
+
+        (*world)->add_custom_terrain_region(PolyF(RectF(-2, 30, 2, 34)));
+        checkReuse();
+        for (int x : {510, 512, 513, 516})
+            check(x, 32, true);
+        check(0, 35, true);
+
+        // The space mark cancels the solid center in both images, not the east skirt.
+        (*world)->add_custom_space_region(PolyF(RectF(511, 31, 513, 33)));
+        checkReuse();
+        check(-1, 32, false);
+        check(0, 32, false);
+        check(3, 32, true);
+        auto saved = (*world)->store();
+        ASSERT_TRUE(saved) << saved.error().what();
+        auto restored = WorldTemplate::create(**root, *saved);
+        ASSERT_TRUE(restored) << restored.error().what();
+        for (int x = -4; x <= 4; ++x) {
+            for (int y = 28; y <= 36; ++y) {
+                auto live = (*world)->block_info(x, y);
+                auto cold = (*restored)->block_info(x + 513, y);
+                ASSERT_TRUE(live && cold);
+                EXPECT_EQ(live->to_json(), cold->to_json()) << x << "," << y;
+            }
+        }
+
+        (*world)->clear_custom_terrains();
+        checkReuse();
+        check(3, 32, false);
+        check(0, 35, false);
+    });
+
 const GameTestRegistration BIOME_MIXED_SITES(
     "WorldTemplate", "MixedDistributionsKeepOneWinnerAndOnlySampleEligibleSites",
     [](GameTest& fixture) {

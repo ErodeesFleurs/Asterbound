@@ -363,7 +363,6 @@ private:
     int currentFrame_;
     bool frameClockActive_ = false;
 
-    Directives directives_;
     Directives colorDirectives_;
     String colorSuffix_;
 
@@ -374,6 +373,8 @@ private:
     NetElementFloat health_;
 
     std::size_t orientationIndex_;
+    // Only the synchronous dungeon placement path can reuse a live world probe.
+    std::size_t placementOrientation_;
     NetElementSize orientationIndexNetState_;
     NetElementHashMap<String, String> netImageKeys_;
     StringMap<String> imageKeys_;

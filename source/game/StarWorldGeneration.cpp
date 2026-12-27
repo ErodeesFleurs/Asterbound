@@ -10,6 +10,7 @@ import star.game_types;
 import star.material_types;
 import star.poly;
 import star.list;
+import star.small_vector;
 import star.bi_map;
 import star.math_common;
 import star.format;
@@ -690,6 +691,176 @@ std::expected<void, StarException> DungeonGeneratorWorld::mark_space(PolyF const
     return {};
 }
 
+namespace {
+void paint_dungeon_material(ServerTile& tile, TileLayer layer,
+                            DungeonGeneratorWorldFacade::Material const& value) {
+    if (layer == TileLayer::Foreground) {
+        tile.foreground = value.material;
+        tile.foregroundHueShift = value.hueshift;
+        tile.foregroundColorVariant = value.colorVariant;
+        tile.foregroundMod = NO_MOD_ID;
+        tile.foregroundModHueShift = {};
+    } else {
+        tile.background = value.material;
+        tile.backgroundHueShift = value.hueshift;
+        tile.backgroundColorVariant = value.colorVariant;
+        tile.backgroundMod = NO_MOD_ID;
+        tile.backgroundModHueShift = {};
+    }
+}
+
+void paint_dungeon_mod(ServerTile& tile, TileLayer layer, DungeonGeneratorWorldFacade::Mod value) {
+    if (layer == TileLayer::Foreground) {
+        tile.foregroundMod = value.mod;
+        tile.foregroundModHueShift = value.hueshift;
+    } else {
+        tile.backgroundMod = value.mod;
+        tile.backgroundModHueShift = value.hueshift;
+    }
+}
+
+// The writer walks x, then y. Merge overlapping halos up each column and
+// adjacent columns of equal height, never spanning a gap across the world seam.
+class DungeonCollisionChanges {
+    ServerTileSectorArray& tiles_;
+    RectI column_ = RectI::null();
+    RectI region_ = RectI::null();
+
+    void finish_column_() {
+        if (column_.is_null())
+            return;
+        if (!region_.is_null() && region_.x_max() == column_.x_min() &&
+            region_.y_min() == column_.y_min() && region_.y_max() == column_.y_max()) {
+            region_.set_x_max(column_.x_max());
+        } else {
+            world_impl::invalidate_collision_cache(tiles_, region_);
+            region_ = column_;
+        }
+    }
+public:
+    explicit DungeonCollisionChanges(ServerTileSectorArray& tiles) : tiles_(tiles) {}
+
+    void add(Vec2I const& pos) {
+        constexpr int GAP = 2 * CollisionGenerator::BLOCK_INFLUENCE_RADIUS;
+        if (!column_.is_null() && column_.x_min() == pos[0] && pos[1] >= column_.y_max() &&
+            pos[1] - column_.y_max() <= GAP) {
+            column_.set_y_max(pos[1] + 1);
+        } else {
+            finish_column_();
+            column_ = RectI::with_size(pos, {1, 1});
+        }
+    }
+
+    ~DungeonCollisionChanges() {
+        // Publish the committed prefix even if a later material lookup failed.
+        finish_column_();
+        world_impl::invalidate_collision_cache(tiles_, region_);
+    }
+};
+}  // namespace
+
+void DungeonGeneratorWorld::notify_tile_(Vec2I const& position) {
+    worldServer_.liquidEngine_->visit_location(position);
+    worldServer_.replication_.queue_tile(*worldServer_.worldState_.tiles, position);
+}
+
+std::expected<void, StarException>
+DungeonGeneratorWorld::write_materials(WorldGeometry const& geometry, TileLayers const& layers,
+                                        TileLayer layer) {
+    if (!tileBatches_)
+        return DungeonGeneratorWorldFacade::write_materials(geometry, layers, layer);
+
+    bool front = layer == TileLayer::Foreground;
+    auto const& writes = front ? layers.foreground : layers.background;
+    if (writes.empty() || !worldServer_.has_world_permission(WorldPermissionType::Build))
+        return {};
+
+    auto& tiles = *worldServer_.worldState_.tiles;
+    DungeonCollisionChanges changed(tiles);
+    std::shared_ptr<MaterialDatabase const> materials;
+    auto back = layers.background.begin();
+    for (auto const& [pos, value] : writes) {
+        auto wrapped = geometry.xwrap(pos);
+        auto cell = tiles.modify_tile(wrapped);
+        if (!cell)
+            continue;
+
+        // No callbacks between these layers. A matching background command
+        // already queued both notifications; aliases still apply in brush order.
+        if (front)
+            while (back != layers.background.end() && back->first < pos)
+                ++back;
+        if (!front || back == layers.background.end() || back->first != pos)
+            notify_tile_(wrapped);
+
+        if (!materials) {
+            auto loaded = worldServer_.services().content.get<MaterialDatabase>();
+            if (!loaded)
+                return std::unexpected(std::move(loaded.error()));
+            materials = std::move(*loaded);
+        }
+        auto& tile = cell->get();
+        if (auto cleared = worldServer_.modify_liquid_(tile, wrapped, EMPTY_LIQUID_ID, 0, false,
+                                                       *materials);
+            !cleared)
+            return std::unexpected(std::move(cleared.error()));
+
+        paint_dungeon_material(tile, layer, value);
+        if (front) {
+            auto kind = materials->material_collision_kind(value.material);
+            if (!kind)
+                return std::unexpected(std::move(kind.error()));
+            if (tile.update_collision(*kind))
+                changed.add(wrapped);
+        }
+    }
+    return {};
+}
+
+std::expected<void, StarException>
+DungeonGeneratorWorld::write_mods(WorldGeometry const& geometry, TileLayers const& layers) {
+    if (!tileBatches_)
+        return DungeonGeneratorWorldFacade::write_mods(geometry, layers);
+    if ((layers.foregroundMods.empty() && layers.backgroundMods.empty()) ||
+        !worldServer_.has_world_permission(WorldPermissionType::Build))
+        return {};
+
+    auto& tiles = *worldServer_.worldState_.tiles;
+    auto apply = [&](TileLayer layer, Map<Vec2I, Mod> const& mods) {
+        for (auto const& [pos, value] : mods) {
+            auto wrapped = geometry.xwrap(pos);
+            if (auto cell = tiles.modify_tile(wrapped)) {
+                if (!layers.foreground.contains(pos) && !layers.background.contains(pos) &&
+                    (layer == TileLayer::Foreground || !layers.foregroundMods.contains(pos)))
+                    notify_tile_(wrapped);
+                paint_dungeon_mod(cell->get(), layer, value);
+            }
+        }
+    };
+    apply(TileLayer::Foreground, layers.foregroundMods);
+    apply(TileLayer::Background, layers.backgroundMods);
+    return {};
+}
+
+std::expected<void, StarException>
+DungeonGeneratorWorld::write_dungeon_ids(Map<Vec2I, DungeonId> const& ids) {
+    if (!tileBatches_)
+        return DungeonGeneratorWorldFacade::write_dungeon_ids(ids);
+    if (ids.empty() || !worldServer_.has_world_permission(WorldPermissionType::Build))
+        return {};
+
+    // Entity placement can run scripts between painting and marking. Publish
+    // these edits separately, preserving the original unwrapped notification.
+    auto& tiles = *worldServer_.worldState_.tiles;
+    for (auto const& [position, id] : ids) {
+        if (auto cell = tiles.modify_tile(position)) {
+            notify_tile_(position);
+            cell->get().dungeonId = id;
+        }
+    }
+    return {};
+}
+
 std::expected<void, StarException>
 DungeonGeneratorWorld::set_foreground_material(Vec2I const& position, MaterialId material,
                                                MaterialHue hueShift,
@@ -704,11 +875,7 @@ DungeonGeneratorWorld::set_foreground_material(Vec2I const& position, MaterialId
                 !operationResult)
                 return operationResult;
         }
-        tile->get().foreground = material;
-        tile->get().foregroundHueShift = hueShift;
-        tile->get().foregroundColorVariant = colorVariant;
-        tile->get().foregroundMod = NO_MOD_ID;
-        tile->get().foregroundModHueShift = MaterialHue();
+        paint_dungeon_material(tile->get(), TileLayer::Foreground, {material, hueShift, colorVariant});
         auto materialDatabaseResult = services.content.get<MaterialDatabase>();
         if (!materialDatabaseResult)
             return std::unexpected(std::move(materialDatabaseResult.error()));
@@ -735,11 +902,7 @@ DungeonGeneratorWorld::set_background_material(Vec2I const& position, MaterialId
                 !operationResult)
                 return operationResult;
         }
-        tile->get().background = material;
-        tile->get().backgroundHueShift = hueShift;
-        tile->get().backgroundColorVariant = colorVariant;
-        tile->get().backgroundMod = NO_MOD_ID;
-        tile->get().backgroundModHueShift = MaterialHue();
+        paint_dungeon_material(tile->get(), TileLayer::Background, {material, hueShift, colorVariant});
     }
 
     return {};
@@ -784,9 +947,12 @@ std::expected<void, StarException> DungeonGeneratorWorld::place_object(Vec2I con
     auto objectDatabaseResult = binding.snapshot().get<ObjectDatabase>();
     if (!objectDatabaseResult)
         return std::unexpected(std::move(objectDatabaseResult.error()));
-    auto objectResult =
-        (*objectDatabaseResult)
-            ->create_for_placement(worldServer_, objectName, pos, direction, parameters, prepare_);
+    // Registration follows immediately on the world thread. No other brush or
+    // script can change the support tiles before Object::init consumes this probe.
+    auto objectResult = (*objectDatabaseResult)
+                            ->create_for_placement_(worldServer_, objectName, pos, direction,
+                                                    parameters, prepare_,
+                                                    ObjectDatabase::Placement::Immediate);
     if (!objectResult) {
         // Placement also probes existing tiles and anchors. Only an object-specific
         // failure identifies the brush rather than a world or material lookup.
@@ -1066,6 +1232,47 @@ prepare_dungeon_monster(Vec2F position, MonsterDatabase const& database, Monster
     (*monster)->set_position(position);
     return std::move(*monster);
 }
+
+// Only local patrol, shop and furniture settings may accompany persistent.
+// Unknown extensions might assign an identity or start a quest at init.
+bool local_resident_settings(JsonObject const& overrides) {
+    if (overrides.size() == 1)
+        return true;
+    auto script = overrides.find("scriptConfig");
+    if (overrides.size() != 2 || script == overrides.end())
+        return false;
+    auto config = script->second.object_ref();
+    if (!config)
+        return false;
+    for (auto const& [key, value] : config->get()) {
+        if (key == "noticePlayersRadius")
+            continue;
+        auto fields = value.object_ref();
+        if (!fields)
+            return false;
+        auto only = [&](std::initializer_list<std::string_view> allowed) {
+            return std::ranges::all_of(fields->get(), [&](auto const& field) {
+                return std::ranges::contains(allowed, std::string_view(field.first.utf8()));
+            });
+        };
+        if (key == "merchant") {
+            if (!only({"storeRadius", "categories", "priceVarianceRange", "numItems"}))
+                return false;
+        } else if (key == "guard") {
+            if (!only({"patrolDistance"}))
+                return false;
+        } else if (key == "sit") {
+            if (!only({"searchRadius", "moveTimeLimit"}))
+                return false;
+        } else if (key == "sleep") {
+            if (!only({"searchRadius", "moveToBedTimeLimit"}))
+                return false;
+        } else if (key != "work" || !only({"searchDistance"})) {
+            return false;
+        }
+    }
+    return true;
+}
 }  // namespace
 
 std::expected<void, StarException> DungeonGeneratorWorld::spawn_npc(Vec2F const& position,
@@ -1078,8 +1285,8 @@ std::expected<void, StarException> DungeonGeneratorWorld::spawn_npc(Vec2F const&
     auto binding = services.content.pin();
     // Keep bespoke brushes (including identity, quest or script overrides)
     // synchronous. A sector which already completed will never finalize again.
-    auto pendingSector = [&](JsonObject const& overrides) -> std::optional<WorldStorage::Sector> {
-        if (actors_ != Actors::OnActivation || overrides.size() != 1)
+    auto pendingSector = [&]() -> std::optional<WorldStorage::Sector> {
+        if (actors_ != Actors::OnActivation || has_dungeon_identity(parameters))
             return {};
         auto& storage = *worldServer_.persistence_.storage;
         auto sector =
@@ -1142,16 +1349,22 @@ std::expected<void, StarException> DungeonGeneratorWorld::spawn_npc(Vec2F const&
         auto threatResult = worldServer_.threat_level();
         if (!threatResult)
             return std::unexpected(std::move(threatResult.error()));
+        generation::DetailScope stage(generation::Detail::Variant);
         auto variantResult = npcDatabase->generate_npc_variant(species, typeName, (*threatResult),
                                                                seed, uniqueParameters);
         if (!variantResult)
             return failed(typeName, std::move(variantResult.error()));
         auto config = variantResult->scriptConfig.object_ref();
         bool required = variantResult->keepAlive || (config && config->get().contains("uniqueId"));
-        if (variantResult->persistent && !required) {
-            if (auto sector = pendingSector(uniqueParameters))
+        if (variantResult->persistent && !required && local_resident_settings(uniqueParameters)) {
+            if (auto sector = pendingSector()) {
+                stage.next(generation::Detail::ResidentSave);
+                if (generation::gDetails && uniqueParameters.size() > 1)
+                    ++generation::gDetails->tunedResidents;
                 return defer(*sector, true, npcDatabase->write_npc_variant_to_json(*variantResult));
+            }
         }
+        stage.next(generation::Detail::ActorCreate);
         auto prepared = prepare_dungeon_npc(position, *npcDatabase, std::move(*variantResult));
         if (!prepared)
             return failed(typeName, std::move(prepared.error()), required);
@@ -1179,13 +1392,17 @@ std::expected<void, StarException> DungeonGeneratorWorld::spawn_npc(Vec2F const&
             return std::unexpected(std::move(uniqueParameters.error()));
         if (!uniqueParameters->contains("persistent"))
             (*uniqueParameters)["persistent"] = true;
-        auto sector = pendingSector(*uniqueParameters);
+        auto sector = uniqueParameters->size() == 1 ? pendingSector() : std::nullopt;
+        generation::DetailScope stage(generation::Detail::Variant);
         auto variant = (*database)->monster_variant(*typeName, *seed, std::move(*uniqueParameters));
         if (!variant)
             return failed(*typeName, std::move(variant.error()));
         bool required = has_dungeon_identity(variant->parameters);
-        if (sector && variant->persistent && !required)
+        if (sector && variant->persistent && !required) {
+            stage.next(generation::Detail::ResidentSave);
             return defer(*sector, false, (*database)->write_monster_variant_to_json(*variant));
+        }
+        stage.next(generation::Detail::ActorCreate);
         auto prepared = prepare_dungeon_monster(position, **database, std::move(*variant));
         if (!prepared)
             return failed(*typeName, std::move(prepared.error()), required);
@@ -1321,72 +1538,49 @@ DungeonGeneratorWorld::set_player_start(Vec2F const& startPosition) {
 std::expected<void, StarException>
 DungeonGeneratorWorld::connect_wire_group(List<Vec2I> const& wireGroup) {
     auto const& services = worldServer_.services();
-    List<WireConnection> outbounds;
-    List<WireConnection> inbounds;
+    SmallVector<WireConnection, 4> outbounds;
+    SmallVector<WireConnection, 4> inbounds;
 
     for (auto entry : wireGroup) {
-        bool found = false;
+        auto before = inbounds.size() + outbounds.size();
         Vec2F positionCenter = center_of_tile(entry);
         RectF bounds = {positionCenter - Vec2F(16, 16), positionCenter + Vec2F(16, 16)};
-        auto rangeValuesResult = worldServer_.query<WireEntity>(bounds);
-        if (!rangeValuesResult)
-            return std::unexpected(std::move(rangeValuesResult.error()));
-        auto rangeValues = std::move((*rangeValuesResult));
-        for (auto entity : rangeValues) {
-            for (std::size_t i = 0; i < entity->node_count(WireDirection::Input); ++i) {
-                if (auto inputNodeMatches = [&]() -> std::expected<bool, StarException> {
-                        auto nodeOffset = entity->node_position(
-                            {.direction = WireDirection::Input, .nodeIndex = i});
-                        if (!nodeOffset)
-                            return std::unexpected(std::move(nodeOffset.error()));
-                        auto condition =
-                            std::move(entity->tile_position() + (*nodeOffset) == entry);
-                        return static_cast<bool>(condition);
-                    }();
-                    !inputNodeMatches)
-                    return std::unexpected(std::move(inputNodeMatches.error()));
-                else if (*inputNodeMatches) {
-                    inbounds.push_back(
-                        WireConnection{.entityLocation = entity->tile_position(), .nodeIndex = i});
-                    found = true;
+        auto collect = [&](auto const& owner) -> std::expected<void, StarException> {
+            auto wire = as_ref<WireEntity>(*owner);
+            if (!wire)
+                return {};
+            auto const& entity = wire->get();
+            for (auto direction : {WireDirection::Input, WireDirection::Output}) {
+                auto count = entity.node_count(direction);
+                if (!count)
+                    continue;
+                auto location = entity.tile_position();
+                auto& matches = direction == WireDirection::Input ? inbounds : outbounds;
+                for (std::size_t i = 0; i < count; ++i) {
+                    auto offset = entity.node_position({.direction = direction, .nodeIndex = i});
+                    if (!offset)
+                        return std::unexpected(std::move(offset.error()));
+                    if (location + *offset == entry)
+                        matches.push_back(WireConnection{.entityLocation = location, .nodeIndex = i});
                 }
             }
-            for (std::size_t i = 0; i < entity->node_count(WireDirection::Output); ++i) {
-                if (auto outputNodeMatches = [&]() -> std::expected<bool, StarException> {
-                        auto nodeOffset = entity->node_position(
-                            {.direction = WireDirection::Output, .nodeIndex = i});
-                        if (!nodeOffset)
-                            return std::unexpected(std::move(nodeOffset.error()));
-                        auto condition =
-                            std::move(entity->tile_position() + (*nodeOffset) == entry);
-                        return static_cast<bool>(condition);
-                    }();
-                    !outputNodeMatches)
-                    return std::unexpected(std::move(outputNodeMatches.error()));
-                else if (*outputNodeMatches) {
-                    outbounds.push_back(
-                        WireConnection{.entityLocation = entity->tile_position(), .nodeIndex = i});
-                    found = true;
-                }
-            }
-        }
-        if (!found) {
+            return {};
+        };
+        if (auto scanned = worldServer_.for_each_entity(bounds, collect); !scanned)
+            return scanned;
+        if (before == inbounds.size() + outbounds.size()) {
             if (auto logged = services.logger.warn("Dungeon wire endpoint not found. {}", entry);
                 !logged)
                 return logged;
         }
     }
 
-    if (!outbounds.size() || !inbounds.size()) {
-        {
-            if (auto logged = services.logger.warn("Dungeon wires did not make a circuit.");
-                !logged)
-                return logged;
-        }
-        return {};
-    }
+    if (outbounds.empty() || inbounds.empty())
+        return services.logger.warn("Dungeon wires did not make a circuit.");
 
-    for (auto outbound : outbounds) {
+    // Connection callbacks may change the world. Resolve the first occupant at
+    // each original lookup point, including repeated inputs across outputs.
+    for (auto const& outbound : outbounds) {
         auto outputEntities = worldServer_.at_tile<WireEntity>(outbound.entityLocation);
         if (!outputEntities)
             return std::unexpected(std::move(outputEntities.error()));
@@ -1394,7 +1588,7 @@ DungeonGeneratorWorld::connect_wire_group(List<Vec2I> const& wireGroup) {
         if (!outputEntity)
             return std::unexpected(std::move(outputEntity.error()));
         auto out = std::move(outputEntity->get());
-        for (auto inbound : inbounds) {
+        for (auto const& inbound : inbounds) {
             auto inputEntities = worldServer_.at_tile<WireEntity>(inbound.entityLocation);
             if (!inputEntities)
                 return std::unexpected(std::move(inputEntities.error()));
@@ -1429,11 +1623,8 @@ DungeonGeneratorWorld::set_foreground_mod(Vec2I const& position, ModId mod, Mate
     auto tileResult = worldServer_.modify_server_tile(position);
     if (!tileResult)
         return std::unexpected(std::move(tileResult.error()));
-    auto tile = std::move((*tileResult));
-    if (tile) {
-        tile->get().foregroundMod = mod;
-        tile->get().foregroundModHueShift = hueShift;
-    }
+    if (auto tile = *tileResult)
+        paint_dungeon_mod(tile->get(), TileLayer::Foreground, {mod, hueShift});
 
     return {};
 }
@@ -1443,11 +1634,8 @@ DungeonGeneratorWorld::set_background_mod(Vec2I const& position, ModId mod, Mate
     auto tileResult = worldServer_.modify_server_tile(position);
     if (!tileResult)
         return std::unexpected(std::move(tileResult.error()));
-    auto tile = std::move((*tileResult));
-    if (tile) {
-        tile->get().backgroundMod = mod;
-        tile->get().foregroundModHueShift = hueShift;
-    }
+    if (auto tile = *tileResult)
+        paint_dungeon_mod(tile->get(), TileLayer::Background, {mod, hueShift});
 
     return {};
 }

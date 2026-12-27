@@ -292,11 +292,17 @@ std::expected<List<std::shared_ptr<Item>>, StarException> TreasureDatabase::crea
     std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog) const {
     auto binding = content_.pin();
     StringSet activePools;
-    return create_treasure_(treasurePool, level, seed, activePools, itemCatalog);
+    List<std::shared_ptr<Item>> treasureItems;
+    if (auto generated = create_treasure_(treasurePool, level, seed, activePools, treasureItems,
+                                          itemCatalog);
+        !generated)
+        return std::unexpected(std::move(generated.error()));
+    return treasureItems;
 }
 
-std::expected<List<std::shared_ptr<Item>>, StarException> TreasureDatabase::create_treasure_(
+std::expected<void, StarException> TreasureDatabase::create_treasure_(
     String const& treasurePool, float level, std::uint64_t seed, StringSet& activePools,
+    List<std::shared_ptr<Item>>& treasureItems,
     std::optional<std::reference_wrapper<ItemDatabase const>> itemCatalog) const {
     auto pool = treasurePools_.find_ref(treasurePool);
     if (!pool)
@@ -316,7 +322,6 @@ std::expected<List<std::shared_ptr<Item>>, StarException> TreasureDatabase::crea
         catalogOwner = std::move(*catalog);
         itemCatalog = std::cref(*catalogOwner);
     }
-    List<std::shared_ptr<Item>> treasureItems;
     HashSet<ItemDescriptor> previousDescriptors;
     auto selected = pool->get().get(level);
     if (!selected)
@@ -324,29 +329,37 @@ std::expected<List<std::shared_ptr<Item>>, StarException> TreasureDatabase::crea
     auto const& itemPool = selected->get();
     auto appendPool = [&](String const& name,
                           std::uint64_t childSeed) -> std::expected<void, StarException> {
-        auto contents = create_treasure_(name, level, childSeed, activePools, itemCatalog);
-        if (!contents)
-            return std::unexpected(std::move(contents.error()));
-        if (itemPool.allowDuplication && treasureItems.empty()) {
-            treasureItems = std::move(*contents);
-        } else {
-            for (auto& item : *contents)
-                if (itemPool.allowDuplication ||
-                    previousDescriptors.add(item->descriptor().singular()))
-                    treasureItems.push_back(std::move(item));
+        // Children append to the same unpublished list. Only after all their
+        // builders ran may this parent's policy filter the newly built items.
+        auto first = treasureItems.size();
+        auto generated =
+            create_treasure_(name, level, childSeed, activePools, treasureItems, itemCatalog);
+        if (!generated || itemPool.allowDuplication)
+            return generated;
+        auto next = first;
+        for (auto i = first; i != treasureItems.size(); ++i) {
+            if (previousDescriptors.add(treasureItems[i]->descriptor().singular())) {
+                if (next != i)
+                    treasureItems[next] = std::move(treasureItems[i]);
+                ++next;
+            }
         }
+        treasureItems.resize(next);
         return {};
     };
 
     unsigned int mix = 0;
+    auto const fixedLevel = itemPool.levelVariance[0] == itemPool.levelVariance[1];
     for (auto const& fillEntry : itemPool.fill) {
         if (std::holds_alternative<String>(fillEntry)) {
             if (auto added = appendPool(std::get<String>(fillEntry), seed + ++mix); !added)
                 return std::unexpected(std::move(added.error()));
         } else {
-            float itemLevel = level + itemPool.levelVariance[0] +
-                              static_random_float(seed, ++mix, "FillLevelVariance") *
-                                  (itemPool.levelVariance[1] - itemPool.levelVariance[0]);
+            ++mix;  // The variance draw owns a seed even for a fixed level.
+            float itemLevel = level + itemPool.levelVariance[0];
+            if (!fixedLevel)
+                itemLevel += static_random_float(seed, mix, "FillLevelVariance") *
+                             (itemPool.levelVariance[1] - itemPool.levelVariance[0]);
             auto fillItem = itemCatalog->get().item(std::get<ItemDescriptor>(fillEntry), itemLevel,
                                                     seed + ++mix);
             if (!fillItem)
@@ -373,10 +386,11 @@ std::expected<List<std::shared_ptr<Item>>, StarException> TreasureDatabase::crea
                 auto const& roundItem = std::get<ItemDescriptor>(poolEntry);
                 if (!itemPool.allowDuplication && !previousDescriptors.add(roundItem.singular()))
                     continue;
-                float itemLevel =
-                    level + itemPool.levelVariance[0] +
-                    static_random_float(static_random_u64(seed, i, "TreasureLevelSeedMixer"),
-                                        "PoolLevelVariance") *
+                float itemLevel = level + itemPool.levelVariance[0];
+                if (!fixedLevel)
+                    itemLevel +=
+                        static_random_float(static_random_u64(seed, i, "TreasureLevelSeedMixer"),
+                                            "PoolLevelVariance") *
                         (itemPool.levelVariance[1] - itemPool.levelVariance[0]);
                 auto item = itemCatalog->get().item(roundItem, itemLevel, seed + ++mix);
                 if (!item)
@@ -386,7 +400,7 @@ std::expected<List<std::shared_ptr<Item>>, StarException> TreasureDatabase::crea
         }
     }
 
-    return treasureItems;
+    return {};
 }
 
 std::expected<List<std::shared_ptr<Item>>, StarException>

@@ -267,21 +267,20 @@ std::expected<void, StarException> ContainerObject::init(World& world, EntityId 
                 auto items = initialItems->array_ref();
                 if (!items)
                     return std::unexpected(std::move(items.error()));
-                for (auto const& spec : items->get()) {
-                    auto itemDatabaseResult = root().content().get<ItemDatabase>();
-                    if (!itemDatabaseResult)
-                        return std::unexpected(std::move(itemDatabaseResult.error()));
-                    auto itemDatabase = std::move(*itemDatabaseResult);
-                    auto descriptorResult = ItemDescriptor::create(spec);
-                    if (!descriptorResult)
-                        return std::unexpected(std::move(descriptorResult.error()));
-                    auto descriptor = std::move(*descriptorResult);
-                    auto itemResult = itemDatabase->item(descriptor, level, ++seed);
-                    if (!itemResult)
-                        return std::unexpected(std::move(itemResult.error()));
-                    auto added = items_->add_items(std::move(*itemResult));
-                    if (!added)
-                        return std::unexpected(std::move(added.error()));
+                if (!items->get().empty()) {
+                    auto catalog = root().content().get<ItemDatabase>();
+                    if (!catalog)
+                        return std::unexpected(std::move(catalog.error()));
+                    for (auto const& spec : items->get()) {
+                        auto descriptor = ItemDescriptor::create(spec);
+                        if (!descriptor)
+                            return std::unexpected(std::move(descriptor.error()));
+                        auto item = (*catalog)->item(std::move(*descriptor), level, ++seed);
+                        if (!item)
+                            return std::unexpected(std::move(item.error()));
+                        if (auto added = items_->add_items(std::move(*item)); !added)
+                            return std::unexpected(std::move(added.error()));
+                    }
                 }
             }
             auto poolConfig = config_value("treasurePools");

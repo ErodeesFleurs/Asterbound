@@ -410,6 +410,19 @@ component starts, not installing them in Lua.
   Calls count component requests, script lists, cache operations or individual
   callback groups as appropriate, not unique entities.
 
+For large dungeons, compare `building` rows by name and position. Each records
+part bounds count, distinct modified positions, matching dungeon IDs, real
+foreground/background counts and a digest of wrapped positions, materials,
+mods, mod hues, collisions and dungeon IDs immediately after placement.
+`audit` is diagnostic overhead, not part of a normal run. `layout` selects
+world sites. `part_scan` includes the join for independent geometry, connector
+and paint plans. `building_layout` reports multi-part batches, parts in them,
+parts processed off the calling thread and summed scan work (overlaps wall
+time). `tuned_residents` counts deferred NPCs with local script settings.
+`clear`, `wiring`, `drops` and `liquids` separate the corresponding writes.
+`variant` chooses residents; `resident_save` queues them without starting scripts.
+Use runs without `-detail` for comparisons of elapsed time.
+
 `dungeon_actors` counts inhabitants deferred and activated during each phase,
 not the number still pending. Each `population` call restores one resident after
 terrain finalization. `dungeon_actor_peaks` reports independent per-resident

@@ -136,6 +136,18 @@ public:
     DungeonGeneratorWorld(WorldServer& worldServer, bool markForActivation,
                           Actors actors = Actors::Immediate, PrepareTerrain const& prepare = {});
 
+    // Initial world creation only. Live placement and recording facades keep
+    // their individual setter callbacks.
+    void enable_tile_batches() {
+        tileBatches_ = true;
+    }
+    [[nodiscard]] std::expected<void, StarException>
+    write_materials(WorldGeometry const& geometry, TileLayers const& layers, TileLayer layer) override;
+    [[nodiscard]] std::expected<void, StarException>
+    write_mods(WorldGeometry const& geometry, TileLayers const& layers) override;
+    [[nodiscard]] std::expected<void, StarException>
+    write_dungeon_ids(Map<Vec2I, DungeonId> const& ids) override;
+
     [[nodiscard]] std::expected<void, StarException> mark_region(RectI const& region) override;
     [[nodiscard]] std::expected<void, StarException> mark_terrain(PolyF const& region) override;
     [[nodiscard]] std::expected<void, StarException> mark_space(PolyF const& region) override;
@@ -189,6 +201,7 @@ public:
 
     WorldGeometry get_world_geometry() const override;
 private:
+    void notify_tile_(Vec2I const& position);
     [[nodiscard]] std::expected<void, StarException>
     place_plant_(ContentSnapshot const& content, std::shared_ptr<Plant> const& plant,
                  Vec2I const& position);
@@ -198,6 +211,7 @@ private:
 
     WorldServer& worldServer_;
     bool markForActivation_;
+    bool tileBatches_ = false;
     Actors actors_;
     PrepareTerrain prepare_;
 };

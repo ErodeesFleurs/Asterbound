@@ -341,7 +341,15 @@ std::expected<void, StarException> report(std::string_view phase, Clock::duratio
                                      "tileset",
                                      "brush",
                                      "part_scan",
-                                     "prefetch"};
+                                     "prefetch",
+                                     "layout",
+                                     "clear",
+                                     "wiring",
+                                     "drops",
+                                     "liquids",
+                                     "variant",
+                                     "resident_save",
+                                     "audit"};
         constexpr std::array LUA_DETAILS{"context", "scripts",  "cache", "cache_miss", "inherited",
                                          "setup",   "explicit", "world", "sb",         "root",
                                          "threads", "init",     "absent"};
@@ -357,6 +365,24 @@ std::expected<void, StarException> report(std::string_view phase, Clock::duratio
                 details.prefetchGroups, details.prefetched, ms(details.prefetchWork));
             !written)
             return written;
+        if (auto written = Star::print(
+                "building_layout,{},groups,{},parts,{},helper_parts,{},work_ms,{},"
+                "tuned_residents,{}\n", phase, details.layoutGroups, details.layoutParts,
+                details.helperParts, ms(details.layoutWork), details.tunedResidents);
+            !written)
+            return written;
+        for (auto& building : details.buildings) {
+            auto& name = building.name;
+            for (auto i = name.find('"'); i != std::string::npos; i = name.find('"', i + 2))
+                name.insert(i, 1, '"');
+            if (auto written = Star::print(
+                    "building,{},dungeon,\"{}\",x,{},y,{},parts,{},modified,{},marked,{},"
+                    "front,{},back,{},tile_digest,{}\n",
+                    phase, name, building.x, building.y, building.parts, building.modified,
+                    building.marked, building.front, building.back, building.digest);
+                !written)
+                return written;
+        }
         for (auto stage : generation::Details::STAGES) {
             auto const& timings = details.timings(stage);
             auto name = NAMES[std::size_t(stage)];

@@ -7,6 +7,7 @@ import star.byte_array;
 import star.casting;
 import star.format;
 import star.hash;
+import star.xx_hash;
 import star.io_device;
 import star.json;
 import star.json_codec;
@@ -3322,7 +3323,10 @@ std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& con
             bool terrestrial =
                 parameters && parameters->type() == WorldParametersType::TerrestrialWorldParameters;
 
-            auto dungeons = world.worldState_.worldTemplate->dungeons();
+            auto dungeons = [&] {
+                generation::DetailScope layout(generation::Detail::Layout);
+                return world.worldState_.worldTemplate->dungeons();
+            }();
             if (!dungeons)
                 return std::unexpected(std::move(dungeons.error()));
             for (auto const& dungeon : std::move(*dungeons)) {
@@ -3366,6 +3370,7 @@ std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& con
                             actors = Actors::OnActivation;
                     }
                     DungeonGeneratorWorld facade(world, true, actors);
+                    facade.enable_tile_batches();
                     auto generated =
                         dungeonGenerator->generate(facade, position, dungeon.blendWithTerrain,
                                                    dungeon.force);
@@ -3374,6 +3379,35 @@ std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& con
                     if (auto const& result = *generated) {
                         if (generation::gProfile)
                             ++generation::gProfile->placed;
+                        if (generation::gDetails) {
+                            generation::DetailScope audit(generation::Detail::Audit);
+                            static thread_local std::vector<generation::Details::Building> records;
+                            auto& buildings = generation::gDetails->buildings;
+                            if (buildings.empty())
+                                records.clear();
+                            auto& row = records.emplace_back(dungeon.dungeon.utf8(), position[0],
+                                position[1], result->bounds.size(), result->modifiedTiles.size());
+                            buildings = records;
+                            for (auto pos : result->modifiedTiles) {
+                                pos = world.worldState_.geometry().xwrap(pos);
+                                auto const& tile = world.worldState_.tiles->tile(pos);
+                                row.marked += tile.dungeonId == currentDungeonId;
+                                row.front += is_real_material(tile.foreground);
+                                row.back += is_real_material(tile.background);
+                                XXHash64 hash;
+                                hash_append(hash, pos[0]);
+                                hash_append(hash, pos[1]);
+                                hash_append(hash, tile.dungeonId);
+                                hash_append(hash, tile.foreground);
+                                hash_append(hash, tile.background);
+                                hash_append(hash, tile.foregroundMod);
+                                hash_append(hash, tile.backgroundMod);
+                                hash_append(hash, tile.foregroundModHueShift);
+                                hash_append(hash, tile.backgroundModHueShift);
+                                hash_append(hash, std::to_underlying(tile.get_collision()));
+                                row.digest += hash.digest();
+                            }
+                        }
                         if (definition.is_protected()) {
                             if (auto updated = world.set_tile_protection(currentDungeonId, true);
                                 !updated)

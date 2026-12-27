@@ -310,6 +310,18 @@ const GameTestRegistration DUNGEON_TMX_PAINT_PLAN(
         {"name":"always","rules":[],"overrideAllowAlways":true,"def":["tmx","offsets.json"]}
       ]
     })JSON"},
+             {"failures.dungeon", R"JSON({
+      "metadata":{"name":"failures","species":"human","anchor":["valid"]},
+      "parts":[
+        {"name":"valid","rules":[],"def":["tmx","first.json"]},
+        {"name":"firstBroken","rules":[],"def":["tmx","badgid.json"]},
+        {"name":"secondBroken","rules":[],"def":["tmx","badgid.json"]},
+        {"name":"readFailure","rules":[],"def":["tmx","missing.json"]}
+      ]
+    })JSON"},
+             {"badgid.json", R"JSON({"width":1,"height":1,"tilewidth":8,"tileheight":8,
+      "tilesets":[{"source":"/tileset.json","firstgid":1}],
+      "layers":[{"type":"tilelayer","name":"front","width":1,"height":1,"data":[42]}]})JSON"},
              {"layouts.dungeon", R"JSON({
       "metadata":{"name":"layouts","species":"human","anchor":["first"]},
       "parts":[
@@ -374,6 +386,14 @@ const GameTestRegistration DUNGEON_TMX_PAINT_PLAN(
         auto definitions = (*root)->content().get<DungeonDefinitions>();
         if (!check_dungeon_part_result(fixture, definitions, "open dungeon definitions"))
             return;
+        // Report the first bad layout even when a later asset read fails
+        // before the scans join. No partial graph may be published on retry.
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            auto failed = (*definitions)->get("failures");
+            ASSERT_FALSE(failed);
+            EXPECT_TRUE(std::string_view(failed.error().what()).contains("firstBroken"))
+                << failed.error().what();
+        }
         auto definition = (*definitions)->get("part-plan");
         if (!check_dungeon_part_result(fixture, definition,
                                        "load all test parts, including the invalid unselected "

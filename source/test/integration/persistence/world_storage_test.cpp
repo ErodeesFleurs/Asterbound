@@ -419,6 +419,9 @@ const GameTestRegistration DUNGEON_ACTOR_LIFECYCLE(
         ASSERT_TRUE(File::write_file(String(R"LUA(
             function init()
               local key = config.getParameter("uniqueId", "resident")
+              local patrol = config.getParameter("guard", {}).patrolDistance
+              if patrol then key = "patrol" .. tostring(math.floor(patrol)) end
+              if config.getParameter("merchant", {}).storeRadius == 2 then key = "shop" end
               npc.setUniqueId(key)
               world.setProperty(key, (world.getProperty(key) or 0) + 1)
             end
@@ -452,6 +455,19 @@ const GameTestRegistration DUNGEON_ACTOR_LIFECYCLE(
             auto wrapped = Vec2F(pos) + Vec2F{float(size[0]), 0};
             auto planned = dungeon.spawn_npc(wrapped, npc);
             ASSERT_TRUE(planned) << planned.error().what();
+            auto patrol = npc;
+            patrol.set("parameters", JsonObject{{"scriptConfig", JsonObject{
+                {"guard", JsonObject{{"patrolDistance", 5}}}}}});
+            ASSERT_TRUE(dungeon.spawn_npc(Vec2F(pos + Vec2I{1, 0}), patrol));
+            auto shop = npc;
+            auto tuning = Json::parse_json(R"({"scriptConfig":{
+              "noticePlayersRadius":20, "sit":{"searchRadius":8}, "sleep":{"searchRadius":12},
+              "merchant":{"storeRadius":2,"categories":{"default":["avianingredients"]},
+                          "priceVarianceRange":[0.8,1.2],"numItems":6}
+            }})");
+            ASSERT_TRUE(tuning);
+            shop.set("parameters", *tuning);
+            ASSERT_TRUE(dungeon.spawn_npc(Vec2F(pos + Vec2I{2, 0}), shop));
             ASSERT_TRUE(
                 dungeon.spawn_npc(Vec2F(pos + Vec2I{3, 0}), JsonObject{{"kind", "monster"},
                                                                        {"typeName", "poptop"},
@@ -477,6 +493,11 @@ const GameTestRegistration DUNGEON_ACTOR_LIFECYCLE(
             ASSERT_TRUE(spawned) << spawned.error().what();
             EXPECT_EQ(world->get_property("questgiver"), Json(1));
             EXPECT_NE(storage.entity_map()->unique_entity_id("questgiver"), NULL_ENTITY_ID);
+            auto bespoke = npc;
+            bespoke.set("parameters", JsonObject{{"scriptConfig", JsonObject{
+                {"guard", JsonObject{{"patrolDistance", 3}, {"customQuest", true}}}}}});
+            ASSERT_TRUE(dungeon.spawn_npc(Vec2F(pos + Vec2I{-2, 0}), bespoke));
+            EXPECT_EQ(world->get_property("patrol3"), Json(1));
         }
         auto reopen = [&]() -> std::expected<void, StarException> {
             if (auto synced = world->sync(); !synced)
@@ -499,12 +520,16 @@ const GameTestRegistration DUNGEON_ACTOR_LIFECYCLE(
         ASSERT_TRUE(resumed.load_sector(*sector));
         EXPECT_EQ(world->get_property("resident"), Json());
         ASSERT_NE(resumed.entity_map()->unique_entity_id("questgiver"), NULL_ENTITY_ID);
+        EXPECT_EQ(world->get_property("patrol5"), Json());
+        EXPECT_EQ(world->get_property("shop"), Json());
         ASSERT_TRUE(resumed.queue_sector_activation(*sector));
         ASSERT_TRUE(resumed.queue_sector_activation(*sector));
         auto activated = resumed.generate_queue(std::nullopt);
         ASSERT_TRUE(activated) << activated.error().what();
         ASSERT_TRUE(world->generate_region(RectI::with_size(pos, {1, 1})));
         EXPECT_EQ(world->get_property("resident"), Json(1));
+        EXPECT_EQ(world->get_property("patrol5"), Json(1));
+        EXPECT_EQ(world->get_property("shop"), Json(1));
         auto resident = resumed.entity_map()->unique_entity_id("resident");
         ASSERT_NE(resident, NULL_ENTITY_ID);
         EXPECT_EQ(world->entity(resident)->position()[0], float(pos[0]));

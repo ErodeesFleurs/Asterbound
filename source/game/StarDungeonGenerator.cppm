@@ -34,6 +34,7 @@ struct DungeonExceptionTag {
 using DungeonException = StarError<DungeonExceptionTag, StarException>;
 
 class DungeonDefinition;
+class DungeonGenerator;
 struct DungeonPlan;
 struct DungeonLayouts;
 class DungeonPlacementMap;
@@ -41,6 +42,62 @@ class DungeonPlacementMap;
 class DungeonGeneratorWorldFacade {
 public:
     virtual ~DungeonGeneratorWorldFacade() = default;
+
+    struct Material {
+        MaterialId material;
+        MaterialHue hueshift;
+        MaterialColorVariant colorVariant;
+    };
+
+    struct Mod {
+        ModId mod;
+        MaterialHue hueshift;
+    };
+
+    struct TileLayers {
+        Map<Vec2I, Material> const& background;
+        Map<Vec2I, Material> const& foreground;
+        Map<Vec2I, Mod> const& foregroundMods;
+        Map<Vec2I, Mod> const& backgroundMods;
+    };
+
+    // Commands stay ordered by unwrapped brush position, even when several
+    // positions wrap onto the same tile. Recording facades see every command.
+    [[nodiscard]] virtual std::expected<void, StarException>
+    write_materials(WorldGeometry const& geometry, TileLayers const& layers, TileLayer layer) {
+        bool front = layer == TileLayer::Foreground;
+        for (auto const& [pos, value] : front ? layers.foreground : layers.background) {
+            auto wrapped = geometry.xwrap(pos);
+            auto applied = front ? set_foreground_material(wrapped, value.material, value.hueshift,
+                                                           value.colorVariant)
+                                 : set_background_material(wrapped, value.material, value.hueshift,
+                                                           value.colorVariant);
+            if (!applied)
+                return applied;
+        }
+        return {};
+    }
+
+    [[nodiscard]] virtual std::expected<void, StarException>
+    write_mods(WorldGeometry const& geometry, TileLayers const& layers) {
+        for (auto const& [pos, value] : layers.foregroundMods)
+            if (auto applied = set_foreground_mod(geometry.xwrap(pos), value.mod, value.hueshift);
+                !applied)
+                return applied;
+        for (auto const& [pos, value] : layers.backgroundMods)
+            if (auto applied = set_background_mod(geometry.xwrap(pos), value.mod, value.hueshift);
+                !applied)
+                return applied;
+        return {};
+    }
+
+    [[nodiscard]] virtual std::expected<void, StarException>
+    write_dungeon_ids(Map<Vec2I, DungeonId> const& ids) {
+        for (auto const& [pos, id] : ids)
+            if (auto applied = set_dungeon_id_at(pos, id); !applied)
+                return applied;
+        return {};
+    }
 
     // Hint that the given rectangular region is dungeon generated, and thus
     // would not receive the normal entity generation steps.
@@ -164,17 +221,6 @@ public:
     // Discard staged state; this does not undo any facade calls.
     void reset();
 private:
-    struct Material {
-        MaterialId material;
-        MaterialHue hueshift;
-        MaterialColorVariant colorVariant;
-    };
-
-    struct Mod {
-        ModId mod;
-        MaterialHue hueshift;
-    };
-
     struct ObjectSettings {
         ObjectSettings() : direction() {}
         ObjectSettings(String const& objectName, Direction direction, Json const& parameters)
@@ -193,10 +239,10 @@ private:
 
     Map<Vec2I, LiquidStore> pendingLiquids_;
 
-    Map<Vec2I, Material> foregroundMaterial_;
-    Map<Vec2I, Material> backgroundMaterial_;
-    Map<Vec2I, Mod> foregroundMod_;
-    Map<Vec2I, Mod> backgroundMod_;
+    Map<Vec2I, DungeonGeneratorWorldFacade::Material> foregroundMaterial_;
+    Map<Vec2I, DungeonGeneratorWorldFacade::Material> backgroundMaterial_;
+    Map<Vec2I, DungeonGeneratorWorldFacade::Mod> foregroundMod_;
+    Map<Vec2I, DungeonGeneratorWorldFacade::Mod> backgroundMod_;
 
     Map<Vec2I, ObjectSettings> objects_;
     Map<Vec2F, std::pair<String, Json>> vehicles_;
@@ -705,6 +751,8 @@ public:
     Part const& part() const;
     Vec2I offset() const;
 private:
+    friend class Star::DungeonDefinition;
+    friend class Part;
     String value_;
     bool forwardOnly_;
     Direction direction_;
@@ -758,10 +806,6 @@ public:
     Root& root() const {
         return root_;
     }
-    [[nodiscard]] static std::expected<std::shared_ptr<Part>, StarException>
-    create(Root& root, DungeonDefinition const& dungeon, Json const& part,
-           std::unique_ptr<PartReader> reader);
-
     String const& name() const;
     Vec2U size() const;
     Vec2I anchor_point() const;
@@ -815,13 +859,23 @@ public:
     [[nodiscard]] std::expected<void, StarException>
     for_each_tile(TileCallback const& callback) const;
 private:
+    friend struct Star::DungeonPlan;
+    [[nodiscard]] static std::expected<std::shared_ptr<Part>, StarException>
+    read_(Root& root, DungeonDefinition const& dungeon, Json const& part,
+          std::unique_ptr<PartReader> reader);
+    [[nodiscard]] std::expected<void, StarException> report_connectors_() const;
     explicit Part(Root& root) : root_(root) {}
     template <typename Reader>
     [[nodiscard]] std::expected<bool, StarException> can_place_(Vec2I pos, Reader& reader) const;
-    template <bool checkPosition>
+    friend class Star::DungeonGenerator;
+    template <typename Places>
+    [[nodiscard]] std::expected<bool, StarException> collides_(Vec2I pos, Places& places) const;
+    template <typename Places>
     [[nodiscard]] std::expected<void, StarException>
-    place_phase_(Vec2I pos, Phase phase, Set<Vec2I> const& places,
-                 DungeonGeneratorWriter& writer) const;
+    place_(Vec2I pos, Places& places, DungeonGeneratorWriter& writer) const;
+    template <bool checkPosition, typename Places>
+    [[nodiscard]] std::expected<void, StarException>
+    place_phase_(Vec2I pos, Phase phase, Places& places, DungeonGeneratorWriter& writer) const;
 
     [[nodiscard]] std::expected<bool, StarException> tile_uses_places_(Vec2I pos) const;
     Direction pick_by_edge_(Vec2I position) const;
@@ -935,7 +989,11 @@ private:
     bool isProtected_;
     List<std::shared_ptr<dungeon::Rule const>> rules_;
     StringMap<std::shared_ptr<dungeon::Part const>> parts_;
-    StringMap<dungeon::ConnectorCandidates> connectorsByValue_;
+    struct ConnectorBucket {
+        dungeon::ConnectorCandidates all;
+        std::array<dungeon::ConnectorCandidates, 4> byDirection;
+    };
+    StringMap<ConnectorBucket> connectorsByValue_;
     List<String> anchors_;
     List<dungeon::Part::SiteCheck> commonSiteChecks_;
     std::optional<Json> tileset_;

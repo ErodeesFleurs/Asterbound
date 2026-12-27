@@ -398,23 +398,27 @@ WorldTemplate::find_sensible_player_start() const {
 
 void WorldTemplate::add_custom_terrain_region(PolyF poly) {
     append_custom_terrain_region_(std::move(poly), true);
-    clear_block_cache_();
+    clear_block_cache_(std::span(customTerrainRegions_).last(1));
 }
 
 void WorldTemplate::add_custom_space_region(PolyF poly) {
     append_custom_terrain_region_(std::move(poly), false);
-    clear_block_cache_();
+    clear_block_cache_(std::span(customTerrainRegions_).last(1));
 }
 
 void WorldTemplate::append_custom_terrain_region_(PolyF&& poly, bool solid) {
-    auto paddedBounds = poly.bounding_box().padded(customTerrainBlendSize_);
-    customTerrainRegions_.push_back(
-        {.region = std::move(poly), .paddedBounds = paddedBounds, .solid = solid});
+    // Prepare the same wrapped tests for live marks and restored foundations.
+    auto center = poly.center();
+    auto bounds = geometry_.split_rect(poly.bounding_box().padded(customTerrainBlendSize_));
+    customTerrainRegions_.push_back({.region = std::move(poly),
+                                     .center = center,
+                                     .paddedBounds = std::move(bounds),
+                                     .solid = solid});
 }
 
 void WorldTemplate::clear_custom_terrains() {
+    clear_block_cache_(customTerrainRegions_);
     customTerrainRegions_.clear();
-    clear_block_cache_();
 }
 
 std::expected<List<RectI>, StarException>
@@ -1225,18 +1229,23 @@ WorldTemplate::prepare_world_parameters_(
 
 std::expected<std::pair<float, float>, StarException>
 WorldTemplate::custom_terrain_weighting_(int x, int y) const {
+    if (customTerrainRegions_.empty())
+        return std::pair(0.0f, 0.0f);
+
+    Vec2F const point(x, y);
+    auto wrapped = geometry_.xwrap(point);
     float minimumDistance = std::numeric_limits<float>::max();
     float finalSolidWeight = 0.0f;
     float totalWeight = 0.0f;
 
     for (auto const& region : customTerrainRegions_) {
-        auto contains = geometry_.rect_contains(region.paddedBounds, Vec2F(x, y));
-        if (!contains)
-            return std::unexpected(std::move(contains.error()));
-        if (!*contains)
+        if (!region.paddedBounds)
+            return std::unexpected(region.paddedBounds.error());
+        if (std::ranges::none_of(*region.paddedBounds,
+                                 [&](RectF const& bounds) { return bounds.contains(wrapped); }))
             continue;
 
-        float distance = geometry_.poly_distance(region.region, Vec2F(x, y));
+        float distance = region.region.distance(geometry_.nearest_to(region.center, point));
         if (distance >= customTerrainBlendSize_)
             continue;
 
@@ -1258,11 +1267,51 @@ WorldTemplate::custom_terrain_weighting_(int x, int y) const {
                      1.0f - minimumDistance / customTerrainBlendSize_);
 }
 
-void WorldTemplate::clear_block_cache_() {
+void WorldTemplate::clear_block_cache_(std::span<CustomTerrainRegion const> changed) {
     generation::DetailScope profile(generation::Detail::CacheClear);
     std::lock_guard lock(blockMutex_);
     ++blockRevision_;
-    blockPages_.clear();
+    if (changed.empty()) {
+        blockPages_.clear();
+        return;
+    }
+
+    // Marks change only the sampled tile, not its neighbors. Writers run between
+    // sampling passes; the new revision also retires pins to already evicted pages.
+    blockPages_.erase_if([&](Vec2U const& origin, auto const& cells) {
+        RectF page(static_cast<int>(origin[0]), static_cast<int>(origin[1]),
+                   static_cast<int>(origin[0] + pageWidth_ - 1),
+                   static_cast<int>(origin[1] + pageHeight_ - 1));
+        // The last integer columns can round to the floating-point wrap boundary.
+        if (geometry_.width() && page.x_max() >= geometry_.width())
+            page.set_x_min(0);
+        for (auto const& region : changed) {
+            if (!region.paddedBounds)
+                return true;
+            for (auto const& bounds : *region.paddedBounds) {
+                if (!bounds.intersects(page))
+                    continue;
+                if (bounds.contains(page))
+                    return true;
+
+                // Clip in sample coordinates, including signed rows below zero.
+                auto bottom = 0u, top = pageHeight_;
+                while (bottom < top && static_cast<int>(origin[1] + bottom) < bounds.y_min())
+                    ++bottom;
+                while (top > bottom && static_cast<int>(origin[1] + top - 1) > bounds.y_max())
+                    --top;
+                for (unsigned dx = 0; dx < pageWidth_; ++dx) {
+                    auto x = geometry_.xwrap(static_cast<float>(static_cast<int>(origin[0] + dx)));
+                    if (x < bounds.x_min() || x > bounds.x_max())
+                        continue;
+                    for (auto dy = bottom; dy < top; ++dy)
+                        cells[dx * pageHeight_ + dy].state.store(BlockCell::Empty,
+                                                                 std::memory_order_relaxed);
+                }
+            }
+        }
+        return false;
+    });
 }
 
 void WorldTemplate::enable_sampling_profile() {

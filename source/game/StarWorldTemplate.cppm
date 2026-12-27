@@ -415,7 +415,8 @@ private:
 
     struct CustomTerrainRegion {
         PolyF region;
-        RectF paddedBounds;
+        Vec2F center;
+        std::expected<StaticList<RectF, 2>, StarException> paddedBounds;
         bool solid;
     };
 
@@ -472,7 +473,7 @@ private:
     std::uint64_t blockRevision_ = 0;
     mutable std::mutex profileMutex_;
     mutable std::optional<SamplingStats> samplingStats_;
-    void clear_block_cache_();
+    void clear_block_cache_(std::span<CustomTerrainRegion const> changed = {});
 };
 
 }  // namespace Star
