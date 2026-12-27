@@ -113,6 +113,22 @@ display, surface cases skip; a mismatched lease fails. The Nix shell supplies
 software Vulkan and validation layers. Outside Nix, put driver overrides in
 `env` **after** the launcher, not in the global desktop environment.
 
+To exercise content failure isolation through the Linux client, install
+`xdotool` and ImageMagick (`import`) and choose a new evidence directory:
+
+```sh
+python3 scripts/ci/linux/with-test-display.py \
+  python3 scripts/ci/linux/smoke-fault-isolation.py \
+  dist/asterbound /path/to/assets/packed.pak build/fault-evidence
+```
+
+This creates a temporary character using the bundled 1000×680 UI. It rejects
+a missing projectile and a failed insertion, then throws a valid item after
+script, animation, pane and particle errors. The second client reads the
+saved character and stacks without granting items. Check the `/faults` and
+inventory screenshots alongside the two logs. No normal save or Workshop
+directory is needed.
+
 For a rendered session, isolate HOME, XDG, D-Bus and writable storage. Use an
 actual presentation surface, check synchronization validation through teardown
 and inspect native pixels, not just the render graph. Exercise resizing, VSync,

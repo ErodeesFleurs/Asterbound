@@ -142,7 +142,7 @@ ThrownItem::create(Root& root, Json const& config, String const& directory,
     if (!projectileType)
         return std::unexpected(std::move(projectileType.error()));
     item->projectileType_ = std::move(*projectileType);
-    auto projectileConfig = item->instance_value("projectileConfig", {});
+    auto projectileConfig = item->instance_value("projectileConfig", JsonObject{});
     if (!projectileConfig)
         return std::unexpected(std::move(projectileConfig.error()));
     item->projectileConfig_ = std::move(*projectileConfig);

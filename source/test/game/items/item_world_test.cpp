@@ -292,17 +292,18 @@ const GameTestRegistration THROW_TRANSACTION(
                 Star::format("stock={} cost={} type={} release={}", stock, cost, type, release));
             ASSERT_TRUE((*configuration)->set("throwTriggered", -1));
             ASSERT_TRUE((*configuration)->set("throwReserved", -1));
-            auto item = ThrownItem::create(**root,
-                                           JsonObject{{"itemName", "throwprobe"},
-                                                      {"rarity", "common"},
-                                                      {"image", "/assetmissing.png"},
-                                                      {"scripts", JsonArray{"/throw-item.lua"}},
-                                                      {"fireOnRelease", release},
-                                                      {"ammoUsage", cost},
-                                                      {"projectileType", type},
-                                                      {"projectileConfig", projectile},
-                                                      {"failCallback", failCallback}},
-                                           "/");
+            JsonObject config{{"itemName", "throwprobe"},
+                              {"rarity", "common"},
+                              {"image", "/assetmissing.png"},
+                              {"scripts", JsonArray{"/throw-item.lua"}},
+                              {"fireOnRelease", release},
+                              {"ammoUsage", cost},
+                              {"projectileType", type},
+                              {"failCallback", failCallback}};
+            // Plain throws must work without a projectileConfig field.
+            if (!projectile.empty())
+                config["projectileConfig"] = std::move(projectile);
+            auto item = ThrownItem::create(**root, std::move(config), "/");
             ASSERT_TRUE(item) << item.error().what();
             ASSERT_EQ((*item)->set_count(stock), 0u);
             ASSERT_TRUE(inventory->set_swap_slot_item(*item));
