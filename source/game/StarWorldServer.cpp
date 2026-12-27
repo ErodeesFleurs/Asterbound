@@ -3262,6 +3262,10 @@ std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& con
     if (!std::in_range<unsigned>(*generationBudget))
         return std::unexpected(WorldServerException("Invalid worldGenerationBudgetUs"));
     persistence_.generationBudget = std::chrono::microseconds(*generationBudget);
+    auto asyncGeneration = serverConfig_.get<bool>("asyncSectorGeneration", true);
+    if (!asyncGeneration)
+        return std::unexpected(std::move(asyncGeneration.error()));
+    persistence_.asyncGeneration = *asyncGeneration;
     auto navigationBudget = serverConfig_.get<std::int64_t>("navigationNodesPerTick", 0);
     if (!navigationBudget)
         return std::unexpected(std::move(navigationBudget.error()));

@@ -251,6 +251,13 @@ public:
     WorldGenerator(WorldServer& server);
     ~WorldGenerator() override;
 
+    bool plan_sectors(WorldStorage const& storage, std::span<Sector const> wanted,
+                      std::uint64_t publication) override;
+    BasePlan consume_plan(WorldStorage& storage, Sector sector, std::uint64_t publication,
+                          bool idle) override;
+    void cancel_plan(Sector sector) override;
+    void stop_planning() override;
+
     [[nodiscard]] std::expected<List<Sector>, StarException>
     generation_dependencies(WorldStorage const& storage, Sector const& sector,
                             SectorGenerationLevel level) const override;
@@ -296,6 +303,7 @@ private:
     struct MicroDungeonProgress {
         List<std::shared_ptr<QueuedPlacement>> queue;
         List<WorldTemplate::MicroDungeonItem> trials;
+        List<MicroDungeonFactory::Layout> layouts;
         std::size_t nextTrial = 0;
         std::optional<Set<Vec2I>> modifiedTiles;
         std::size_t nextTile = 0;
@@ -311,11 +319,16 @@ private:
         std::uint64_t revision;
         std::optional<List<WorldTemplate::MicroDungeonItem>> trials;
         List<BiomeItemPlacement> decorations;
+        List<MicroDungeonFactory::Layout> layouts{};
+        std::uint64_t publication{};
+        std::weak_ptr<WorldTemplate const> source{};
     };
     // Pure hints only. Missing, stale or evicted entries use the ordinary stage.
     HashLruCache<Sector, Candidates> candidates_{32};
     struct BaseScratch;
     std::unique_ptr<BaseScratch> baseScratch_;
+    struct Planning;
+    std::unique_ptr<Planning> planning_;
 
     [[nodiscard]] std::expected<void, StarException>
     prepare_tiles_(ContentSnapshot const& content, WorldStorage& worldStorage,

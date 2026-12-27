@@ -456,6 +456,15 @@ time until that view is ready (`catchup_ms`, not network latency). The tick mask
 use bit `slot`; a ready center does not imply a ready window. Compare full-view
 waits, peak tick time and total work, not only the center tile.
 
+Use `-async 0` and `-async 1` with the same terrain budget and seed to compare
+synchronous and asynchronous preparation. `-route stress` starts eight player
+replicas, repeatedly jumps between cold regions and disconnects four players.
+Check `complete`, `reload,verified_tiles,4` and the four surviving viewers.
+`async_pending_peak` includes cancelled tasks awaiting retirement (limit 12).
+`async_committed` counts applied base sectors, `async_repaired_cells` counts
+non-pristine cells within them, and `async_yielded` counts deferred turns, not
+blocked worker time. A submitted sector can still be pending at the last tick.
+
 ### Choosing a workload
 
 | Question | Measure | Do not infer |

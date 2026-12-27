@@ -270,8 +270,36 @@ SkyParameters const& WorldTemplate::sky_parameters() const& {
     return skyParameters_;
 }
 
-std::shared_ptr<WorldLayout> WorldTemplate::world_layout() const {
+std::shared_ptr<WorldLayout const> WorldTemplate::world_layout() const {
     return layout_;
+}
+
+std::shared_ptr<WorldTemplate const> WorldTemplate::generation_snapshot() const {
+    return std::make_shared<WorldTemplate const>(GenerationSnapshotKey{}, *this);
+}
+
+// Deliberately bypass initialize_(): its asset reads and seed draw belong to
+// world creation. Keep the decoded settings, including any deferred errors.
+WorldTemplate::WorldTemplate(GenerationSnapshotKey, WorldTemplate const& source)
+    : root_(source.root_),
+      templateConfig_(source.templateConfig_),
+      terrainSamplingVersion_(source.terrainSamplingVersion_),
+      customTerrainBlendSize_(source.customTerrainBlendSize_),
+      customTerrainBlendWeight_(source.customTerrainBlendWeight_),
+      biomeTransitionThreshold_(source.biomeTransitionThreshold_),
+      surfaceCaveAttenuationDist_(source.surfaceCaveAttenuationDist_),
+      surfaceCaveAttenuationFactor_(source.surfaceCaveAttenuationFactor_),
+      worldParameters_(source.worldParameters_),
+      seed_(source.seed_),
+      geometry_(source.geometry_),
+      // Own the topology; share immutable regions, biomes and synchronized selectors.
+      layout_(source.layout_ ? std::make_shared<WorldLayout>(*source.layout_) : nullptr),
+      customTerrainRegions_(source.customTerrainRegions_),
+      pageWidth_(source.pageWidth_),
+      pageHeight_(source.pageHeight_),
+      blockRevision_(source.blockRevision_) {
+    // Cover the lookahead and its surface probes without a second world-sized cache.
+    blockPages_.set_capacity(std::min<std::size_t>(32, source.blockPages_.capacity()));
 }
 
 void WorldTemplate::commit_world_parameters_(WorldParametersUpdate&& update) {
@@ -280,6 +308,8 @@ void WorldTemplate::commit_world_parameters_(WorldParametersUpdate&& update) {
     musicOverride_ = std::move(update.musicOverride);
     weatherDomains_ = std::move(update.weatherDomains);
     weatherLayers_ = std::move(update.weatherLayers);
+    // Parameter-dependent generation hints expire, but block density is unchanged.
+    ++blockRevision_;
 }
 
 std::expected<void, StarException>
@@ -292,7 +322,9 @@ WorldTemplate::set_world_parameters(std::shared_ptr<VisitableWorldParameters con
 }
 
 void WorldTemplate::set_world_layout(std::shared_ptr<WorldLayout> newLayout) {
-    layout_ = std::exchange(newLayout, {});
+    // A retained mutable alias must not bypass revision tracking or edit a snapshot.
+    layout_ = newLayout.use_count() > 1 ? std::make_shared<WorldLayout>(*newLayout)
+                                        : std::move(newLayout);
     clear_block_cache_();
 }
 

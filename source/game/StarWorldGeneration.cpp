@@ -25,6 +25,8 @@ import star.logging;
 import star.thread;
 import star.worker_pool;
 import star.simulation_batches;
+import star.execution;
+import star.world_pressure;
 
 import star.sector_array_2d;
 import star.color;
@@ -1843,6 +1845,8 @@ std::shared_ptr<Entity> SpawnerWorld::get_entity(EntityId entityId) const {
 
 std::expected<void, StarException>
 WorldGenerator::generate_base_wave(WorldStorage& storage, std::span<Sector const> sectors) {
+    for (auto sector : sectors)
+        cancel_plan(sector);
     OperationScope generation(worldServer_, {});
     auto binding = worldServer_.services().content.pin();
     generation::Scope profile(generation::Stage::Base);
@@ -1856,6 +1860,7 @@ WorldGenerator::generate_sector_level(WorldStorage& worldStorage, Sector const& 
     OperationScope generation(worldServer_, {});
     auto binding = worldServer_.services().content.pin();
     if (generationLevel == SectorGenerationLevel::BaseTiles) {
+        cancel_plan(sector);
         generation::Scope profile(generation::Stage::Base);
         {
             if (auto prepared = prepare_tiles_(binding.snapshot(), worldStorage, std::span(&sector, 1));
@@ -2468,7 +2473,7 @@ collect_sector_biome_placements(WorldTemplate const& worldTemplate,
 // or entity activation. Each task owns a disjoint range of columns and output.
 struct BaseInput {
     GenerationTileRange range;
-    WorldStorage::TileArray const& cells;
+    std::optional<std::reference_wrapper<WorldStorage::TileArray const>> cells;
     WorldTemplate::BlockBatch batch;
     std::size_t first, strips;
 };
@@ -2484,7 +2489,8 @@ struct alignas(64) BaseSlice {
 
 std::expected<void, StarException>
 sample_base(BaseInput const& input, WorldTemplate const& planet, MaterialDatabase const& materials,
-            bool candidates, BaseSlice& output) {
+            bool candidates, BaseSlice& output, std::stop_token stop = {}) {
+    static ServerTile const pristine;
     auto const& range = input.range;
     WorldTemplate::BlockSampler samples(input.batch);
     output.runs.reserve((output.last - output.first) * range.height);
@@ -2492,11 +2498,13 @@ sample_base(BaseInput const& input, WorldTemplate const& planet, MaterialDatabas
     auto blocks = std::span(column).first(range.height);
     output.sampled = candidates;
     for (int x = output.first; x < output.last; ++x) {
+        if (stop.stop_requested())
+            return {};
         auto ready = static_cast<int>(samples.ready_column(range.xMin + x, range.yMin, blocks));
         bool extending = false;
         for (int y = 0; y < range.height; ++y) {
             Vec2I position{range.xMin + x, range.yMin + y};
-            auto const& tile = input.cells(x, y);
+            auto const& tile = input.cells ? input.cells->get()(x, y) : pristine;
             if (y >= ready) {
                 auto sampled = samples.block_info(position.x(), position.y());
                 if (!sampled)
@@ -2558,6 +2566,255 @@ struct WorldGenerator::BaseScratch {
     List<BaseSlice> slices;
 };
 
+namespace {
+void sort_trials(List<WorldTemplate::MicroDungeonItem>& trials) {
+    std::sort(trials.begin(), trials.end(), [](auto const& a, auto const& b) {
+        return std::tie(a.priority, a.queueOrder) < std::tie(b.priority, b.queueOrder);
+    });
+}
+}  // namespace
+
+// Slots are owned by the world turn. Workers receive no storage, live tile,
+// entity, script or generator references. Cancellation retains a slot until
+// the receiver publishes completion, including rejection before dispatch.
+struct WorldGenerator::Planning {
+    struct Job {
+        Job(WorldPressure& pressure, Sector key, RectI region)
+            : reservation(pressure, 256u << 10), sector(key), bounds(region) {}
+        WorldPressure::Reservation reservation;
+        Sector const sector;
+        RectI const bounds;
+        std::stop_source stop;
+        BaseSlice output{};
+        List<MicroDungeonFactory::Layout> layouts;
+        std::size_t absentTurns = 0;
+        bool success = false;
+        std::atomic<bool> done{false};
+
+        ExecutionResult compute(WorldTemplate const& snapshot, MaterialDatabase const& materials,
+                                std::stop_token token) {
+            GenerationTileRange range(bounds);
+            auto batch = snapshot.block_batch(range.at(0));
+            if (!batch)
+                return ExecutionStatus::Stopped;
+            BaseInput input{range, {}, std::move(*batch), 0, 1};
+            output.last = range.width;
+            if (!sample_base(input, snapshot, materials, true, output, token) ||
+                token.stop_requested())
+                return ExecutionStatus::Stopped;
+            if (output.sampled && !output.trials.empty()) {
+                sort_trials(output.trials);
+                auto envelope = bounds.padded(WORLD_SECTOR_SIZE - 1);
+                layouts.reserve(output.trials.size());
+                for (auto const& trial : output.trials) {
+                    if (token.stop_requested())
+                        return ExecutionStatus::Stopped;
+                    layouts.push_back(MicroDungeonFactory::prepare_layout(
+                        envelope, snapshot.size(), trial.position));
+                }
+            }
+            return ExecutionStatus::Succeeded;
+        }
+    };
+
+    explicit Planning(WorkerScheduler scheduler) : scope(scheduler) {}
+    std::weak_ptr<WorldTemplate const> source;
+    std::uint64_t revision{}, publication{};
+    std::shared_ptr<WorldTemplate const> snapshot;
+    std::shared_ptr<MaterialDatabase const> materials;
+    std::array<std::shared_ptr<Job>, PLAN_LIMIT> slots;
+    ExecutionScope scope;
+
+    bool current(std::shared_ptr<WorldTemplate> const& planet, std::uint64_t version) const {
+        return publication == version && revision == planet->block_revision() &&
+               source.lock() == planet;
+    }
+
+    static void retire(std::shared_ptr<Job>& job) {
+        if (job->stop.request_stop() && generation::gProfile)
+            ++generation::gProfile->asyncCancelled;
+        if (job->done.load(std::memory_order_acquire))
+            job.reset();
+    }
+};
+
+void WorldGenerator::cancel_plan(Sector sector) {
+    if (planning_)
+        for (auto& job : planning_->slots)
+            if (job && job->sector == sector)
+                Planning::retire(job);
+}
+
+void WorldGenerator::stop_planning() {
+    planning_.reset();
+}
+
+bool WorldGenerator::plan_sectors(WorldStorage const& storage, std::span<Sector const> wanted,
+                                   std::uint64_t publication) {
+    if (!planning_ && wanted.empty())
+        return false;
+    auto planet = worldServer_.world_template();
+    auto& services = worldServer_.services();
+    if (!planet->world_layout())
+        wanted = {};
+    if (!planning_) {
+        if (wanted.empty())
+            return false;
+        auto scheduler = services.execution.scheduler();
+        if (!scheduler || scheduler->is_current())
+            return false;
+        planning_ = std::make_unique<Planning>(*scheduler);
+    }
+    auto& state = *planning_;
+    bool current = state.current(planet, publication);
+    for (auto& job : state.slots) {
+        if (!job)
+            continue;
+        // Viewer priority rotates every turn. Not being first in the next
+        // shortlist is not cancellation: keep the ring through a rotation.
+        if (!current || wanted.empty() || job->stop.stop_requested() ||
+            storage.sector_generation_level(job->sector) > SectorGenerationLevel::None) {
+            Planning::retire(job);
+        } else if (std::ranges::contains(wanted, job->sector)) {
+            job->absentTurns = 0;
+        } else if (++job->absentTurns >= PLAN_LIMIT) {
+            Planning::retire(job);
+        }
+    }
+    if (wanted.empty()) {
+        state.snapshot.reset();
+        state.materials.reset();
+        return false;
+    }
+    if (!current || !state.snapshot) {
+        auto materials = services.content.get<MaterialDatabase>();
+        if (!materials)
+            return false;
+        state.materials = std::move(*materials);
+        state.snapshot = planet->generation_snapshot();
+        state.source = planet;
+        state.revision = planet->block_revision();
+        state.publication = publication;
+    }
+    auto& budget = services.execution.world_budget();
+    for (auto key : wanted) {
+        if (std::ranges::any_of(state.slots, [&](auto const& j) { return j && j->sector == key; }))
+            continue;
+        auto slot = std::ranges::find(state.slots, nullptr);
+        if (slot == state.slots.end() || budget.storage_pressure())
+            break;
+        auto job = std::make_shared<Planning::Job>(budget, key,
+                                                    storage.tile_array()->sector_region(key));
+        *slot = job;
+        state.scope.submission().submit(
+            [job, snapshot = state.snapshot, materials = state.materials,
+             &budget](std::stop_token token) -> ExecutionResult {
+                WorldBudget::Helpers lane(budget, 1);
+                if (!lane.count())
+                    return ExecutionStatus::Stopped;
+                return job->compute(*snapshot, *materials, token);
+            },
+            [job](ExecutionTrace const&, ExecutionResult const& result) {
+                job->success = result && *result == ExecutionStatus::Succeeded;
+                job->done.store(true, std::memory_order_release);
+            }, job->stop.get_token());
+        if (generation::gProfile)
+            ++generation::gProfile->asyncSubmitted;
+    }
+    if (generation::gProfile) {
+        auto& peak = generation::gProfile->asyncPendingPeak;
+        peak = std::max<std::uint64_t>(peak, PLAN_LIMIT - std::ranges::count(state.slots, nullptr));
+    }
+    return true;
+}
+
+WorldGenerator::BasePlan WorldGenerator::consume_plan(WorldStorage& storage, Sector sector,
+                                                       std::uint64_t publication, bool idle) {
+    if (!planning_)
+        return BasePlan::Miss;
+    auto& state = *planning_;
+    auto slot = std::ranges::find_if(state.slots, [&](auto const& job) {
+        return job && job->sector == sector && !job->stop.stop_requested();
+    });
+    if (slot == state.slots.end())
+        return BasePlan::Miss;
+    auto fallback = [&] {
+        Planning::retire(*slot);
+        if (generation::gProfile)
+            ++generation::gProfile->asyncFallback;
+        return BasePlan::Miss;
+    };
+    auto planet = worldServer_.world_template();
+    if (!state.current(planet, publication))
+        return fallback();
+    auto& job = **slot;
+    if (!job.done.load(std::memory_order_acquire)) {
+        // The first mandatory step cannot wait for an occupied pool or
+        // for the same viewer to win priority a second time.
+        if (!idle)
+            return fallback();
+        if (generation::gProfile)
+            ++generation::gProfile->asyncYielded;
+        return BasePlan::Pending;
+    }
+    if (!job.success || storage.sector_generation_level(sector) != SectorGenerationLevel::None ||
+        storage.sector_load_level(sector) != SectorLoadLevel::Loaded)
+        return fallback();
+
+    generation::Scope profile(generation::Stage::Base);
+    auto& cells = storage.tile_array()->sector_array(sector)->get();
+    GenerationTileRange range(job.bounds);
+    // The plan assumes both layers are unknown. Re-evaluate only painted
+    // cells, including rooms prepared by a neighboring microdungeon. Do all
+    // fallible work before publishing even the first unmodified run.
+    SmallList<std::pair<std::size_t, PreparedBaseTile>, 4> repairs;
+    WorldTemplate::BlockSampler samples(*state.snapshot);
+    for (int x = 0; x < range.width; ++x) {
+        for (int y = 0; y < range.height; ++y) {
+            auto const& tile = cells(x, y);
+            if (tile.foreground == NULL_MATERIAL_ID && tile.background == NULL_MATERIAL_ID)
+                continue;
+            Vec2I pos{range.xMin + x, range.yMin + y};
+            auto block = samples.block_info(pos.x(), pos.y());
+            if (!block)
+                return fallback();
+            auto repaired = prepare_base_tile(*state.snapshot, *block, *state.materials, tile, pos);
+            if (!repaired)
+                return fallback();
+            repairs.emplace_back(x * WORLD_SECTOR_SIZE + y, std::move(*repaired));
+        }
+    }
+    auto& output = job.output;
+    std::size_t offset = 0;
+    auto repair = repairs.begin();
+    for (auto const& run : output.runs) {
+        for (unsigned i = 0; i < run.length; ++i, ++offset) {
+            auto const& patch = repair != repairs.end() && repair->first == offset
+                                    ? (repair++)->second : run;
+            commit_base_tile(cells.elements[offset], patch);
+        }
+        if (offset % WORLD_SECTOR_SIZE == std::size_t(range.height))
+            offset += WORLD_SECTOR_SIZE - range.height;
+    }
+    candidates_.erase(sector);
+    if (output.sampled) {
+        candidates_.insert_or_assign(sector, Candidates{
+            state.revision, std::move(output.trials), std::move(output.decorations),
+            std::move(job.layouts), publication, planet});
+        candidates_.set_capacity(candidates_.capacity());
+    }
+    if (generation::gProfile) {
+        auto& stats = *generation::gProfile;
+        ++stats.asyncCommitted;
+        stats.asyncRepaired += repairs.size();
+        stats.baseTiles += range.count();
+        stats.baseRuns += output.runs.size();
+        stats.runBytes += output.runs.size() * sizeof(PreparedBaseTile);
+    }
+    slot->reset();
+    return BasePlan::Committed;
+}
+
 WorldGenerator::WorldGenerator(WorldServer& server)
     : worldServer_(server),
       microDungeonFactory_(server.root()) {}
@@ -2567,7 +2824,12 @@ WorldGenerator::~WorldGenerator() = default;
 std::expected<void, StarException>
 WorldGenerator::prepare_tiles_(ContentSnapshot const& content, WorldStorage& worldStorage,
                                std::span<Sector const> sectors) {
-    auto const& planet = *worldServer_.world_template();
+    auto live = worldServer_.world_template();
+    // A demand miss can still reuse pages already filled by a worker, without
+    // waiting for the rest of its sector or publishing into the live cache.
+    auto const& planet =
+        planning_ && planning_->snapshot && planning_->current(live, content.publication())
+            ? *planning_->snapshot : *live;
     auto materials = content.get<MaterialDatabase>();
     if (!materials)
         return std::unexpected(std::move(materials.error()));
@@ -2594,7 +2856,7 @@ WorldGenerator::prepare_tiles_(ContentSnapshot const& content, WorldStorage& wor
         auto strips = blank || (warm && !wave)
                           ? 1u
                           : SimulationBatches::partition_count(range.count(), grain);
-        inputs.push_back({range, cells->get(), std::move(*batch), tasks, strips});
+        inputs.push_back({range, std::cref(cells->get()), std::move(*batch), tasks, strips});
         tasks += strips;
         tileCount += range.count();
         if (generation::gProfile && warm)
@@ -2715,7 +2977,8 @@ WorldGenerator::prepare_tiles_(ContentSnapshot const& content, WorldStorage& wor
         candidates_.erase(sector);
         if (!wave || !std::ranges::all_of(parts, &BaseSlice::sampled))
             continue;
-        Candidates plan{planet.block_revision(), List<WorldTemplate::MicroDungeonItem>{}, {}};
+        Candidates plan{planet.block_revision(), List<WorldTemplate::MicroDungeonItem>{}, {},
+                        {}, content.publication(), worldServer_.world_template()};
         std::size_t trials = 0, decorations = 0;
         for (auto const& part : parts) {
             trials += part.trials.size();
@@ -2764,8 +3027,11 @@ WorldGenerator::generate_micro_dungeons_(WorldStorage& worldStorage, Sector cons
         MicroDungeonProgress progress;
         auto hints = candidates_.find_ref(active.sector);
         if (hints && hints->get().revision == worldTemplate->block_revision() &&
+            hints->get().source.lock() == worldTemplate &&
+            hints->get().publication == worldServer_.services().content.capture().publication() &&
             hints->get().trials && queuedPlacements_.empty()) {
             progress.trials = std::move(*hints->get().trials);
+            progress.layouts = std::move(hints->get().layouts);
             hints->get().trials.reset();
             if (generation::gProfile)
                 ++generation::gProfile->microHits;
@@ -2778,11 +3044,9 @@ WorldGenerator::generate_micro_dungeons_(WorldStorage& worldStorage, Sector cons
         }
         if (generation::gDetails)
             generation::gDetails->candidates += progress.trials.size();
-        {
+        if (progress.layouts.empty()) {
             generation::DetailScope sort(generation::Detail::Sort);
-            std::sort(progress.trials.begin(), progress.trials.end(), [](auto const& a, auto const& b) {
-                return std::tie(a.priority, a.queueOrder) < std::tie(b.priority, b.queueOrder);
-            });
+            sort_trials(progress.trials);
         }
         auto ran = run_micro_dungeon_trials_(worldStorage, *worldTemplate, sectorTiles, progress);
         if (!ran) {
@@ -2891,6 +3155,18 @@ WorldGenerator::run_micro_dungeon_trials_(WorldStorage& storage, WorldTemplate c
     auto const width = static_cast<int>(size[0]);
     std::shared_ptr<MaterialDatabase const> materials;
     DungeonPlacementMap index(worldServer_);
+    // The neighboring rings are often already sampled. Hold an independent
+    // reference across callbacks and switch back on the first terrain edit.
+    auto frozen = planning_ && planning_->source.lock().get() == &worldTemplate
+                      ? planning_->snapshot : nullptr;
+    std::optional<WorldTemplate::BlockSampler> samples;
+    auto terrain = [&]() -> WorldTemplate const& {
+        if (frozen && frozen->block_revision() != worldTemplate.block_revision()) {
+            samples.reset();
+            frozen.reset();
+        }
+        return frozen ? *frozen : worldTemplate;
+    };
     auto admit = [&](RectI const& region, bool fill) -> std::expected<bool, StarException> {
         if (sectorTiles.contains(region))
             return true;
@@ -2932,7 +3208,7 @@ WorldGenerator::run_micro_dungeon_trials_(WorldStorage& storage, WorldTemplate c
         }
         if (fill) {
             if (auto ready =
-                    prepare_border(worldTemplate, *materials, *storage.tile_array(), region);
+                    prepare_border(terrain(), *materials, *storage.tile_array(), region);
                 !ready)
                 return std::unexpected(std::move(ready.error()));
         }
@@ -2942,7 +3218,6 @@ WorldGenerator::run_micro_dungeon_trials_(WorldStorage& storage, WorldTemplate c
         return admit(region, true);
     };
     WorldGeometry geometry(size);
-    std::optional<WorldTemplate::BlockSampler> samples;
     MicroDungeonFactory::SiteSearch sites{
         sectorTiles, index, prepare, [&](RectI const& region) { return admit(region, false); },
         [&](Vec2I pos) -> std::expected<void, StarException> {
@@ -2953,9 +3228,10 @@ WorldGenerator::run_micro_dungeon_trials_(WorldStorage& storage, WorldTemplate c
             // Never reconstruct a cleared cell in a sector past base generation.
             if (storage.sector_generation_level(tiles.sector_for(pos)) != SectorGenerationLevel::None)
                 return {};
+            auto const& source = terrain();
             if (!samples)
-                samples.emplace(worldTemplate);
-            return prepare_border_tile(worldTemplate, *materials, *samples, geometry.xwrap(pos), tile);
+                samples.emplace(source);
+            return prepare_border_tile(source, *materials, *samples, geometry.xwrap(pos), tile);
         }};
     for (; progress.nextTrial < progress.trials.size(); ++progress.nextTrial) {
         auto const& item = progress.trials[progress.nextTrial];
@@ -2982,6 +3258,8 @@ WorldGenerator::run_micro_dungeon_trials_(WorldStorage& storage, WorldTemplate c
                 queued->get().state = QueuedPlacementState::Placing;
             if (generation::gDetails)
                 ++generation::gDetails->attempts;
+            if (!progress.layouts.empty())
+                sites.layout = std::cref(progress.layouts[progress.nextTrial]);
             auto drawn = microDungeonFactory_.generate(bounds, selected->get(), item.position, seed,
                                                        *threat, worldServer_, sites);
             if (!drawn || !*drawn) {
@@ -3322,7 +3600,9 @@ WorldGenerator::prepare_sector_(ContentSnapshot const& content, WorldStorage& wo
 
     List<BiomeItemPlacement> placementQueue;
     auto hints = candidates_.find_ref(sector);
-    if (hints && hints->get().revision == worldTemplate->block_revision()) {
+    if (hints && hints->get().revision == worldTemplate->block_revision() &&
+        hints->get().source.lock() == worldTemplate &&
+        hints->get().publication == content.publication()) {
         placementQueue = std::move(hints->get().decorations);
         // This and neighboring owners may have painted after sampling.
         // Filter in place without changing equal-priority input order.

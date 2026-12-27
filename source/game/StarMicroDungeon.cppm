@@ -22,6 +22,12 @@ class MicroDungeonFactory {
 public:
     explicit MicroDungeonFactory(Root& root);
 
+    using Layout = dungeon::Part::AnchorLayout;
+    [[nodiscard]] static Layout prepare_layout(RectI const& bounds, Vec2U worldSize,
+                                               Vec2I position) {
+        return Layout(bounds, worldSize, position);
+    }
+
     // A successful empty optional means no placement; errors retain the dungeon
     // generation context and never become a skipped placement.
     [[nodiscard]] std::expected<std::optional<DungeonBuildResult>, StarException>
@@ -35,6 +41,7 @@ public:
         dungeon::PrepareFootprint const& prepare;
         dungeon::PrepareFootprint admit;
         std::function<std::expected<void, StarException>(Vec2I)> probe;
+        std::optional<std::reference_wrapper<Layout const>> layout{};
     };
     [[nodiscard]] std::expected<std::optional<DungeonBuildResult>, StarException>
     generate(RectI const& bounds, String const& dungeonName, Vec2I const& position,

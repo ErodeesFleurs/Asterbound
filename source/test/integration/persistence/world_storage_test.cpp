@@ -1491,6 +1491,21 @@ const GameTestRegistration PARALLEL_BASE_TILES_PURE_PRECOMPUTE(
         Vec2I const sentinel{20, 44};
         tileArray->modify_tile(sentinel)->get().blockBiomeIndex = 251;
         std::array const wave{sibling, sector};
+        // A failed speculative sample must not publish its successful prefix
+        // or invalidate the world before the authoritative retry below.
+        std::array const failingKeys{sector};
+        auto publication = root.assets_generation();
+        ASSERT_TRUE(generator.plan_sectors(storage, failingKeys, publication));
+        auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        auto outcome = WorldGeneratorFacade::BasePlan::Pending;
+        while (outcome == WorldGeneratorFacade::BasePlan::Pending &&
+               std::chrono::steady_clock::now() < until) {
+            outcome = generator.consume_plan(storage, sector, publication, true);
+            std::this_thread::yield();
+        }
+        EXPECT_EQ(outcome, WorldGeneratorFacade::BasePlan::Miss);
+        EXPECT_EQ(tileArray->tile(probe).blockBiomeIndex, 250);
+        EXPECT_EQ(tileArray->tile(pool).liquid.pressure, 7.0f);
         auto failedWave = generator.generate_base_wave(storage, wave);
         ASSERT_FALSE(failedWave);
         EXPECT_TRUE(failedWave.error().is<PerlinException>());

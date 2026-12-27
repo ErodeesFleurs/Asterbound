@@ -29,6 +29,8 @@ struct Profile {
     Clock::duration waveTime{}, busy{}, busiest{};
     std::uint64_t baseTasks{}, serialBatches{}, warmSectors{}, reusedRuns{}, runBytes{};
     Clock::duration baseCommit{};
+    std::uint64_t asyncSubmitted{}, asyncCommitted{}, asyncCancelled{}, asyncRepaired{};
+    std::uint64_t asyncFallback{}, asyncPendingPeak{}, asyncYielded{};
 };
 // Only the benchmark opts in. The owner measures wall time including worker joins.
 inline thread_local constinit std::optional<Profile> gProfile;

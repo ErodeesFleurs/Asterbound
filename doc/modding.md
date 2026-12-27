@@ -176,6 +176,14 @@ prepares its landing region, even if nobody is there yet. Once ready, transfer
 can proceed immediately. After 100 ms the server finishes outstanding landing
 work synchronously; that time is not a cap on the entire warp.
 
+`asyncSectorGeneration` (default `true`) prepares terrain, caves, biome
+decorations and microdungeon placement candidates between ticks when spare CPU
+is available. The server checks the current terrain and existing construction
+before applying a sector. Placement, entity creation and script callbacks stay
+on the world thread. Set it to `false` to keep predictive scheduling but compute
+the sectors synchronously. Fixed cadence (`worldGenerationBudgetUs: 0`), replay
+and direct synchronous generation do not depend on background completion.
+
 ## Dungeon inhabitants
 
 On newly generated terrestrial planets, ordinary persistent dungeon NPCs and

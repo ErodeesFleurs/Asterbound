@@ -937,6 +937,74 @@ std::expected<RectI, StarException> Part::placement_bounds(Vec2I origin) const {
     return RectI(origin, Vec2I(max));
 }
 
+namespace {
+constexpr int TRIAL_PADDING = WORLD_SECTOR_SIZE - 1;
+static_assert(WORLD_SECTOR_SIZE + 6 <= 64);
+}  // namespace
+
+Part::AnchorLayout::AnchorLayout(RectI bounds, Vec2U worldSize, Vec2I position)
+    : bounds_(bounds), worldSize_(worldSize), position_(position) {
+    auto const extent = WideTilePosition(bounds.max()) - WideTilePosition(bounds.min());
+    for (auto length : extent)
+        if (length <= 2 * TRIAL_PADDING || length > 3 * TRIAL_PADDING + 1)
+            return;
+    auto const owner = bounds.padded(-TRIAL_PADDING);
+    if (!owner.belongs(position) || position.y() < 0 ||
+        static_cast<unsigned>(position.y()) >= worldSize.y())
+        return;
+
+    // Six low zeroes let one shift select all seven owner rows, including
+    // checks straddling the bottom border of a clipped sector.
+    ownerRows_ = ((std::uint64_t{1} << owner.height()) - 1) << 6;
+    // Limits on part-local offsets relative to the lowest trial site.
+    auto const first = std::int64_t{position.y()} - 3;
+    floor_ = static_cast<int>(std::max(0, bounds.y_min()) - first);
+    ceiling_ = static_cast<int>(std::min<std::int64_t>(worldSize.y(), bounds.y_max()) - first);
+}
+
+bool Part::AnchorLayout::matches(RectI const& bounds, Vec2U worldSize, Vec2I position,
+                                 RectI const& owner) const {
+    return ownerRows_ && bounds == bounds_ && worldSize == worldSize_ && position == position_ &&
+           owner == bounds_.padded(-TRIAL_PADDING);
+}
+
+std::uint32_t Part::AnchorLayout::owner_lanes(Vec2I offset) const {
+    auto const x = std::int64_t{position_.x()} + offset.x();
+    if (!ownerRows_ || x < bounds_.x_min() + TRIAL_PADDING || x >= bounds_.x_max() - TRIAL_PADDING)
+        return 0;
+    auto const row = std::int64_t{position_.y()} + offset.y() - bounds_.y_min() - TRIAL_PADDING + 3;
+    return row >= 0 && row < 64 ? (ownerRows_ >> row) & 0x7fu : 0;
+}
+
+std::uint32_t Part::AnchorLayout::footprints(Part const& part, std::uint32_t lanes,
+                                             std::array<RectI, 7>& output) const {
+    if (!ownerRows_ || part.tileBounds_.is_null())
+        return 0;
+    auto const origin = -WideTilePosition(part.anchorPoint_);
+    auto const end = origin + WideTilePosition(part.size_);
+    auto const min = origin + WideTilePosition(part.tileBounds_.min());
+    auto const max = origin + WideTilePosition(part.tileBounds_.max()) + WideTilePosition{1, 1};
+    // The nominal map and the event envelope must fit. Only actual events
+    // participate in seam aliasing and in subsequent border admission.
+    if (max.x() - min.x() > worldSize_.x() ||
+        position_.x() + std::min({origin.x(), end.x() - 1, min.x()}) < bounds_.x_min() ||
+        position_.x() + std::max(end.x(), max.x()) > bounds_.x_max())
+        return 0;
+    auto below = [](std::int64_t row) { return (1u << std::clamp<std::int64_t>(row, 0, 7)) - 1; };
+    auto const bottom = floor_ - std::min(origin.y(), min.y());
+    auto const top = ceiling_ - std::max(end.y(), max.y());
+    lanes &= below(top + 1) & ~below(bottom);
+    // The legacy last-tile check also applies to an empty nominal TMX layer.
+    if (!part.size_.y())
+        lanes &= ~below(std::int64_t{bounds_.y_min()} - position_.y() + 4 - end.y());
+    for (auto remaining = lanes; remaining; remaining &= remaining - 1) {
+        int const i = std::countr_zero(remaining);
+        auto const site = WideTilePosition(position_) + WideTilePosition{0, i - 3};
+        output[i] = RectI(Vec2I(site + min), Vec2I(site + max));
+    }
+    return lanes;
+}
+
 std::optional<RectI> Part::worldgen_footprint(Vec2I origin, PlacementScope const& scope,
                                              RectI const& placed) const {
     if (tileBounds_.is_null())

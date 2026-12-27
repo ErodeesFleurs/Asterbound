@@ -839,6 +839,26 @@ public:
     }
     // Also validates actual paint and occupied offsets outside the nominal rectangle.
     [[nodiscard]] std::expected<RectI, StarException> placement_bounds(Vec2I origin) const;
+    // A natural trial can be projected onto its seven vertical lanes before
+    // choosing (or even loading) an anchor. No part or world references escape.
+    class AnchorLayout {
+    public:
+        AnchorLayout(RectI bounds, Vec2U worldSize, Vec2I position);
+        bool matches(RectI const& bounds, Vec2U worldSize, Vec2I position,
+                     RectI const& owner) const;
+        // Offsets for common checks are relative to the requested site.
+        std::uint32_t owner_lanes(Vec2I offset) const;
+        // Only the returned lanes (bit i = shift i - 3) have valid footprints.
+        std::uint32_t footprints(Part const& part, std::uint32_t lanes,
+                                 std::array<RectI, 7>& output) const;
+    private:
+        RectI bounds_;
+        Vec2U worldSize_;
+        Vec2I position_;
+        std::uint64_t ownerRows_{};
+        int floor_{};
+        int ceiling_{};
+    };
     // Complete tile event envelope, including off-map layers and object anchors.
     [[nodiscard]] std::optional<RectI> worldgen_footprint(Vec2I origin, PlacementScope const& scope,
                                                          RectI const& placed = RectI::null()) const;

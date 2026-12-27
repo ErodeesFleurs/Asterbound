@@ -415,7 +415,7 @@ WorldServer::WorldPersistence::update(WorldServer& world,
         std::optional<WorldStorage::GenerationSlice> slice;
         if (live) {
             storage->finish_interest(now);
-            slice.emplace(std::span<View const>(views), deadline, !*generate);
+            slice.emplace(std::span<View const>(views), deadline, !*generate, asyncGeneration);
         }
         if (auto generated = storage->generate_queue(
                 *limit,

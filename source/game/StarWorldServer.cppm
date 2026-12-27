@@ -613,6 +613,7 @@ private:
         std::unique_ptr<WorldStorage> storage;
         std::chrono::microseconds actorBudget{};
         std::chrono::microseconds generationBudget{};
+        bool asyncGeneration = true;
         std::size_t firstViewer = 0;
         bool saveRequested = false;
 

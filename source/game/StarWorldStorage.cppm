@@ -126,6 +126,17 @@ struct WorldGeneratorFacade {
     generation_dependencies(WorldStorage const& storage, Sector const& sector,
                             SectorGenerationLevel level) const = 0;
 
+    // Speculation never owns a generation level. Only the storage turn may
+    // consume a result, after load callbacks and before publishing BaseTiles.
+    enum class BasePlan { Miss, Pending, Committed };
+    static constexpr std::size_t PLAN_LIMIT = 12;
+    virtual bool plan_sectors(WorldStorage const& storage, std::span<Sector const> wanted,
+                              std::uint64_t publication) = 0;
+    virtual BasePlan consume_plan(WorldStorage& storage, Sector sector,
+                                  std::uint64_t publication, bool idle) = 0;
+    virtual void cancel_plan(Sector sector) = 0;
+    virtual void stop_planning() = 0;
+
     // A cold dependency wave. All cells are loaded and distinct. Publish no
     // tile writes on failure; storage publishes the levels after the join.
     [[nodiscard]] virtual std::expected<void, StarException>
@@ -306,6 +317,7 @@ public:
         std::span<GenerationView const> views;
         std::chrono::steady_clock::time_point deadline;
         bool idle;
+        bool async = false;
     };
 
     // Limits the total number of generation level increases when a budget is given.

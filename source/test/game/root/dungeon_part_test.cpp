@@ -23,6 +23,7 @@ import star.rect;
 import star.tile_modification;
 import star.vector;
 import star.dungeon_generator;
+import star.micro_dungeon;
 import star.dungeon_image_part;
 import star.tileset_database;
 import star.liquid_types;
@@ -282,6 +283,28 @@ const GameTestRegistration DUNGEON_TILESET_LOADS(
         }
     });
 
+const GameTestRegistration DUNGEON_NATURAL_LAYOUT(
+    "DungeonPartTest", "NaturalLayoutClipsOwnerChecksBeforeReadingBorders", [](GameTest&) {
+        RectI const owner{{32, 64}, {39, 68}};
+        auto const bounds = owner.padded(WORLD_SECTOR_SIZE - 1);
+        Vec2U const size{39, 68};
+        Vec2I const site{38, 66};
+        auto const layout = MicroDungeonFactory::prepare_layout(bounds, size, site);
+        ASSERT_TRUE(layout.matches(bounds, size, site, owner));
+        EXPECT_FALSE(layout.matches(bounds, size, {38, 65}, owner));
+        EXPECT_FALSE(layout.matches(bounds, {39, 69}, site, owner));
+        EXPECT_FALSE(layout.matches(bounds, size, site, owner.padded(1)));
+        // A probe may cross both edges of the short final sector. A wrapped
+        // column is still a border and cannot be read by the common check.
+        EXPECT_EQ(layout.owner_lanes({0, 0}), 0b0011110u);
+        EXPECT_EQ(layout.owner_lanes({-6, -5}), 0b1000000u);
+        EXPECT_EQ(layout.owner_lanes({-6, 4}), 0b0000001u);
+        EXPECT_EQ(layout.owner_lanes({1, 0}), 0u);
+        EXPECT_EQ(layout.owner_lanes({-7, 0}), 0u);
+        EXPECT_EQ(layout.owner_lanes({0, std::numeric_limits<int>::max()}), 0u);
+        EXPECT_EQ(layout.owner_lanes({0, std::numeric_limits<int>::min()}), 0u);
+    });
+
 const GameTestRegistration DUNGEON_TMX_PAINT_PLAN(
     "DungeonPartTest", "TmxPaintOrderDeferredConstraintsAndOffMapOffsets", [](GameTest& fixture) {
         auto directory = File::temporary_directory(fixture.root().random());
@@ -411,6 +434,33 @@ const GameTestRegistration DUNGEON_TMX_PAINT_PLAN(
         auto const& invalid = *invalidEntry->get();
         auto const& offsets = *offsetsEntry->get();
         auto const& always = *alwaysEntry->get();
+
+        // Compare the compact seven-lane projection to independent single-shift
+        // admission, including off-map layers, a seam and a short final sector.
+        dungeon::PrepareFootprint const noLoad;
+        for (Vec2I site : {Vec2I{0, 2}, Vec2I{31, 22}, Vec2I{32, 34}}) {
+            Vec2U const size{37, 36};
+            RectI const owner = site.x() == 32 ? RectI{{32, 32}, {37, 36}}
+                                               : RectI{{0, 0}, {32, 32}};
+            auto const bounds = owner.padded(WORLD_SECTOR_SIZE - 1);
+            auto const layout = MicroDungeonFactory::prepare_layout(bounds, size, site);
+            ASSERT_TRUE(layout.matches(bounds, size, site, owner));
+            dungeon::PlacementScope const scope{bounds, size, noLoad};
+            for (auto const& entry : {std::cref(ordered), std::cref(offsets), std::cref(invalid)}) {
+                auto const& part = entry.get();
+                std::array<RectI, 7> footprints;
+                constexpr auto LANES = 0b1110111u;
+                auto const usable = layout.footprints(part, LANES, footprints);
+                for (int i = 0; i < 7; ++i) {
+                    auto const base = site + Vec2I{0, i - 3} - part.anchor_point();
+                    auto const expected = part.worldgen_footprint(base, scope);
+                    bool const admitted = expected && (LANES & (1u << i));
+                    EXPECT_EQ(bool(usable & (1u << i)), admitted);
+                    if (admitted && (usable & (1u << i)))
+                        EXPECT_EQ(footprints[i], *expected);
+                }
+            }
+        }
 
         DungeonPartCapture capture;
         dungeon::DungeonGeneratorWriter writer(**root, capture, {}, {});

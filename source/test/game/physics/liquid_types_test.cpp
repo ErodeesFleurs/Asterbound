@@ -12,6 +12,7 @@ import star.either;
 import star.format;
 import star.file;
 import star.game_test;
+import star.generation_profile;
 import star.test_liquid_basin;
 import star.io_device;
 import star.liquids_database;
@@ -385,6 +386,124 @@ const GameTestRegistration CAVE_LIQUID_SEALED(
                 cave.tile({100, y}).foreground = EMPTY_MATERIAL_ID;
             ASSERT_TRUE(cave.storage.activate_sector({3, 4}));
             cave.expect_tile({100, 127}, 0, EMPTY_MATERIAL_ID);
+        });
+    });
+
+const GameTestRegistration ASYNC_TERRAIN(
+    "WorldStorageGeneration", "PendingBaseYieldsThenRepairsOnlyPaintedCells",
+    [](GameTest& fixture) {
+        with_cave_liquid(fixture, {157, 27}, [&](CaveLiquidFixture& cave) {
+            ASSERT_TRUE(cave.set_layout(0.f));
+            auto& storage = cave.storage;
+            WorldStorage::Sector const key{4, 0};
+            auto& cells = storage.tile_array()->sector_array(key)->get();
+            for (int x = 0; x < 29; ++x)
+                for (int y = 0; y < 27; ++y)
+                    cells(x, y) = ServerTile{};
+            cells(29, 0).blockBiomeIndex = 250;
+            cells(0, 27).blockBiomeIndex = 251;
+
+            WorldServices services(fixture.root());
+            auto cpu = services.execution.scheduler();
+            auto workers = services.execution.workers();
+            ASSERT_TRUE(cpu && workers);
+            auto& stats = generation::gProfile.emplace();
+            auto reset = make_scope_exit([] { generation::gProfile.reset(); });
+            WorldStorage::GenerationSlice slice{{}, std::chrono::steady_clock::time_point::max(),
+                                                 true, true};
+            {
+                // No compute lane can finish a plan in this owner turn.
+                std::counting_semaphore<> entered{0}, release{0};
+                ExecutionScope busy(*cpu);
+                auto count = workers->get().worker_count();
+                auto unblock = make_scope_exit([&] { release.release(count); });
+                for (std::size_t i = 0; i < count; ++i)
+                    busy.submit([&](std::stop_token) -> ExecutionResult {
+                        entered.release();
+                        release.acquire();
+                        return ExecutionStatus::Succeeded;
+                    });
+                for (std::size_t i = 0; i < count; ++i)
+                    ASSERT_TRUE(entered.try_acquire_for(std::chrono::seconds(5)));
+                ASSERT_TRUE(storage.queue_sector_activation(key));
+                ASSERT_TRUE(storage.generate_queue(1, {}, {}, true, slice));
+                EXPECT_EQ(stats.asyncYielded, 1u);
+                EXPECT_EQ(storage.sector_generation_level(key), SectorGenerationLevel::None);
+                EXPECT_EQ(cells(28, 26).foreground, NULL_MATERIAL_ID);
+                // A different viewer wins the next turn while all lanes are
+                // occupied. Mandatory demand must not cancel the first view.
+                std::array const other{WorldStorage::Sector{2, 0}};
+                auto publication = fixture.root().assets_generation();
+                ASSERT_TRUE(cave.generator.plan_sectors(storage, other, publication));
+                EXPECT_EQ(cave.generator.consume_plan(storage, other.front(), publication, false),
+                          WorldGeneratorFacade::BasePlan::Miss);
+                EXPECT_EQ(cave.generator.consume_plan(storage, key, publication, true),
+                          WorldGeneratorFacade::BasePlan::Pending);
+                EXPECT_EQ(stats.asyncFallback, 1u);
+                auto& pool = cells(11, 8);
+                pool.foreground = pool.background = EMPTY_MATERIAL_ID;
+                pool.liquid = LiquidStore::endless(cave.water, 9.f);
+                pool.dungeonId = 47;
+                cells(28, 26).foreground = STRUCTURE_MATERIAL_ID;
+                cells(28, 26).foregroundHueShift = 37;
+                // Release one lane through a FIFO fence. Releasing them all
+                // would let a neighboring plan win try-lock admission instead.
+                std::binary_semaphore passed{0};
+                ExecutionScope fence(*cpu);
+                fence.submit([&](std::stop_token) -> ExecutionResult {
+                    passed.release();
+                    return ExecutionStatus::Succeeded;
+                });
+                release.release();
+                ASSERT_TRUE(passed.try_acquire_for(std::chrono::seconds(5)));
+            }
+            ASSERT_TRUE(storage.generate_queue(1, {}, {}, true, slice));
+            ASSERT_EQ(storage.sector_generation_level(key), SectorGenerationLevel::BaseTiles);
+            EXPECT_EQ(stats.asyncCommitted, 1u);
+            EXPECT_EQ(stats.asyncRepaired, 2u);
+            EXPECT_EQ(cells(28, 26).foreground, STRUCTURE_MATERIAL_ID);
+            EXPECT_EQ(cells(28, 26).foregroundHueShift, 37);
+            EXPECT_NE(cells(28, 26).background, NULL_MATERIAL_ID);
+            EXPECT_TRUE(cells(11, 8).liquid.source);
+            EXPECT_EQ(cells(11, 8).liquid.pressure, 9.f);
+            EXPECT_EQ(cells(11, 8).dungeonId, 47);
+            EXPECT_EQ(cells(29, 0).blockBiomeIndex, 250);
+            EXPECT_EQ(cells(0, 27).blockBiomeIndex, 251);
+            EXPECT_EQ(cells(2, 9).blockBiomeIndex, 1);
+        });
+    });
+
+const GameTestRegistration ASYNC_REVISION(
+    "WorldStorageGeneration", "RetiresReplacedTerrainAndDrainsReservationsOnUnload",
+    [](GameTest& fixture) {
+        with_cave_liquid(fixture, {96, 96}, [&](CaveLiquidFixture& cave) {
+            ASSERT_TRUE(cave.set_layout(0.f));
+            auto& storage = cave.storage;
+            auto& generator = cave.generator;
+            auto publication = fixture.root().assets_generation();
+            std::array const targets{WorldStorage::Sector{1, 1}, WorldStorage::Sector{2, 2}};
+            auto& marker = cave.tile({37, 43});
+            marker.blockBiomeIndex = 250;
+            WorldServices services(fixture.root());
+            auto& pressure = services.execution.world_budget();
+            auto baseline = pressure.resident_bytes();
+            ASSERT_TRUE(generator.plan_sectors(storage, targets, publication));
+            ASSERT_TRUE(cave.set_layout(1.f));
+            EXPECT_EQ(generator.consume_plan(storage, targets[0], publication, true),
+                      WorldGeneratorFacade::BasePlan::Miss);
+            EXPECT_EQ(generator.consume_plan(storage, targets[1], publication + 1, true),
+                      WorldGeneratorFacade::BasePlan::Miss);
+            EXPECT_EQ(marker.blockBiomeIndex, 250);
+            generator.stop_planning();
+            EXPECT_EQ(pressure.resident_bytes(), baseline);
+            ASSERT_TRUE(generator.plan_sectors(storage, targets, publication));
+            EXPECT_EQ(generator.consume_plan(storage, targets[1], publication + 1, true),
+                      WorldGeneratorFacade::BasePlan::Miss);
+            ASSERT_TRUE(storage.unload_all(true));
+            ASSERT_TRUE(storage.load_sector(targets[0]));
+            EXPECT_EQ(cave.tile({37, 43}).blockBiomeIndex, 250);
+            ASSERT_TRUE(storage.activate_sector(targets[0]));
+            EXPECT_TRUE(storage.sector_active(targets[0]));
         });
     });
 

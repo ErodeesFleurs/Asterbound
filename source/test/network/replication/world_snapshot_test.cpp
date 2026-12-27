@@ -2370,6 +2370,65 @@ const GameTestRegistration PARTITION_SAMPLING_INVALIDATION(
         checkSurface(false);
     });
 
+const GameTestRegistration GENERATION_SNAPSHOT_ISOLATION(
+    "WorldTemplate", "GenerationSnapshotIsolatesLayoutAndTerrainEdits", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        // Keep the rock probe outside the foundation's blend skirt, including
+        // its wrapped image on the other side of the world.
+        Vec2U const size{1024, 64};
+        Biome biome;
+        biome.mainBlock = 7;
+        biome.materialHueShift = 13;
+        auto stored = biome.to_json();
+        ASSERT_TRUE(stored);
+        WorldRegion region;
+        region.blockBiomeIndex = region.environmentBiomeIndex = 1;
+        region.terrainSelectorIndex = 1;
+        auto left = region.to_json();
+        region.blockBiomeIndex = 2;
+        auto layout = WorldLayout::create(
+            root, weighting_layout_store(size, 0, {weighting_layer(0, {left, region.to_json()}, {512})},
+                                         {*stored, *stored},
+                                         {weighting_selector(size, "constant", {{"value", 1}})}));
+        ASSERT_TRUE(layout) << layout.error().what();
+        auto world = WorldTemplate::create(root, size);
+        ASSERT_TRUE(world) << world.error().what();
+        (*world)->set_world_layout(std::move(*layout));
+        (*world)->add_custom_space_region(PolyF(RectF(14, 14, 18, 18)));
+        auto revision = (*world)->block_revision();
+        auto seed = (*world)->seed_for(16, 16);
+        auto snapshot = (*world)->generation_snapshot();
+
+        // Sample only after edits, so an old cache hit cannot mask aliased records.
+        ASSERT_TRUE((*world)->set_layer_environment_biome({768, 16}));
+        auto changed = (*world)->block_revision();
+        EXPECT_NE(changed, revision);
+        (*world)->clear_custom_terrains();
+        EXPECT_NE((*world)->block_revision(), changed);
+        auto live = (*world)->block_info(16, 16);
+        ASSERT_TRUE(live);
+        EXPECT_TRUE(live->terrain);
+        EXPECT_EQ(live->environmentBiomeIndex, 2);
+        (*world)->set_world_layout({});
+        world->reset();
+
+        EXPECT_EQ(snapshot->block_revision(), revision);
+        EXPECT_EQ(snapshot->seed_for(16, 16), seed);
+        WorldTemplate::BlockSampler reader(*snapshot);
+        auto space = reader.block_info(16, 16);
+        auto solid = reader.block_info(-256, 16);
+        ASSERT_TRUE(space && solid);
+        EXPECT_TRUE(solid->terrain);
+        EXPECT_FALSE(space->terrain);
+        EXPECT_EQ(space->environmentBiomeIndex, 1);
+        EXPECT_EQ(solid->blockBiomeIndex, 2);
+        EXPECT_EQ(solid->environmentBiomeIndex, 1);
+        EXPECT_EQ(solid->foreground, biome.mainBlock);
+        auto hue = snapshot->biome_material_hue_shift(solid->blockBiomeIndex, solid->foreground);
+        ASSERT_TRUE(hue);
+        EXPECT_EQ(*hue, biome.materialHueShift);
+    });
+
 const GameTestRegistration WRAPPED_FOUNDATION_CACHE(
     "WorldTemplate", "WrappedFoundationEditsPreserveUnrelatedSamples", [](GameTest& fixture) {
         TestDirectory directory(fixture.root().random());

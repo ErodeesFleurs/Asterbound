@@ -70,11 +70,16 @@ struct AmbientNoisesDescription;
 // throughout the life of a World.
 class Root;
 class WorldTemplate {
+    struct GenerationSnapshotKey {
+        explicit GenerationSnapshotKey() = default;
+    };
     Root& root_;
     Root& get_root_() const {
         return root_;
     }
 public:
+    WorldTemplate(GenerationSnapshotKey, WorldTemplate const& source);
+
     struct WeatherDomain {
         String name;
         WeatherPool pool;
@@ -210,6 +215,10 @@ public:
         return blockRevision_;
     }
 
+    // Capture on the owner between edits. Workers can sample blocks, biomes and
+    // placements after the source changes or dies; no live cache pages are retained.
+    [[nodiscard]] std::shared_ptr<WorldTemplate const> generation_snapshot() const;
+
     // Pin the common page before dispatch. No terrain is evaluated here.
     class BlockBatch {
         friend class WorldTemplate;
@@ -284,7 +293,7 @@ public:
     std::shared_ptr<VisitableWorldParameters const> world_parameters() const;
     SkyParameters const& sky_parameters() const&;
     SkyParameters const& sky_parameters() const&& = delete;
-    std::shared_ptr<WorldLayout> world_layout() const;
+    std::shared_ptr<WorldLayout const> world_layout() const;
 
     [[nodiscard]] std::expected<void, StarException>
     set_world_parameters(std::shared_ptr<VisitableWorldParameters const> parameters);

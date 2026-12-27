@@ -843,13 +843,26 @@ std::expected<void, StarException> WorldLayout::set_layer_environment_biome(Vec2
     if (layers_.empty())
         return std::unexpected(StarException("Cannot set an environment biome without a layer"));
     auto [layerIndex, cellIndex] = find_layer_and_cell(position[0], position[1]);
-    auto const& cells = layers_[layerIndex].cells;
+    auto& cells = layers_[layerIndex].cells;
     auto targetBiomeIndex = cells[cellIndex]->blockBiomeIndex;
     auto biome = get_biome(targetBiomeIndex);
     if (!biome)
         return std::unexpected(std::move(biome.error()));
-    for (auto const& cell : cells)
-        cell->environmentBiomeIndex = targetBiomeIndex;
+    // A split region (including the wrap seam) must retain one identity, while
+    // equal but distinct legacy edge cells must still expand independently.
+    using Cell = std::shared_ptr<WorldRegion const>;
+    std::unordered_map<Cell, Cell> replacements;
+    for (auto& cell : cells) {
+        if (cell->environmentBiomeIndex == targetBiomeIndex)
+            continue;
+        auto [it, inserted] = replacements.try_emplace(cell);
+        if (inserted) {
+            auto replacement = std::make_shared<WorldRegion>(*cell);
+            replacement->environmentBiomeIndex = targetBiomeIndex;
+            it->second = std::move(replacement);
+        }
+        cell = it->second;
+    }
     return {};
 }
 
@@ -1046,7 +1059,8 @@ List<RectI> WorldLayout::region_edit_rects_(RegionEdit const& edit) const {
     return {rect(oldRight, edit.right), rect(edit.left, oldLeft)};
 }
 
-void WorldLayout::apply_region_edit_(RegionEdit const& edit, std::shared_ptr<WorldRegion> region) {
+void WorldLayout::apply_region_edit_(RegionEdit const& edit,
+                                     std::shared_ptr<WorldRegion const> region) {
     auto& layer = layers_[edit.layerIndex];
     int worldWidth = static_cast<int>(worldSize_[0]);
     if (edit.right - edit.left == worldWidth) {
@@ -1059,13 +1073,13 @@ void WorldLayout::apply_region_edit_(RegionEdit const& edit, std::shared_ptr<Wor
     // Overlay at most two canonical spans in order, retaining untouched cells and trimming
     // only cells at the edit's edges. No temporary split layer or sorting is needed.
     Deque<int> boundaries;
-    Deque<std::shared_ptr<WorldRegion>> cells;
+    Deque<std::shared_ptr<WorldRegion const>> cells;
     std::size_t source = 0;
     int lastEnd = 0;
     auto sourceEnd = [&] {
         return source < layer.boundaries.size() ? layer.boundaries[source] : worldWidth;
     };
-    auto append = [&](std::shared_ptr<WorldRegion> const& cell, int end) {
+    auto append = [&](std::shared_ptr<WorldRegion const> const& cell, int end) {
         if (!cells.empty())
             boundaries.push_back(lastEnd);
         cells.push_back(cell);

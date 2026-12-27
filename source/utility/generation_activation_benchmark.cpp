@@ -41,6 +41,7 @@ import star.world_client_state;
 import star.world_generation;
 import star.world_parameters;
 import star.world_server;
+import star.world_storage;
 import star.world_template;
 import star.world_tiles;
 
@@ -54,9 +55,10 @@ constexpr int LEFT = 512, FLOOR = 1024, SECTORS = 3, WIDTH = SECTORS * WORLD_SEC
 constexpr unsigned RESIDENTS = 24;
 constexpr int DESTINATION = LEFT + WIDTH / 2, START = DESTINATION - 192;
 
-std::expected<std::shared_ptr<WorldServer>, StarException> create_world(Root& root, bool forest,
-                                                                        std::uint64_t seed) {
-    auto storage = File::ephemeral_file(root.random());
+std::expected<std::shared_ptr<WorldServer>, StarException>
+create_world(Root& root, bool forest, std::uint64_t seed, std::optional<String> const& savePath) {
+    auto storage = savePath ? File::create_new_read_write(*savePath)
+                            : File::ephemeral_file(root.random());
     if (!storage)
         return std::unexpected(std::move(storage.error()));
     root.random().seed(seed);
@@ -194,6 +196,29 @@ std::expected<Viewer, StarException> join(Root& root, WorldServer& world, Connec
     return Viewer{client, std::move(*state), std::move(*player), initial->second};
 }
 
+struct AsyncTotals {
+    std::uint64_t submitted{}, committed{}, cancelled{}, repairedCells{}, fallback{}, pendingPeak{},
+        yielded{};
+
+    void add(generation::Profile const& tick) {
+        submitted += tick.asyncSubmitted;
+        committed += tick.asyncCommitted;
+        cancelled += tick.asyncCancelled;
+        repairedCells += tick.asyncRepaired;
+        fallback += tick.asyncFallback;
+        pendingPeak = std::max(pendingPeak, tick.asyncPendingPeak);
+        yielded += tick.asyncYielded;
+    }
+
+    String fields() const {
+        return Star::format("async_submitted,{},async_committed,{},async_cancelled,{},"
+                            "async_repaired_cells,{},async_fallback,{},async_pending_peak,{},"
+                            "async_yielded,{}",
+                            submitted, committed, cancelled, repairedCells, fallback, pendingPeak,
+                            yielded);
+    }
+};
+
 struct Visit {
     int visible = -1;
     int ready = -1;
@@ -216,6 +241,7 @@ Result measure(Root& root, WorldServer& world, String const& route, std::uint64_
                  : route == "teleport" ? 8
                                        : 2 * (DESTINATION - START);
     std::array<Visit, SECTORS> visits{};
+    AsyncTotals async;
     std::uint64_t activated = 0;
     int wait = 0, maxWait = 0;
     auto dt = root.timing().server_time_step() * root.timing().time_scale();
@@ -226,6 +252,7 @@ Result measure(Root& root, WorldServer& world, String const& route, std::uint64_
     // Allow queued terrain to catch up after an abrupt jump. Report every
     // waiting tick and fail if the destination never becomes ready.
     for (int tick = 0; tick <= travel + 900; ++tick) {
+        auto& profile = generation::gProfile.emplace();
         int x = forest                ? std::min(tick, travel) * 4
                 : route == "teleport" ? (tick < travel ? START : DESTINATION)
                                       : std::min(START + tick / 2, DESTINATION);
@@ -235,7 +262,6 @@ Result measure(Root& root, WorldServer& world, String const& route, std::uint64_
                 return sent;
         }
         auto view = viewer->state->window();
-        auto& profile = generation::gProfile.emplace();
         auto& details = generation::gDetails.emplace();
         auto before = Clock::now();
         auto updated = world.update(dt);
@@ -262,6 +288,7 @@ Result measure(Root& root, WorldServer& world, String const& route, std::uint64_
                 }
             }
         }
+        async.add(profile);
         activated += details.activatedActors;
         auto timing = [&](Stage stage) -> auto const& {
             return profile.timings[std::size_t(stage)];
@@ -318,8 +345,8 @@ Result measure(Root& root, WorldServer& world, String const& route, std::uint64_
             return row;
     }
     if (auto row = Star::print("summary,activated,{},live_npcs,{},max_view_wait_ticks,{},"
-                               "complete,{}\n",
-                               activated, live, maxWait, int(complete));
+                               "{},complete,{}\n",
+                               activated, live, maxWait, async.fields(), int(complete));
         !row)
         return row;
     if (!complete)
@@ -327,15 +354,64 @@ Result measure(Root& root, WorldServer& world, String const& route, std::uint64_
     return {};
 }
 
-Result measure_multi(Root& root, WorldServer& world) {
-    constexpr int TRAVELLERS = 4;
-    constexpr int REVERSE = 48, JUMP = 72, LEAVE = 76;
+constexpr int TRAVELLERS = 4;
+
+Result verify_reload(Root& root, WorldServer& world, String const& path,
+                     std::span<Viewer const, TRAVELLERS> viewers) {
+    // A regenerated sector could look identical. Mark one cell in every settled view.
+    std::array<ServerTile::Snapshot, TRAVELLERS> probes;
+    for (int i = 0; i < TRAVELLERS; ++i) {
+        auto tile = world.modify_server_tile(viewers[i].state->window().center(), false);
+        if (!tile)
+            return std::unexpected(std::move(tile.error()));
+        if (!*tile)
+            return std::unexpected(StarException("Missing stress route probe tile"));
+        auto& cell = (*tile)->get();
+        cell.foregroundHueShift ^= 0x80;
+        probes[i] = cell.snapshot();
+    }
+    if (auto saved = world.sync(); !saved)
+        return saved;
+
+    // Read the committed file before close() gets a second chance to save the edits.
+    auto chunks = WorldStorage::get_world_chunks_from_file(root.logger(), path);
+    if (!chunks)
+        return std::unexpected(std::move(chunks.error()));
+    auto loaded = WorldServer::create(root, *chunks);
+    if (!loaded)
+        return std::unexpected(std::move(loaded.error()));
+    auto check = [&]() -> Result {
+        for (int i = 0; i < TRAVELLERS; ++i) {
+            auto view = viewers[i].state->window();
+            if (auto generated = (*loaded)->generate_region(view); !generated)
+                return generated;
+            auto tile = (*loaded)->get_server_tile(view.center());
+            if (!tile)
+                return std::unexpected(std::move(tile.error()));
+            if (tile->get().snapshot() != probes[i])
+                return std::unexpected(StarException::format(
+                    "Stress route tile changed after reload at {}", view.center()));
+        }
+        return {};
+    };
+    auto result = check();
+    if (auto closed = (*loaded)->close(); !closed && result)
+        return closed;
+    if (!result)
+        return result;
+    return Star::print("reload,verified_tiles,{}\n", TRAVELLERS);
+}
+
+Result measure_multi(Root& root, WorldServer& world, std::optional<String> const& savePath) {
+    constexpr int REVERSE = 48, JUMP = 72, LEAVE = 76, INTERVAL = 8, WAVES = 4;
+    int const observers = TRAVELLERS + (savePath ? WAVES : 1);
+    int const finalJump = JUMP + (savePath ? WAVES * INTERVAL : 0);
     auto width = int(world.world_template()->size()[0]);
     auto y = int(world.world_template()->surface_level());
     auto dt = root.timing().server_time_step() * root.timing().time_scale();
-    std::array<Viewer, TRAVELLERS + 1> viewers;
+    std::array<Viewer, TRAVELLERS + WAVES> viewers;
     // Only admission at the common origin may synchronously generate terrain.
-    for (int i = 0; i <= TRAVELLERS; ++i) {
+    for (int i = 0; i < observers; ++i) {
         auto viewer = join(root, world, ConnectionId(CLIENT + i), {0, y});
         if (!viewer)
             return std::unexpected(std::move(viewer.error()));
@@ -347,9 +423,9 @@ Result measure_multi(Root& root, WorldServer& world) {
         int centerReady = -1, viewReady = -1;
         double catchupMs{};
     };
-    std::array<Readiness, TRAVELLERS + 1> stats{};
+    std::array<Readiness, TRAVELLERS + WAVES> stats{};
     if (auto row = Star::print("setup,width,{},y,{},reverse_tick,{},jump_tick,{},leave_tick,{}\n",
-                               width, y, REVERSE, JUMP, LEAVE);
+                               width, y, REVERSE, finalJump, LEAVE);
         !row)
         return row;
     if (auto row = Star::print("columns,tick,live,wall_ms,base_tiles,border_tiles,micro,finalize,"
@@ -357,24 +433,25 @@ Result measure_multi(Root& root, WorldServer& world) {
         !row)
         return row;
 
-    int ticks = 0, peakWaiting = 0;
+    AsyncTotals async;
+    int ticks = 0, peakWaiting = 0, live = observers;
     double totalMs = 0, peakMs = 0;
     bool complete = false;
-    for (int tick = 0; tick <= JUMP + 900; ++tick) {
-        if (tick == LEAVE) {
-            auto const& churn = viewers.back();
+    for (int tick = 0; tick <= finalJump + 900; ++tick) {
+        auto& profile = generation::gProfile.emplace();
+        if (live > TRAVELLERS && tick >= LEAVE && (tick - LEAVE) % INTERVAL == 0) {
+            auto const& churn = viewers[--live];
             if (auto removed = world.remove_client(churn.client); !removed)
                 return std::unexpected(std::move(removed.error()));
             if (world.has_client(churn.client) || world.entity(churn.state->player_id()))
                 return std::unexpected(StarException("Disconnected observer still present"));
         }
-        int live = TRAVELLERS + int(tick < LEAVE);
         for (int i = 0; i < live; ++i) {
             auto& viewer = viewers[i];
-            if (i == TRAVELLERS) {
+            if (i >= TRAVELLERS) {
                 // Keep abandoning underground interest while the surface views settle.
-                if (tick % 8 == 0) {
-                    int x = (tick / 8 % 7) * width / 7;
+                if (tick % INTERVAL == 0) {
+                    int x = ((tick / INTERVAL + 2 * (i - TRAVELLERS)) % 7) * width / 7;
                     if (auto sent = viewer.move(world, {x, y / 2}, 0.f); !sent)
                         return sent;
                 }
@@ -386,14 +463,20 @@ Result measure_multi(Root& root, WorldServer& world) {
                 float speed = direction * (tick < REVERSE ? 4.f : -4.f) / dt;
                 if (auto sent = viewer.move(world, {x, y}, speed); !sent)
                     return sent;
-            } else if (tick == JUMP) {
+            } else if (tick < finalJump && (tick - JUMP) % INTERVAL == 0) {
+                // Stress: abandon four disjoint views at each depth before settling.
+                int wave = (tick - JUMP) / INTERVAL;
+                int x = ((2 * i + wave) % (2 * TRAVELLERS)) * width / (2 * TRAVELLERS);
+                int depth = (wave + 1) * y / (WAVES + 1);
+                if (auto sent = viewer.move(world, {x, depth}, 0.f); !sent)
+                    return sent;
+            } else if (tick == finalJump) {
                 int x = (i + 1 + i / 2) * width / 6;
                 if (auto sent = viewer.move(world, {x, y}, 0.f); !sent)
                     return sent;
             }
         }
 
-        auto& profile = generation::gProfile.emplace();
         auto& details = generation::gDetails.emplace();
         auto before = Clock::now();
         auto updated = world.update(dt);
@@ -430,7 +513,7 @@ Result measure_multi(Root& root, WorldServer& world) {
                 centers |= 1u << i;
             else
                 ++stat.centerMisses;
-            if (i < TRAVELLERS && tick >= JUMP && stat.viewReady < 0) {
+            if (i < TRAVELLERS && tick >= finalJump && stat.viewReady < 0) {
                 stat.catchupMs += ms;
                 if (center && stat.centerReady < 0)
                     stat.centerReady = tick;
@@ -438,6 +521,7 @@ Result measure_multi(Root& root, WorldServer& world) {
                     stat.viewReady = tick;
             }
         }
+        async.add(profile);
         peakWaiting = std::max(peakWaiting, waiting);
         if (auto row = Star::print("tick,{},{},{},{},{},{},{},{},{},{}\n", tick, live, ms,
                                    profile.baseTiles, profile.borderTiles,
@@ -446,12 +530,12 @@ Result measure_multi(Root& root, WorldServer& world) {
                                    details.activatedActors, centers, views);
             !row)
             return row;
-        if (tick >= JUMP + 60 && waiting == 0) {
+        if (tick >= finalJump + 60 && waiting == 0) {
             complete = true;
             break;
         }
     }
-    for (int i = 0; i <= TRAVELLERS; ++i) {
+    for (int i = 0; i < observers; ++i) {
         auto const& stat = stats[i];
         auto const& viewer = viewers[i];
         if (auto row = Star::print("viewer,{},slot,{},live,{},last_x,{},center_misses,{},"
@@ -464,9 +548,15 @@ Result measure_multi(Root& root, WorldServer& world) {
             !row)
             return row;
     }
+    if (complete && savePath) {
+        if (auto verified = verify_reload(root, world, *savePath,
+                                          std::span(viewers).first<TRAVELLERS>());
+            !verified)
+            return verified;
+    }
     if (auto row = Star::print("summary,ticks,{},wall_ms,{},peak_ms,{},peak_waiting_views,{},"
-                               "complete,{}\n",
-                               ticks, totalMs, peakMs, peakWaiting, int(complete));
+                               "{},complete,{}\n",
+                               ticks, totalMs, peakMs, peakWaiting, async.fields(), int(complete));
         !row)
         return row;
     if (!complete)
@@ -482,7 +572,8 @@ Result run(std::span<String const> argv) {
     for (auto [key, help] :
          {Parameter{"budget", "actor budget in us (default 2000, 0 synchronous)"},
           {"terrain", "generation budget in us (default 6000, 0 fixed cadence)"},
-          {"route", "walk (default), teleport, forest or multi"},
+          {"async", "asynchronous sector generation (default 1, 0 disabled)"},
+          {"route", "walk (default), teleport, forest, multi or stress"},
           {"seed", "world and villager seed (default 1234)"}}) {
         if (auto added = loader->add_parameter(key, key, OptionParser::Optional, help); !added)
             return added;
@@ -503,10 +594,17 @@ Result run(std::span<String const> argv) {
         return std::unexpected(!budget ? budget.error() : seed.error());
     if (!std::in_range<unsigned>(*budget))
         return std::unexpected(StarException("Actor budget exceeds worldserver.config range"));
+    auto async = numeric_option(options, "async", 1u, EmptyParameterList::Reject);
+    if (!async)
+        return std::unexpected(std::move(async.error()));
+    if (*async > 1)
+        return std::unexpected(StarException("Expected -async 0 or 1"));
     auto selected = options.first_parameter("route");
     String route = selected ? selected->get() : String("walk");
-    if (route != "walk" && route != "teleport" && route != "forest" && route != "multi")
-        return std::unexpected(StarException("Expected -route walk, teleport, forest or multi"));
+    bool multi = route == "multi" || route == "stress";
+    if (route != "walk" && route != "teleport" && route != "forest" && !multi)
+        return std::unexpected(
+            StarException("Expected -route walk, teleport, forest, multi or stress"));
 
     auto random = RandomService::create();
     if (!random)
@@ -518,8 +616,9 @@ Result run(std::span<String const> argv) {
     auto overlay = File::relative_to(*temp, "assets");
     if (auto created = File::create_directory(overlay); !created)
         return created;
-    String patch = Star::format(R"({{"dungeonActorBudgetUs":{},"worldGenerationBudgetUs":{}}})",
-                                *budget, *terrain);
+    String patch = Star::format(
+        R"({{"dungeonActorBudgetUs":{},"worldGenerationBudgetUs":{},"asyncSectorGeneration":{}}})",
+        *budget, *terrain, *async != 0);
     if (auto write =
             File::write_file(patch, File::relative_to(overlay, "worldserver.config.patch"));
         !write)
@@ -549,17 +648,26 @@ Result run(std::span<String const> argv) {
         return std::unexpected(std::move(configured.error()));
     if (*configured != Json(*terrain))
         return std::unexpected(StarException("Private terrain budget override did not take effect"));
-    if (auto row = Star::print("route,{},seed,{},budget_us,{},terrain_us,{}\n", route, *seed,
-                               *budget, *terrain); !row)
+    auto enabled = (*assets)->json("/worldserver.config:asyncSectorGeneration");
+    if (!enabled)
+        return std::unexpected(std::move(enabled.error()));
+    if (*enabled != Json(*async != 0))
+        return std::unexpected(StarException("Private async sector override did not take effect"));
+    if (auto row = Star::print("route,{},seed,{},budget_us,{},terrain_us,{},async,{}\n", route,
+                               *seed, *budget, *terrain, *async);
+        !row)
         return row;
     generation::gProfile.emplace();
     generation::gDetails.emplace();
-    auto server = create_world(root, route == "forest" || route == "multi", *seed);
+    std::optional<String> savePath;
+    if (route == "stress")
+        savePath = File::relative_to(*temp, "stress.world");
+    auto server = create_world(root, route == "forest" || multi, *seed, savePath);
     if (!server)
         return std::unexpected(std::move(server.error()));
     (*server)->set_spawning_enabled(false);
-    auto result = route == "multi" ? measure_multi(root, **server)
-                                   : measure(root, **server, route, *seed);
+    auto result = multi ? measure_multi(root, **server, savePath)
+                        : measure(root, **server, route, *seed);
     generation::gDetails.reset();
     generation::gProfile.reset();
     for (auto client : (*server)->client_ids()) {

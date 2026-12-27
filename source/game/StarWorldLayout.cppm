@@ -168,7 +168,7 @@ private:
 
         int yStart;
         Deque<int> boundaries;
-        Deque<std::shared_ptr<WorldRegion>> cells;
+        Deque<std::shared_ptr<WorldRegion const>> cells;
     };
 
     static constexpr std::size_t NO_LAYER = std::numeric_limits<std::size_t>::max();
@@ -232,7 +232,7 @@ private:
     [[nodiscard]] std::expected<std::optional<RegionEdit>, StarException>
     expand_region_edit_(Vec2I const& position, int width) const;
     [[nodiscard]] List<RectI> region_edit_rects_(RegionEdit const& edit) const;
-    void apply_region_edit_(RegionEdit const& edit, std::shared_ptr<WorldRegion> region);
+    void apply_region_edit_(RegionEdit const& edit, std::shared_ptr<WorldRegion const> region);
 
     [[nodiscard]] std::expected<BiomeIndex, StarException>
     register_biome_(std::shared_ptr<Biome const> biome);

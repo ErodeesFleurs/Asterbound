@@ -24,26 +24,30 @@ namespace {
 using generation::MicroOutcome;
 using WidePosition = Vector<std::int64_t, 2>;
 using SiteCheck = dungeon::Part::SiteCheck;
+using PreparedLayout = std::optional<std::reference_wrapper<MicroDungeonFactory::Layout const>>;
 
 // The common plan is relative to the requested site and can read only the
 // completed owner. For a particular anchor all surviving footprints have
 // been admitted, so a missing border tile can now be sampled on demand.
 std::expected<std::uint32_t, StarException>
 search_sites(MicroDungeonFactory::SiteSearch const& sites, std::span<SiteCheck const> checks,
-             WidePosition first, std::uint32_t lanes, bool ownerOnly, MicroOutcome& outcome) {
+             WidePosition first, std::uint32_t lanes, bool ownerOnly, MicroOutcome& outcome,
+             PreparedLayout layout = {}) {
     for (auto const& check : checks) {
         auto const base = first + WidePosition(check.offset);
         auto active = lanes;
-        if (ownerOnly) {
+        if (layout) {
+            active &= layout->get().owner_lanes(check.offset);
+        } else if (ownerOnly) {
             if (base.x() < sites.owner.x_min() || base.x() >= sites.owner.x_max())
                 continue;
             auto below = [&](int y) {
                 return (1u << std::clamp<std::int64_t>(y - base.y(), 0, 7)) - 1;
             };
             active &= below(sites.owner.y_max()) & ~below(sites.owner.y_min());
-            if (!active)
-                continue;
         }
+        if (!active)
+            continue;
         DungeonPlacementMap::Rows rows;
         if (ownerOnly) {
             rows = sites.index.rows(Vec2I(base), active);
@@ -124,10 +128,15 @@ std::expected<std::optional<DungeonBuildResult>, StarException> MicroDungeonFact
         static constexpr std::array PLACEMENT_SHIFTS{0, 1, 2, 3, -1, -2, -3};
         auto lane = [](int dy) { return 1u << (dy + 3); };
         std::uint32_t suitable = 0x7f;
+        PreparedLayout layout;
         if (sites) {
+            auto const& hint = sites->get().layout;
+            if (hint && prepare && hint->get().matches(bounds, facade.get_world_geometry().size(),
+                                                       position, sites->get().owner))
+                layout = hint;
             auto common = search_sites(sites->get(), generator->common_site_checks(),
                                        WidePosition(position) - WidePosition{0, 3}, suitable, true,
-                                       outcome);
+                                       outcome, layout);
             if (!common)
                 return std::unexpected(std::move(common.error()));
             if (generation::gDetails)
@@ -167,27 +176,34 @@ std::expected<std::optional<DungeonBuildResult>, StarException> MicroDungeonFact
             std::uint32_t candidates = 0;
             std::array<RectI, PLACEMENT_SHIFTS.size()> footprints;
             outcome = MicroOutcome::Bounds;
+            if (layout)
+                suitable = layout->get().footprints(anchor, suitable, footprints);
             // Loading can run entity callbacks. Admit every footprint before
             // sampling the border. Arbitrary public callbacks keep their order.
             for (int dy : PLACEMENT_SHIFTS) {
                 if (!(suitable & lane(dy)))
                     continue;
-                WidePosition const shift{0, dy};
-                auto const shifted = anchorBase + shift;
-                if (!wideBounds.contains(shifted) || !wideBounds.contains(anchorLastTile + shift))
-                    continue;
-                if (scope) {
-                    auto footprint = anchor.worldgen_footprint(Vec2I(shifted), *scope, RectI::null());
-                    if (!footprint)
+                auto& footprint = footprints[dy + 3];
+                if (!layout) {
+                    WidePosition const shift{0, dy};
+                    auto const shifted = anchorBase + shift;
+                    if (!wideBounds.contains(shifted) || !wideBounds.contains(anchorLastTile + shift))
                         continue;
-                    auto ready = sites ? sites->get().admit(*footprint) : prepare(*footprint);
+                    if (scope) {
+                        auto region = anchor.worldgen_footprint(Vec2I(shifted), *scope);
+                        if (!region)
+                            continue;
+                        footprint = *region;
+                    }
+                }
+                if (scope) {
+                    auto ready = sites ? sites->get().admit(footprint) : prepare(footprint);
                     if (!ready)
                         return std::unexpected(std::move(ready.error()));
                     if (!*ready) {
                         outcome = MicroOutcome::Sealed;
                         continue;
                     }
-                    footprints[dy + 3] = *footprint;
                 }
                 candidates |= lane(dy);
             }
