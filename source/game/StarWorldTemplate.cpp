@@ -888,13 +888,24 @@ WorldTemplate::biome_item_sites_at(Vec2I position) const {
 
 std::expected<WorldTemplate::BiomeItemSites, StarException>
 WorldTemplate::BlockSampler::biome_item_sites_at(Vec2I position) {
+    return biome_item_sites_at(position, 0, {});
+}
+
+std::expected<WorldTemplate::BiomeItemSites, StarException>
+WorldTemplate::BlockSampler::biome_item_sites_at(Vec2I position, int bottom,
+                                                 std::span<BlockInfo const> column) {
     BiomeItemSites sites;
     int y = position[1];
     auto const& world = reader_.world;
     if (!world.layout_ || y <= 0 || y >= static_cast<int>(world.geometry_.height()) - 1)
         return sites;
-    auto x = world.geometry_.xwrap(position[0]);
-    auto block = read_(x, y);
+    auto sample = [&](int row) -> std::expected<BlockInfo, StarException> {
+        auto index = static_cast<unsigned>(row) - static_cast<unsigned>(bottom);
+        if (index < column.size())
+            return column[index];
+        return read_(world.geometry_.xwrap(position[0]), row);
+    };
+    auto block = sample(y);
     if (!block)
         return std::unexpected(std::move(block.error()));
     if (block->biomeTransition)
@@ -908,13 +919,13 @@ WorldTemplate::BlockSampler::biome_item_sites_at(Vec2I position) {
     if (block->terrain) {
         if (!block->backgroundCave)
             sites.caveBackground = block->blockBiomeIndex;
-        auto above = read_(x, y + 1);
+        auto above = sample(y + 1);
         if (!above)
             return std::unexpected(std::move(above.error()));
         if (!above->biomeTransition && above->terrain && !above->foregroundCave)
             sites.caveCeiling = above->blockBiomeIndex;
     }
-    auto below = read_(x, y - 1);
+    auto below = sample(y - 1);
     if (!below)
         return std::unexpected(std::move(below.error()));
     if (!below->biomeTransition && below->terrain && !below->foregroundCave) {
@@ -1313,6 +1324,19 @@ WorldTemplate::block_batch(Vec2I position) const {
     return batch;
 }
 
+bool WorldTemplate::BlockBatch::likely_warm() const {
+    if (!pin_.cells || revision_ != world_.blockRevision_ ||
+        world_.pageWidth_ != WORLD_SECTOR_SIZE || world_.pageHeight_ != WORLD_SECTOR_SIZE)
+        return false;
+    // Probe separate columns without taking the LRU lock or touching block data.
+    for (unsigned i = 0; i < WORLD_SECTOR_SIZE; i += WORLD_SECTOR_SIZE / 4) {
+        auto const& cell = pin_.cells[i * WORLD_SECTOR_SIZE + i];
+        if (cell.state.load(std::memory_order_relaxed) != BlockCell::Ready)
+            return false;
+    }
+    return true;
+}
+
 WorldTemplate::BlockSampler::BlockSampler(BlockBatch const& batch) : BlockSampler(batch.world_) {
     if (batch.pin_.cells && batch.revision_ == revision_)
         pins_[(batch.pin_.origin[1] / WORLD_SECTOR_SIZE) % pins_.size()] = batch.pin_;
@@ -1340,6 +1364,35 @@ void WorldTemplate::BlockSampler::reset_window_() {
 std::expected<WorldTemplate::BlockInfo, StarException>
 WorldTemplate::BlockSampler::block_info(int x, int y) {
     return read_(reader_.world.geometry_.xwrap(x), y);
+}
+
+std::size_t WorldTemplate::BlockSampler::ready_column(int x, int bottom,
+                                                       std::span<BlockInfo> blocks) {
+    auto const& world = reader_.world;
+    if (revision_ != world.blockRevision_)
+        return 0;
+    auto const y = static_cast<std::uint32_t>(bottom);
+    auto const& pin = pins_[(y / WORLD_SECTOR_SIZE) % pins_.size()];
+    if (!pin.cells)
+        return 0;
+    auto dx = world.geometry_.xwrap(x) - pin.origin[0];
+    auto dy = y - pin.origin[1];
+    if (dx >= world.pageWidth_ || dy >= world.pageHeight_)
+        return 0;
+    auto count = std::min<std::size_t>(blocks.size(), world.pageHeight_ - dy);
+    auto offset = dx * world.pageHeight_ + dy;
+    std::size_t ready = 0;
+    for (; ready < count; ++ready) {
+        auto const& cell = pin.cells[offset + ready];
+        if (cell.state.load(std::memory_order_acquire) != BlockCell::Ready)
+            break;
+        blocks[ready] = cell.block;
+    }
+    if (reader_.stats) {
+        reader_.stats->requests += ready;
+        reader_.stats->hits += ready;
+    }
+    return ready;
 }
 
 std::expected<WorldTemplate::BlockInfo, StarException>

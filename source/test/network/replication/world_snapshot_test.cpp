@@ -2291,8 +2291,14 @@ const GameTestRegistration PARTITION_SAMPLING_INVALIDATION(
         check(32, 32, false, 41);
         auto batch = (*world)->block_batch({32, 32});
         ASSERT_TRUE(batch) << batch.error().what();
+        WorldTemplate::BlockSampler pinned(*batch);
+        std::array<WorldTemplate::BlockInfo, 2> prefix;
+        ASSERT_EQ(pinned.ready_column(32 + 513, 32, prefix), 1u);
+        EXPECT_FALSE(prefix.front().terrain);
+        EXPECT_EQ(prefix.front().oceanLiquidLevel, 41);
         checkSurface(false);
         (*world)->add_custom_terrain_region(PolyF(RectF(30, 30, 34, 34)));
+        EXPECT_EQ(pinned.ready_column(32, 32, prefix), 0u);
         // The solid hint extends one tile above the polygon; the surface is at y=36.
         checkSurface(true);
         check(32 + 513, 32, true, 41);
@@ -2395,11 +2401,26 @@ const GameTestRegistration BIOME_MIXED_SITES(
         (*world)->set_world_layout(*layout);
 
         unsigned dungeons = 0, decorations = 0;
+        WorldTemplate::BlockSampler reader(**world);
         for (int x = 0; x < 64; ++x) {
+            // Both neighbors of the cave lie outside the sampled column.
+            std::array<WorldTemplate::BlockInfo, 3> column;
+            for (int y = 8; y <= 10; ++y) {
+                auto block = reader.block_info(x, y);
+                ASSERT_TRUE(block);
+                column[y - 8] = *block;
+            }
             for (int y : {0, 7, 8, 9, 10, 11, 15, 16, 17, 31}) {
                 Vec2I pos{x, y};
                 auto sites = (*world)->biome_item_sites_at(pos);
                 ASSERT_TRUE(sites);
+                if (y >= 8 && y <= 10) {
+                    auto cached = reader.biome_item_sites_at(pos, 8, column);
+                    ASSERT_TRUE(cached);
+                    EXPECT_EQ(cached->caveFloor, sites->caveFloor);
+                    EXPECT_EQ(cached->caveCeiling, sites->caveCeiling);
+                    EXPECT_EQ(cached->caveBackground, sites->caveBackground);
+                }
                 EXPECT_EQ(bool(sites->surface), y == 16);
                 EXPECT_EQ(bool(sites->caveFloor), y == 8);
                 EXPECT_EQ(bool(sites->caveBackground), y >= 8 && y <= 10);

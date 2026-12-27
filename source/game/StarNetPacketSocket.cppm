@@ -104,7 +104,7 @@ struct PreparedPacketBatch {
 
         std::size_t first;
         std::size_t next = 0;
-        using Frame = std::pair<ByteArray, bool>; // payload and final flag
+        using Frame = std::pair<ByteArray, bool>;  // payload and final flag
         std::function<std::expected<Frame, StarException>()> produce;
         std::chrono::milliseconds timeout = WORLD_TRANSFER_TIMEOUT;
         void progress() {

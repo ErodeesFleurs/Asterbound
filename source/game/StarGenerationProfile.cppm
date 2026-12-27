@@ -27,6 +27,8 @@ struct Profile {
     std::uint64_t baseTiles{}, baseRuns{}, borderTiles{}, liquidSources{}, liquidSkipped{};
     std::uint64_t waves{}, waveSectors{}, waveTasks{}, peakLanes{}, microHits{}, decorationHits{};
     Clock::duration waveTime{}, busy{}, busiest{};
+    std::uint64_t baseTasks{}, serialBatches{}, warmSectors{}, reusedRuns{}, runBytes{};
+    Clock::duration baseCommit{};
 };
 // Only the benchmark opts in. The owner measures wall time including worker joins.
 inline thread_local constinit std::optional<Profile> gProfile;

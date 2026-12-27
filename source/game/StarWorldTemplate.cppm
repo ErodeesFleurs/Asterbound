@@ -220,6 +220,9 @@ public:
         WorldTemplate const& world_;
         std::uint64_t revision_;
         PagePin pin_;
+    public:
+        // A scheduling hint only. Never use this to bypass a cell's ready check.
+        bool likely_warm() const;
     };
     [[nodiscard]] std::expected<BlockBatch, StarException> block_batch(Vec2I position) const;
 
@@ -231,8 +234,14 @@ public:
         explicit BlockSampler(BlockBatch const& batch);
         ~BlockSampler();
         [[nodiscard]] std::expected<BlockInfo, StarException> block_info(int x, int y);
+        // Read the already published prefix without computing ahead of errors.
+        [[nodiscard]] std::size_t ready_column(int x, int bottom, std::span<BlockInfo> blocks);
         [[nodiscard]] std::expected<BiomeItemSites, StarException>
         biome_item_sites_at(Vec2I position);
+        // Consecutive samples of this x from the same immutable generation pass.
+        // Outside the column, query the template only for a required neighbor.
+        [[nodiscard]] std::expected<BiomeItemSites, StarException>
+        biome_item_sites_at(Vec2I position, int bottom, std::span<BlockInfo const> column);
     private:
         friend class WorldTemplate;
         friend struct BlockReader;

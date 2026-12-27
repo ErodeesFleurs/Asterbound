@@ -4640,14 +4640,17 @@ UniverseServer::accept_connection_(ContentSnapshot const& content, UniverseConne
                 mainWorldBatch = *echo;
             }
             if (transport) {
-                auto echo = connect->info.get<bool>(
-                    CompressedPacketSocket::WORLD_START_FRAGMENTS_CAPABILITY, false);
+                auto echo =
+                    connect->info
+                        .get<bool>(CompressedPacketSocket::WORLD_START_FRAGMENTS_CAPABILITY, false);
                 if (!echo)
                     return std::unexpected(std::move(echo.error()));
                 if (*echo) {
                     transport->get().enable_world_start_send();
-                    auto delta = connect->info.get<bool>(
-                        CompressedPacketSocket::WORLD_PROPERTY_DELTA_CAPABILITY, false);
+                    auto delta =
+                        connect->info
+                            .get<bool>(CompressedPacketSocket::WORLD_PROPERTY_DELTA_CAPABILITY,
+                                       false);
                     if (!delta)
                         return std::unexpected(std::move(delta.error()));
                     if (*delta)

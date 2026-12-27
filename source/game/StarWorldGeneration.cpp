@@ -1653,10 +1653,6 @@ std::shared_ptr<Entity> SpawnerWorld::get_entity(EntityId entityId) const {
     return worldServer_.entity(entityId);
 }
 
-WorldGenerator::WorldGenerator(WorldServer& server)
-    : worldServer_(server),
-      microDungeonFactory_(server.root()) {}
-
 std::expected<void, StarException>
 WorldGenerator::generate_base_wave(WorldStorage& storage, std::span<Sector const> sectors) {
     OperationScope generation(worldServer_, {});
@@ -1901,8 +1897,8 @@ TileNeighborFields neighbor_fields(ServerTile const& tile) {
 struct PreparedBaseTile {
     enum class LiquidAction : std::uint8_t { Keep, Clear, Endless, Filled };
 
-    Vec2I position;
-    int length = 1;
+    // Runs cover a column in input order; no per-run world coordinate.
+    std::uint16_t length = 1;
     BiomeIndex blockBiomeIndex = NULL_BIOME_INDEX;
     BiomeIndex environmentBiomeIndex = NULL_BIOME_INDEX;
     bool biomeTransition = false;
@@ -1948,7 +1944,6 @@ prepare_base_tile(WorldTemplate const& worldTemplate, WorldTemplate::BlockInfo c
                   MaterialDatabase const& materials, ServerTile const& source,
                   Vec2I const& position) {
     PreparedBaseTile prepared;
-    prepared.position = position;
     prepared.blockBiomeIndex = blockInfo.blockBiomeIndex;
     prepared.environmentBiomeIndex = blockInfo.environmentBiomeIndex;
     prepared.biomeTransition = blockInfo.biomeTransition;
@@ -2287,9 +2282,12 @@ struct BaseInput {
     GenerationTileRange range;
     WorldStorage::TileArray const& cells;
     WorldTemplate::BlockBatch batch;
+    std::size_t first, strips;
 };
 
-struct BaseSlice {
+struct alignas(64) BaseSlice {
+    std::size_t input;
+    int first, last;
     List<PreparedBaseTile> runs;
     List<WorldTemplate::MicroDungeonItem> trials;
     List<BiomeItemPlacement> decorations;
@@ -2298,57 +2296,85 @@ struct BaseSlice {
 
 std::expected<void, StarException>
 sample_base(BaseInput const& input, WorldTemplate const& planet, MaterialDatabase const& materials,
-            std::size_t first, std::size_t last, bool candidates, BaseSlice& output) {
+            bool candidates, BaseSlice& output) {
     auto const& range = input.range;
     WorldTemplate::BlockSampler samples(input.batch);
-    output.runs.reserve(last - first);
-    bool extending = false;
-    for (auto index = first; index < last; ++index) {
-        auto position = range.at(index);
-        auto const& tile = input.cells(position.x() - range.xMin, position.y() - range.yMin);
-        auto block = samples.block_info(position.x(), position.y());
-        if (!block)
-            return std::unexpected(std::move(block.error()));
+    output.runs.reserve((output.last - output.first) * range.height);
+    std::array<WorldTemplate::BlockInfo, WORLD_SECTOR_SIZE> column;
+    auto blocks = std::span(column).first(range.height);
+    output.sampled = candidates;
+    for (int x = output.first; x < output.last; ++x) {
+        auto ready = static_cast<int>(samples.ready_column(range.xMin + x, range.yMin, blocks));
+        bool extending = false;
+        for (int y = 0; y < range.height; ++y) {
+            Vec2I position{range.xMin + x, range.yMin + y};
+            auto const& tile = input.cells(x, y);
+            if (y >= ready) {
+                auto sampled = samples.block_info(position.x(), position.y());
+                if (!sampled)
+                    return std::unexpected(std::move(sampled.error()));
+                blocks[y] = *sampled;
+            }
+            auto const& block = blocks[y];
 
-        // Only coalesce after resolving both cave and ore channels. Painted
-        // layers, mods and depth-dependent liquids break a run.
-        bool plain = tile.foreground == NULL_MATERIAL_ID && tile.background == NULL_MATERIAL_ID &&
-                     block->foregroundMod == NO_MOD_ID && block->backgroundMod == NO_MOD_ID &&
-                     (block->oceanLiquid == EMPTY_LIQUID_ID || position.y() >= block->oceanLiquidLevel);
-        if (plain && extending) {
-            auto& run = output.runs.back();
-            if (run.position.x() == position.x() && run.foreground == block->foreground &&
-                run.background == block->background && run.blockBiomeIndex == block->blockBiomeIndex &&
-                run.environmentBiomeIndex == block->environmentBiomeIndex &&
-                run.biomeTransition == block->biomeTransition) {
-                ++run.length;
-                continue;
+            // A fully painted solid outside a dungeon only gets biome fields
+            // and a liquid clear. Never merge it with an unpainted run.
+            bool solid = tile.foreground != NULL_MATERIAL_ID &&
+                         tile.foreground != EMPTY_MATERIAL_ID &&
+                         tile.background != NULL_MATERIAL_ID && tile.dungeonId == NO_DUNGEON_ID;
+            bool plain = tile.foreground == NULL_MATERIAL_ID &&
+                         tile.background == NULL_MATERIAL_ID &&
+                         block.foregroundMod == NO_MOD_ID && block.backgroundMod == NO_MOD_ID &&
+                         (block.oceanLiquid == EMPTY_LIQUID_ID ||
+                          position.y() >= block.oceanLiquidLevel);
+            if ((plain || solid) && extending) {
+                auto& run = output.runs.back();
+                if (run.setForeground == plain &&
+                    (solid || (run.foreground == block.foreground &&
+                               run.background == block.background)) &&
+                    run.blockBiomeIndex == block.blockBiomeIndex &&
+                    run.environmentBiomeIndex == block.environmentBiomeIndex &&
+                    run.biomeTransition == block.biomeTransition) {
+                    ++run.length;
+                    continue;
+                }
+            }
+            auto prepared = prepare_base_tile(planet, block, materials, tile, position);
+            if (!prepared)
+                return std::unexpected(std::move(prepared.error()));
+            output.runs.push_back(std::move(*prepared));
+            extending = plain || solid;
+        }
+        // A speculative neighbor or rule can fail on a site later painted over.
+        // Finish the terrain but leave all candidate work to the live stage.
+        for (int y = 0; output.sampled && y < range.height; ++y) {
+            Vec2I pos{range.xMin + x, range.yMin + y};
+            auto sites = samples.biome_item_sites_at(pos, range.yMin, blocks);
+            if (!sites) {
+                output.sampled = false;
+            } else if (sites->surface || sites->ocean || sites->caveFloor ||
+                       sites->caveCeiling || sites->caveBackground) {
+                output.sampled = planet.append_micro_dungeons(pos, *sites, output.trials) &&
+                                 planet.append_decorations(pos, *sites, output.decorations);
             }
         }
-        auto prepared = prepare_base_tile(planet, *block, materials, tile, position);
-        if (!prepared)
-            return std::unexpected(std::move(prepared.error()));
-        output.runs.push_back(std::move(*prepared));
-        extending = plain;
     }
-    if (!candidates)
-        return {};
-
-    // Only sample natural distributions. Neighbor reads and decoration rules
-    // can fail on sites that are later painted over. Discard speculative work
-    // on error and let the owning stage evaluate the live, ordered request.
-    for (auto index = first; index < last; ++index) {
-        auto pos = range.at(index);
-        auto sites = samples.biome_item_sites_at(pos);
-        if (!sites || !planet.append_micro_dungeons(pos, *sites, output.trials) ||
-            !planet.append_decorations(pos, *sites, output.decorations))
-            return {};
-    }
-    output.sampled = true;
     return {};
 }
 
 }  // namespace
+
+// The world owns capacity, not the worker pool. Neither page pins nor live
+// candidates may survive a failed join or be retained by another world.
+struct WorldGenerator::BaseScratch {
+    List<BaseSlice> slices;
+};
+
+WorldGenerator::WorldGenerator(WorldServer& server)
+    : worldServer_(server),
+      microDungeonFactory_(server.root()) {}
+
+WorldGenerator::~WorldGenerator() = default;
 
 std::expected<void, StarException>
 WorldGenerator::prepare_tiles_(ContentSnapshot const& content, WorldStorage& worldStorage,
@@ -2361,6 +2387,9 @@ WorldGenerator::prepare_tiles_(ContentSnapshot const& content, WorldStorage& wor
     bool const wave = sectors.size() > 1;
     SmallList<BaseInput, 8> inputs;
     inputs.reserve(sectors.size());
+    bool const blank = !planet.world_layout();
+    bool const detail = generation::gDetails && generation::gProfile;
+    std::size_t tasks = 0, tileCount = 0;
     for (auto const& sector : sectors) {
         auto cells = tiles.sector_array(sector);
         if (!cells)
@@ -2369,38 +2398,59 @@ WorldGenerator::prepare_tiles_(ContentSnapshot const& content, WorldStorage& wor
         auto batch = planet.block_batch(range.at(0));
         if (!batch)
             return std::unexpected(std::move(batch.error()));
-        inputs.push_back({range, cells->get(), std::move(*batch)});
+        // Warm pages and large rings can cover 8x8 density patches without
+        // starving lanes. A miss still samples the first unpublished cell.
+        bool warm = batch->likely_warm();
+        auto grain = warm || sectors.size() > 4 ? 2 * GENERATION_TILE_GRAIN : GENERATION_TILE_GRAIN;
+        // A single ready page has no speculative candidate pass to parallelize.
+        auto strips = blank || (warm && !wave)
+                          ? 1u
+                          : SimulationBatches::partition_count(range.count(), grain);
+        inputs.push_back({range, cells->get(), std::move(*batch), tasks, strips});
+        tasks += strips;
+        tileCount += range.count();
+        if (generation::gProfile && warm)
+            ++generation::gProfile->warmSectors;
     }
 
-    // A single fork/join, even for a whole ring. Balance by fixed column
-    // strips rather than sectors: clipped, painted and cave-heavy tiles differ
-    // in cost. Results are indexed by input, never by worker or finish order.
-    constexpr std::size_t STRIPS = SimulationBatches::MAX_PARTITIONS;
-    SmallList<BaseSlice, STRIPS> slices;
-    slices.resize(inputs.size() * STRIPS);
+    if (!baseScratch_)
+        baseScratch_ = std::make_unique<BaseScratch>();
+    auto& buffers = baseScratch_->slices;
+    if (buffers.size() < tasks)
+        buffers.resize(tasks);
+    auto slices = std::span(buffers).first(tasks);
+    auto clear = make_scope_exit([&] {
+        for (auto& part : slices) {
+            part.runs.clear();
+            part.trials.clear();
+            part.decorations.clear();
+        }
+    });
+    for (std::size_t i = 0; i < inputs.size(); ++i) {
+        auto const& input = inputs[i];
+        for (std::size_t j = 0; j < input.strips; ++j) {
+            auto& part = slices[input.first + j];
+            part.input = i;
+            part.first = static_cast<int>(j * input.range.width / input.strips);
+            part.last = static_cast<int>((j + 1) * input.range.width / input.strips);
+            auto count = static_cast<std::size_t>((part.last - part.first) * input.range.height);
+            if (detail && part.runs.capacity() >= count)
+                ++generation::gProfile->reusedRuns;
+        }
+    }
     struct Lane {
         std::thread::id thread;
         generation::Clock::duration busy{};
     };
-    std::array<Lane, STRIPS> lanes;
-    bool const measure = wave && generation::gDetails;
+    std::array<Lane, SimulationBatches::MAX_PARTITIONS> lanes;
+    bool const measure = wave && detail;
     auto const start = measure ? generation::Clock::now() : generation::Clock::time_point{};
     auto compute = [&](std::size_t first, std::size_t last,
                        std::size_t slot) -> std::expected<void, StarException> {
         auto const begin = measure ? generation::Clock::now() : generation::Clock::time_point{};
         for (auto task = first; task < last; ++task) {
-            auto const& input = inputs[task / STRIPS];
-            auto const& range = input.range;
-            auto boundary = [&](std::size_t strip) {
-                return strip * range.width / STRIPS * range.height;
-            };
-            auto lo = boundary(task % STRIPS);
-            auto hi = boundary(task % STRIPS + 1);
-            if (lo == hi) {
-                slices[task].sampled = true;
-                continue;
-            }
-            if (auto result = sample_base(input, planet, **materials, lo, hi, wave, slices[task]);
+            auto& part = slices[task];
+            if (auto result = sample_base(inputs[part.input], planet, **materials, wave, part);
                 !result)
                 return result;
         }
@@ -2411,8 +2461,13 @@ WorldGenerator::prepare_tiles_(ContentSnapshot const& content, WorldStorage& wor
         return {};
     };
     auto batches = worldServer_.root().simulation_batches().shared_world();
-    if (auto ran = batches.run_balanced(slices.size(), 1, compute); !ran)
+    bool const serial = tileCount < 2 * GENERATION_TILE_GRAIN || !batches.parallel(tasks, 1);
+    if (auto ran = serial ? compute(0, tasks, 0) : batches.run_balanced(tasks, 1, compute); !ran)
         return ran;
+    if (generation::gProfile) {
+        generation::gProfile->baseTasks += tasks;
+        generation::gProfile->serialBatches += serial;
+    }
     if (wave && generation::gProfile) {
         auto& stats = *generation::gProfile;
         stats.timings[std::size_t(generation::Stage::Base)].calls += sectors.size() - 1;
@@ -2443,21 +2498,30 @@ WorldGenerator::prepare_tiles_(ContentSnapshot const& content, WorldStorage& wor
 
     // No fallible terrain work or callbacks between the first write and the
     // storage level updates. A candidate hint never owns the generation cursor.
+    auto const commitStart = detail ? generation::Clock::now() : generation::Clock::time_point{};
     for (std::size_t i = 0; i < sectors.size(); ++i) {
         auto const& sector = sectors[i];
         auto const& range = inputs[i].range;
         auto& cells = worldStorage.tile_array()->sector_array(sector)->get();
-        auto parts = std::span(slices).subspan(i * STRIPS, STRIPS);
+        auto parts = slices.subspan(inputs[i].first, inputs[i].strips);
         if (generation::gProfile)
             generation::gProfile->baseTiles += range.count();
+        std::size_t offset = 0;
+        int remaining = range.height;
         for (auto const& part : parts) {
-            if (generation::gProfile)
+            if (generation::gProfile) {
                 generation::gProfile->baseRuns += part.runs.size();
+                generation::gProfile->runBytes += part.runs.size() * sizeof(PreparedBaseTile);
+            }
             for (auto const& run : part.runs) {
-                int x = run.position.x() - range.xMin;
-                int y = run.position.y() - range.yMin;
-                for (int j = 0; j < run.length; ++j)
-                    commit_base_tile(cells(x, y + j), run);
+                for (auto& tile : std::span(cells.elements).subspan(offset, run.length))
+                    commit_base_tile(tile, run);
+                offset += run.length;
+                remaining -= run.length;
+                if (!remaining) {
+                    offset += WORLD_SECTOR_SIZE - range.height;
+                    remaining = range.height;
+                }
             }
         }
         candidates_.erase(sector);
@@ -2478,8 +2542,11 @@ WorldGenerator::prepare_tiles_(ContentSnapshot const& content, WorldStorage& wor
                 plan.decorations.push_back(std::move(decoration));
         }
         candidates_.insert_or_assign(sector, std::move(plan));
-        candidates_.set_capacity(candidates_.capacity());
     }
+    if (wave)
+        candidates_.set_capacity(candidates_.capacity());
+    if (detail)
+        generation::gProfile->baseCommit += generation::Clock::now() - commitStart;
     return {};
 }
 

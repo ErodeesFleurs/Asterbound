@@ -273,6 +273,13 @@ std::expected<void, StarException> report(std::string_view phase, Clock::duratio
                 profile.decorationHits);
             !written)
             return written;
+        if (auto written = Star::print(
+                "base_work,{},tasks,{},serial_batches,{},warm_sectors,{},reused_buffers,{},"
+                "run_bytes,{},commit_ms,{}\n",
+                phase, profile.baseTasks, profile.serialBatches, profile.warmSectors,
+                profile.reusedRuns, profile.runBytes, ms(profile.baseCommit));
+            !written)
+            return written;
         auto terrain = world.take_sampling_stats();
         if (auto written = Star::
                 print("terrain_cache,{},requests,{},hits,{},lookups,{},allocations,{},contended,{},"
@@ -455,10 +462,16 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
         if (auto added = rootLoader.add_parameter(key, key, OptionParser::Optional, help); !added)
             return added;
     }
-    auto initialized = rootLoader.command_init_or_die(argv);
+    auto parsedOptions = rootLoader.command_parse_or_die(argv);
+    if (!parsedOptions)
+        return std::unexpected(std::move(parsedOptions.error()));
+    auto& [settings, options] = *parsedOptions;
+    // Slow and contended runs can cross a maintenance tick during placement.
+    settings.mixRandomEntropy = false;
+    auto initialized = Root::create(std::move(settings));
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
-    auto& [root, options] = *initialized;
+    auto& root = *initialized;
 
     if (auto written = Star::print("Fully loading root..."); !written)
         return written;

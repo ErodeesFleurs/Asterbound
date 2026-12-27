@@ -307,13 +307,22 @@ still count sectors. Base time now includes speculative natural building and
 decoration sampling; compare the whole route, not the base stage alone.
 `-lanes 1`, `2`, `4` or `8` limits shared world computation including the owner
 by reserving spare helper capacity, not by resizing asset or IO pools. Compare
-identical seeds, routes, placement records and stage counts. `tasks` counts
+identical seeds, routes, placement records and stage counts. The benchmark
+disables periodic random reseeding so a slower run crossing a maintenance tick
+keeps the same input. This does not change live worlds. `tasks` counts
 logical strips, `peak_lanes` the maximum number of participating threads per
 wave. `join_ms` includes dispatch and waiting. `busy_ms` sums overlapping
 task wall times, `busiest_ms` sums the busiest thread per wave; their ratio
 estimates effective load distribution, not CPU utilization. `micro_hits` and
 `decoration_hits` count sectors reusing natural candidates; live occupancy,
 queue requests, template edits and reloads can change reuse.
+
+`base_work` covers single sectors as well as waves. `serial_batches` counts
+batches sent directly to the owner, not pool admission failures. `warm_sectors`
+estimates warm pages, not cache hits. `reused_buffers` counts
+strips whose previous run capacity sufficed. `run_bytes` is the logical size
+of the emitted runs, not memory bandwidth. `commit_ms` includes publishing the
+natural candidate lists. Use `-detail 1` for attribution, not route timings.
 
 `terrain_cache` counts full block requests with a layout, ready-cell hits,
 shared page lookups, allocations and contended lookups (failed try-lock).

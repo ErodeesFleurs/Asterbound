@@ -1325,6 +1325,49 @@ const GameTestRegistration FINALIZE_BIOME_LAYERS(
         }
     });
 
+const GameTestRegistration CLIPPED_BASE_WAVE(
+    "WorldGeneration", "BaseWavesSkipPaddingAndReuseOnlyFreshRuns", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto file = File::ephemeral_file(root.random());
+        ASSERT_TRUE(file);
+        auto world = WorldServer::create(root, Vec2U{131, 133}, std::move(*file));
+        ASSERT_TRUE(world) << world.error().what();
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        auto& storage = WorldServerTestAccess::world_storage(**world);
+        WorldGenerator generator(**world);
+        std::array<WorldStorage::Sector, 2> wave{{{3, 4}, {4, 4}}};
+        for (auto sector : wave)
+            ASSERT_TRUE(storage.load_sector(sector));
+        auto& edge = storage.tile_array()->sector_array(wave[1])->get();
+        auto& neighbor = storage.tile_array()->sector_array(wave[0])->get();
+        for (auto& tile : edge.elements)
+            tile.blockBiomeIndex = 250;
+        neighbor(31, 4).blockBiomeIndex = 250;
+        neighbor(31, 5).blockBiomeIndex = 250;
+        ASSERT_TRUE(generator.generate_base_wave(storage, wave));
+        EXPECT_EQ(neighbor(31, 4).blockBiomeIndex, NULL_BIOME_INDEX);
+        EXPECT_EQ(neighbor(31, 5).blockBiomeIndex, 250);
+        for (int x = 0; x < 4; ++x)
+            for (int y = 0; y < 6; ++y)
+                EXPECT_EQ(edge(x, y).blockBiomeIndex, x < 3 && y < 5 ? NULL_BIOME_INDEX : 250);
+
+        edge(2, 4).blockBiomeIndex = 251;
+        for (int y = 0; y < 5; ++y) {
+            auto& tile = edge(2, y);
+            tile.foreground = STRUCTURE_MATERIAL_ID;
+            tile.background = EMPTY_MATERIAL_ID;
+            tile.liquid = LiquidStore::endless(1, 7.0f);
+            tile.dungeonId = y == 2 ? 47 : NO_DUNGEON_ID;
+        }
+        ASSERT_TRUE(
+            generator.generate_sector_level(storage, wave[1], SectorGenerationLevel::BaseTiles));
+        for (int y = 0; y < 5; ++y)
+            EXPECT_EQ(edge(2, y).liquid.source, y == 2);
+        EXPECT_EQ(edge(2, 4).blockBiomeIndex, NULL_BIOME_INDEX);
+        EXPECT_EQ(edge(2, 4).foreground, STRUCTURE_MATERIAL_ID);
+        EXPECT_EQ(edge(2, 5).blockBiomeIndex, 250);
+    });
+
 const GameTestRegistration PARALLEL_BASE_TILES_PURE_PRECOMPUTE(
     "WorldGeneration", "ParallelBaseTilesFailureKeepsTilesAndRetrySucceeds", [](GameTest& fixture) {
         auto& root = fixture.root();

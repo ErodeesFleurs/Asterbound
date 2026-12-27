@@ -815,9 +815,10 @@ std::expected<void, StarException> WorldStartPacket::read(DataStream& ds) {
 
 namespace {
 std::expected<void, StarException> write_world_start(DataStream& ds, WorldStartPacket const& start,
-                                                      auto writeProperties) {
-    if (auto result = write_packet_fields(ds, start.templateData, start.skyData, start.weatherData,
-                                          start.playerStart, start.playerRespawn, start.respawnInWorld);
+                                                     auto writeProperties) {
+    if (auto result =
+            write_packet_fields(ds, start.templateData, start.skyData, start.weatherData,
+                                start.playerStart, start.playerRespawn, start.respawnInWorld);
         !result)
         return result;
     if (auto result = writeProperties(); !result)
@@ -842,14 +843,18 @@ std::expected<void, StarException> write_properties_header(DataStream& stream, s
 }
 
 DataStreamFunctions legacy_counter(std::size_t& size, std::size_t limit) {
-    return DataStreamFunctions({}, [&size, limit](std::span<char const> bytes)
-                                       -> std::expected<std::size_t, StarException> {
-        if (bytes.size() > limit - size)
-            return std::unexpected(StarPacketException::format(
-                "Indivisible WorldStart data exceeds the {} byte legacy frame limit", limit));
-        size += bytes.size();
-        return bytes.size();
-    });
+    return DataStreamFunctions({},
+                               [&size, limit](std::span<char const> bytes)
+                                   -> std::expected<std::size_t, StarException> {
+                                   if (bytes.size() > limit - size)
+                                       return std::unexpected(
+                                           StarPacketException::
+                                               format("Indivisible WorldStart data exceeds the {} "
+                                                      "byte legacy frame limit",
+                                                      limit));
+                                   size += bytes.size();
+                                   return bytes.size();
+                               });
 }
 
 // Rank non-null properties by encoded bytes, breaking ties in original map
@@ -984,9 +989,10 @@ WorldStartPacket::legacy_entry(NetCompatibilityRules rules, std::size_t chunkByt
             largest = std::max(largest, deferred + 1);
         }
         if (initialSize() > frameLimit)
-            return std::unexpected(StarPacketException::format(
-                "WorldStart fixed fields and null properties exceed the {} byte legacy frame limit",
-                frameLimit));
+            return std::unexpected(
+                StarPacketException::format("WorldStart fixed fields and null properties exceed "
+                                            "the {} byte legacy frame limit",
+                                            frameLimit));
     }
     if (!largest)
         return ordinary(initialSize());
@@ -1021,8 +1027,8 @@ WorldStartPacket::legacy_entry(NetCompatibilityRules rules, std::size_t chunkByt
 
     auto cursor = (*properties)->begin();
     return LegacyWorldEntry{first.take_data(), std::max(chunkBytes, largest),
-                            LegacyUpdates{rules, chunkBytes, std::move(*properties), cursor,
-                                          cutoff, index - count}};
+                            LegacyUpdates{rules, chunkBytes, std::move(*properties), cursor, cutoff,
+                                          index - count}};
 }
 
 WorldStopPacket::WorldStopPacket() = default;

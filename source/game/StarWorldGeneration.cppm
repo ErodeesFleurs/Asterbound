@@ -235,6 +235,7 @@ private:
 class WorldGenerator : public WorldGeneratorFacade {
 public:
     WorldGenerator(WorldServer& server);
+    ~WorldGenerator() override;
 
     [[nodiscard]] std::expected<List<Sector>, StarException>
     generation_dependencies(WorldStorage const& storage, Sector const& sector,
@@ -299,6 +300,8 @@ private:
     };
     // Pure hints only. Missing, stale or evicted entries use the ordinary stage.
     HashLruCache<Sector, Candidates> candidates_{32};
+    struct BaseScratch;
+    std::unique_ptr<BaseScratch> baseScratch_;
 
     [[nodiscard]] std::expected<void, StarException>
     prepare_tiles_(ContentSnapshot const& content, WorldStorage& worldStorage,
