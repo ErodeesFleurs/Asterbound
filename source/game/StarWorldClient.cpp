@@ -1129,7 +1129,7 @@ std::expected<void, StarException> WorldClient::update(float dt) {
                 {
                     if (replication_.pending_replies()) {
                         auto const world = worldState_.entities;
-                        if (auto drained = replication_.drain_replies(); !drained)
+                        if (auto drained = replication_.drain_replies(services().logger); !drained)
                             return drained;
                         // Progress may have stopped the world or replaced it before returning.
                         if (!inWorld_ || worldState_.entities != world)

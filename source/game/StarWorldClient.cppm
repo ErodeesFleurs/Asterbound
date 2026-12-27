@@ -849,7 +849,7 @@ private:
         bool pending_replies() const {
             return !entityMessagePromises_.empty();
         }
-        [[nodiscard]] std::expected<void, StarException> drain_replies();
+        [[nodiscard]] std::expected<void, StarException> drain_replies(Logger& logger);
         template <typename Remember>
         void cancel_pending(Remember&& remember) {
             for (auto&& response : std::exchange(entityMessageResponses_, {}))

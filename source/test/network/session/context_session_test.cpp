@@ -109,6 +109,9 @@ struct UniverseServerPersistenceTestAccess {
     static auto reap(UniverseServer& server) {
         return server.reap_connections_();
     }
+    static auto kick_errored_players(UniverseServer& server) {
+        return server.kick_errored_players_();
+    }
     static void use_two_client_ids(UniverseServer& server) {
         server.clients_ = decltype(server.clients_)::with_range<MIN_CLIENT_CONNECTION_ID,
                                                                 MIN_CLIENT_CONNECTION_ID + 1>();
@@ -1736,6 +1739,95 @@ const GameTestRegistration PENDING_DISCONNECTION_RETRY(
         EXPECT_EQ(before->back().first, "Pending Right");
         EXPECT_EQ(before->back().second,
                   (leftFirst ? secondContext : firstContext)->creation_time());
+    });
+
+const GameTestRegistration SUB_WORLD_FAILURE_DISCONNECT(
+    "ContextSession", "BadSubWorldDisconnectsOnlyItsTransportWhileOtherRoutesProgress",
+    [](GameTest& fixture) {
+        using Access = UniverseServerPersistenceTestAccess;
+        auto& root = fixture.root();
+        TestDirectory directory(root.random());
+        ASSERT_TRUE(directory);
+        auto universe = UniverseServer::create(root, *directory);
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto& server = **universe;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(server.close()); });
+        Access::use_two_client_ids(server);
+        Uuid ownerUuid(root.random());
+        auto owner = connect_local_peer(server, ownerUuid, "Ship owner");
+        auto guest = connect_local_peer(server, Uuid(root.random()), "Subworld guest");
+        ASSERT_TRUE(owner) << owner.error().what();
+        ASSERT_TRUE(guest) << guest.error().what();
+        auto ship = Access::create_world(server, ClientShipWorldId(ownerUuid));
+        ASSERT_TRUE(ship && *ship);
+        auto& thread = **ship;
+        ASSERT_TRUE(thread.stop());
+        thread.set_pause(std::make_shared<std::atomic<bool>>(true));
+        auto spawn = SpawnTargetPosition(Vec2F{1024, 1024});
+        auto route = main_to_sub_world_connection_id(guest->id);
+        constexpr auto SUB = MIN_CLIENT_SUB_WORLD_ID;
+        ASSERT_EQ(thread.add_client(owner->id, spawn, true), true);
+        Access::context(server, owner->id)->set_player_world(*ship);
+        ASSERT_EQ(thread.add_client(route, spawn, true, false, {}, SUB), true);
+        Access::context(server, guest->id)->set_sub_world(SUB, *ship);
+        // A third, already retired transport must not abort the live send pass.
+        ASSERT_EQ(thread.add_client(MAX_CLIENT_CONNECTION_ID, spawn, true), true);
+        auto retired = make_scope_exit([&] {
+            EXPECT_TRUE(thread.remove_client(MAX_CLIENT_CONNECTION_ID));
+        });
+        auto ack = std::make_shared<WorldStartAcknowledgePacket>();
+        auto otherId = connection_entity_space(owner->id).value().first;
+        auto bad = std::make_shared<EntityCreatePacket>(EntityType::Player, ByteArray{},
+                                                        ByteArray{}, otherId);
+        ASSERT_TRUE(Access::receive_batch(server, guest->id,
+            std::make_shared<ClientSubWorldPackets>(SUB, List<std::shared_ptr<Packet>>{
+                ack, std::make_shared<PingPacket>(11), bad, std::make_shared<PingPacket>(12)})));
+        thread.push_incoming_packets(owner->id, {ack, std::make_shared<PingPacket>(21)});
+        ASSERT_TRUE(owner->connection.receive());
+        ASSERT_TRUE(owner->connection.pull());
+        ASSERT_TRUE(thread.start());
+        ASSERT_EQ(owner->connection.receive_any(5000), true);
+        ASSERT_TRUE(thread.stop());
+        ASSERT_FALSE(thread.server_error_occurred());
+        EXPECT_EQ(thread.snapshot().roster->detached, List<ConnectionId>{route});
+        auto packets = owner->connection.pull();
+        ASSERT_TRUE(packets);
+        EXPECT_TRUE(std::ranges::any_of(*packets, [](auto const& packet) {
+            auto pong = as<PongPacket>(packet);
+            return pong && pong->time == 21;
+        }));
+        ASSERT_TRUE(Access::kick_errored_players(server));
+        EXPECT_EQ(Access::pending_disconnect_order(server), List<ConnectionId>{guest->id});
+        ASSERT_TRUE(Access::reap(server));
+        EXPECT_FALSE(Access::context(server, guest->id));
+        EXPECT_TRUE(Access::context(server, owner->id));
+        EXPECT_TRUE(owner->connection.is_open());
+        EXPECT_TRUE(thread.has_client(owner->id));
+        EXPECT_FALSE(thread.has_client(route));
+        ASSERT_TRUE(guest->connection.receive());
+        auto final = guest->connection.pull();
+        ASSERT_TRUE(final);
+        List<std::int64_t> replies;
+        bool stopped = false;
+        bool disconnected = false;
+        for (auto const& packet : *final) {
+            if (auto group = as<ClientSubWorldPackets>(packet); group && group->subWorldId == SUB) {
+                EXPECT_FALSE(disconnected);
+                for (auto const& message : group->packets) {
+                    if (auto pong = as<PongPacket>(message))
+                        replies.push_back(pong->time);
+                    if (as<WorldStopPacket>(message)) {
+                        EXPECT_FALSE(stopped);
+                        stopped = true;
+                    }
+                }
+            } else if (as<ServerDisconnectPacket>(packet)) {
+                EXPECT_TRUE(stopped);
+                disconnected = true;
+            }
+        }
+        EXPECT_EQ(replies, List<std::int64_t>{11});
+        EXPECT_TRUE(disconnected);
     });
 
 const GameTestRegistration SUB_WORLD_HANDLES(

@@ -134,6 +134,7 @@ import star.owner_scheduler;
 import star.task;
 import star.projectile;
 import star.projectile_database;
+import star.stagehand;
 import star.material_database;
 import star.world_structure;
 import star.world_template;
@@ -922,6 +923,16 @@ const GameTestRegistration CLIENT_TIMER_TRACE_LIFETIME(
         ASSERT_TRUE(world.add_entity(*source));
         auto id = (*source)->entity_id();
         std::weak_ptr<Projectile> retired = *source;
+        // A malformed replacement is still fatal: the old replica cannot
+        // serve as a baseline for the incoming generation.
+        auto existing = Stagehand::create(root, JsonObject{{"type", "timer-probe"}});
+        ASSERT_TRUE(existing);
+        auto store = (*existing)->net_store();
+        auto first = (*existing)->write_net_state();
+        ASSERT_TRUE(store && first);
+        auto birth = std::make_shared<EntityCreatePacket>(EntityType::Stagehand, std::move(*store),
+                                                          std::move(first->first), 73);
+        ASSERT_TRUE(world.handle_incoming_packets({birth}));
         auto invalid =
             DataStreamBuffer::serialize(Json(JsonObject{{"clientEntityMode", "invalid"}}));
         ASSERT_TRUE(invalid);
@@ -946,7 +957,7 @@ const GameTestRegistration CLIENT_TIMER_TRACE_LIFETIME(
         source->reset();
         EXPECT_TRUE(retired.expired());
 
-        ASSERT_TRUE(world.handle_incoming_packets({start}));
+        ASSERT_TRUE(world.handle_incoming_packets({start, birth}));
         ASSERT_TRUE(world.update(2 * DT));
         EXPECT_EQ(staleCalls, 0u);
         world.timer(0, reject);
@@ -3996,8 +4007,8 @@ const GameTestRegistration LARGE_WINDOW_REPLACEMENT(
             transition({left, RectI(1008, 1008, 1056, 1040)}, RIGHT, LEFT, false));
     });
 
-const GameTestRegistration ENTITY_DELTA_SNAPSHOT_DISCARDS_FAILED_TICK(
-    "WorldSnapshot", "EntityDeltaSnapshotDiscardsFailedTick", [](GameTest& fixture) {
+const GameTestRegistration ENTITY_DELTA_SNAPSHOT_ISOLATES_FAILED_CREATE(
+    "WorldSnapshot", "EntityDeltaSnapshotIsolatesFailedCreate", [](GameTest& fixture) {
         auto& root = fixture.root();
         auto storage = File::ephemeral_file(root.random());
         ASSERT_TRUE(storage) << storage.error().what();
@@ -4161,11 +4172,11 @@ const GameTestRegistration ENTITY_DELTA_SNAPSHOT_DISCARDS_FAILED_TICK(
         PlayerIdentityAccess::assign(*player, std::nullopt);
         auto const failedPosition = Vec2F(projectileCenter) + Vec2F(4, 0);
         (*projectile)->set_initial_position(failedPosition);
-        auto failed = world.update(DT);
+        auto isolated = world.update(DT);
         PlayerIdentityAccess::assign(*player, std::move(identity));
-        ASSERT_FALSE(failed);
-        ASSERT_TRUE(failed.error().is<PlayerException>()) << failed.error().what();
-        ASSERT_NO_FATAL_FAILURE(consume(0, failedPosition));
+        ASSERT_TRUE(isolated) << isolated.error().what();
+        for (std::size_t i = 0; i < OBSERVERS.size(); ++i)
+            ASSERT_NO_FATAL_FAILURE(consume(i, failedPosition));
         auto afterFailure = (*projectile)->snapshot_net_state();
         ASSERT_TRUE(afterFailure) << afterFailure.error().what();
         EXPECT_EQ(afterFailure->second, settled->second + 1);
@@ -4177,9 +4188,8 @@ const GameTestRegistration ENTITY_DELTA_SNAPSHOT_DISCARDS_FAILED_TICK(
             ASSERT_NO_FATAL_FAILURE(consume(i, nextPosition));
         auto retried = (*projectile)->snapshot_net_state();
         ASSERT_TRUE(retried) << retried.error().what();
-        // FIRST advanced in the failed tick. The later observers still share the
-        // original cursor; a universe-only capability must not split their write.
-        EXPECT_EQ(retried->second, afterFailure->second + 2);
+        // All observers advanced together despite the rejected player.
+        EXPECT_EQ(retried->second, afterFailure->second + 1);
     });
 
 const GameTestRegistration EMPTY_DELTA_REFRESHES_MOVING_PRESENCE_SECTORS(

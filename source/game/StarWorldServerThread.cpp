@@ -129,16 +129,21 @@ std::expected<void, StarException> WorldServerThread::close() {
     auto binding = actor_.services().content.pin();
     for (auto clientId : turn.world().client_ids()) {
         auto removed = remove_client(clientId);
-        if (!removed && !error)
-            error = std::move(removed.error());
+        if (!removed) {
+            if (error)
+                *error = error->with_related(removed.error(), "World client removal also failed");
+            else
+                error = std::move(removed.error());
+        }
     }
     auto closed = turn.world().close();
     if (!closed) {
         auto logged = record_error_(closed.error());
-        if (!error)
-            error = logged ? std::move(closed.error()) : std::move(logged.error());
-        else if (!logged)
-            *error = error->with_related(logged.error(), "World close logging also failed");
+        auto failure = logged ? std::move(closed.error()) : std::move(logged.error());
+        if (error)
+            *error = error->with_related(failure, "World close also failed");
+        else
+            error = std::move(failure);
     }
     if (error)
         return std::unexpected(std::move(*error));
@@ -166,10 +171,13 @@ void WorldServerThread::publish_(WorldServer const& world, bool registrationChan
         roster = std::make_shared<Roster>();
         roster->registered = clients_.values();
         for (auto id : roster->registered) {
-            if (!world.has_client(id))
+            bool const attached = world.has_client(id);
+            if (!attached)
                 roster->detached.push_back(id);
+            // Detachment removes the replication row, not the route awaiting its final drain.
             if (id >= MIN_CLIENT_SUB_WORLD_CONNECTION_ID)
-                roster->subWorlds[id] = world.client_sub_world(id);
+                roster->subWorlds[id] = attached ? world.client_sub_world(id)
+                                                 : published_.roster->subWorlds.value(id);
         }
         membershipRevision_ = world.membership_revision();
     }
@@ -233,6 +241,34 @@ namespace {
 
 using PacketBatch = List<std::shared_ptr<Packet>>;
 
+enum class PacketOutcome { Accepted, Disconnect };
+
+std::expected<PacketOutcome, StarException>
+handle_client_packets(WorldServer& world, Logger& logger, ConnectionId clientId,
+                      PacketBatch const& packets, bool departing) {
+    if (packets.empty())
+        return PacketOutcome::Accepted;
+    using Failure = WorldServer::PacketFailure;
+    auto failure = Failure::Unknown;
+    auto handled = world.handle_incoming_packets(clientId, packets, failure);
+    if (handled)
+        return PacketOutcome::Accepted;
+
+    // Preserve the existing live-session boundary for unclassified requests.
+    // A final drain may discard only a failure attributed to that peer.
+    auto& error = handled.error();
+    if (failure == Failure::World || (departing && failure != Failure::Peer) ||
+        error.has_related_error())
+        return std::unexpected(std::move(error));
+    auto operation = Star::format("WorldServerThread error handling incoming packets for client {}",
+                                  clientId);
+    auto level = failure == Failure::Peer ? LogLevel::Warn : LogLevel::Error;
+    auto logged = logger.log_exception(level, operation, ExceptionDiagnostic(error));
+    if (!logged)
+        return std::unexpected(error.with_related(logged.error(), "Packet error logging failed"));
+    return PacketOutcome::Disconnect;
+}
+
 PacketBatch take_packet_batch(Map<ConnectionId, PacketBatch>& queues, ConnectionId clientId) {
     if (auto queued = queues.find_ref(clientId))
         return std::exchange(queued->get(), {});
@@ -255,34 +291,34 @@ WorldServerThread::remove_client(ConnectionId clientId) {
     std::unique_lock queueLocker(queueMutex_, std::defer_lock);
     lock_with_diagnostics(queueLocker);
     auto incomingPackets = take_packet_batch(incomingPacketQueue_, clientId);
+    // The actor turn fences the publisher. Network workers must still be able to
+    // post other clients' packets while a final handler or removal hook runs.
+    queueLocker.unlock();
     std::optional<StarException> error;
     bool registered = clients_.contains(clientId);
     auto hasClient = turn.world().has_client(clientId);
     if (hasClient) {
         clients_.add(clientId);
         if (removingClients_.add(clientId) && !incomingPackets.empty()) {
-            auto handled = turn.world().handle_incoming_packets(clientId, incomingPackets);
-            if (!handled) {
-                auto logged = record_error_(handled.error());
-                error = logged ? std::move(handled.error()) : std::move(logged.error());
-            }
+            auto handled = handle_client_packets(turn.world(), actor_.services().logger, clientId,
+                                                 incomingPackets, true);
+            if (!handled)
+                error = std::move(handled.error());
             // Packet handlers can reenter the world and change client membership.
             hasClient = turn.world().has_client(clientId);
         }
     }
-    auto outgoingPackets = take_packet_batch(outgoingPacketQueue_, clientId);
+    PacketBatch finalPackets;
     if (hasClient) {
         auto removed = turn.world().remove_client(clientId);
         if (!removed) {
-            auto logged = record_error_(removed.error());
-            if (!error)
-                error = logged ? std::move(removed.error()) : std::move(logged.error());
-            else if (!logged)
-                *error =
-                    error->with_related(logged.error(), "World client removal logging also failed");
+            if (error)
+                *error = error->with_related(removed.error(), "World client removal also failed");
+            else
+                error = std::move(removed.error());
             hasClient = turn.world().has_client(clientId);
         } else {
-            append_packet_batch(outgoingPackets, std::move(*removed));
+            finalPackets = std::move(*removed);
             hasClient = false;
         }
     }
@@ -291,12 +327,19 @@ WorldServerThread::remove_client(ConnectionId clientId) {
         removingClients_.remove(clientId);
     }
     publish_(turn.world(), registered != clients_.contains(clientId), {});
+    lock_with_diagnostics(queueLocker);
     incomingPacketQueue_.remove(clientId);
     if (error) {
-        outgoingPacketQueue_[clientId] = std::move(outgoingPackets);
-        return std::unexpected(std::move(*error));
+        if (!finalPackets.empty())
+            append_packet_batch(outgoingPacketQueue_[clientId], std::move(finalPackets));
+        queueLocker.unlock();
+        auto logged = record_error_(*error);
+        return std::unexpected(logged ? std::move(*error) : std::move(logged.error()));
     }
+    auto outgoingPackets = take_packet_batch(outgoingPacketQueue_, clientId);
     outgoingPacketQueue_.remove(clientId);
+    queueLocker.unlock();
+    append_packet_batch(outgoingPackets, std::move(finalPackets));
     return outgoingPackets;
 }
 
@@ -528,40 +571,36 @@ std::expected<void, StarException> WorldServerThread::update_(WorldServerFidelit
     auto turn = actor_.enter();
     // A packet failure can detach a session even when the tick itself fails.
     auto reconcile = make_scope_exit([&] { publish_(turn.world(), false, {}); });
-    auto unerroredClientIds = turn.world().client_ids();
-    auto kept = unerroredClientIds.begin();
-    for (auto current = unerroredClientIds.begin(); current != unerroredClientIds.end();
-         ++current) {
-        auto clientId = *current;
+    auto const revision = turn.world().membership_revision();
+    auto const clientIds = turn.world().client_ids();
+    auto stillAttached = [&](ConnectionId id) {
+        return revision == turn.world().membership_revision() || turn.world().has_client(id);
+    };
+    for (auto clientId : clientIds) {
+        if (!stillAttached(clientId))
+            continue;
         // Take each batch just before handling it: earlier handlers can overlap
         // arrivals for clients that this tick has not reached yet.
         std::unique_lock queueLocker(queueMutex_, std::defer_lock);
         lock_with_diagnostics(queueLocker);
         auto incomingPackets = take_packet_batch(incomingPacketQueue_, clientId);
         queueLocker.unlock();
-        auto handled = turn.world().handle_incoming_packets(clientId, incomingPackets);
-        if (!handled) {
-            auto logged =
-                actor_.services()
-                    .logger.error_exception(Star::format("WorldServerThread error handling "
-                                                         "incoming packets for client {}",
-                                                         clientId),
-                                            ExceptionDiagnostic(handled.error()));
+        auto handled = handle_client_packets(turn.world(), actor_.services().logger, clientId,
+                                             incomingPackets, false);
+        if (!handled)
+            return std::unexpected(std::move(handled.error()));
+        if (*handled == PacketOutcome::Disconnect && stillAttached(clientId)) {
+            // Don't run any later input on a retry if a removal hook fails.
+            removingClients_.add(clientId);
             auto removed = turn.world().remove_client(clientId);
             if (!removed)
                 return std::unexpected(std::move(removed.error()));
-            std::unique_lock outgoingLocker(queueMutex_, std::defer_lock);
-            lock_with_diagnostics(outgoingLocker);
+            removingClients_.remove(clientId);
+            lock_with_diagnostics(queueLocker);
+            incomingPacketQueue_.remove(clientId);
             append_packet_batch(outgoingPacketQueue_[clientId], std::move(*removed));
-            if (!logged)
-                return std::unexpected(std::move(logged.error()));
-            continue;
         }
-        if (kept != current)
-            *kept = clientId;
-        ++kept;
     }
-    unerroredClientIds.erase(kept, unerroredClientIds.end());
 
     auto const& timing = actor_.services().timing;
     auto tick = SimulationClock::server(timing);
@@ -578,7 +617,9 @@ std::expected<void, StarException> WorldServerThread::update_(WorldServerFidelit
     });
     if (!settled)
         return std::unexpected(std::move(settled.error()));
-    for (auto clientId : unerroredClientIds) {
+    for (auto clientId : clientIds) {
+        if (!stillAttached(clientId))
+            continue;
         auto outgoingPackets = turn.world().get_outgoing_packets(clientId);
         if (!outgoingPackets)
             return std::unexpected(std::move(outgoingPackets.error()));

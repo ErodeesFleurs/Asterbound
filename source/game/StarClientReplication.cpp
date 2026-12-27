@@ -7,6 +7,7 @@ import star.string;
 import star.list;
 import star.vector;
 import star.rect;
+import star.bi_map;
 import star.map;
 import star.set;
 import star.hash;
@@ -60,6 +61,7 @@ import star.interactive_entity;
 import star.tile_entity;
 import star.container_entity;
 import star.entity_factory;
+import star.replica_isolation;
 import star.projectile;
 import star.networked_animator;
 import star.world_layout;
@@ -474,16 +476,19 @@ WorldClient::ClientReplication::deliver(EntityMessagePacket const& request,
         std::weak_ptr const requestWorld = scene.entities;
         auto received =
             entity->dispatch_message(request.fromConnection, request.message, request.args);
-        if (!received)
-            return std::unexpected(std::move(received.error()));
+        if (!received) {
+            if (auto recovered = recover_entity_message_error(logger, std::move(received.error()));
+                !recovered)
+                return recovered;
+        }
         // A handler can reenter and change worlds. Never answer an old world's request in the new one.
         if (requestWorld.owner_before(scene.entities) || scene.entities.owner_before(requestWorld))
             return {};
-        if (!*received) {
-            packets.push_back(
-                std::make_shared<EntityMessageResponsePacket>(std::unexpected(String(
-                                                                  "Message not handled by entity")),
-                                                              request.uuid));
+        if (!received || !*received) {
+            std::string_view reason = received ? "Message not handled by entity"
+                                               : ENTITY_MESSAGE_FAILURE;
+            packets.push_back(std::make_shared<EntityMessageResponsePacket>(
+                std::unexpected(String(reason)), request.uuid));
         } else if (auto result = std::get_if<Json>(&**received)) {
             packets.push_back(
                 std::make_shared<EntityMessageResponsePacket>(std::move(*result), request.uuid));
@@ -530,11 +535,11 @@ WorldClient::ClientReplication::deliver(FindUniqueEntityResponsePacket const& re
     return {};
 }
 
-std::expected<void, StarException> WorldClient::ClientReplication::drain_replies() {
-    return entityMessagePromises_.drain([this](Uuid const& uuid,
-                                               std::expected<Json, String> reply) {
-        packets.push_back(std::make_shared<EntityMessageResponsePacket>(std::move(reply), uuid));
-    });
+std::expected<void, StarException> WorldClient::ClientReplication::drain_replies(Logger& logger) {
+    return entityMessagePromises_.drain(
+        logger, [this](Uuid const& uuid, std::expected<Json, String> reply) {
+            packets.push_back(std::make_shared<EntityMessageResponsePacket>(std::move(reply), uuid));
+        });
 }
 
 std::expected<RpcPromise<InteractAction>, StarException>
@@ -594,8 +599,8 @@ WorldClient::send_entity_message(std::variant<EntityId, String> const& targetId,
     }
 
     if (entity && entity->is_master()) {
-        return to_message_promise(entity->dispatch_message(worldState_.connection(), message, args),
-                                  "Message not handled by entity");
+        return to_entity_message_promise(
+            services().logger, entity->dispatch_message(worldState_.connection(), message, args));
     }
     return replication_.send_message(services().random, targetId, message, args);
 }
@@ -908,6 +913,24 @@ WorldClient::handle_incoming_packets(std::span<std::shared_ptr<Packet> const> pa
     std::shared_ptr<ItemDatabase const> itemDatabase;
     std::shared_ptr<EntityFactory const> entityFactory;
 
+    auto rejectReplica = [this](StarException error, EntityHandle active = {})
+        -> std::expected<void, StarException> {
+        if (!recoverable_replica_error(error))
+            return std::unexpected(std::move(error));
+
+        // A read can already have applied a prefix. Retire that registration
+        // without death effects before logging or accepting another delta.
+        if (active.generation && worldState_.entities->contains(active)) {
+            if (auto removed = retire_entity_(active.id, false); !removed)
+                return std::unexpected(
+                    removed.error().with_related(error, "Rejected replica state"));
+        }
+        if (auto logged = services().logger.warn_exception("WorldClient: rejected replica", error);
+            !logged)
+            return std::unexpected(logged.error().with_related(error, "Rejected replica state"));
+        return {};
+    };
+
     for (auto const& packet : packets) {
         if (!in_world() && !is<WorldStartPacket>(packet)) {
             auto typeName = packet_type_name(packet->type());
@@ -937,23 +960,37 @@ WorldClient::handle_incoming_packets(std::span<std::shared_ptr<Packet> const> pa
                 return acquired;
 
             auto const rules = replication_.clientState->net_compatibility_rules();
-            EntityDiagnosticBinding origin{std::ref(*this), entityCreate->entityId,
-                                           EntityMode::Slave};
+            auto const entityId = entityCreate->entityId;
+            EntityDiagnosticBinding origin{std::ref(*this), entityId, EntityMode::Slave};
+            if (!connection_for_entity(entityId))
+                return std::unexpected(WorldClientException::format(
+                    "Invalid entity id {} in EntityCreate", entityId));
             auto loaded = entityFactory->net_load_entity(entityCreate->entityType,
                                                          entityCreate->storeData, rules, origin);
-            if (!loaded)
-                return std::unexpected(std::move(loaded.error()));
+            if (loaded) {
+                if (auto state = read_replica_baseline(**loaded, entityCreate->firstNetState, rules);
+                    !state)
+                    loaded = std::unexpected(with_entity_context(std::move(state.error()),
+                                                                  entityCreate->entityType,
+                                                                  "firstNetState", origin));
+            }
+            auto previous = worldState_.entities->entity(entityId);
+            if (!loaded) {
+                // Continuing after a bad replacement would apply the new
+                // generation's deltas to an unrelated, still-live baseline.
+                // Unknown wire types are protocol errors, not a failed
+                // lookup of an asset named in the store.
+                if (previous || !PerfectEnumMap<ENTITY_TYPE_NAMES>::find_name(entityCreate->entityType))
+                    return std::unexpected(std::move(loaded.error()));
+                if (auto rejected = rejectReplica(std::move(loaded.error())); !rejected)
+                    return rejected;
+                continue;
+            }
             auto entity = std::move(*loaded);
-            if (auto state = entity->read_net_state(entityCreate->firstNetState, 0.0f, rules);
-                !state)
-                return std::unexpected(with_entity_context(std::move(state.error()),
-                                                           entityCreate->entityType,
-                                                           "firstNetState", origin));
-
-            // The previous replica survives malformed create data. Free its identity
-            // before initializing or registering the successfully decoded replacement.
-            auto const entityId = entityCreate->entityId;
-            if (worldState_.entities->entity(entityId)) {
+            if (previous) {
+                if (!previous->is_slave())
+                    return std::unexpected(with_entity_context(
+                        WorldClientException("Cannot replace a local master"), *previous, "create"));
                 auto logged =
                     services().logger.error("WorldClient received entity create packet with "
                                             "duplicate entity id {}, deleting old entity.",
@@ -964,17 +1001,20 @@ WorldClient::handle_incoming_packets(std::span<std::shared_ptr<Packet> const> pa
                     return std::unexpected(std::move(removed.error()));
             }
 
+            auto rollback = [&](StarException error) {
+                if (entity->in_world()) {
+                    if (auto cleared = uninit_entity_with_context(*entity); !cleared)
+                        error = std::move(error).with_related(cleared.error(),
+                                                              "Error uninitializing rejected entity");
+                }
+                return std::unexpected(std::move(error));
+            };
             if (auto initialized =
                     init_entity_with_context(*entity, *this, entityId, EntityMode::Slave);
                 !initialized)
-                return initialized;
-            if (auto added = worldState_.entities->add_entity(entity); !added) {
-                auto error = with_entity_context(std::move(added.error()), *entity, "register");
-                if (auto cleared = uninit_entity_with_context(*entity); !cleared)
-                    error = std::move(error).with_related(cleared.error(),
-                                                          "Error uninitializing rejected entity");
-                return std::unexpected(std::move(error));
-            }
+                return rollback(std::move(initialized.error()));
+            if (auto added = worldState_.entities->add_entity(entity); !added)
+                return rollback(with_entity_context(std::move(added.error()), *entity, "register"));
 
             if (replication_.interpolation.interpolation_enabled()) {
                 auto result104 =
@@ -1008,32 +1048,47 @@ WorldClient::handle_incoming_packets(std::span<std::shared_ptr<Packet> const> pa
             auto const rules = replication_.clientState->net_compatibility_rules();
             auto const& deltas = entityUpdateSet->deltas;
             ByteArray const emptyDelta;
-            auto applied = worldState_.entities->for_all_entities(
-                [&](std::shared_ptr<Entity> const& entity) -> std::expected<void, StarException> {
-                    auto const entityId = entity->entity_id();
-                    if (connection_for_entity(entityId) != entityUpdateSet->forConnection)
+            // Traverse live baselines, not packet IDs. A rejected replica is
+            // absent until a fresh create; surviving peers still get heartbeats.
+            auto applied = worldState_.entities->for_each_live(
+                [&](EntityHandle handle, std::shared_ptr<Entity> const& entity)
+                    -> std::expected<void, StarException> {
+                    if (connection_for_entity(handle.id) != entityUpdateSet->forConnection)
                         return {};
-                    if constexpr (Star::DEBUG_ENABLED)
-                        Star::star_assert_failed((entity->is_slave()));
-                    auto const delta = deltas.find_ref(entityId);
+                    if (!entity->is_slave())
+                        return std::unexpected(with_entity_context(
+                            WorldClientException("Cannot update a local master"), *entity,
+                            "readNetState"));
+                    auto const delta = deltas.find_ref(handle.id);
                     auto state = entity->read_net_state(delta ? delta->get() : emptyDelta,
                                                         interpolationLeadTime, rules);
                     if (!state)
-                        return std::unexpected(
-                            with_entity_context(std::move(state.error()), *entity, "readNetState"));
+                        return rejectReplica(with_entity_context(std::move(state.error()), *entity,
+                                                                  "readNetState"),
+                                             handle);
                     return {};
                 });
             if (!applied)
                 return std::unexpected(std::move(applied.error()));
         } else if (auto entityDestroy = as<EntityDestroyPacket>(packet)) {
-            if (auto entity = worldState_.entities->entity(entityDestroy->entityId)) {
-                auto result107 =
+            auto handle = worldState_.entities->handle(entityDestroy->entityId);
+            if (auto entity = worldState_.entities->resolve(handle)) {
+                if (!entity->is_slave())
+                    return std::unexpected(with_entity_context(
+                        WorldClientException("Cannot destroy a local master"), *entity,
+                        "finalNetState"));
+                auto state =
                     entity->read_net_state(entityDestroy->finalNetState,
                                            replication_.interpolation.interpolation_lead_time(),
                                            replication_.clientState->net_compatibility_rules());
-                if (!result107)
-                    return std::unexpected(with_entity_context(std::move(result107.error()),
-                                                               *entity, "finalNetState"));
+                if (!state) {
+                    auto rejected = rejectReplica(with_entity_context(std::move(state.error()),
+                                                                       *entity, "finalNetState"),
+                                                  handle);
+                    if (!rejected)
+                        return rejected;
+                    continue;
+                }
 
                 // Before destroying the entity, we should make sure that the entity is
                 // using the absolute latest data, so we disable interpolation.
@@ -1042,17 +1097,15 @@ WorldClient::handle_incoming_packets(std::span<std::shared_ptr<Packet> const> pa
                     // Delay death packets by the interpolation step to give time for
                     // interpolation to catch up.
                     timer(replication_.interpolation.interpolation_lead_time(),
-                          [&self = *this, id = entityDestroy->entityId,
-                           weak = std::weak_ptr(entity)](
-                              World&) -> std::expected<void, StarException> {
-                              auto dying = weak.lock();
-                              if (!dying || self.entity(id) != dying)
+                          [&self = *this, handle](World&) -> std::expected<void, StarException> {
+                              auto dying = self.worldState_.entities->resolve(handle);
+                              if (!dying)
                                   return {};
                               if (auto disabled = dying->disable_interpolation(); !disabled)
                                   return std::unexpected(
                                       with_entity_context(std::move(disabled.error()), *dying,
                                                           "disableInterpolation"));
-                              return self.retire_entity_(id, true);
+                              return self.retire_entity_(handle.id, true);
                           });
                 } else {
                     auto result110 = entity->disable_interpolation();

@@ -8,6 +8,7 @@ import star.hash;
 import star.io_device;
 import star.json;
 import star.list;
+import star.logging;
 import star.lua;
 import star.map;
 import star.net_compatibility;
@@ -207,8 +208,16 @@ public:
 
     List<EntityId> players() const;
 
+    // Only a verified peer fault is safe to discard during a disconnect drain.
+    enum class PacketFailure { Unknown, World, Peer };
     [[nodiscard]] std::expected<void, StarException>
-    handle_incoming_packets(ConnectionId clientId, List<std::shared_ptr<Packet>> const& packets);
+    handle_incoming_packets(ConnectionId clientId, List<std::shared_ptr<Packet>> const& packets) {
+        PacketFailure failure;
+        return handle_incoming_packets(clientId, packets, failure);
+    }
+    [[nodiscard]] std::expected<void, StarException>
+    handle_incoming_packets(ConnectionId clientId, List<std::shared_ptr<Packet>> const& packets,
+                            PacketFailure& failure);
     [[nodiscard]] std::expected<List<std::shared_ptr<Packet>>, StarException>
     get_outgoing_packets(ConnectionId clientId);
     bool send_packet(ConnectionId clientId, std::shared_ptr<Packet> const& packet);
@@ -675,6 +684,7 @@ private:
             bool pendingForward;
             bool started;
             bool detached = false;
+            bool invalidPlayer = false;
             bool local;
             bool admin;
             WorldPermissions permissions;
@@ -686,6 +696,10 @@ private:
 
             // All slave entities for which the player should be knowledgable about.
             HashMap<EntityId, std::uint64_t> clientSlavesNetVersion;
+            void forget_replica(EntityId id);
+            bool admit_delta(std::size_t bytes);
+            std::size_t queuedDeltaBytes = 0;
+            HashMap<EntityId, std::chrono::steady_clock::time_point> oversizedRetries;
             std::shared_ptr<Visibility const> visibility;
 
             // One reference per dirty sector and subscription epoch, not per edit.
@@ -734,7 +748,7 @@ private:
             using Cursor = std::pair<EntityId, std::uint64_t>;
             struct Advance {
                 EntityId id;
-                bool changed;
+                std::size_t bytes;
                 std::uint64_t from;
                 std::uint64_t to;
             };
@@ -762,7 +776,7 @@ private:
         HashMap<Sector, Subscription> subscriptions;
         [[nodiscard]] std::expected<void, StarException>
         update_interest(ClientInfo& client, ByteArray const& delta, EntityMap const& entities,
-                        ServerTileSectorArray const& tiles);
+                        ServerTileSectorArray const& tiles, PacketFailure& failure);
         std::uint64_t membershipRevision = 0;
         GameTimer entityUpdateTimer;
         HashMap<Uuid, PendingEntityReply> replies;
@@ -775,9 +789,9 @@ private:
         [[nodiscard]] std::expected<List<std::shared_ptr<Packet>>, StarException>
         disconnect(ConnectionId clientId, ClientInfo& info);
         [[nodiscard]] std::expected<List<std::shared_ptr<Packet>>, StarException>
-        take_packets(ConnectionId clientId);
+        take_packets(WorldServer& world, ConnectionId clientId);
         Uuid register_reply(RandomService& random, PendingEntityReply reply);
-        [[nodiscard]] std::expected<void, StarException> drain_replies();
+        [[nodiscard]] std::expected<void, StarException> drain_replies(Logger& logger);
         [[nodiscard]] std::expected<void, StarException> queue_damage(DamageManager& damage);
         [[nodiscard]] std::expected<void, StarException> retire_entity(Entity& entity, bool andDie);
         void queue_tile(ServerTileSectorArray const& tiles, Vec2I const& pos);
@@ -855,6 +869,7 @@ private:
 
     [[nodiscard]] std::expected<void, StarException>
     update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove);
+    [[nodiscard]] std::expected<void, StarException> discard_replica_(EntityHandle handle);
     [[nodiscard]] std::expected<void, StarException> commit_removal_(EntityHandle handle,
                                                                      bool andDie);
     [[nodiscard]] std::expected<void, StarException> update_damage_and_wiring_(float dt);

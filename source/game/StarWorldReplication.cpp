@@ -41,6 +41,8 @@ import star.lua_components;
 import star.lua;
 import star.multi_array;
  import star.net_packets;
+import star.net_packet_socket;
+import star.replica_isolation;
  import star.player;
  import star.root;
 import star.simulation_batches;
@@ -281,9 +283,12 @@ void WorldServer::WorldReplication::unsubscribe_(ConnectionId client, Sector sec
 std::expected<void, StarException>
 WorldServer::WorldReplication::update_interest(ClientInfo& client, ByteArray const& delta,
                                                EntityMap const& entities,
-                                               ServerTileSectorArray const& tiles) {
-    if (auto read = client.clientState->read_delta(delta); !read)
+                                               ServerTileSectorArray const& tiles,
+                                               PacketFailure& failure) {
+    if (auto read = client.clientState->read_delta(delta); !read) {
+        failure = PacketFailure::Peer;
         return read;
+    }
     HashSet<Sector> next;
     for (auto const& region : client.clientState->monitoring_regions(entities)) {
         if (auto added = tiles.append_valid_sectors(region, next); !added)
@@ -460,11 +465,16 @@ WorldServer::WorldReplication::disconnect(ConnectionId clientId, ClientInfo& inf
 }
 
 std::expected<List<std::shared_ptr<Packet>>, StarException>
-WorldServer::WorldReplication::take_packets(ConnectionId clientId) {
+WorldServer::WorldReplication::take_packets(WorldServer& world, ConnectionId clientId) {
     auto found = clients.get(clientId);
     if (!found)
         return std::unexpected(std::move(found.error()));
     auto& client = *found->get();
+    // Finish the entity traversal before detaching. Preserve the ordered
+    // reply prefix and WorldStop just as for an inbound packet failure.
+    if (client.invalidPlayer)
+        return world.remove_client(clientId);
+    client.queuedDeltaBytes = 0;
     return wrap_packets(client.subWorldId, std::move(client.outgoingPackets));
 }
 
@@ -477,9 +487,9 @@ Uuid WorldServer::WorldReplication::register_reply(RandomService& random,
     }
 }
 
-std::expected<void, StarException> WorldServer::WorldReplication::drain_replies() {
+std::expected<void, StarException> WorldServer::WorldReplication::drain_replies(Logger& logger) {
     return promises.drain(
-        [this](std::pair<ConnectionId, Uuid> const& key, std::expected<Json, String> reply) {
+        logger, [this](std::pair<ConnectionId, Uuid> const& key, std::expected<Json, String> reply) {
             // Disconnect invalidates registrations before the id can be reused.
             if (auto client = clients.find(key.first); client != clients.end())
                 client->second->outgoingPackets.push_back(
@@ -487,32 +497,66 @@ std::expected<void, StarException> WorldServer::WorldReplication::drain_replies(
         });
 }
 
+void WorldServer::WorldReplication::ClientInfo::forget_replica(EntityId id) {
+    if (clientSlavesNetVersion.remove(id))
+        outgoingPackets.push_back(std::make_shared<EntityDestroyPacket>(id, ByteArray{}, false));
+}
+
+bool WorldServer::WorldReplication::ClientInfo::admit_delta(std::size_t bytes) {
+    if (local || !bytes)
+        return true;
+    // Only full creates can use the large transfer slot. Leave the other
+    // half of the ordinary queue for creates, tile changes and messages.
+    constexpr auto limit = UniverseConnectionServer::SendLimits{}.hardLimitBytes / 2;
+    constexpr std::size_t overhead = 32;
+    auto available = limit - queuedDeltaBytes;
+    if (available < overhead || bytes > available - overhead)
+        return false;
+    queuedDeltaBytes += bytes + overhead;
+    return true;
+}
+
 std::expected<void, StarException> WorldServer::WorldReplication::retire_entity(Entity& entity,
                                                                                 bool andDie) {
     // Final deltas obey the same protocol and baseline partition as live
     // updates. Nothing survives this retirement, even on a failed write.
-    HashMap<std::pair<NetCompatibilityRules, std::uint64_t>, std::shared_ptr<Packet>> finals;
+    HashMap<std::pair<NetCompatibilityRules, std::uint64_t>, std::shared_ptr<EntityDestroyPacket>>
+        finals;
     auto id = entity.entity_id();
     for (auto const& [connection, client] : clients) {
+        client->oversizedRetries.remove(id);
         auto version = client->clientSlavesNetVersion.find_ref(id);
         if (!version)
             continue;
         auto rules =
             client->clientState->net_compatibility_rules().with_sub_world_retirement(false);
         auto key = std::pair{rules, version->get()};
-        std::shared_ptr<Packet> packet;
+        std::shared_ptr<EntityDestroyPacket> packet;
         if (auto cached = finals.find(key); cached != finals.end()) {
             packet = cached->second;
         } else {
             auto final = entity.write_net_state(key.second, rules);
-            if (!final)
-                return std::unexpected(std::move(final.error()));
-            packet = std::make_shared<EntityDestroyPacket>(id, std::move(final->first), andDie);
+            if (!final) {
+                if (!entity.is_slave() || !recoverable_replica_error(final.error()))
+                    return std::unexpected(std::move(final.error()));
+                auto logged = entity.root().logger().warn_exception(
+                    "WorldServer: discarding invalid final replica state",
+                    with_entity_context(std::move(final.error()), entity, "finalNetState"));
+                if (!logged)
+                    return logged;
+                packet = std::make_shared<EntityDestroyPacket>(id, ByteArray{}, false);
+            } else {
+                packet = std::make_shared<EntityDestroyPacket>(id, std::move(final->first), andDie);
+            }
             if (clients.size() > 1)
                 finals.insert(key, packet);
         }
-        client->outgoingPackets.push_back(std::move(packet));
-        client->clientSlavesNetVersion.remove(id);
+        if (client->admit_delta(packet->finalNetState.size())) {
+            client->outgoingPackets.push_back(std::move(packet));
+            client->clientSlavesNetVersion.remove(id);
+        } else {
+            client->forget_replica(id);
+        }
     }
 
     return {};
@@ -925,11 +969,8 @@ WorldServer::WorldReplication::queue_entities_(ClientInfo& client, ContentSnapsh
     auto const& monitoredEntities = selected->get().live;
     // Subscription membership does not imply a successful create, or that
     // the entity's network fields are unchanged. Always run the cursor pass.
-    for (auto id : departed) {
-        client.outgoingPackets.push_back(
-            std::make_shared<EntityDestroyPacket>(id, ByteArray(), false));
-        client.clientSlavesNetVersion.remove(id);
-    }
+    for (auto id : departed)
+        client.forget_replica(id);
     client.visibility = current;
 
     // Retirement is negotiated at the universe layer; it does not change entity bytes.
@@ -959,7 +1000,7 @@ WorldServer::WorldReplication::queue_entities_(ClientInfo& client, ContentSnapsh
                 List<Batch::Cursor> key;
                 for (std::size_t i = 0; i < count; ++i) {
                     auto const& row = shared.advances[i];
-                    if (row.changed)
+                    if (row.bytes)
                         key.emplace_back(row.id, row.from);
                 }
                 return key;
@@ -970,12 +1011,12 @@ WorldServer::WorldReplication::queue_entities_(ClientInfo& client, ContentSnapsh
             diverged = true;
         }
 
-        bool replay(EntityId id, std::uint64_t& version) {
+        bool replay(ClientInfo& client, EntityId id, std::uint64_t& version) {
             if (!shared.first || diverged)
                 return false;
             if (matched < shared.advances.size()) {
                 auto const& row = shared.advances[matched];
-                if (row.id == id && row.from == version) {
+                if (row.id == id && row.from == version && client.admit_delta(row.bytes)) {
                     ++matched;
                     version = row.to;
                     return true;
@@ -1014,6 +1055,16 @@ WorldServer::WorldReplication::queue_entities_(ClientInfo& client, ContentSnapsh
     constexpr std::size_t CREATE_BUDGET = 4u << 20;
     std::size_t createBytes = 0;
     auto& cache = protocol.states;
+    auto reject = [&](Entity const& entity, StarException error, std::string_view stage)
+        -> std::expected<void, StarException> {
+        auto diagnostic = with_entity_context(std::move(error), entity, stage);
+        if (!entity.is_slave() || !recoverable_replica_error(diagnostic))
+            return std::unexpected(std::move(diagnostic));
+        client.forget_replica(entity.entity_id());
+        return entity.root().logger().warn_exception(
+            Star::format("WorldServer: skipping replica {} for client {}", entity.entity_id(),
+                         client.clientId), diagnostic);
+    };
     for (auto const& monitoredEntity : monitoredEntities) {
         if (performance::ENABLED)
             ++performance::gEntityWork.candidates;
@@ -1023,17 +1074,23 @@ WorldServer::WorldReplication::queue_entities_(ClientInfo& client, ContentSnapsh
             if (auto version = client.clientSlavesNetVersion.find_ref(entityId)) {
                 if (auto pending = recipient(*owner)) {
                     auto& update = pending->get();
-                    if (update.replay(entityId, version->get()))
+                    if (update.replay(client, entityId, version->get()))
                         continue;
                     auto pair = std::make_pair(entityId, version->get());
                     auto i = sharing ? cache.find(pair) : cache.end();
                     if (i == cache.end()) {
                         auto written = monitoredEntity->write_net_state(pair.second, netRules);
-                        if (!written)
-                            return std::unexpected(with_entity_context(std::move(written.error()),
-                                                                       *monitoredEntity,
-                                                                       "writeNetState"));
+                        if (!written) {
+                            if (auto skipped = reject(*monitoredEntity, std::move(written.error()),
+                                                      "writeNetState"); !skipped)
+                                return skipped;
+                            continue;
+                        }
                         if (!sharing) {
+                            if (!client.admit_delta(written->first.size())) {
+                                client.forget_replica(entityId);
+                                continue;
+                            }
                             if (!written->first.empty())
                                 update.assembling(*owner).deltas[entityId] =
                                     std::move(written->first);
@@ -1043,11 +1100,17 @@ WorldServer::WorldReplication::queue_entities_(ClientInfo& client, ContentSnapsh
                         i = cache.insert(pair, std::move(*written)).first;
                     }
                     auto const& [bytes, next] = i->second;
+                    if (!client.admit_delta(bytes.size())) {
+                        // Never advance an unsent baseline. A later visibility
+                        // pass publishes a complete create, not another delta.
+                        client.forget_replica(entityId);
+                        continue;
+                    }
                     if (!update.shared.first) {
                         auto& advances = update.shared.advances;
                         if (advances.empty() && *owner == SERVER_CONNECTION_ID)
                             advances.reserve(client.clientSlavesNetVersion.size());
-                        advances.push_back({entityId, !bytes.empty(), pair.second, next});
+                        advances.push_back({entityId, bytes.size(), pair.second, next});
                         if (!bytes.empty())
                             update.assembling(*owner).deltas[entityId] = bytes;
                     } else if (!bytes.empty()) {
@@ -1057,6 +1120,14 @@ WorldServer::WorldReplication::queue_entities_(ClientInfo& client, ContentSnapsh
                 }
             } else if ((client.local || createBytes < CREATE_BUDGET) &&
                        !monitoredEntity->master_only()) {
+                if (!client.oversizedRetries.empty()) {
+                    auto retry = client.oversizedRetries.find(entityId);
+                    if (retry != client.oversizedRetries.end()) {
+                        if (std::chrono::steady_clock::now() < retry->second)
+                            continue;
+                        client.oversizedRetries.erase(retry);
+                    }
+                }
                 if (!batch.entityFactory) {
                     auto loaded = content.get<EntityFactory>();
                     if (!loaded)
@@ -1070,14 +1141,19 @@ WorldServer::WorldReplication::queue_entities_(ClientInfo& client, ContentSnapsh
                     // A failed store must neither publish a partial create nor
                     // advance the observer's version. Preserve full-write order.
                     auto initial = monitoredEntity->write_net_state(0, netRules);
-                    if (!initial)
-                        return std::unexpected(with_entity_context(std::move(initial.error()),
-                                                                   *monitoredEntity,
-                                                                   "firstNetState"));
+                    if (!initial) {
+                        if (auto skipped = reject(*monitoredEntity, std::move(initial.error()),
+                                                  "firstNetState"); !skipped)
+                            return skipped;
+                        continue;
+                    }
                     auto store = batch.entityFactory->net_store_entity(monitoredEntity, netRules);
-                    if (!store)
-                        return std::unexpected(with_entity_context(std::move(store.error()),
-                                                                   *monitoredEntity, "netStore"));
+                    if (!store) {
+                        if (auto skipped = reject(*monitoredEntity, std::move(store.error()),
+                                                  "netStore"); !skipped)
+                            return skipped;
+                        continue;
+                    }
                     auto packet =
                         std::make_shared<EntityCreatePacket>(monitoredEntity->entity_type(),
                                                              std::move(*store),
@@ -1087,6 +1163,19 @@ WorldServer::WorldReplication::queue_entities_(ClientInfo& client, ContentSnapsh
                             .first;
                 }
                 auto const& packet = created->second.first;
+                if (!client.local && !PreparedPacketBatch::fits_entity_create(
+                        packet->storeData.size(), packet->firstNetState.size())) {
+                    client.oversizedRetries[entityId] =
+                        std::chrono::steady_clock::now() + std::chrono::seconds(5);
+                    auto logged = monitoredEntity->root().logger().warn(
+                        "WorldServer: skipping oversized EntityCreate {} from owner {} for "
+                        "client {}: store {} bytes, state {} bytes",
+                        entityId, *owner, client.clientId, packet->storeData.size(),
+                        packet->firstNetState.size());
+                    if (!logged)
+                        return logged;
+                    continue;
+                }
                 // Include both length prefixes, type, ID and framing allowance.
                 auto payloadBytes = packet->storeData.size() + packet->firstNetState.size();
                 auto bytes = payloadBytes + 64;

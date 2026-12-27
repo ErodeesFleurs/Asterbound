@@ -81,7 +81,8 @@ public:
     add_client(ConnectionId clientId, SpawnTarget const& spawnTarget, bool isLocal,
                bool isAdmin = false, NetCompatibilityRules netRules = {},
                ClientSubWorldId subWorldId = MAIN_CLIENT_WORLD_ID);
-    // Returns final outgoing packets
+    // Drain once, preserving the accepted prefix and WorldStop on peer rejection.
+    // Cleanup or world failures remain fatal; queued output can still be pulled.
     [[nodiscard]]
     std::expected<List<std::shared_ptr<Packet>>, StarException>
     remove_client(ConnectionId clientId);
@@ -149,7 +150,8 @@ private:
     String worldName_;
     WorldServerAction updateAction_;
 
-    mutable std::recursive_mutex queueMutex_;
+    // Only move packet batches under this lock; never run world callbacks here.
+    std::mutex queueMutex_;
     Map<ConnectionId, List<std::shared_ptr<Packet>>> incomingPacketQueue_;
     Map<ConnectionId, List<std::shared_ptr<Packet>>> outgoingPacketQueue_;
 

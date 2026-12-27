@@ -64,6 +64,7 @@ import star.net_element;
 import star.item_descriptor;
 import star.casting;
 import star.entity;
+import star.stagehand;
 import star.net_packets;
 import star.test_client_world;
 import star.test_universe;
@@ -158,6 +159,155 @@ const GameTestRegistration
         EXPECT_FALSE(takeAltVoice()) << "The new world must not inherit the old playlist";
     });
 
+const GameTestRegistration REPLICA_BASELINES(
+    "WorldClientTest", "BadReplicaFramesRetireOnlyTheirOwnBaseline", [](GameTest& fixture) {
+        TestClientWorld scene(fixture.root());
+        ASSERT_TRUE(scene.start());
+        auto& world = *scene.world();
+        auto source = Stagehand::create(fixture.root(), JsonObject{{"type", "wire-probe"}});
+        ASSERT_TRUE(source);
+        (*source)->set_position({32, 33});
+        auto store = (*source)->net_store();
+        auto baseline = (*source)->write_net_state();
+        ASSERT_TRUE(store && baseline);
+        (*source)->set_position({48, 52});
+        auto delta = (*source)->write_net_state(baseline->second);
+        ASSERT_TRUE(delta && delta->first.size() > 1);
+        auto create = [&](EntityId id, ByteArray const& state) {
+            return std::make_shared<EntityCreatePacket>(EntityType::Stagehand, *store, state, id);
+        };
+        auto badStore = DataStreamBuffer::serialize(Json(JsonObject{{"keepAlive", JsonArray{}}}));
+        ASSERT_TRUE(badStore);
+        auto truncated = baseline->first;
+        truncated.remove_suffix(1);
+        auto bad = std::make_shared<EntityCreatePacket>(EntityType::Stagehand, std::move(*badStore),
+                                                        baseline->first, 71);
+        auto victim = create(75, baseline->first);
+        auto healthy = create(76, baseline->first);
+        ASSERT_TRUE(world.handle_incoming_packets(
+            {bad, create(72, truncated), create(73, {}), create(74, delta->first), victim, healthy}));
+        for (EntityId id = 71; id <= 74; ++id)
+            EXPECT_FALSE(world.entity(id));
+        auto broken = world.entity(75);
+        auto survivor = world.entity(76);
+        ASSERT_TRUE(broken && survivor);
+        EXPECT_EQ(broken->position(), Vec2F(32, 33));
+
+        // Drop the terminator after both coordinates. The reader has applied
+        // state by the time it discovers the truncation.
+        auto updates = std::make_shared<EntityUpdateSetPacket>();
+        updates->deltas[75] = delta->first;
+        updates->deltas[75].remove_suffix(1);
+        updates->deltas[76] = delta->first;
+        ASSERT_TRUE(world.handle_incoming_packets({updates}));
+        EXPECT_FALSE(world.entity(75));
+        EXPECT_FALSE(broken->in_world());
+        EXPECT_EQ(world.entity(76), survivor);
+        EXPECT_EQ(survivor->position(), Vec2F(48, 52));
+
+        auto stale = std::make_shared<EntityUpdateSetPacket>();
+        stale->deltas[75] = delta->first;
+        ASSERT_TRUE(world.handle_incoming_packets(
+            {stale, std::make_shared<EntityDestroyPacket>(75, truncated, true)}));
+        EXPECT_FALSE(world.entity(75));
+        ASSERT_TRUE(world.handle_incoming_packets({victim, stale}));
+        auto rebuilt = world.entity(75);
+        ASSERT_TRUE(rebuilt && rebuilt != broken);
+        EXPECT_EQ(rebuilt->position(), Vec2F(48, 52));
+
+        // A malformed last state cannot safely drive death callbacks.
+        ASSERT_TRUE(world.handle_incoming_packets(
+            {std::make_shared<EntityDestroyPacket>(75, truncated, true),
+             create(71, baseline->first)}));
+        EXPECT_FALSE(world.entity(75));
+        EXPECT_FALSE(rebuilt->in_world());
+        EXPECT_TRUE(world.entity(71));
+        EXPECT_TRUE(survivor->in_world());
+
+        // A group index outside the agreed schema is a synchronization
+        // failure, not a missing asset or truncated field.
+        DataStreamBuffer invalid;
+        ASSERT_TRUE(invalid.write(false));
+        ASSERT_TRUE(invalid.write_vlq_u(4));
+        auto mismatch = std::make_shared<EntityUpdateSetPacket>();
+        mismatch->deltas[76] = invalid.take_data();
+        auto failed = world.handle_incoming_packets({mismatch});
+        ASSERT_FALSE(failed);
+        EXPECT_TRUE(failed.error().is<IOException>());
+        ASSERT_TRUE(failed.error().diagnostic_summary()->entity);
+        EXPECT_EQ(failed.error().diagnostic_summary()->entity->id, 76);
+    });
+
+const GameTestRegistration MASTER_PACKET_AUTHORITY(
+    "WorldClientTest", "ReplicaPacketsCannotReplaceUpdateOrRetireLocalMaster",
+    [](GameTest& fixture) {
+        TestClientWorld scene(fixture.root());
+        ASSERT_TRUE(scene.start());
+        auto& world = *scene.world();
+        auto const id = scene.player().entity_id();
+        auto player = world.entity(id);
+        ASSERT_TRUE(player && player->is_master());
+        auto source = Stagehand::create(fixture.root(), JsonObject{{"type", "wire-probe"}});
+        ASSERT_TRUE(source);
+        auto store = (*source)->net_store();
+        auto state = (*source)->write_net_state();
+        ASSERT_TRUE(store && state);
+        auto create = std::make_shared<EntityCreatePacket>(EntityType::Stagehand, std::move(*store),
+                                                           std::move(state->first), id);
+        auto unsupported = std::make_shared<EntityCreatePacket>(
+            static_cast<EntityType>(255), ByteArray{}, ByteArray{}, 77);
+        EXPECT_FALSE(world.handle_incoming_packets({unsupported}));
+        EXPECT_FALSE(world.entity(77));
+        auto update = std::make_shared<EntityUpdateSetPacket>(MIN_CLIENT_CONNECTION_ID);
+        update->deltas[id] = ByteArray{};
+        auto destroy = std::make_shared<EntityDestroyPacket>(id, ByteArray{}, false);
+        for (auto const& packet : std::array<std::shared_ptr<Packet>, 3>{create, update, destroy}) {
+            auto rejected = world.handle_incoming_packets({packet});
+            ASSERT_FALSE(rejected);
+            EXPECT_TRUE(rejected.error().is<WorldClientException>());
+            ASSERT_EQ(world.entity(id), player);
+            EXPECT_TRUE(player->is_master());
+        }
+    });
+
+const GameTestRegistration REPLICA_WARNING_FAILURE(
+    "WorldClientTest", "BadReplicaRetiresEvenWhenDiagnosticDeliveryFails", [](GameTest& fixture) {
+        struct BrokenSink final : LogSink {
+            std::expected<void, StarException> log(std::string_view message, LogLevel) override {
+                if (message.contains("stagehand #1378 (Slave)") && message.contains("readNetState"))
+                    return std::unexpected(IOException("replica warning sink failed"));
+                return {};
+            }
+        };
+        TestClientWorld scene(fixture.root());
+        ASSERT_TRUE(scene.start());
+        auto& world = *scene.world();
+        auto source = Stagehand::create(fixture.root(), JsonObject{{"type", "warning-probe"}});
+        ASSERT_TRUE(source);
+        auto store = (*source)->net_store();
+        auto state = (*source)->write_net_state();
+        ASSERT_TRUE(store && state && state->first.size() > 1);
+        ASSERT_TRUE(world.handle_incoming_packets(
+            {std::make_shared<EntityCreatePacket>(EntityType::Stagehand, std::move(*store),
+                                                  state->first, 1378)}));
+        auto replica = world.entity(1378);
+        ASSERT_TRUE(replica);
+        auto sink = std::make_shared<BrokenSink>();
+        sink->set_level(LogLevel::Warn);
+        auto& logger = fixture.root().logger();
+        logger.add_sink(sink);
+        auto removeSink = make_scope_exit([&] { logger.remove_sink(sink); });
+        auto updates = std::make_shared<EntityUpdateSetPacket>();
+        state->first.remove_suffix(1);
+        updates->deltas[1378] = std::move(state->first);
+        auto failed = world.handle_incoming_packets({updates});
+        ASSERT_FALSE(failed);
+        EXPECT_TRUE(failed.error().has_related_error());
+        EXPECT_TRUE(std::string_view(failed.error().what()).contains("replica warning sink failed"));
+        EXPECT_FALSE(world.entity(1378));
+        EXPECT_FALSE(replica->in_world());
+    });
+
 const GameTestRegistration PRESENTATION_MESSAGE_FAILURES(
     "WorldClientTest", "PresentationMessageFailuresSettleBothPeers", [](GameTest& fixture) {
         auto universe = TestUniverse::create(fixture.root(), {100, 100});
@@ -193,6 +343,9 @@ const GameTestRegistration PRESENTATION_MESSAGE_FAILURES(
              {"queueRadioMessage", {"radio-regression-missing-name"}},
              {"queueRadioMessage", {invalidRadio}}};
 
+        // These pass relay validation and fail during native Player dispatch.
+        String const malformed[] = {"recordEvent", "addCollectable"};
+        constexpr auto REJECTIONS = std::size(invalid) + std::size(malformed);
         // The relay must answer the original calling client's UUID (even for null
         // cinematics), rather than forwarding or losing the request.
         std::vector<RpcPromise<Json>> fromClient, fromServer;
@@ -230,6 +383,10 @@ const GameTestRegistration PRESENTATION_MESSAGE_FAILURES(
                                                  if (auto result = send(message, args); !result)
                                                      return result;
                                              }
+                                             for (auto const& message : malformed) {
+                                                 if (auto result = send(message, {}); !result)
+                                                     return result;
+                                             }
                                              if (auto result =
                                                      send("unhandled-presentation-test-message",
                                                           {});
@@ -249,7 +406,7 @@ const GameTestRegistration PRESENTATION_MESSAGE_FAILURES(
                                          });
             ASSERT_TRUE(sent) << sent.error().what();
         }
-        ASSERT_EQ(fromServer.size(), std::size(invalid) + 3);
+        ASSERT_EQ(fromServer.size(), REJECTIONS + 3);
         while (std::chrono::steady_clock::now() < deadline) {
             if (std::ranges::all_of(fromClient,
                                     [](auto const& p) { return p.finished() == true; }) &&
@@ -267,10 +424,15 @@ const GameTestRegistration PRESENTATION_MESSAGE_FAILURES(
             ASSERT_TRUE(serverReason);
             EXPECT_EQ(*serverReason, *reason);
         }
-        auto unhandled = fromServer[std::size(invalid)].error();
+        for (std::size_t i = std::size(invalid); i < REJECTIONS; ++i) {
+            auto reason = fromServer[i].error();
+            ASSERT_TRUE(reason && *reason);
+            EXPECT_EQ(**reason, "Entity message handling failed");
+        }
+        auto unhandled = fromServer[REJECTIONS].error();
         ASSERT_TRUE(unhandled && *unhandled);
         EXPECT_EQ(**unhandled, "Message not handled by entity");
-        auto radioResponse = fromServer[std::size(invalid) + 1].result();
+        auto radioResponse = fromServer[REJECTIONS + 1].result();
         ASSERT_TRUE(radioResponse && *radioResponse);
         EXPECT_TRUE((**radioResponse).is_null());
         auto queued = player->pull_pending_radio_message();
@@ -294,8 +456,11 @@ const GameTestRegistration PRESENTATION_MESSAGE_FAILURES(
         EXPECT_EQ(*pending->tracks, StringList{path});
         EXPECT_EQ(pending->loops, 2);
         EXPECT_EQ(pending->fadeTime, 0.25f);
-        // Unrelated native errors are not mistaken for a rejected cosmetic RPC.
-        EXPECT_FALSE(world->send_entity_message(player->entity_id(), "recordEvent", {}));
+        for (auto const& message : malformed) {
+            auto rejected = world->send_entity_message(player->entity_id(), message, {});
+            ASSERT_TRUE(rejected);
+            EXPECT_EQ(rejected->failed(), true);
+        }
     });
 
 const GameTestRegistration MISSING_DEATH_BURST(

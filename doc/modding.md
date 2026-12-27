@@ -514,3 +514,15 @@ a projectile can still spawn its children, a chest can still open and an
 instrument can play the next note. Repairing an asset does not replay skipped
 events. Check the warning for the rejected effect. A failure to deliver a
 valid event is not treated as a bad asset.
+
+In multiplayer a bad remote replica can be skipped or removed without a
+death effect. Later updates cannot restore it: the sender must provide a
+new full creation. If a player cannot be admitted or a replacement would
+mix two different baselines, the affected connection can be closed. Large
+updates may be replaced by a fresh snapshot instead of being forwarded to
+every observer. A rejected entity message can fail its own promise without
+cancelling other requests.
+
+If a world stops, visitors can return to their own ships. A failed ship
+load is not permission to replace the ship with an empty one. If no safe
+destination is available, the affected player can be disconnected.

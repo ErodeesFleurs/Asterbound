@@ -262,8 +262,11 @@ std::expected<void, StarException> JsonRpc::receive(std::span<char const> bytes)
                 return (*target)(arguments->get());
             };
             auto result = invoke();
-            if (active->closed)
+            if (active->closed) {
+                if (!result && result.error().has_related_error())
+                    return std::unexpected(std::move(result.error()));
                 break;
+            }
             if (!result) {
                 auto logged =
                     active->logger
@@ -273,10 +276,18 @@ std::expected<void, StarException> JsonRpc::receive(std::span<char const> bytes)
                 envelope.reserve(2);
                 envelope.emplace("command", "fail");
                 envelope.emplace("id", id->get());
-                std::lock_guard lock(active->mutex);
-                active->pending.emplace_back(std::move(envelope));
+                {
+                    std::lock_guard lock(active->mutex);
+                    if (!active->closed)
+                        active->pending.emplace_back(std::move(envelope));
+                }
+                // The correlated failure settles the caller, but cannot absorb
+                // a second failure in cleanup or diagnostics.
                 if (!logged)
-                    return std::unexpected(std::move(logged.error()));
+                    return std::unexpected(std::move(logged.error()).with_related(
+                        result.error(), "Rejected RPC request"));
+                if (result.error().has_related_error())
+                    return std::unexpected(std::move(result.error()));
             } else {
                 JsonObject envelope;
                 envelope.reserve(3);
@@ -309,7 +320,10 @@ std::expected<void, StarException> JsonRpc::receive(std::span<char const> bytes)
                                    Star::output_exception(ExceptionDiagnostic(status.error()),
                                                           true));
                     !logged)
-                    return std::unexpected(std::move(logged.error()));
+                    return std::unexpected(std::move(logged.error()).with_related(
+                        status.error(), "Rejected RPC reply"));
+                if (status.error().has_related_error())
+                    return std::unexpected(std::move(status.error()));
             }
         }
     }

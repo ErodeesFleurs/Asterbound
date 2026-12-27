@@ -259,6 +259,7 @@ target_sources(
         StarServerClientContext.cppm
         StarPlayerFactory.cppm
         StarEntityFactory.cppm
+        StarReplicaIsolation.cppm
         StarTeamClient.cppm
         StarTeamManager.cppm
         StarWorldClientState.cppm

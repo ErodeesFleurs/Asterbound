@@ -83,7 +83,7 @@ std::size_t PreparedPacketBatch::reservation(Group const& group, std::size_t min
 }
 
 namespace {
-constexpr std::size_t PACKET_SIZE_LIMIT = 64 * 1024 * 1024;
+constexpr auto PACKET_SIZE_LIMIT = PreparedPacketBatch::PACKET_SIZE_LIMIT;
 // TCP starts with a type byte and signed VLQ length; P2P has a type and bool byte.
 constexpr std::size_t TCP_HEADER_CAPACITY = 1 + MAX_VLQ_BYTES;
 constexpr std::size_t P2P_HEADER_SIZE = 2;

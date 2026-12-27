@@ -35,10 +35,18 @@ import star.world_storage;
 import star.world_services;
 import star.world;
 import star.chat_types;
+import star.chat_processor;
 import star.world_server;
 import star.world_template;
 import star.universe_settings;
 import star.universe_server;
+import star.host_address;
+import star.net_compatibility;
+import star.net_packet_socket;
+import star.server_client_context;
+import star.universe_connection;
+import star.warping;
+import star.world_server_thread;
 import star.universe_client;
 import star.command_processor;
 import star.message_types;
@@ -63,6 +71,45 @@ import star.time;
 #include "gtest/gtest.h"
 
 import star.test_world_server;
+
+namespace Star {
+// Drive individual coordinator passes while using real world workers and
+// local transports. No universe loop races the stop/admission boundary.
+struct UniverseServerWarpTestAccess {
+    static std::expected<UniverseConnection, StarException>
+    connect(UniverseServer& server, std::shared_ptr<ServerClientContext> const& client) {
+        auto [local, remote] = LocalPacketSocket::open_pair();
+        auto id = client->client_id();
+        if (auto added = server.connectionServer_->add_connection(
+                id, UniverseConnection(std::move(local))); !added)
+            return std::unexpected(std::move(added.error()));
+        if (auto added = server.clients_.try_emplace(id, client); !added)
+            return std::unexpected(std::move(added.error()));
+        if (auto joined = server.chatProcessor_.connect_client(id, client->player_name(),
+                                                              client->creation_time()); !joined)
+            return std::unexpected(std::move(joined.error()));
+        return UniverseConnection(std::move(remote));
+    }
+
+    static auto ship(UniverseServer& server, ServerClientContext const& client) {
+        std::lock_guard mainLock(server.mainLock_);
+        std::shared_lock clientsLock(server.clientsLock_);
+        return server.create_world_(ClientShipWorldId(client.player_uuid()));
+    }
+
+    static auto retire(UniverseServer& server) {
+        return server.shutdown_inactive_worlds_();
+    }
+
+    static auto warp(UniverseServer& server) {
+        return server.warp_players_();
+    }
+
+    static auto reap(UniverseServer& server) {
+        return server.reap_connections_();
+    }
+};
+}  // namespace Star
 
 using namespace Star;
 
@@ -474,6 +521,123 @@ const GameTestRegistration RESTORED_UNIVERSE_SETTINGS_PRESERVE_RNG(
         EXPECT_EQ((*restored)->uuid(), *uuid);
         EXPECT_EQ((*restored)->flags(), StringSet{"settingsProbe"});
         EXPECT_EQ((*root)->random().next_u64(), control.next_u64());
+    });
+
+const GameTestRegistration STOPPED_WORLD_EVACUATION(
+    "ServerTest", "StoppedWorldEvacuatesGuestToOwnShip", [](GameTest& fixture) {
+        using Access = UniverseServerWarpTestAccess;
+        auto& root = fixture.root();
+        TestDirectory directory(root.random());
+        ASSERT_TRUE(directory);
+        auto universe = UniverseServer::create(root, *directory);
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto& server = **universe;
+        auto owner = ServerClientContext::create(root, 1, {}, NetCompatibilityRules(15u),
+                                                 Uuid(root.random()), "Owner", "human", true,
+                                                 {}, {"human"}, {});
+        auto guest = ServerClientContext::create(root, 2, {}, NetCompatibilityRules(15u),
+                                                 Uuid(root.random()), "Guest", "human", true,
+                                                 {}, {"human"}, {});
+        ASSERT_TRUE(owner && guest);
+        auto ownerWire = Access::connect(server, *owner);
+        auto guestWire = Access::connect(server, *guest);
+        ASSERT_TRUE(ownerWire && guestWire);
+        auto close = make_scope_exit([&] { EXPECT_TRUE(server.close()); });
+        auto source = Access::ship(server, **owner);
+        auto home = Access::ship(server, **guest);
+        ASSERT_TRUE(source && *source && home && *home);
+        auto id = (*guest)->client_id();
+        ASSERT_EQ((*source)->add_client(id, SpawnTargetPosition(Vec2F(1024, 1024)), true), true);
+        (*guest)->set_player_world(*source);
+        (*guest)->set_player_return_warp(WarpToWorld((*source)->world_id()));
+        // Keep the empty ship resident regardless of the world's sweep order.
+        ASSERT_TRUE(server.client_warp_player(id, WarpAlias::OwnShip));
+        ASSERT_TRUE((*source)->stop());
+        ASSERT_TRUE(Access::retire(server));
+        EXPECT_TRUE((*source)->has_client(id));
+        // A stale return request must not send the guest back to the retired ship.
+        ASSERT_TRUE(server.client_warp_player(id, WarpAlias::Return));
+        auto moved = Access::warp(server);
+        ASSERT_TRUE(moved) << moved.error().what();
+        EXPECT_FALSE((*source)->has_client(id));
+        EXPECT_TRUE((*home)->has_client(id));
+        EXPECT_EQ((*guest)->player_world(), *home);
+        EXPECT_FALSE((*guest)->player_return_warp());
+        EXPECT_EQ((*guest)->player_revive_warp().world, (*home)->world_id());
+        EXPECT_TRUE(Access::retire(server));
+        EXPECT_TRUE(Access::reap(server));
+        EXPECT_EQ(server.number_of_clients(), 2u);
+    });
+
+const GameTestRegistration FAILED_SHIP_ADMISSION(
+    "ServerTest", "FailedShipAdmissionDisconnectsOnlyStrandedPlayer", [](GameTest& fixture) {
+        using Access = UniverseServerWarpTestAccess;
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        ASSERT_TRUE(File::write_file(
+            // The world itself uses normal interpolation; only admission of
+            // the local connection reads this invalid tracker configuration.
+            String(R"([{"op":"add","path":"/interpolationSettings/local","value":{"entityUpdateDelta":false}}])"),
+            File::relative_to(overlay, "worldserver.config.patch")));
+        auto root = universe_settings_test_root(fixture, *directory, overlay);
+        ASSERT_TRUE(root) << root.error().what();
+        auto universe = UniverseServer::create(**root, (*root)->to_storage_path("universe"));
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto& server = **universe;
+        auto stranded = ServerClientContext::create(**root, 1, {}, NetCompatibilityRules(15u),
+                                                    Uuid((*root)->random()), "Stranded", "human",
+                                                    true, {}, {"human"}, {});
+        auto other = ServerClientContext::create(**root, 2, {}, NetCompatibilityRules(15u),
+                                                 Uuid((*root)->random()), "Other", "human", true,
+                                                 {}, {"human"}, {});
+        ASSERT_TRUE(stranded && other);
+        auto wire = Access::connect(server, *stranded);
+        auto otherWire = Access::connect(server, *other);
+        ASSERT_TRUE(wire && otherWire);
+        auto close = make_scope_exit([&] { EXPECT_TRUE(server.close()); });
+        auto ship = Access::ship(server, **stranded);
+        ASSERT_TRUE(ship) << ship.error().what();
+        ASSERT_TRUE(*ship);
+        ASSERT_TRUE(server.client_warp_player(1, WarpAlias::OwnShip));
+        auto rejected = Access::warp(server);
+        ASSERT_TRUE(rejected) << rejected.error().what();
+        EXPECT_TRUE((*ship)->server_error_occurred());
+        EXPECT_FALSE((*ship)->has_client(1));
+        // The admission failure and worker retirement both request disconnection.
+        auto retired = Access::retire(server);
+        ASSERT_TRUE(retired) << retired.error().what();
+        ASSERT_TRUE(Access::reap(server));
+        EXPECT_FALSE(server.is_connected_client(1));
+        EXPECT_TRUE(server.is_connected_client(2));
+        EXPECT_TRUE(Access::warp(server));
+    });
+
+const GameTestRegistration UNREADABLE_SHIP_CHUNKS(
+    "ServerTest", "FailedShipLoadPreservesOriginalChunks", [](GameTest& fixture) {
+        using Access = UniverseServerWarpTestAccess;
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto root = universe_settings_test_root(fixture, *directory);
+        ASSERT_TRUE(root) << root.error().what();
+        auto universe = UniverseServer::create(**root, (*root)->to_storage_path("universe"));
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto& server = **universe;
+        WorldChunks original{{ByteArray::from_string("12345"), ByteArray::from_string("broken")}};
+        auto owner = ServerClientContext::create(**root, 1, {}, NetCompatibilityRules(15u),
+                                                 Uuid((*root)->random()), "Owner", "human", true,
+                                                 original, {"human"}, {});
+        ASSERT_TRUE(owner) << owner.error().what();
+        auto wire = Access::connect(server, *owner);
+        ASSERT_TRUE(wire) << wire.error().what();
+        auto close = make_scope_exit([&] { EXPECT_TRUE(server.close()); });
+        auto failed = Access::ship(server, **owner);
+        ASSERT_TRUE(failed) << failed.error().what();
+        EXPECT_FALSE(*failed);
+        ASSERT_TRUE(Access::reap(server));
+        EXPECT_FALSE(server.is_connected_client(1));
+        EXPECT_EQ((*owner)->ship_chunks(), original);
     });
 
 const GameTestRegistration FIDELITY_SCHEDULE_INTERVALS_AND_OFFSETS(

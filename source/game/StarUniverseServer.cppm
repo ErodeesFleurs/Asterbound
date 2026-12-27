@@ -299,6 +299,7 @@ protected:
     [[nodiscard]] std::expected<void, StarException> run() override;
 private:
     friend struct UniverseServerPersistenceTestAccess;
+    friend struct UniverseServerWarpTestAccess;
     friend struct UniverseServerTempWorldTestAccess;
 
     [[nodiscard]] std::expected<void, StarException> initialize_();

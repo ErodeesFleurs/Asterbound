@@ -60,6 +60,12 @@ class PacketSocket;
 // Ordinary groups reserve all queued bytes. One bounded transfer can carry
 // a world entry window or an indivisible oversized entity creation.
 struct PreparedPacketBatch {
+    static constexpr std::size_t PACKET_SIZE_LIMIT = 64u << 20;
+    // Leave room for the type, two lengths, entity ID and subworld framing.
+    static constexpr bool fits_entity_create(std::size_t store, std::size_t state) {
+        constexpr auto payload = PACKET_SIZE_LIMIT - 64;
+        return store <= payload && state <= payload - store;
+    }
     static constexpr std::size_t WORLD_CHUNK_BYTES = 512u << 10;
     static constexpr std::size_t WORLD_HEADER_BYTES = sizeof(std::uint64_t) + 1;
     static constexpr auto WORLD_TRANSFER_TIMEOUT = std::chrono::seconds(120);

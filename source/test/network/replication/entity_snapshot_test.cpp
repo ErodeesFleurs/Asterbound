@@ -35,6 +35,7 @@ import star.json_extra;
 import star.list;
 import star.lua;
 import star.lua_root;
+import star.message_types;
 import star.mobile_entity;
 import star.movement_controller;
 import star.net_compatibility;
@@ -47,9 +48,11 @@ import star.player_inventory;
 import star.projectile;
 import star.projectile_database;
 import star.root;
+import star.rpc_promise;
 import star.set;
 import star.status_controller;
 import star.string;
+import star.uuid;
 import star.vector;
 import star.versioning_database;
 import star.world_lua_bindings;
@@ -99,6 +102,74 @@ struct SnapshotWorld {
 std::expected<Json, StarException> snapshot(SnapshotWorld& setup, EntityId id) {
     return setup.context->invoke_path<Json>("world.entitySnapshot", id);
 }
+
+const GameTestRegistration ENTITY_MESSAGE_BATCH(
+    "EntityMessage", "MalformedArgumentsDoNotAbortServerPacketBatch", [](GameTest& fixture) {
+        class MessageTarget final : public Entity {
+        public:
+            explicit MessageTarget(Root& root) : Entity(root) {}
+            EntityType entity_type() const override {
+                return EntityType::Stagehand;
+            }
+            Vec2F position() const override {
+                return {1024, 1024};
+            }
+            RectF meta_bound_box() const override {
+                return RectF::with_size({}, {1, 1});
+            }
+            MessageResponseResult receive_message(ConnectionId, String const& message,
+                                                   JsonArray const& args) override {
+                ++calls;
+                if (message == "mixed")
+                    return std::unexpected(JsonException("invalid payload").with_related(
+                        StarException("rollback failed"), "rollback"));
+                auto payload = args.get(0).get("value");
+                if (!payload)
+                    return std::unexpected(std::move(payload.error()));
+                return ChainableJsonMessageResponse(std::move(*payload));
+            }
+            unsigned calls = 0;
+        };
+        SnapshotWorld setup;
+        ASSERT_TRUE(setup.init(fixture.root()));
+        auto& world = *setup.world;
+        auto target = std::make_shared<MessageTarget>(fixture.root());
+        ASSERT_TRUE(world.add_entity(target));
+        auto id = target->entity_id();
+        auto remove = make_scope_exit([&] { EXPECT_TRUE(world.remove_entity(id, false)); });
+        constexpr auto CLIENT = MIN_CLIENT_CONNECTION_ID;
+        auto added = world.add_client(CLIENT, SpawnTargetPosition(target->position()), true);
+        ASSERT_TRUE(added && *added);
+        ASSERT_TRUE(world.handle_incoming_packets(
+            CLIENT, {std::make_shared<WorldStartAcknowledgePacket>()}));
+        ASSERT_TRUE(world.get_outgoing_packets(CLIENT));
+        Uuid bad = Uuid::nil();
+        Uuid good(fixture.root().random());
+        auto malformed = std::make_shared<EntityMessagePacket>(id, "probe", JsonArray{}, bad);
+        auto valid = std::make_shared<EntityMessagePacket>(
+            id, "probe", JsonArray{JsonObject{{"value", 19}}}, good);
+        ASSERT_TRUE(world.handle_incoming_packets(CLIENT, {malformed, valid}));
+        auto replies = world.get_outgoing_packets(CLIENT);
+        ASSERT_TRUE(replies);
+        ASSERT_EQ(replies->size(), 2u);
+        auto rejected = as<EntityMessageResponsePacket>(replies->front());
+        auto accepted = as<EntityMessageResponsePacket>(replies->back());
+        ASSERT_TRUE(rejected && !rejected->response);
+        EXPECT_EQ(rejected->uuid, bad);
+        EXPECT_EQ(rejected->response.error(), "Entity message handling failed");
+        ASSERT_TRUE(accepted && accepted->response);
+        EXPECT_EQ(accepted->uuid, good);
+        EXPECT_EQ(*accepted->response, Json(19));
+        EXPECT_EQ(target->calls, 2u);
+        EXPECT_TRUE(world.has_client(CLIENT));
+
+        auto local = world.send_entity_message(id, "probe", {});
+        ASSERT_TRUE(local);
+        EXPECT_EQ(local->failed(), true);
+        auto mixed = world.send_entity_message(id, "mixed", {});
+        ASSERT_FALSE(mixed);
+        EXPECT_TRUE(mixed.error().has_related_error());
+    });
 
 const GameTestRegistration
     MISSING_SNAPSHOT("EntitySnapshot", "MissingEntityReturnsNil", [](GameTest& fixture) {

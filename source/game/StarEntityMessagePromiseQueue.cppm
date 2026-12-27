@@ -3,7 +3,10 @@ import std;
 import star.algorithm;
 import star.format;
 import star.json;
+import star.logging;
 import star.map;
+import star.message_types;
+import star.string;
 import star.rpc_promise;
 
 namespace Star {
@@ -46,7 +49,7 @@ public:
     }
 
     template <typename Deliver>
-    [[nodiscard]] std::expected<void, StarException> drain(Deliver&& deliver) {
+    [[nodiscard]] std::expected<void, StarException> drain(Logger& logger, Deliver&& deliver) {
         // A nested update leaves both the current snapshot and new work alone.
         if (draining_ || entries_.empty())
             return {};
@@ -70,15 +73,25 @@ public:
             auto observed = promise.poll_result();
             if (observed && !*observed)
                 continue;
-            {
-                auto it = entries_.find(key);
-                if (it == entries_.end() || it->second.generation != generation)
+            if (!observed) {
+                // Do not report a stale diagnostic. Logging can itself reenter,
+                // so check the registration again before consuming it.
+                if (auto it = entries_.find(key);
+                    it == entries_.end() || it->second.generation != generation)
                     continue;
-                if (!observed)
-                    return std::unexpected(std::move(observed.error()));
-                entries_.erase(it);
+                if (auto recovered = recover_entity_message_error(logger,
+                                                                   std::move(observed.error()));
+                    !recovered)
+                    return recovered;
             }
-            deliver(key, **std::move(observed));
+            auto it = entries_.find(key);
+            if (it == entries_.end() || it->second.generation != generation)
+                continue;
+            entries_.erase(it);
+            if (observed)
+                deliver(key, **std::move(observed));
+            else
+                deliver(key, std::unexpected(String(ENTITY_MESSAGE_FAILURE)));
         }
         return {};
     }

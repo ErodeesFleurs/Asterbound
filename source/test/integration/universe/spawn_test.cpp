@@ -65,6 +65,7 @@ import star.simulation_batches;
 import star.simulation_boundary;
 import star.tile_entity;
 import star.rect;
+import star.net_compatibility;
 import star.net_packets;
 import star.casting;
 import star.world_client;
@@ -1192,7 +1193,9 @@ const GameTestRegistration WORLD_ACTION_LIFETIMES(
             {std::make_shared<EntityDestroyPacket>(id, ByteArray{}, true)}));
         ASSERT_EQ(world.entity(id), original) << "The death must actually be deferred";
         ASSERT_TRUE(world.remove_entity(id, false));
-        auto replacement = std::make_shared<PresentationLifecycleEntity>(root);
+        // Even the same object may be registered again. The delayed death
+        // belongs to the old registration, not to the object or numeric ID.
+        auto replacement = original;
         ASSERT_TRUE(world.add_entity(replacement, id));
         ASSERT_EQ(replacement->entity_id(), id);
         for (unsigned tick = 0; tick != 60; ++tick) {
@@ -1605,6 +1608,37 @@ const GameTestRegistration PRESENTATION_REMOVAL_LIFECYCLE(
         ASSERT_TRUE((*universe)->close());
     });
 
+const GameTestRegistration REPLICA_RETIREMENT_FAILURE(
+    "WorldClientTest", "ReplicaCleanupFailureIsNotARejectedFrame", [](GameTest& fixture) {
+        struct FailingReplica final : PresentationLifecycleEntity {
+            using PresentationLifecycleEntity::PresentationLifecycleEntity;
+            std::expected<void, StarException>
+            read_net_state(ByteArray const&, float, NetCompatibilityRules) override {
+                return std::unexpected(JsonException("malformed replica field"));
+            }
+            std::expected<void, StarException> uninit() override {
+                if (auto cleared = PresentationLifecycleEntity::uninit(); !cleared)
+                    return cleared;
+                return std::unexpected(JsonException("failed replica cleanup"));
+            }
+        };
+        TestClientWorld scene(fixture.root());
+        ASSERT_TRUE(scene.start());
+        auto& world = *scene.world();
+        auto replica = std::make_shared<FailingReplica>(fixture.root());
+        ASSERT_TRUE(world.add_entity(replica));
+        auto const id = replica->entity_id();
+        auto failed = world.handle_incoming_packets(
+            {std::make_shared<EntityDestroyPacket>(id, ByteArray{}, true)});
+        ASSERT_FALSE(failed);
+        EXPECT_TRUE(failed.error().has_related_error());
+        EXPECT_TRUE(std::string_view(failed.error().what()).contains("failed replica cleanup"));
+        EXPECT_FALSE(world.entity(id));
+        EXPECT_FALSE(replica->in_world());
+        EXPECT_EQ(replica->uninitializations, 1u);
+        EXPECT_EQ(replica->destructions, 0u);
+    });
+
 const GameTestRegistration DETACHED_PLANT_IMPACT(
     "PlantDrop", "FinalSparseImpactContinuesAfterDeathPacketWithoutLateReplay",
     [](GameTest& fixture) {
@@ -1637,6 +1671,7 @@ const GameTestRegistration DETACHED_PLANT_IMPACT(
         constexpr float DT = 1.0f / 60;
         constexpr EntityId LIVE_ID = 16319;
         constexpr EntityId LATE_ID = 16320;
+        constexpr EntityId BROKEN_ID = 16321;
         Vec2F origin(world->client_window().center());
 
         Plant::PlantPiece piece;
@@ -1662,10 +1697,13 @@ const GameTestRegistration DETACHED_PLANT_IMPACT(
         auto baseline = (*source)->write_net_state();
         ASSERT_TRUE(store && baseline);
         ASSERT_TRUE(world->handle_incoming_packets(
-            {std::make_shared<EntityCreatePacket>(EntityType::PlantDrop, std::move(*store),
+            {std::make_shared<EntityCreatePacket>(EntityType::PlantDrop, *store, baseline->first,
+                                                  BROKEN_ID),
+             std::make_shared<EntityCreatePacket>(EntityType::PlantDrop, std::move(*store),
                                                   std::move(baseline->first), LIVE_ID)}));
         auto live = world->entity(LIVE_ID);
-        ASSERT_TRUE(live);
+        auto broken = world->entity(BROKEN_ID);
+        ASSERT_TRUE(live && broken);
         for (unsigned tick = 0; tick < 30; ++tick)
             ASSERT_TRUE(world->update(DT));
 
@@ -1676,32 +1714,36 @@ const GameTestRegistration DETACHED_PLANT_IMPACT(
         ASSERT_TRUE(final && lateStore && lateState);
         ASSERT_TRUE((*source)->uninit());
 
-        // A full-state header without its payload must not retire the replica
-        // or consume the one-shot impact in the subsequent valid death packet.
+        // A bad final frame must not emit a death effect or prevent the next
+        // replica's sparse impact from being delivered exactly once.
+        struct Capture final : LogSink {
+            std::expected<void, StarException> log(std::string_view message, LogLevel) override {
+                if (message.contains("Stage: finalNetState"))
+                    report = message;
+                return {};
+            }
+            std::string report;
+        };
+        auto sink = std::make_shared<Capture>();
+        sink->set_level(LogLevel::Warn);
+        root.logger().add_sink(sink);
         ASSERT_GT(lateState->first.size(), 1u);
-        auto malformed = world->handle_incoming_packets(
-            {std::make_shared<EntityDestroyPacket>(LIVE_ID,
-                                                   ByteArray(lateState->first.span().first(1)),
-                                                   true)});
-        ASSERT_FALSE(malformed);
-        EXPECT_EQ(world->entity(LIVE_ID), live);
-        EXPECT_TRUE(live->in_world());
         root.random().seed(0x51a7710);
         ASSERT_TRUE(world->handle_incoming_packets(
-            {std::make_shared<EntityDestroyPacket>(LIVE_ID, std::move(final->first), true)}));
+            {std::make_shared<EntityDestroyPacket>(BROKEN_ID,
+                                                   ByteArray(lateState->first.span().first(1)),
+                                                   true),
+             std::make_shared<EntityDestroyPacket>(LIVE_ID, std::move(final->first), true)}));
+        EXPECT_FALSE(world->entity(BROKEN_ID));
+        EXPECT_FALSE(broken->in_world());
+        EXPECT_TRUE(sink->report.contains(std::format("plantDrop #{} (Slave)", BROKEN_ID)));
+        EXPECT_TRUE(sink->report.contains("Position:"));
+        EXPECT_TRUE(sink->report.contains(IMAGE_PATH));
+        EXPECT_TRUE(sink->report.contains("Image provider:"));
         for (unsigned tick = 0; tick < 120 && world->entity(LIVE_ID); ++tick)
             ASSERT_TRUE(world->update(DT));
         ASSERT_FALSE(world->entity(LIVE_ID));
         ASSERT_FALSE(live->in_world());
-        auto const& detail = malformed.error().diagnostic_summary()->entity;
-        ASSERT_TRUE(detail);
-        EXPECT_EQ(detail->type, "plantDrop");
-        EXPECT_EQ(detail->id, LIVE_ID);
-        EXPECT_EQ(detail->stage, "finalNetState");
-        EXPECT_EQ(detail->mode, "Slave");
-        EXPECT_TRUE(detail->position);
-        EXPECT_EQ(detail->imagePath, IMAGE_PATH);
-        EXPECT_FALSE(detail->imageProvider.empty());
 
         WorldRenderData display;
         auto particleCount = [&] {

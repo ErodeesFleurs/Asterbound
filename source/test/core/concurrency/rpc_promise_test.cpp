@@ -679,6 +679,7 @@ TEST(JsonRpcTest, RemoteFailureStillFulfillsNull) {
     ASSERT_FALSE(received);
     EXPECT_NE(std::string_view(received.error().what()).find("RPC log sink failed"),
               std::string_view::npos);
+    EXPECT_TRUE(received.error().has_related_error());
     EXPECT_EQ(sink->calls, 1);
     EXPECT_TRUE(receiver.has_pending());
 
@@ -699,6 +700,38 @@ TEST(JsonRpcTest, RemoteFailureStillFulfillsNull) {
     auto error = response->error();
     ASSERT_TRUE(error);
     EXPECT_EQ(*error, std::optional<String>{});
+}
+
+TEST(JsonRpcTest, FailedCleanupStillRepliesOnceAndPropagates) {
+    Logger logger;
+    logger.remove_stdout_sink();
+    JsonRpc sender(logger), receiver(logger);
+    ASSERT_TRUE(receiver.register_handler(
+        "decode", [](Json const& argument) -> std::expected<Json, StarException> {
+            if (argument.is_null())
+                return std::unexpected(JsonException("bad request").with_related(
+                    StarException("cleanup failed"), "RPC rollback"));
+            return argument;
+        }));
+    unsigned failures = 0;
+    sender.invoke_remote_task("decode", {}, {}).start([&](TaskResult<Json> result) {
+        ++failures;
+        ASSERT_FALSE(result);
+        ASSERT_TRUE(std::holds_alternative<StarException>(result.error()));
+        EXPECT_TRUE(std::get<StarException>(result.error()).is<JsonRpcException>());
+    });
+    auto received = transfer_rpc(sender, receiver);
+    ASSERT_FALSE(received);
+    EXPECT_TRUE(received.error().has_related_error());
+    EXPECT_TRUE(received.error().is<JsonException>());
+    ASSERT_TRUE(transfer_rpc(receiver, sender));
+    EXPECT_EQ(failures, 1u);
+    auto next = sender.invoke_remote("decode", Json(73));
+    ASSERT_TRUE(next);
+    ASSERT_TRUE(transfer_rpc(sender, receiver));
+    ASSERT_TRUE(transfer_rpc(receiver, sender));
+    EXPECT_EQ(next->result().value_or(std::nullopt), Json(73));
+    EXPECT_EQ(failures, 1u);
 }
 
 TEST(JsonRpcTest, SuccessfulTransportPreservesStructuredResult) {
