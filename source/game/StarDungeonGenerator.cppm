@@ -1,6 +1,7 @@
 module;
 import std;
 import star.resource_graph;
+import star.content_runtime;
 import star.string;
 import star.list;
 import star.map;
@@ -33,6 +34,8 @@ struct DungeonExceptionTag {
 using DungeonException = StarError<DungeonExceptionTag, StarException>;
 
 class DungeonDefinition;
+struct DungeonPlan;
+struct DungeonLayouts;
 class DungeonPlacementMap;
 
 class DungeonGeneratorWorldFacade {
@@ -891,7 +894,7 @@ struct Tile {
 class DungeonDefinition {
     Root& root_;
 public:
-    // Resource parsing completes before publishing the owned definition or parts.
+    // Public definition access always observes a complete, immutable part map.
     Root& root() const {
         return root_;
     }
@@ -921,6 +924,8 @@ public:
     int max_radius() const;
     int extend_surface_free_space() const;
 private:
+    friend struct DungeonPlan;
+    void compile_indexes_();
     explicit DungeonDefinition(Root& root) : root_(root) {}
     JsonObject metadata_;
     String directory_;
@@ -955,14 +960,21 @@ public:
     [[nodiscard]] std::expected<std::shared_ptr<DungeonDefinition const>, StarException>
     get(String const& name) const;
     [[nodiscard]] std::expected<JsonObject, StarException> get_metadata(String const& name) const;
+    // Only headers, never seeded brushes. Errors belong to the ordered demand.
+    [[nodiscard]] std::expected<void, StarException>
+    prefetch(std::span<String const> names) const;
 private:
+    friend class DungeonGenerator;
     explicit DungeonDefinitions(Root& root);
-    [[nodiscard]] std::expected<std::shared_ptr<DungeonDefinition>, StarException>
-    read_definition_(String const& path) const;
+    [[nodiscard]] std::expected<std::shared_ptr<DungeonPlan>, StarException>
+    plan_(String const& name) const;
+    [[nodiscard]] std::expected<std::shared_ptr<DungeonPlan>, StarException>
+    read_plan_(String const& path) const;
 
     StringMap<String> paths_;
     mutable std::mutex cacheMutex_;
-    mutable HashLruCache<String, std::shared_ptr<DungeonDefinition>> definitionCache_;
+    mutable HashLruCache<String, std::shared_ptr<DungeonPlan>> definitionCache_;
+    std::shared_ptr<DungeonLayouts> layouts_;
 };
 
 struct DungeonBuildResult {
@@ -993,10 +1005,14 @@ public:
                                 StarException>
     pick_anchor();
 
-    DungeonDefinition const& definition() const;
+    [[nodiscard]] std::expected<std::reference_wrapper<DungeonDefinition const>, StarException>
+    definition() const;
+    std::span<dungeon::Part::SiteCheck const> common_site_checks() const;
 private:
-    DungeonGenerator(Root& root, std::shared_ptr<DungeonDefinition const> definition,
+    DungeonGenerator(Root& root, ContentSnapshot content, std::shared_ptr<DungeonPlan> plan,
                      std::uint64_t seed, float threatLevel, std::optional<DungeonId> dungeonId);
+    ContentSnapshot content_;
+    std::shared_ptr<DungeonPlan> plan_;
     std::shared_ptr<DungeonDefinition const> def_;
 
     RandomSource rand_;

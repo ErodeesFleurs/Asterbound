@@ -335,7 +335,13 @@ std::expected<void, StarException> report(std::string_view phase, Clock::duratio
                                      "replace",
                                      "world_bindings",
                                      "actor_decode",
-                                     "actor_create"};
+                                     "actor_create",
+                                     "dungeon_json",
+                                     "tmx",
+                                     "tileset",
+                                     "brush",
+                                     "part_scan",
+                                     "prefetch"};
         constexpr std::array LUA_DETAILS{"context", "scripts",  "cache", "cache_miss", "inherited",
                                          "setup",   "explicit", "world", "sb",         "root",
                                          "threads", "init",     "absent"};
@@ -343,6 +349,14 @@ std::expected<void, StarException> report(std::string_view phase, Clock::duratio
         static_assert(DETAILS.size() + LUA_DETAILS.size() ==
                       std::size_t(generation::Detail::Count));
         auto& details = *generation::gDetails;
+        if (auto written = Star::print(
+                "dungeon_load,{},declared,{},compiled,{},layout_hits,{},layout_builds,{},"
+                "layer_cells,{},layer_bytes,{},tile_reuses,{},groups,{},prefetched,{},work_ms,{}\n",
+                phase, details.declaredParts, details.compiledParts, details.layoutHits,
+                details.layoutBuilds, details.denseGids, details.layerBytes, details.tileReuses,
+                details.prefetchGroups, details.prefetched, ms(details.prefetchWork));
+            !written)
+            return written;
         for (auto stage : generation::Details::STAGES) {
             auto const& timings = details.timings(stage);
             auto name = NAMES[std::size_t(stage)];

@@ -63,6 +63,12 @@ enum class Detail {
     WorldBindings,
     ActorDecode,
     ActorCreate,
+    DungeonJson,
+    Tmx,
+    Tileset,
+    Brush,
+    PartScan,
+    Prefetch,
     // These nested details partition the existing Lua component self time.
     LuaContext,
     LuaScripts,
@@ -105,6 +111,9 @@ struct Details {
     std::array<Trial, std::size_t(MicroOutcome::Count)> outcomes{};
     std::uint64_t commonRejected{}, siteLanes{}, siteRejected{}, siteSurvivors{}, siteRegions{};
     std::uint64_t deferredActors{}, activatedActors{};
+    std::uint64_t layoutHits{}, layoutBuilds{}, denseGids{}, layerBytes{}, tileReuses{};
+    std::uint64_t declaredParts{}, compiledParts{}, prefetchGroups{}, prefetched{};
+    Clock::duration prefetchWork{};
 
     struct MicroPlacement {
         std::string dungeon;

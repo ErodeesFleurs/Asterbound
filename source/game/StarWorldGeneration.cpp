@@ -2671,6 +2671,30 @@ WorldGenerator::run_micro_dungeon_trials_(WorldStorage& storage, WorldTemplate c
     generation::DetailScope profile(generation::Detail::Trials);
     if (progress.trials.empty())
         return {};
+    // Only prefetch independently selected natural definitions. Selection is
+    // coordinate-seeded; pending requests, errors and all draws stay ordered.
+    if (progress.trials.size() > 1 && !progress.nextTrial && !progress.modifiedTiles) {
+        SmallList<String, SimulationBatches::MAX_PARTITIONS> names;
+        for (auto const& item : progress.trials) {
+            if (item.queueOrder)
+                continue;
+            auto seed = worldTemplate.seed_for(item.position[0], item.position[1]);
+            auto selected = static_random_from(*item.dungeonNames, seed);
+            if (!selected)
+                break;
+            if (!std::ranges::contains(names, selected->get()))
+                names.push_back(selected->get());
+            if (names.size() == SimulationBatches::MAX_PARTITIONS)
+                break;
+        }
+        if (names.size() > 1) {
+            auto definitions = worldServer_.services().content.get<DungeonDefinitions>();
+            if (!definitions)
+                return std::unexpected(std::move(definitions.error()));
+            if (auto ready = (*definitions)->prefetch(names); !ready)
+                return ready;
+        }
+    }
     auto const bounds = sectorTiles.padded(WORLD_SECTOR_SIZE - 1);
     // The unshifted trial belongs to one sector. Every part and its support
     // must be admitted before painting; do not activate a second owner here.

@@ -125,7 +125,7 @@ std::expected<std::optional<DungeonBuildResult>, StarException> MicroDungeonFact
         auto lane = [](int dy) { return 1u << (dy + 3); };
         std::uint32_t suitable = 0x7f;
         if (sites) {
-            auto common = search_sites(sites->get(), generator->definition().common_site_checks(),
+            auto common = search_sites(sites->get(), generator->common_site_checks(),
                                        WidePosition(position) - WidePosition{0, 3}, suitable, true,
                                        outcome);
             if (!common)
@@ -309,8 +309,7 @@ std::expected<std::optional<DungeonBuildResult>, StarException> MicroDungeonFact
     auto result = generate();
     if (!result)
         return std::unexpected(
-            DungeonException(Star::format("Error generating microdungeon named '{}'",
-                                          generator->definition().name()),
+            DungeonException(Star::format("Error generating microdungeon named '{}'", dungeonName),
                              ExceptionDiagnostic(result.error())));
     if (generation::gDetails && sites) {
         auto& trial = generation::gDetails->outcomes[std::size_t(outcome)];

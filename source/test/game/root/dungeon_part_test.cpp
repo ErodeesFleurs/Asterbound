@@ -24,6 +24,7 @@ import star.tile_modification;
 import star.vector;
 import star.dungeon_generator;
 import star.dungeon_image_part;
+import star.tileset_database;
 import star.liquid_types;
 import star.set;
 import star.world_geometry;
@@ -202,6 +203,84 @@ create_dungeon_image_root(GameTest& fixture, String const& directory, String con
     }
     return Root::create(std::move(*settings));
 }
+
+const GameTestRegistration DUNGEON_TILESET_LOADS(
+    "DungeonPartTest", "ConcurrentTilesetsKeepLayerDefaultsAndStableDraws", [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto settings = isolation_settings(fixture.root_settings(), *directory, "tileset-loads");
+        ASSERT_TRUE(settings) << settings.error().what();
+        auto overlay = File::relative_to(*directory, "assets");
+        settings->assetDirectories.clear();
+        settings->assetSources = {overlay};
+        settings->mixRandomEntropy = false;
+        auto written = write_test_assets(
+            overlay,
+            {{"preload.config", "[]"},
+             {"stable.json", R"({"tilecount":1,"properties":{"layer":"front"},
+                "tileproperties":{"0":{"npc":"human","seed":"stable"}}})"},
+             {"layers.json", R"({"tilecount":3,"properties":{"allowOverdrawing":"true"},
+                "tileproperties":{
+                    "0":{"dungeonid":"7","connector":"exit"},
+                    "1":{"clear":"true","dungeonid":"8"},
+                    "2":{"layer":"back","surface":"2"}
+                }})"},
+             {"bad.json", R"({"tilecount":1,"tileproperties":{
+                "0":{"npc":"human","seed":"stable","surface":"bad"}
+             }})"}});
+        ASSERT_TRUE(written) << written.error().what();
+        auto root = Root::create(std::move(*settings));
+        ASSERT_TRUE(root) << root.error().what();
+        auto database = (*root)->content().get<TilesetDatabase>();
+        ASSERT_TRUE(database) << database.error().what();
+
+        constexpr std::uint64_t SEED = 71923;
+        (*root)->random().seed(SEED);
+        RandomSource expected(SEED);
+        std::barrier start(3);
+        auto load = [&](String const& path) {
+            start.arrive_and_wait();
+            return (*database)->get(path);
+        };
+        auto other = std::async(std::launch::async, load, String("/layers.json"));
+        auto concurrent = std::async(std::launch::async, load, String("/stable.json"));
+        auto stable = load("/stable.json");
+        auto joined = concurrent.get();
+        auto layers = other.get();
+        ASSERT_TRUE(stable) << stable.error().what();
+        ASSERT_TRUE(joined) << joined.error().what();
+        ASSERT_TRUE(layers) << layers.error().what();
+        EXPECT_EQ(*stable, *joined);
+        expected.next_u64(); // Background and foreground each construct a stable spawn.
+        expected.next_u64();
+        EXPECT_EQ((*root)->random().next_u64(), expected.next_u64());
+
+        auto const& front = (*layers)->tiles(TileLayer::Foreground);
+        auto const& back = (*layers)->tiles(TileLayer::Background);
+        ASSERT_TRUE(front[0] && front[1] && front[2] && back[0] && back[1]);
+        EXPECT_EQ(front[0]->properties.get<String>("layer"), String("front"));
+        EXPECT_EQ(back[0]->properties.get<String>("layer"), String("back"));
+        EXPECT_EQ(front[0]->properties.contains("clear"), false);
+        EXPECT_EQ(back[0]->properties.get<bool>("clear"), true);
+        EXPECT_EQ(front[0]->brushes.size(), 1u);
+        EXPECT_EQ(back[0]->brushes.size(), 2u);
+        EXPECT_FALSE(front[0]->uses_places());
+        ASSERT_TRUE(front[0]->connector);
+        EXPECT_EQ(front[0]->connector->value, String("exit"));
+        EXPECT_EQ(front[1]->brushes.size(), 2u);
+        EXPECT_EQ(back[1]->brushes.size(), 2u);
+        EXPECT_EQ(front[2]->properties.get<String>("layer"), String("back"));
+        EXPECT_EQ(front[2]->properties.get<bool>("clear"), true);
+
+        // A failed load commits the first spawn draw but must not poison the key.
+        for (int i = 0; i < 2; ++i) {
+            auto failed = (*database)->get("/bad.json");
+            ASSERT_FALSE(failed);
+            EXPECT_TRUE(std::string_view(failed.error().what()).contains("/bad.json"));
+            expected.next_u64();
+            EXPECT_EQ((*root)->random().next_u64(), expected.next_u64());
+        }
+    });
 
 const GameTestRegistration DUNGEON_TMX_PAINT_PLAN(
     "DungeonPartTest", "TmxPaintOrderDeferredConstraintsAndOffMapOffsets", [](GameTest& fixture) {

@@ -275,8 +275,17 @@ loot and liquid seams in both activation orders rather than matching old maps.
 Add `-detail 1` for a separate diagnostic run. `detail` rows give phase, parent
 stage, operation, calls, inclusive ms and self ms. Omitted operations have zero
 calls. Sum self times and `detail_other` to recover the parent stage's **self**
-time. `lookup` includes cache misses (`read`), which include part construction
-(`parse`). `foreground` includes collision updates; `blend` measures terrain
+time. `lookup` can include a cold definition header (`read`, `parse`).
+`dungeon_json`, `tmx`, `tileset`, `brush` and `part_scan` separate asset reads,
+map decoding, tileset construction, brush/rule parsing and placement compilation.
+Parts are compiled on demand, so their cost may occur after `lookup`. `prefetch`
+includes the join for independent headers; worker time is not owner self time.
+`dungeon_load` counts parts declared and compiled during this phase (including
+parts declared in earlier phases when compiled here), shared layout hits/builds,
+layer cells and retained GID payload bytes (compare with four bytes per cell),
+skipped foreground tile parses and parallel header groups. `work_ms` sums
+overlapping header tasks. Do not add it to elapsed time. `foreground` includes
+collision updates; `blend` measures terrain
 registration, not later terrain sampling. `objects` and `actors` are batches,
 not entity counts. `register` includes entity initialization, `lua` measures
 Lua component initialization, and `sample` includes worker joins. `micro_trials`

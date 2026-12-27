@@ -35,6 +35,7 @@ import star.content_runtime;
 import star.item_descriptor;
 import star.world_geometry;
 import star.dungeon_generator;
+import star.generation_profile;
 import star.tileset_database;
 
 namespace Star {
@@ -188,7 +189,7 @@ get_wire_brush(String const& group, Properties& properties) {
     return std::make_shared<WireBrush>(group, local->value_or(true));
 }
 [[nodiscard]] static std::expected<void, StarException>
-read_spawn_seed(JsonObject& brush, Properties const& properties) {
+read_spawn_seed(JsonObject& brush, Properties const& properties, bool& stableSeed) {
     auto field = properties.json().find("seed");
     if (!field)
         return std::unexpected(std::move(field.error()));
@@ -198,6 +199,7 @@ read_spawn_seed(JsonObject& brush, Properties const& properties) {
     if (!seed)
         return std::unexpected(std::move(seed.error()));
     if (seed->get() == "stable") {
+        stableSeed = true;
         brush["seed"] = (*field)->get();
     } else {
         auto value = parse_integer_property<std::uint64_t>(seed->get(), "seed");
@@ -208,9 +210,9 @@ read_spawn_seed(JsonObject& brush, Properties const& properties) {
     return {};
 }
 [[nodiscard]] std::expected<std::shared_ptr<Brush const>, StarException>
-get_npc_brush(Root& root, String const& species, Properties& properties) {
+get_npc_brush(Root& root, bool& stableSeed, String const& species, Properties& properties) {
     JsonObject brush{{"kind", "npc"}, {"species", species}};
-    if (auto seed = read_spawn_seed(brush, properties); !seed)
+    if (auto seed = read_spawn_seed(brush, properties, stableSeed); !seed)
         return std::unexpected(std::move(seed.error()));
     auto type = present_property<String>(properties, "typeName");
     if (!type)
@@ -227,9 +229,9 @@ get_npc_brush(Root& root, String const& species, Properties& properties) {
     return std::move(*result);
 }
 [[nodiscard]] std::expected<std::shared_ptr<Brush const>, StarException>
-get_monster_brush(Root& root, String const& type, Properties& properties) {
+get_monster_brush(Root& root, bool& stableSeed, String const& type, Properties& properties) {
     JsonObject brush{{"kind", "monster"}, {"typeName", type}};
-    if (auto seed = read_spawn_seed(brush, properties); !seed)
+    if (auto seed = read_spawn_seed(brush, properties, stableSeed); !seed)
         return std::unexpected(std::move(seed.error()));
     auto parameters = properties.opt<Json>("parameters");
     if (!parameters)
@@ -379,12 +381,13 @@ private:
 
 std::expected<std::shared_ptr<Tile>, StarException>
 Tile::create(Root& root, Properties const& properties, TileLayer layer, bool flipX) {
-    auto result = std::shared_ptr<Tile>(new Tile(properties));
+    auto result = std::make_shared<Tile>(Tile(properties));
     if (auto initialized = result->init_(root, layer, flipX); !initialized)
         return std::unexpected(std::move(initialized.error()));
     return result;
 }
-std::expected<void, StarException> Tile::init_(Root& root, TileLayer layer, bool flipX) {
+std::expected<Tile::Reuse, StarException> Tile::init_(Root& root, TileLayer layer, bool flipX) {
+    generation::DetailScope timer(generation::Detail::Brush);
     JsonObject computed;
     auto configuredLayer = present_property<String>(properties, "layer");
     if (!configuredLayer)
@@ -402,41 +405,59 @@ std::expected<void, StarException> Tile::init_(Root& root, TileLayer layer, bool
     }
     if (flipX)
         computed["flipX"] = "true";
+    auto reuse = *configuredLayer ? Reuse::Whole : Reuse::Definitions;
     if (layer == TileLayer::Background) {
         auto clear = properties.contains("clear");
         if (!clear)
             return std::unexpected(std::move(clear.error()));
-        if (!*clear)
+        if (!*clear) {
             computed["clear"] = "true";
+            if (!*configuredLayer)
+                reuse = Reuse::SkipImplicitClear;
+        }
     }
     if (!computed.empty())
         properties = properties.inherit(Json(std::move(computed)));
+
+    // Only a present, non-null property invokes its getter. An explicit layer
+    // overrides both callers; otherwise these definitions differ by layer.
+    auto on_layer = [&](auto getter) {
+        return [&, getter](String const& value, Properties const& props) {
+            if (!*configuredLayer)
+                reuse = Reuse::None;
+            return getter(layer, value, props);
+        };
+    };
+    bool stableSeed = false;
+    auto spawn = [&](auto getter) {
+        return std::bind_front(getter, std::ref(root), std::ref(stableSeed));
+    };
     PropertyReader brushReader(brushes, properties);
     if (!(brushReader.read<bool>("clear", get_clear_brush) &&
-          brushReader.read("material", std::bind_front(get_layer_brush, layer)) &&
+          brushReader.read("material", on_layer(get_layer_brush)) &&
           brushReader.read("front", std::bind_front(get_layer_brush, TileLayer::Foreground)) &&
           brushReader.read("back", std::bind_front(get_layer_brush, TileLayer::Background)) &&
           brushReader.read("playerstart", get_shared_definition<Brush, PlayerStartBrush>) &&
           brushReader.read("object", get_object_brush) &&
           brushReader.read("vehicle", get_vehicle_brush) &&
           brushReader.read("wire", get_wire_brush) &&
-          brushReader.read("npc", std::bind_front(get_npc_brush, std::ref(root))) &&
-          brushReader.read("monster", std::bind_front(get_monster_brush, std::ref(root))) &&
+          brushReader.read("npc", spawn(get_npc_brush)) &&
+          brushReader.read("monster", spawn(get_monster_brush)) &&
           brushReader.read("stagehand", get_stagehand_brush) &&
           brushReader.read("dungeonid", get_dungeon_id_brush) &&
           brushReader.read("biomeitems", get_shared_definition<Brush, BiomeItemsBrush>) &&
           brushReader.read("biometree", get_shared_definition<Brush, BiomeTreeBrush>) &&
           brushReader.read("item", get_item_brush) &&
-          brushReader.read("surface", std::bind_front(get_surface_brush, layer)) &&
+          brushReader.read("surface", on_layer(get_surface_brush)) &&
           brushReader.read("liquid", get_liquid_brush) &&
           brushReader.read<bool>("invalid", get_invalid_brush)))
         return brushReader.failure();
 
     PropertyReader ruleReader(rules, properties);
     if (!(ruleReader.read("worldGenMustContainAir",
-                          std::bind_front(get_layer_rule<WorldGenMustContainAirRule>, layer)) &&
+                          on_layer(get_layer_rule<WorldGenMustContainAirRule>)) &&
           ruleReader.read("worldGenMustContainSolid",
-                          std::bind_front(get_layer_rule<WorldGenMustContainSolidRule>, layer)) &&
+                          on_layer(get_layer_rule<WorldGenMustContainSolidRule>)) &&
           ruleReader.read("worldGenMustContainLiquid",
                           get_shared_definition<Rule, WorldGenMustContainLiquidRule>) &&
           ruleReader.read("worldGenMustNotContainLiquid",
@@ -464,7 +485,8 @@ std::expected<void, StarException> Tile::init_(Root& root, TileLayer layer, bool
         }
         connector = std::move(configured);
     }
-    return {};
+    // Stable spawns draw from Root at construction, even for an explicit layer.
+    return stableSeed ? Reuse::None : reuse;
 }
 
 std::expected<std::shared_ptr<Tileset>, StarException> Tileset::create(Root& root,
@@ -497,14 +519,36 @@ std::expected<std::shared_ptr<Tileset>, StarException> Tileset::create(Root& roo
             return std::unexpected(StarException::format("Tile index {} exceeds tileset size {}",
                                                          *index, result->tilesBack_.size()));
         auto inherited = Properties(entry.second).inherit(defaults);
-        auto back = Tile::create(root, inherited, TileLayer::Background, false);
-        if (!back)
-            return std::unexpected(std::move(back.error()));
-        result->tilesBack_[*index] = std::move(*back);
-        auto front = Tile::create(root, inherited, TileLayer::Foreground, false);
-        if (!front)
-            return std::unexpected(std::move(front.error()));
-        result->tilesFront_[*index] = std::move(*front);
+        auto back = std::make_shared<Tile>(Tile(inherited));
+        auto reuse = back->init_(root, TileLayer::Background, false);
+        if (!reuse)
+            return std::unexpected(std::move(reuse.error()));
+        auto& foreground = result->tilesFront_[*index];
+        if (*reuse == Tile::Reuse::None) {
+            auto front = std::make_shared<Tile>(Tile(std::move(inherited)));
+            if (auto parsed = front->init_(root, TileLayer::Foreground, false); !parsed)
+                return std::unexpected(std::move(parsed.error()));
+            foreground = std::move(front);
+        } else {
+            if (*reuse == Tile::Reuse::Whole) {
+                foreground = back;
+            } else {
+                // TMX objects inherit these properties. Preserve the distinct
+                // front defaults; only the implicit first Clear brush is absent.
+                static Json const frontDefaults = JsonObject{{"layer", "front"}};
+                auto front = std::make_shared<Tile>(Tile(inherited.inherit(frontDefaults)));
+                auto first = back->brushes.begin();
+                if (*reuse == Tile::Reuse::SkipImplicitClear)
+                    ++first;
+                front->brushes.assign(first, back->brushes.end());
+                front->rules = back->rules;
+                front->connector = back->connector;
+                foreground = std::move(front);
+            }
+            if (generation::gDetails)
+                ++generation::gDetails->tileReuses;
+        }
+        result->tilesBack_[*index] = std::move(back);
     }
     return result;
 }
@@ -556,18 +600,49 @@ TilesetDatabase::create(ResourceInputs<TilesetDatabase> const& inputs, Root& roo
 }
 std::expected<std::shared_ptr<tiled::Tileset const>, StarException>
 TilesetDatabase::get(String const& path) const {
-    std::lock_guard locker(cacheMutex_);
-    auto result = tilesetCache_.get(path, [&database = *this](String const& path) {
-        return database.read_tileset_(path);
-    });
-    if (!result)
-        return std::unexpected(std::move(result.error()));
-    return result->get();
+    std::unique_lock lock(cacheMutex_);
+    for (;;) {
+        if (auto cached = tilesetCache_.find_ref(path))
+            return cached->get();
+
+        // A racing second build would consume another set of stable seeds.
+        // Pin the successful value for waiters even if the LRU turns over.
+        auto pending = std::ranges::find(loads_, path, &Load::path);
+        if (pending == loads_.end())
+            break;
+        auto load = *pending;
+        load->completed.wait(lock, [&] { return load->finished; });
+        if (load->value)
+            return load->value;
+        // Failures aren't cached; the next request retries the read.
+    }
+
+    auto load = std::make_shared<Load>(path);
+    loads_.push_back(load);
+    lock.unlock();
+    auto result = read_tileset_(path);
+    lock.lock();
+    if (result) {
+        auto cached = tilesetCache_.get(path, [&](String const&) { return *result; });
+        if (cached)
+            load->value = cached->get();
+        else
+            result = std::unexpected(std::move(cached.error()));
+    }
+    std::erase(loads_, load);
+    load->finished = true;
+    lock.unlock();
+    load->completed.notify_all();
+    return result;
 }
 std::expected<std::shared_ptr<tiled::Tileset const>, StarException>
 TilesetDatabase::read_tileset_(String const& path) const {
+    generation::DetailScope timer(generation::Detail::Tileset);
     auto reads = root_.content().observe(*this);
-    auto json = assets_->json(path);
+    auto json = [&] {
+        generation::DetailScope jsonTimer(generation::Detail::DungeonJson);
+        return assets_->json(path);
+    }();
     if (!json)
         return std::unexpected(
             assets_->with_asset_context(std::move(json.error()), path, "Loading tileset"));

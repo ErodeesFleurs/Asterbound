@@ -23,8 +23,23 @@ class TmxMap;
 class TmxTilesets {
     using Sources = std::vector<std::pair<std::uint32_t, std::shared_ptr<tiled::Tileset const>>>;
 public:
-    // A single definition load may share GID indexes, never maps or object brushes.
-    using Cache = std::map<Sources, std::shared_ptr<TmxTilesets const>>;
+    // Owned by one content generation. Only immutable GID indexes are shared;
+    // individual maps retain their own references even after eviction.
+    class Cache {
+        friend class TmxMap;
+        struct Entry {
+            std::shared_ptr<TmxTilesets const> layout;
+            std::uint64_t use;
+        };
+        static constexpr std::size_t CAPACITY = 64;
+        std::mutex mutex_;
+        std::map<Sources, Entry> layouts_;
+        std::uint64_t clock_{};
+
+        std::shared_ptr<TmxTilesets const> find_(Sources const& sources);
+        std::shared_ptr<TmxTilesets const> publish_(Sources sources,
+                                                   std::shared_ptr<TmxTilesets const> layout);
+    };
     [[nodiscard]] static std::expected<TmxTilesets, StarException> create(Root& root,
                                                                           Json const& tmx);
 
@@ -97,10 +112,12 @@ public:
 private:
     TmxTileLayer() = default;
     [[nodiscard]] std::optional<std::size_t> tile_index_(int x, std::int64_t y) const;
+    std::uint32_t gid_at_(std::size_t index) const;
     RectI rect_;
     String name_;
     TileLayer layer_;
-    List<std::uint32_t> tileData_;
+    std::variant<std::vector<std::uint8_t>, std::vector<std::uint16_t>,
+                 std::vector<std::uint32_t>> tileData_;
 };
 
 enum class ObjectKind { Tile, Rectangle, Ellipse, Polygon, Polyline, Stagehand };

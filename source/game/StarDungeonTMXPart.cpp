@@ -49,6 +49,7 @@ import star.world_geometry;
 import star.dungeon_generator;
 
 module star.dungeon_tmx_part;
+import star.generation_profile;
 import star.tileset_database;
 import star.compression;
 import star.object_database;
@@ -127,23 +128,24 @@ std::expected<bool, StarException> TmxTileLayer::for_each_tile(TmxMap const& map
         !std::in_range<int>(rowOrigin - rect_.y_max()))
         return std::unexpected(invalid_tmx_position());
     auto const& tilesets = map.tilesets();
-    auto gid = tileData_.begin();
-    for (std::int64_t y = rect_.y_min(); y <= rect_.y_max(); ++y) {
-        auto const localY = static_cast<int>(rowOrigin - y);
-        for (std::int64_t x = rect_.x_min(); x <= rect_.x_max(); ++x) {
-            auto tile = tilesets.get_tile(*gid++, layer_);
-            if (!tile)
-                return std::unexpected(std::move(tile.error()));
-            if (!callback)
-                return std::unexpected(DungeonException("Empty dungeon tile callback"));
-            auto result = callback(Vec2I(x, localY), tile->get());
-            if (!result)
-                return result;
-            if (*result)
-                return true;
+    auto visit = [&](auto const& data) -> std::expected<bool, StarException> {
+        auto gid = data.begin();
+        for (std::int64_t y = rect_.y_min(); y <= rect_.y_max(); ++y) {
+            auto const localY = static_cast<int>(rowOrigin - y);
+            for (std::int64_t x = rect_.x_min(); x <= rect_.x_max(); ++x) {
+                auto tile = tilesets.get_tile(*gid++, layer_);
+                if (!tile)
+                    return std::unexpected(std::move(tile.error()));
+                if (!callback)
+                    return std::unexpected(DungeonException("Empty dungeon tile callback"));
+                auto result = callback(Vec2I(x, localY), tile->get());
+                if (!result || *result)
+                    return result;
+            }
         }
-    }
-    return false;
+        return false;
+    };
+    return std::visit(visit, tileData_);
 }
 
 std::expected<bool, StarException>
@@ -251,7 +253,7 @@ TmxTileLayer::for_each_tile_at(Vec2I pos, TmxMap const& map, TileCallback const&
     auto index = tile_index_(pos.x(), y);
     if (!index)
         return false;
-    auto tile = map.tilesets().get_tile(tileData_[*index], layer_);
+    auto tile = map.tilesets().get_tile(gid_at_(*index), layer_);
     if (!tile)
         return std::unexpected(std::move(tile.error()));
     if (!callback)
@@ -312,6 +314,33 @@ std::expected<TmxTileLayer, StarException> TmxTileLayer::create(Json const& laye
     auto compressed = layer.contains("compression");
     if (!compressed)
         return std::unexpected(std::move(compressed.error()));
+    // Decode once, widening only the prefix already consumed. Keep every GID,
+    // including holes and out-of-range values: only a visit validates a lookup.
+    auto append = [&](std::uint32_t encoded) {
+        auto const gid = encoded & ~TileFlip::AllBits;
+        auto insert = [gid, area](auto& values) {
+            using Gid = std::remove_reference_t<decltype(values)>::value_type;
+            if (!std::in_range<Gid>(gid))
+                return false;
+            if (values.empty())
+                values.reserve(area);
+            values.push_back(static_cast<Gid>(gid));
+            return true;
+        };
+        if (std::visit(insert, result.tileData_))
+            return;
+        auto widen = [&]<typename Gid>(std::vector<Gid> values) {
+            values.reserve(area);
+            std::visit([&](auto const& old) { values.insert(values.end(), old.begin(), old.end()); },
+                       result.tileData_);
+            values.push_back(static_cast<Gid>(gid));
+            result.tileData_ = std::move(values);
+        };
+        if (std::in_range<std::uint16_t>(gid))
+            widen(std::vector<std::uint16_t>{});
+        else
+            widen(std::vector<std::uint32_t>{});
+    };
     if (!*compressed) {
         auto json = layer.get("data");
         if (!json)
@@ -322,14 +351,13 @@ std::expected<TmxTileLayer, StarException> TmxTileLayer::create(Json const& laye
         if (data->get().size() != area)
             return std::unexpected(
                 StarException("TMX tile layer GID count does not match its dimensions"));
-        result.tileData_.reserve(static_cast<std::size_t>(area));
         for (Json const& index : data->get()) {
             auto gid = index.as<std::uint64_t>();
             if (!gid)
                 return std::unexpected(std::move(gid.error()));
             if (!std::in_range<std::uint32_t>(*gid))
                 return std::unexpected(StarException("Invalid TMX layer GID"));
-            result.tileData_.push_back(static_cast<std::uint32_t>(*gid) & ~TileFlip::AllBits);
+            append(static_cast<std::uint32_t>(*gid));
         }
     } else {
         auto compression = layer.get<String>("compression");
@@ -365,21 +393,53 @@ std::expected<TmxTileLayer, StarException> TmxTileLayer::create(Json const& laye
         if (bytes.size() != byteCount)
             return std::unexpected(
                 StarException("TMX tile layer byte count does not match its dimensions"));
-        result.tileData_.reserve(static_cast<std::size_t>(area));
         auto const payload = std::as_bytes(std::as_const(bytes).span());
         for (std::size_t i = 0; i < byteCount; i += sizeof(std::uint32_t)) {
             auto const gid = std::to_integer<std::uint32_t>(payload[i]) |
                              (std::to_integer<std::uint32_t>(payload[i + 1]) << 8) |
                              (std::to_integer<std::uint32_t>(payload[i + 2]) << 16) |
                              (std::to_integer<std::uint32_t>(payload[i + 3]) << 24);
-            result.tileData_.push_back(gid & ~TileFlip::AllBits);
+            append(gid);
         }
+    }
+    if (generation::gDetails) {
+        generation::gDetails->denseGids += area;
+        generation::gDetails->layerBytes += std::visit(
+            [](auto const& values) { return values.size() * sizeof(values.front()); },
+            result.tileData_);
     }
     return result;
 }
 
+std::shared_ptr<TmxTilesets const> TmxTilesets::Cache::find_(Sources const& sources) {
+    std::lock_guard lock(mutex_);
+    auto found = layouts_.find(sources);
+    if (found == layouts_.end())
+        return {};
+    found->second.use = ++clock_;
+    return found->second.layout;
+}
+
+std::shared_ptr<TmxTilesets const>
+TmxTilesets::Cache::publish_(Sources sources, std::shared_ptr<TmxTilesets const> layout) {
+    // Release the evicted sources and any losing build after unlocking.
+    decltype(layouts_)::node_type evicted;
+    std::lock_guard lock(mutex_);
+    auto [it, inserted] = layouts_.try_emplace(std::move(sources), std::move(layout), ++clock_);
+    if (!inserted)
+        it->second.use = clock_;
+    if (layouts_.size() > CAPACITY) {
+        auto oldest = std::ranges::min_element(layouts_, {}, [](auto const& entry) {
+            return entry.second.use;
+        });
+        evicted = layouts_.extract(oldest);
+    }
+    return it->second.layout;
+}
+
 std::expected<TmxMap, StarException>
 TmxMap::create(Root& root, Json const& tmx, std::shared_ptr<TmxTilesets::Cache> const& cache) {
+    generation::DetailScope timer(generation::Detail::Tmx);
     auto tileHeight = tmx.get<std::uint64_t>("tileheight");
     if (!tileHeight)
         return std::unexpected(std::move(tileHeight.error()));
@@ -409,18 +469,20 @@ TmxMap::create(Root& root, Json const& tmx, std::shared_ptr<TmxTilesets::Cache> 
     if (!sources)
         return std::unexpected(std::move(sources.error()));
     std::shared_ptr<TmxTilesets const> tilesets;
-    if (cache) {
-        auto found = cache->find(*sources);
-        if (found != cache->end())
-            tilesets = found->second;
-    }
-    if (!tilesets) {
+    if (cache)
+        tilesets = cache->find_(*sources);
+    if (tilesets) {
+        if (generation::gDetails)
+            ++generation::gDetails->layoutHits;
+    } else {
         auto indexed = TmxTilesets::index_(root, *sources);
         if (!indexed)
             return std::unexpected(std::move(indexed.error()));
+        if (generation::gDetails)
+            ++generation::gDetails->layoutBuilds;
         tilesets = std::make_shared<TmxTilesets const>(std::move(*indexed));
         if (cache)
-            cache->emplace(std::move(*sources), tilesets);
+            tilesets = cache->publish_(std::move(*sources), std::move(tilesets));
     }
     TmxMap result(std::move(tilesets), static_cast<unsigned>(*width), static_cast<unsigned>(*height));
     auto layerValue = tmx.get("layers");
@@ -458,12 +520,16 @@ std::optional<std::size_t> TmxTileLayer::tile_index_(int x, std::int64_t y) cons
     return dx + dy * width();
 }
 
+std::uint32_t TmxTileLayer::gid_at_(std::size_t index) const {
+    return std::visit<std::uint32_t>([index](auto const& data) { return data[index]; }, tileData_);
+}
+
 std::expected<std::reference_wrapper<tiled::Tile const>, StarException>
 TmxTileLayer::get_tile(TmxTilesets const& tilesets, Vec2I pos) const {
     auto index = tile_index_(pos.x(), pos.y());
     if (!index)
         return std::cref(tilesets.null_tile());
-    return tilesets.get_tile(tileData_[*index], layer_);
+    return tilesets.get_tile(gid_at_(*index), layer_);
 }
 
 [[nodiscard]] static std::expected<String, StarException> tileset_asset_path(String relativePath) {
@@ -920,7 +986,10 @@ std::expected<void, StarException> TmxPartReader::read_asset(String const& asset
     auto assets = root_.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    auto json = (*assets)->json(asset);
+    auto json = [&] {
+        generation::DetailScope timer(generation::Detail::DungeonJson);
+        return (*assets)->json(asset);
+    }();
     if (!json)
         return std::unexpected(std::move(json.error()));
     auto map = TmxMap::create(root_, *json, cache_.lock());

@@ -57,8 +57,10 @@ public:
     create(Root& root, Properties const& properties, TileLayer layer, bool flipX = false);
     Properties properties;
 private:
-    explicit Tile(Properties const& properties) : properties(properties) {}
-    [[nodiscard]] std::expected<void, StarException> init_(Root& root, TileLayer layer, bool flipX);
+    friend class Tileset;
+    enum class Reuse { None, Whole, Definitions, SkipImplicitClear };
+    explicit Tile(Properties properties) : properties(std::move(properties)) {}
+    [[nodiscard]] std::expected<Reuse, StarException> init_(Root& root, TileLayer layer, bool flipX);
 };
 
 class Tileset {
@@ -90,8 +92,16 @@ private:
     read_tileset_(String const& path) const;
     Root& root_;
     std::shared_ptr<Assets const> assets_;
+    struct Load {
+        explicit Load(String const& path) : path(path) {}
+        String path;
+        std::condition_variable completed;
+        bool finished = false;
+        std::shared_ptr<tiled::Tileset const> value;
+    };
     mutable std::mutex cacheMutex_;
     mutable HashLruCache<String, std::shared_ptr<tiled::Tileset const>> tilesetCache_;
+    mutable std::vector<std::shared_ptr<Load>> loads_;
 };
 
 namespace tiled {

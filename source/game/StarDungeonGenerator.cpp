@@ -27,6 +27,7 @@ import star.world_geometry;
 import star.dungeon_generator;
 import star.dungeon_placement;
 import star.generation_profile;
+import star.simulation_batches;
 import star.assets;
 import star.root;
 import star.content_runtime;
@@ -133,6 +134,7 @@ Rule::read_rules(Root& root, Json const& rules) {
 
 std::expected<List<std::shared_ptr<Brush const>>, StarException>
 Brush::read_brushes(Root& root, Json const& brushes) {
+    generation::DetailScope profile(generation::Detail::Brush);
     List<std::shared_ptr<Brush const>> result;
     auto entries = brushes.iterate_array();
     if (!entries)
@@ -148,25 +150,30 @@ Brush::read_brushes(Root& root, Json const& brushes) {
 
 std::expected<std::optional<std::shared_ptr<Rule const>>, StarException>
 Rule::parse(Root& root, Json const& rule) {
+    // Only rules with no per-definition data can outlive a content generation.
+    auto shared = []<typename T, auto... args>() -> std::shared_ptr<Rule const> const& {
+        static auto const value = std::shared_ptr<Rule const>(std::make_shared<T const>(args...));
+        return value;
+    };
     auto key = rule.get<String>(0);
     if (!key)
         return std::unexpected(std::move(key.error()));
     if (*key == "worldGenMustContainLiquid")
-        return std::make_shared<const WorldGenMustContainLiquidRule>();
+        return shared.operator()<WorldGenMustContainLiquidRule>();
     if (*key == "worldGenMustNotContainLiquid")
-        return std::make_shared<const WorldGenMustNotContainLiquidRule>();
+        return shared.operator()<WorldGenMustNotContainLiquidRule>();
     if (*key == "worldGenMustContainSolidForeground")
-        return std::make_shared<const WorldGenMustContainSolidRule>(TileLayer::Foreground);
+        return shared.operator()<WorldGenMustContainSolidRule, TileLayer::Foreground>();
     if (*key == "worldGenMustContainAirForeground")
-        return std::make_shared<const WorldGenMustContainAirRule>(TileLayer::Foreground);
+        return shared.operator()<WorldGenMustContainAirRule, TileLayer::Foreground>();
     if (*key == "worldGenMustContainSolidBackground")
-        return std::make_shared<const WorldGenMustContainSolidRule>(TileLayer::Background);
+        return shared.operator()<WorldGenMustContainSolidRule, TileLayer::Background>();
     if (*key == "worldGenMustContainAirBackground")
-        return std::make_shared<const WorldGenMustContainAirRule>(TileLayer::Background);
+        return shared.operator()<WorldGenMustContainAirRule, TileLayer::Background>();
     if (*key == "allowOverdrawing")
-        return std::make_shared<const AllowOverdrawingRule>();
+        return shared.operator()<AllowOverdrawingRule>();
     if (*key == "ignorePartMaximumRule")
-        return std::make_shared<const IgnorePartMaximumRule>();
+        return shared.operator()<IgnorePartMaximumRule>();
     if (*key == "maxSpawnCount") {
         auto result = MaxSpawnCountRule::create(rule);
         if (!result)
@@ -831,8 +838,11 @@ Part::create(Root& root, DungeonDefinition const& dungeon, Json const& part,
     if (!std::in_range<int>(result->size_.x()) || !std::in_range<int>(result->size_.y()))
         return std::unexpected(
             DungeonException("Dungeon part dimensions are outside the coordinate range"));
+    generation::DetailScope profile(generation::Detail::PartScan);
     if (auto scanned = result->scan_tiles_(); !scanned)
         return std::unexpected(std::move(scanned.error()));
+    if (generation::gDetails)
+        ++generation::gDetails->compiledParts;
     return result;
 }
 
@@ -1832,9 +1842,102 @@ void DungeonGeneratorWriter::reset() {
 }
 }  // namespace dungeon
 
+struct DungeonLayouts {
+    std::shared_ptr<dungeon::TmxTilesets::Cache> index =
+        std::make_shared<dungeon::TmxTilesets::Cache>();
+};
+
+// Only the catalog and generators see a pending plan. Its published part map
+// never changes shape, and a selected part remains alive through any eviction.
+struct DungeonPlan {
+    struct Spec {
+        String name;
+        Json source;
+        std::optional<float> minimum, maximum;
+    };
+
+    std::shared_ptr<DungeonDefinition> definition;
+    std::shared_ptr<dungeon::TmxTilesets::Cache> layouts;
+    std::optional<Json> palette;
+    std::optional<std::shared_ptr<dungeon::ImageTileset const>> tileset;
+    List<Spec> specs;
+    List<std::size_t> anchors;
+    std::mutex mutex;
+    std::size_t loaded{};
+    std::atomic<bool> complete{false};
+
+    static std::expected<std::shared_ptr<DungeonPlan>, StarException>
+    parse(Root& root, JsonObject const& definition, String const& directory);
+
+    std::expected<void, StarException> demand(ContentSnapshot const& content,
+                                              std::optional<std::size_t> index = {}) {
+        if (complete.load(std::memory_order_acquire))
+            return {};
+        if (index) {
+            std::lock_guard lock(mutex);
+            if (definition->parts_.find(specs[*index].name)->second)
+                return {};
+        }
+        auto binding = content.bind();
+        auto owner = content.get<DungeonDefinitions>();
+        if (!owner)
+            return std::unexpected(std::move(owner.error()));
+        auto reads = definition->root().content().observe(**owner);
+        return load(index);
+    }
+
+    // A null selection requests the whole connector graph, in declaration order.
+    std::expected<void, StarException> load(std::optional<std::size_t> selection = {}) {
+        if (complete.load(std::memory_order_acquire))
+            return {};
+        std::lock_guard lock(mutex);
+        if (complete.load(std::memory_order_relaxed))
+            return {};
+        auto& root = definition->root();
+        if (palette) {
+            auto parsed = dungeon::ImageTileset::create(root, *palette);
+            if (!parsed)
+                return std::unexpected(std::move(parsed.error()));
+            tileset = std::move(*parsed);
+            palette.reset();
+        }
+        auto compile = [&](Spec& spec) -> std::expected<void, StarException> {
+            auto& slot = definition->parts_.find(spec.name)->second;
+            if (slot)
+                return {};
+            auto part = dungeon::parse_part(root, *definition, spec.source, tileset, layouts);
+            if (!part)
+                return std::unexpected(DungeonException(
+                    Star::format("Loading part '{}' of dungeon '{}' in '{}'", spec.name,
+                                 definition->name_, definition->directory_),
+                    ExceptionDiagnostic(part.error())));
+            slot = std::move(*part);
+            spec.source = Json();
+            ++loaded;
+            return {};
+        };
+        if (selection) {
+            if (auto made = compile(specs[*selection]); !made)
+                return made;
+        } else {
+            for (auto& spec : specs)
+                if (auto made = compile(spec); !made)
+                    return made;
+        }
+        if (loaded == specs.size()) {
+            definition->compile_indexes_();
+            layouts.reset();
+            tileset.reset();
+            complete.store(true, std::memory_order_release);
+        }
+        return {};
+    }
+};
+
 DungeonDefinitions::DungeonDefinitions(Root& root)
     : root_(root),
-      definitionCache_(DEFINITIONS_CACHE_SIZE) {}
+      definitionCache_(DEFINITIONS_CACHE_SIZE),
+      layouts_(std::make_shared<DungeonLayouts>()) {}
 
 std::expected<std::shared_ptr<DungeonDefinitions>, StarException>
 DungeonDefinitions::create(ResourceInputs<DungeonDefinitions> const& inputs, Root& root) {
@@ -1843,6 +1946,8 @@ DungeonDefinitions::create(ResourceInputs<DungeonDefinitions> const& inputs, Roo
     auto files = assets.scan(".dungeon");
     if (!files)
         return std::unexpected(std::move(files.error()));
+    if (auto queued = assets.queue_jsons(*files); !queued)
+        return std::unexpected(std::move(queued.error()));
     for (auto const& file : *files) {
         auto dungeon = assets.json(file);
         if (!dungeon)
@@ -1860,55 +1965,156 @@ DungeonDefinitions::create(ResourceInputs<DungeonDefinitions> const& inputs, Roo
 
 std::expected<std::shared_ptr<DungeonDefinition const>, StarException>
 DungeonDefinitions::get(String const& name) const {
-    std::lock_guard locker(cacheMutex_);
-    auto definition =
-        definitionCache_
-            .get(name,
-                 [this](String const& name)
-                     -> std::expected<std::shared_ptr<DungeonDefinition>, StarException> {
-                     if (auto path = paths_.maybe(name))
-                         return read_definition_(*path);
-                     return std::unexpected(
-                         DungeonException::format("Unknown dungeon: '{}'", name));
-                 });
-    if (!definition)
-        return std::unexpected(std::move(definition.error()));
-    return std::shared_ptr<DungeonDefinition const>(definition->get());
+    auto plan = plan_(name);
+    if (!plan)
+        return std::unexpected(std::move(plan.error()));
+    if (!(*plan)->complete.load(std::memory_order_acquire)) {
+        auto reads = root_.content().observe(*this);
+        if (auto done = (*plan)->load(); !done)
+            return std::unexpected(std::move(done.error()));
+    }
+    return (*plan)->definition;
 }
 
 std::expected<JsonObject, StarException>
 DungeonDefinitions::get_metadata(String const& name) const {
-    auto definition = get(name);
-    if (!definition)
-        return std::unexpected(std::move(definition.error()));
-    return (*definition)->metadata();
+    auto plan = plan_(name);
+    if (!plan)
+        return std::unexpected(std::move(plan.error()));
+    return (*plan)->definition->metadata();
 }
 
-std::expected<std::shared_ptr<DungeonDefinition>, StarException>
-DungeonDefinitions::read_definition_(String const& path) const {
+std::expected<std::shared_ptr<DungeonPlan>, StarException>
+DungeonDefinitions::plan_(String const& name) const {
+    {
+        std::lock_guard lock(cacheMutex_);
+        if (auto cached = definitionCache_.find_ref(name))
+            return cached->get();
+    }
+    auto found = paths_.find_ref(name);
+    if (!found)
+        return std::unexpected(DungeonException::format("Unknown dungeon: '{}'", name));
+    auto result = read_plan_(found->get());
+    if (!result)
+        return result;
+    std::lock_guard lock(cacheMutex_);
+    if (auto cached = definitionCache_.find_ref(name))
+        return cached->get();
+    if (generation::gDetails)
+        generation::gDetails->declaredParts += (*result)->specs.size();
+    definitionCache_.insert_or_assign(name, *result);
+    definitionCache_.set_capacity(DEFINITIONS_CACHE_SIZE);
+    return result;
+}
+
+std::expected<std::shared_ptr<DungeonPlan>, StarException>
+DungeonDefinitions::read_plan_(String const& path) const {
     generation::DetailScope profile(generation::Detail::Read);
     auto reads = root().content().observe(*this);
-    auto load = [&]() -> std::expected<std::shared_ptr<DungeonDefinition>, StarException> {
+    auto load = [&]() -> std::expected<std::shared_ptr<DungeonPlan>, StarException> {
         auto assets = this->root().assets();
         if (!assets)
             return std::unexpected(std::move(assets.error()));
-        auto json = (*assets)->json(path);
+        auto json = [&] {
+            generation::DetailScope timing(generation::Detail::DungeonJson);
+            return (*assets)->json(path);
+        }();
         if (!json)
             return std::unexpected(std::move(json.error()));
-        auto definition = json->as<JsonObject>();
+        auto definition = json->object_ref();
         if (!definition)
             return std::unexpected(std::move(definition.error()));
-        return DungeonDefinition::create(this->root(), *definition, AssetPath::directory(path));
+        return DungeonPlan::parse(root_, definition->get(), AssetPath::directory(path));
     };
     auto result = load();
     if (!result)
         return std::unexpected(DungeonException(Star::format("Error loading dungeon '{}'", path),
                                                 ExceptionDiagnostic(result.error())));
+    (*result)->layouts = layouts_->index;
     return result;
+}
+
+std::expected<void, StarException>
+DungeonDefinitions::prefetch(std::span<String const> names) const {
+    constexpr auto LIMIT = SimulationBatches::MAX_PARTITIONS;
+    struct Request {
+        String const& name;
+        String const& path;
+        std::shared_ptr<DungeonPlan> plan;
+    };
+    SmallList<Request, LIMIT> cold;
+    {
+        std::lock_guard lock(cacheMutex_);
+        auto const free = definitionCache_.capacity() - definitionCache_.size();
+        if (free < 2)
+            return {};
+        for (auto const& name : names) {
+            if (std::as_const(definitionCache_).find_ref(name))
+                continue;
+            auto found = paths_.find_ref(name);
+            if (found && std::ranges::none_of(cold, [&](auto const& r) { return r.name == name; }))
+                cold.push_back({name, found->get(), {}});
+            if (cold.size() == LIMIT || cold.size() == free)
+                break;
+        }
+    }
+    if (cold.size() < 2)
+        return {};
+    generation::DetailScope timing(generation::Detail::Prefetch);
+    auto snapshot = root_.content().capture();
+    std::array<generation::Clock::duration, LIMIT> work{};
+    bool const measure = generation::gDetails.has_value();
+    auto prepare = [&](std::size_t first, std::size_t last,
+                       std::size_t slot) -> std::expected<void, StarException> {
+        auto binding = snapshot.bind();
+        auto start = measure ? generation::Clock::now() : generation::Clock::time_point{};
+        for (auto i = first; i < last; ++i) {
+            // A queued placement can disappear. Do not materialize brushes or
+            // cache a failure before the owning trial actually requests it.
+            if (auto ready = read_plan_(cold[i].path))
+                cold[i].plan = std::move(*ready);
+        }
+        if (measure)
+            work[slot] += generation::Clock::now() - start;
+        return {};
+    };
+    auto batches = root_.simulation_batches().shared_world();
+    if (auto joined = batches.run(cold.size(), 1, prepare); !joined)
+        return joined;
+    if (measure) {
+        ++generation::gDetails->prefetchGroups;
+        for (auto elapsed : work)
+            generation::gDetails->prefetchWork += elapsed;
+    }
+    // Publish in trial order. Speculation must never evict seeded parts or
+    // let worker completion order decide which draws are repeated later.
+    std::lock_guard lock(cacheMutex_);
+    for (auto& request : cold) {
+        if (definitionCache_.size() == definitionCache_.capacity())
+            break;
+        if (!request.plan || std::as_const(definitionCache_).find_ref(request.name))
+            continue;
+        if (measure) {
+            ++generation::gDetails->prefetched;
+            generation::gDetails->declaredParts += request.plan->specs.size();
+        }
+        definitionCache_.insert_or_assign(request.name, std::move(request.plan));
+    }
+    return {};
 }
 
 std::expected<std::shared_ptr<DungeonDefinition>, StarException>
 DungeonDefinition::create(Root& root, JsonObject const& definition, String const& directory) {
+    auto plan = DungeonPlan::parse(root, definition, directory);
+    if (!plan)
+        return std::unexpected(std::move(plan.error()));
+    if (auto done = (*plan)->load(); !done)
+        return std::unexpected(std::move(done.error()));
+    return (*plan)->definition;
+}
+
+std::expected<std::shared_ptr<DungeonPlan>, StarException>
+DungeonPlan::parse(Root& root, JsonObject const& definition, String const& directory) {
     generation::DetailScope profile(generation::Detail::Parse);
     auto result = std::shared_ptr<DungeonDefinition>(new DungeonDefinition(root));
     result->directory_ = directory;
@@ -1965,66 +2171,35 @@ DungeonDefinition::create(Root& root, JsonObject const& definition, String const
     if (!anchors)
         return std::unexpected(std::move(anchors.error()));
     result->anchors_ = std::move(*anchors);
-    std::optional<std::shared_ptr<dungeon::ImageTileset const>> tileset;
-    if (auto tiles = definition.maybe("tiles")) {
-        auto loaded = dungeon::ImageTileset::create(root, *tiles);
-        if (!loaded)
-            return std::unexpected(std::move(loaded.error()));
-        tileset = std::move(*loaded);
-    }
+    auto plan = std::make_shared<DungeonPlan>();
+    plan->definition = result;
+    plan->palette = definition.maybe("tiles");
     auto partsValue = definition.get("parts");
     if (!partsValue)
         return std::unexpected(std::move(partsValue.error()));
     auto parts = partsValue->get().iterate_array();
     if (!parts)
         return std::unexpected(std::move(parts.error()));
-    // The mutable lookup table dies before publication. Each reader owns
-    // its immutable layouts independently of this definition and its peers.
-    std::shared_ptr<dungeon::TmxTilesets::Cache> layouts;
+    StringMap<std::size_t> indices;
     for (auto const& partJson : *parts) {
-        auto part = parse_part(root, *result, partJson, tileset, layouts);
-        if (!part)
-            return std::unexpected(std::move(part.error()));
-        if (result->parts_.contains((*part)->name()))
+        auto partName = partJson.get<String>("name");
+        if (!partName)
+            return std::unexpected(std::move(partName.error()));
+        if (result->parts_.contains(*partName))
             return std::unexpected(
-                DungeonException::format("Duplicate dungeon part name: {}", (*part)->name()));
-        auto const& partName = (*part)->name();
-        result->parts_.insert(partName, std::move(*part));
+                DungeonException::format("Duplicate dungeon part name: {}", *partName));
+        auto minimum = partJson.opt<float>("minimumThreatLevel");
+        if (!minimum)
+            return std::unexpected(std::move(minimum.error()));
+        auto maximum = partJson.opt<float>("maximumThreatLevel");
+        if (!maximum)
+            return std::unexpected(std::move(maximum.error()));
+        indices.insert(*partName, plan->specs.size());
+        result->parts_.insert(*partName, std::shared_ptr<dungeon::Part const>{});
+        plan->specs.push_back({std::move(*partName), partJson, *minimum, *maximum});
     }
-    // Intersect probe plans in site space. Duplicated names retain their original
-    // sampling weight; a missing part must still fail in pick_anchor().
-    using WidePosition = Vector<std::int64_t, 2>;
-    auto& common = result->commonSiteChecks_;
-    for (auto const& name : result->anchors_) {
-        auto found = result->parts_.find(name);
-        if (found == result->parts_.end()) {
-            common.clear();
-            break;
-        }
-        auto const& anchor = *found->second;
-        auto const origin = WidePosition(anchor.anchor_point());
-        if (common.empty()) {
-            for (auto check : anchor.site_checks()) {
-                auto delta = WidePosition(check.offset) - origin;
-                if (std::in_range<int>(delta.x()) && std::in_range<int>(delta.y()))
-                    common.push_back({Vec2I(delta), check.kind});
-            }
-        } else {
-            auto removed = std::ranges::remove_if(common, [&](auto const& check) {
-                return std::ranges::none_of(anchor.site_checks(), [&](auto const& other) {
-                    return other.kind == check.kind &&
-                           WidePosition(other.offset) - origin == WidePosition(check.offset);
-                });
-            });
-            common.erase(removed.begin(), removed.end());
-        }
-        if (common.empty())
-            break;
-    }
-    // Iterate the completed part map, not the JSON list: bucket order is draw order.
-    for (auto const& entry : result->parts_)
-        for (auto const& connection : entry.second->connections())
-            result->connectorsByValue_[connection->value()].push_back(std::cref(*connection));
+    for (auto const& anchor : result->anchors_)
+        plan->anchors.push_back(indices.value(anchor, plan->specs.size()));
     if (auto gravityJson = result->metadata_.maybe("gravity")) {
         auto gravity = gravityJson->as<float>();
         if (!gravity)
@@ -2037,7 +2212,42 @@ DungeonDefinition::create(Root& root, JsonObject const& definition, String const
             return std::unexpected(std::move(breathable.error()));
         result->breathable_ = *breathable;
     }
-    return result;
+    return plan;
+}
+
+void DungeonDefinition::compile_indexes_() {
+    // A common rejection is only safe once every possible anchor is known.
+    using WidePosition = Vector<std::int64_t, 2>;
+    for (auto const& name : anchors_) {
+        auto found = parts_.find(name);
+        if (found == parts_.end()) {
+            commonSiteChecks_.clear();
+            break;
+        }
+        auto const& anchor = *found->second;
+        auto const origin = WidePosition(anchor.anchor_point());
+        if (commonSiteChecks_.empty()) {
+            for (auto check : anchor.site_checks()) {
+                auto delta = WidePosition(check.offset) - origin;
+                if (std::in_range<int>(delta.x()) && std::in_range<int>(delta.y()))
+                    commonSiteChecks_.push_back({Vec2I(delta), check.kind});
+            }
+        } else {
+            auto removed = std::ranges::remove_if(commonSiteChecks_, [&](auto const& check) {
+                return std::ranges::none_of(anchor.site_checks(), [&](auto const& other) {
+                    return other.kind == check.kind &&
+                           WidePosition(other.offset) - origin == WidePosition(check.offset);
+                });
+            });
+            commonSiteChecks_.erase(removed.begin(), removed.end());
+        }
+        if (commonSiteChecks_.empty())
+            break;
+    }
+    // Iterate the completed part map, not the JSON list: bucket order is draw order.
+    for (auto const& entry : parts_)
+        for (auto const& connection : entry.second->connections())
+            connectorsByValue_[connection->value()].push_back(std::cref(*connection));
 }
 
 JsonObject DungeonDefinition::metadata() const {
@@ -2092,11 +2302,13 @@ int DungeonDefinition::extend_surface_free_space() const {
     return extendSurfaceFreeSpace_;
 }
 
-DungeonGenerator::DungeonGenerator(Root& root, std::shared_ptr<DungeonDefinition const> definition,
-                                   std::uint64_t seed, float threatLevel,
-                                   std::optional<DungeonId> dungeonId)
+DungeonGenerator::DungeonGenerator(Root& root, ContentSnapshot content,
+                                   std::shared_ptr<DungeonPlan> plan, std::uint64_t seed,
+                                   float threatLevel, std::optional<DungeonId> dungeonId)
     : root_(root),
-      def_(std::move(definition)),
+      content_(std::move(content)),
+      plan_(std::move(plan)),
+      def_(plan_->definition),
       rand_(seed),
       threatLevel_(threatLevel),
       dungeonId_(dungeonId) {}
@@ -2105,13 +2317,15 @@ std::expected<DungeonGenerator, StarException>
 DungeonGenerator::create(Root& root, String const& dungeonName, std::uint64_t seed,
                          float threatLevel, std::optional<DungeonId> dungeonId) {
     generation::DetailScope profile(generation::Detail::Lookup);
-    auto definitions = root.content().get<DungeonDefinitions>();
+    auto content = root.content().capture();
+    auto binding = content.bind();
+    auto definitions = content.get<DungeonDefinitions>();
     if (!definitions)
         return std::unexpected(std::move(definitions.error()));
-    auto definition = (*definitions)->get(dungeonName);
-    if (!definition)
-        return std::unexpected(std::move(definition.error()));
-    return DungeonGenerator(root, std::move(*definition), seed, threatLevel, dungeonId);
+    auto plan = (*definitions)->plan_(dungeonName);
+    if (!plan)
+        return std::unexpected(std::move(plan.error()));
+    return DungeonGenerator(root, content, std::move(*plan), seed, threatLevel, dungeonId);
 }
 
 std::expected<std::optional<DungeonBuildResult>, StarException>
@@ -2203,6 +2417,12 @@ DungeonGenerator::build_dungeon(dungeon::Part const& anchor, Vec2I basePos,
                                 dungeon::DungeonGeneratorWriter& writer, bool forcePlacement,
                                 std::optional<dungeon::PlacementScope> const& scope) {
     generation::DetailScope profile(generation::Detail::Assembly);
+    // Connectors can name any part. Seal the complete graph before the
+    // first observable facade call, never half way through painting.
+    if (!anchor.connections().empty()) {
+        if (auto graph = definition(); !graph)
+            return std::unexpected(std::move(graph.error()));
+    }
     writer.reset();
 
     struct Piece {
@@ -2423,23 +2643,26 @@ DungeonGenerator::build_dungeon(dungeon::Part const& anchor, Vec2I basePos,
 
 std::expected<std::optional<std::reference_wrapper<dungeon::Part const>>, StarException>
 DungeonGenerator::pick_anchor() {
-    SmallList<std::reference_wrapper<dungeon::Part const>, 1> validAnchors;
-    validAnchors.reserve(def_->anchors().size());
-    for (auto const& name : def_->anchors()) {
-        auto part = def_->parts().get(name);
-        if (!part)
-            return std::unexpected(std::move(part.error()));
-        auto const& anchor = *part->get();
-        if ((!anchor.minimum_threat_level() || threatLevel_ >= *anchor.minimum_threat_level()) &&
-            (!anchor.maximum_threat_level() || threatLevel_ <= *anchor.maximum_threat_level()))
-            validAnchors.push_back(std::cref(anchor));
+    SmallList<std::size_t, 8> validAnchors;
+    validAnchors.reserve(plan_->anchors.size());
+    for (auto index : plan_->anchors) {
+        if (index == plan_->specs.size())
+            return std::unexpected(DungeonException::format("Missing anchor in dungeon '{}'",
+                                                             def_->name()));
+        auto const& spec = plan_->specs[index];
+        if ((!spec.minimum || threatLevel_ >= *spec.minimum) &&
+            (!spec.maximum || threatLevel_ <= *spec.maximum))
+            validAnchors.push_back(index);
     }
     if (validAnchors.empty())
         return {};
     auto selected = rand_.sample_ref(validAnchors);
     if (!selected)
         return std::unexpected(std::move(selected.error()));
-    return selected->get();
+    auto index = selected->get();
+    if (auto made = plan_->demand(content_, index); !made)
+        return std::unexpected(std::move(made.error()));
+    return std::cref(*def_->parts().find(plan_->specs[index].name)->second);
 }
 
 std::expected<void, StarException>
@@ -2467,8 +2690,17 @@ DungeonDefinition::find_connectable_parts(dungeon::Connector const& connector,
     return {};
 }
 
-DungeonDefinition const& DungeonGenerator::definition() const {
-    return *def_;
+std::expected<std::reference_wrapper<DungeonDefinition const>, StarException>
+DungeonGenerator::definition() const {
+    if (auto made = plan_->demand(content_); !made)
+        return std::unexpected(std::move(made.error()));
+    return std::cref(*def_);
+}
+
+std::span<dungeon::Part::SiteCheck const> DungeonGenerator::common_site_checks() const {
+    if (!plan_->complete.load(std::memory_order_acquire))
+        return {};
+    return def_->common_site_checks();
 }
 
 }  // namespace Star

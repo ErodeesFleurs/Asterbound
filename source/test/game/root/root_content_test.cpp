@@ -335,6 +335,74 @@ const GameTestRegistration
                       EXPECT_FALSE(fixture.root().content().load(K::Count));
                   });
 
+const GameTestRegistration DUNGEON_DEFERRED_RELOAD(
+    "ContentRuntime", "DungeonPlansBindSelectedPartsAndRetireLayoutsOnReload",
+    [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto settings = isolation_settings(fixture.root_settings(), *directory, "first");
+        ASSERT_TRUE(settings);
+        auto source = File::relative_to(*directory, "assets");
+        settings->assetDirectories.clear();
+        settings->assetSources = {source};
+        auto write = [&](String const& path, String const& data) {
+            return File::write_file(data, File::relative_to(source, path));
+        };
+        ASSERT_TRUE(write("preload.config", "[]"));
+        ASSERT_TRUE(write("tiles.json", R"({"tilecount":1,"tileproperties":{"0":{"dungeonid":"7"}}})"));
+        ASSERT_TRUE(write("anchor.json", R"({"width":1,"height":1,"tilewidth":8,"tileheight":8,
+            "tilesets":[{"source":"/tiles.json","firstgid":1}],
+            "layers":[{"type":"tilelayer","name":"front","width":1,"height":1,"data":[1]}]})"));
+        ASSERT_TRUE(write("trial.dungeon", R"({
+            "metadata":{"name":"trial","species":"human","anchor":["near","far","near"]},
+            "parts":[{"name":"near","maximumThreatLevel":2,"rules":[],"def":["tmx","anchor.json"]},
+                     {"name":"far","minimumThreatLevel":3,"rules":[],"def":["tmx","absent.json"]}]})"));
+        ASSERT_TRUE(write("other.dungeon", R"({
+            "metadata":{"name":"other","species":"human","anchor":["only"]},
+            "parts":[{"name":"only","rules":[],"def":["tmx","anchor.json"]}]})"));
+        auto created = Root::create(std::move(*settings));
+        ASSERT_TRUE(created) << created.error().what();
+        auto& root = **created;
+        auto catalog = root.content().get<DungeonDefinitions>();
+        ASSERT_TRUE(catalog);
+        std::array<String, 4> names{"other", "trial", "trial", "unused"};
+        ASSERT_TRUE((*catalog)->prefetch(names));
+        ASSERT_TRUE((*catalog)->get_metadata("trial"));
+        auto near = DungeonGenerator::create(root, "trial", 42, 2, {});
+        ASSERT_TRUE(near);
+        auto chosen = near->pick_anchor();
+        ASSERT_TRUE(chosen && *chosen);
+        EXPECT_EQ((*chosen)->get().name(), "near");
+        EXPECT_EQ((*chosen)->get().modified_offsets().size(), 1u);
+        auto far = DungeonGenerator::create(root, "trial", 42, 3, {});
+        ASSERT_TRUE(far);
+        EXPECT_FALSE(far->pick_anchor());
+        EXPECT_FALSE(near->definition());
+        auto retained = DungeonGenerator::create(root, "other", 42, 1, {});
+        ASSERT_TRUE(retained);
+        ASSERT_TRUE(write("tiles.json", R"({"tilecount":1,"tileproperties":{"0":{}}})"));
+        ASSERT_TRUE(root.reload_changed({"/tiles.json"}));
+        auto current = DungeonGenerator::create(root, "other", 42, 1, {});
+        ASSERT_TRUE(current);
+        auto after = current->pick_anchor();
+        ASSERT_TRUE(after && *after);
+        EXPECT_TRUE((*after)->get().modified_offsets().empty());
+        // First demand from an older generator must still use the old tileset.
+        auto before = retained->pick_anchor();
+        ASSERT_TRUE(before && *before);
+        EXPECT_EQ((*before)->get().modified_offsets().size(), 1u);
+        ASSERT_TRUE(write("absent.json", R"({"width":2,"height":1,"tilewidth":8,"tileheight":8,
+            "tilesets":[],"layers":[]})"));
+        ASSERT_TRUE(root.reload_changed({}));
+        auto repaired = DungeonGenerator::create(root, "trial", 42, 3, {});
+        ASSERT_TRUE(repaired);
+        auto selected = repaired->pick_anchor();
+        ASSERT_TRUE(selected && *selected);
+        EXPECT_EQ((*selected)->get().name(), "far");
+        EXPECT_EQ((*selected)->get().size(), Vec2U(2, 1));
+        ASSERT_TRUE(repaired->definition());
+    });
+
 const GameTestRegistration CONTENT_PATCH_DELTA(
     "ContentRuntime", "SelectiveReloadTracksWarmPatchesScansMissesAndOverrides",
     [](GameTest& fixture) {

@@ -3351,7 +3351,10 @@ std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& con
                                                  currentDungeonId);
                     if (!dungeonGenerator)
                         return std::unexpected(std::move(dungeonGenerator.error()));
-                    auto const& definition = dungeonGenerator->definition();
+                    auto loaded = dungeonGenerator->definition();
+                    if (!loaded)
+                        return std::unexpected(std::move(loaded.error()));
+                    auto const& definition = loaded->get();
                     using Actors = DungeonGeneratorWorld::Actors;
                     auto actors = Actors::Immediate;
                     if (terrestrial) {

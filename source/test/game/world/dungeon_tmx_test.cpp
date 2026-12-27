@@ -244,6 +244,115 @@ const GameTestRegistration SPARSE_TMX_GIDS(
                       "GID 1");
     });
 
+const GameTestRegistration TMX_GID_WIDTHS(
+    "DungeonTmxTest", "WideLayerGidsKeepPrefixesAndDeferMissingTilesUntilVisited",
+    [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto root = tmx_test_root(
+            fixture, *directory,
+            {{"low.json",
+              R"({"tilecount":2,"tileproperties":{"0":{"connector":"a"},"1":{"connector":"b"}}})"},
+             {"high.json",
+              R"({"tilecount":2,"tileproperties":{"0":{"connector":"c"},"1":{"connector":"d"}}})"}});
+        ASSERT_TRUE(root) << root.error().what();
+        auto definition = Json::parse_json(R"({
+          "width":5,"height":1,"tilewidth":8,"tileheight":8,
+          "tilesets":[{"source":"/low.json","firstgid":255},{"source":"/high.json","firstgid":65535}],
+          "layers":[
+            {"type":"tilelayer","name":"front","x":-3,"width":3,"height":1,"data":[255,3758096640,65535]},
+            {"type":"tilelayer","name":"front","x":-3,"y":-2,"width":5,"height":1,
+             "data":[255,256,65535,3758161920,65537]}
+          ]
+        })");
+        ASSERT_TRUE(definition) << definition.error().what();
+        auto map = TmxMap::create(**root, *definition);
+        ASSERT_TRUE(map) << map.error().what();
+
+        using Event = std::pair<Vec2I, String>;
+        std::vector<Event> events;
+        auto collect = [&](Vec2I pos, Tile const& tile) {
+            events.emplace_back(pos, tile.connector ? tile.connector->value : String{});
+            return false;
+        };
+        std::vector<Event> const prefix{{{-3, 0}, "a"}, {{-2, 0}, "b"}, {{-1, 0}, "c"},
+                                        {{-3, 2}, "a"}, {{-2, 2}, "b"}, {{-1, 2}, "c"},
+                                        {{0, 2}, "d"}};
+        auto stop = map->for_each_tile([&](Vec2I pos, Tile const& tile) {
+            collect(pos, tile);
+            return pos == Vec2I(0, 2);
+        });
+        ASSERT_EQ(stop, true);
+        EXPECT_EQ(events, prefix);
+        events.clear();
+        EXPECT_FALSE(map->for_each_tile(collect));
+        EXPECT_EQ(events, prefix);
+        events.clear();
+        for (auto const& event : prefix)
+            ASSERT_EQ(map->for_each_tile_at(event.first, collect), false);
+        EXPECT_FALSE(map->for_each_tile_at({1, 2}, collect));
+        EXPECT_EQ(events, prefix);
+        auto const& layer = map->tile_layers().back();
+        auto direct = layer.get_tile(map->tilesets(), {0, -2});
+        ASSERT_TRUE(direct && direct->get().connector);
+        EXPECT_EQ(direct->get().connector->value, String("d"));
+        EXPECT_FALSE(layer.get_tile(map->tilesets(), {1, -2}));
+    });
+
+const GameTestRegistration SHARED_TMX_LAYOUTS(
+    "DungeonTmxTest", "ConcurrentLayoutsRespectSourceOrderOffsetsAndMapLifetime",
+    [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto root = tmx_test_root(
+            fixture, *directory,
+            {{"a.json", R"({"tilecount":1,"tileproperties":{"0":{"connector":"a"}}})"},
+             {"b.json", R"({"tilecount":1,"tileproperties":{"0":{"connector":"b"}}})"}});
+        ASSERT_TRUE(root) << root.error().what();
+        auto cache = std::make_shared<TmxTilesets::Cache>();
+        auto load = [&](int gid, int x, bool reverse) {
+            JsonArray sources{
+                JsonObject{{"source", reverse ? "/b.json" : "/a.json"}, {"firstgid", gid}},
+                JsonObject{{"source", reverse ? "/a.json" : "/b.json"}, {"firstgid", gid}}};
+            Json layer = JsonObject{{"type", "tilelayer"}, {"name", "front"}, {"x", x},
+                                    {"width", 1}, {"height", 1}, {"data", JsonArray{gid}}};
+            return TmxMap::create(**root,
+                                  JsonObject{{"width", 2}, {"height", 1}, {"tilewidth", 8},
+                                             {"tileheight", 8}, {"tilesets", std::move(sources)},
+                                             {"layers", JsonArray{std::move(layer)}}},
+                                  cache);
+        };
+        auto reversed = load(1, 0, true);
+        ASSERT_TRUE(reversed) << reversed.error().what();
+        std::barrier start(2);
+        auto parallel = [&](int x) {
+            start.arrive_and_wait();
+            return load(1, x, false);
+        };
+        auto other = std::async(std::launch::async, parallel, 1);
+        auto left = parallel(0);
+        auto right = other.get();
+        ASSERT_TRUE(left) << left.error().what();
+        ASSERT_TRUE(right) << right.error().what();
+        EXPECT_EQ(std::addressof(left->tilesets()), std::addressof(right->tilesets()));
+
+        auto matches = [](TmxMap const& map, int x, String const& connector) {
+            return map.for_each_tile([&](Vec2I pos, Tile const& tile) {
+                return pos == Vec2I(x, 0) && tile.connector && tile.connector->value == connector;
+            }) == true;
+        };
+        // Churn the same tilesets through different offsets while holding the old maps.
+        for (int gid = 2; gid <= 100; ++gid) {
+            auto shifted = load(gid, 0, false);
+            ASSERT_TRUE(shifted) << shifted.error().what();
+            ASSERT_TRUE(matches(*shifted, 0, "b"));
+        }
+        cache.reset();
+        EXPECT_TRUE(matches(*left, 0, "b"));
+        EXPECT_TRUE(matches(*right, 1, "b"));
+        EXPECT_TRUE(matches(*reversed, 0, "a"));
+    });
+
 const GameTestRegistration TMX_PROPERTY_PRECEDENCE(
     "DungeonTmxTest", "InheritMixedPropertyFormsAndPreserveWideWireId", [](GameTest& fixture) {
         TestDirectory directory(fixture.root().random());
@@ -1040,7 +1149,9 @@ const GameTestRegistration MICRO_DUNGEON_MASK(
         ASSERT_TRUE(root);
         auto generator = DungeonGenerator::create(**root, "band", 1, 0, {});
         ASSERT_TRUE(generator) << generator.error().what();
-        auto const& parts = generator->definition().parts();
+        auto loaded = generator->definition();
+        ASSERT_TRUE(loaded) << loaded.error().what();
+        auto const& parts = loaded->get().parts();
         auto shore = parts.get("shore"), land = parts.get("land"), wall = parts.get("wall"),
              always = parts.get("always");
         ASSERT_TRUE(shore && land && wall && always);
