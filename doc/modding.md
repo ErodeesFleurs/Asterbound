@@ -76,7 +76,7 @@ Compound assignment, safe navigation, `math.round` and `math.copysign` remain av
 
 | Migration point               | Action or behavior                                                                                                                     |
 | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| Reserved `global`             | Rename the identifier or access the global field with `_ENV["global"]`.                                                                |
+| `global`                      | Asterbound accepts both legacy names (`local global`, `data.global`) and Lua 5.5 declarations (`global foo`, `global function foo()`). |
 | Loop variables                | Asterbound accepts legacy writes to loop controls. For unmodified Lua 5.5, declare a local copy at the start of the loop body.          |
 | Lua 5.3 bytecode              | Rebuild it for the target runtime; do not reuse old bytecode.                                                                          |
 | Finalizers and random numbers | Finalizer errors become warnings; `math.random` sequences may change.                                                                  |

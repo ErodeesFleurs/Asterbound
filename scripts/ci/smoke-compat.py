@@ -175,13 +175,14 @@ def fixtures(tmp):
         probe,
         "/probe.lua",
         r"""
-local labels = {}
+local save = {global = {}}
+local global = save.global
 for k,v in pairs({Alpha=1, Beta=2}) do
   k = k:lower()
-  assert(labels[k] == nil)
-  labels[k] = v
+  assert(global[k] == nil)
+  global[k] = v
 end
-assert(labels.alpha == 1 and labels.beta == 2)
+assert(save["global"].alpha == 1 and save.global.beta == 2)
 assert(assets.bytes('/first.txt') == 'done\r\n' and assets.bytes('/last.txt') == 'done\r\n')
 assert(assets.bytes('/changed.txt') == 'other\r\n' and assets.bytes('/raw.txt') == 'input\r\n')
 assert(sb.jsonEqual(assets.json('/equal.config'), {later=true}))

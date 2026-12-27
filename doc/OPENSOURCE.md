@@ -12,7 +12,8 @@ Project changes retain compound assignment, safe navigation, `math.round`,
 `math.copysign`, 256-byte source descriptions and `max_align_t` userdata alignment.
 Asterbound accepts legacy assignments to loop controls in buffered text scripts
 by compiling writable per-iteration locals. The VM and bytecode format are
-unchanged. The `global` keyword uses Lua 5.5 semantics.
+unchanged. Lua's default `LUA_COMPAT_GLOBAL` setting lets `global` serve as
+both an ordinary name and a declaration keyword.
 The standalone interpreter/compiler and upstream build files are not built.
 
 > The MIT License (MIT)

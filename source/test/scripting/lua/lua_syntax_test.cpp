@@ -191,6 +191,38 @@ TEST(LuaSyntaxTest, LoopCopiesFollowLexicalScopeAndSurviveBytecode) {
         << lua_tostring(state.get(), -1);
 }
 
+TEST(LuaSyntaxTest, GlobalNamesCoexistWithDeclarationsAndLoopCopies) {
+    std::unique_ptr<lua_State, decltype(&lua_close)> state(luaL_newstate(), &lua_close);
+    ASSERT_NE(state.get(), nullptr);
+    luaL_openlibs(state.get());
+    EXPECT_EQ(luaL_dostring(state.get(), R"LUA(
+    global = 3
+    global += 1
+    assert(_ENV["global"] == 4)
+    global assert, ipairs
+    global scale <const> = 2
+    global function scaled(global)
+      return global * scale
+    end
+    local save = {global = {10, 20}}
+    do
+      local global = save.global
+      global[1], global[2] = global[2], global[1]
+      for global, value in ipairs(global) do
+        global -= 1
+        assert(scaled(value) == 40 - global * 20)
+      end
+    end
+    global *
+    save.global[1] += global
+    assert(save["global"][1] == 24 and save.global[2] == 10)
+  )LUA"),
+              LUA_OK)
+        << lua_tostring(state.get(), -1);
+    EXPECT_EQ(luaL_loadstring(state.get(), "global global <const> = 1; global += 1"),
+              LUA_ERRSYNTAX);
+}
+
 TEST(LuaSyntaxTest, CompoundAssignmentHonorsConstDeclarations) {
     std::unique_ptr<lua_State, decltype(&lua_close)> state(luaL_newstate(), &lua_close);
     ASSERT_NE(state.get(), nullptr);

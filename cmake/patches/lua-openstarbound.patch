@@ -441,15 +441,6 @@
  
 --- a/luaconf.h
 +++ b/luaconf.h
-@@ -342,7 +342,7 @@
- @@ LUA_COMPAT_GLOBAL avoids 'global' being a reserved word
- */
- #if !defined(LUA_COMPAT_GLOBAL)
--#define LUA_COMPAT_GLOBAL	1
-+#define LUA_COMPAT_GLOBAL	0
- #endif
- 
- 
 @@ -714,7 +714,7 @@
  ** of a function in debug information.
  ** CHANGE it if you want a different size.
