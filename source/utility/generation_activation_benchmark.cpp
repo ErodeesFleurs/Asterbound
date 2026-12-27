@@ -46,6 +46,15 @@ import star.world_template;
 import star.world_tiles;
 
 using namespace Star;
+
+namespace Star {
+struct WorldServerTestAccess {
+    static WorldStorage& world_storage(WorldServer& world) {
+        return *world.persistence_.storage;
+    }
+};
+}  // namespace Star
+
 namespace {
 using generation::Clock;
 using generation::Stage;
@@ -197,8 +206,24 @@ std::expected<Viewer, StarException> join(Root& root, WorldServer& world, Connec
 }
 
 struct AsyncTotals {
+    struct PositiveRange {
+        std::uint64_t low{}, high{};
+
+        void add(std::uint64_t value) {
+            if (!value)
+                return;
+            if (!low || value < low)
+                low = value;
+            high = std::max(high, value);
+        }
+    };
+
     std::uint64_t submitted{}, committed{}, cancelled{}, repairedCells{}, fallback{}, pendingPeak{},
         yielded{};
+    std::uint64_t abandoned{}, stale{}, evicted{}, bypassed{}, denied{};
+    std::uint64_t cpuNs{}, lostCpuNs{}, timed{}, reused{}, splits{}, shared{};
+    PositiveRange budgetUs, slots;
+    std::uint64_t pendingLast{}, drainCancelled{};
 
     void add(generation::Profile const& tick) {
         submitted += tick.asyncSubmitted;
@@ -208,16 +233,66 @@ struct AsyncTotals {
         fallback += tick.asyncFallback;
         pendingPeak = std::max(pendingPeak, tick.asyncPendingPeak);
         yielded += tick.asyncYielded;
+        abandoned += tick.asyncAbandoned;
+        stale += tick.asyncStale;
+        evicted += tick.asyncEvicted;
+        bypassed += tick.asyncBypassed;
+        denied += tick.asyncDenied;
+        cpuNs += tick.asyncCpuNs;
+        lostCpuNs += tick.asyncLostCpuNs;
+        timed += tick.asyncTimed;
+        reused += tick.asyncReused;
+        splits += tick.asyncSplits;
+        shared += tick.asyncShared;
+        budgetUs.add(tick.asyncBudgetUs);
+        slots.add(tick.asyncSlots);
+    }
+
+    std::uint64_t classified() const {
+        return committed + cancelled + reused;
+    }
+
+    Result drain(WorldServer& world) {
+        // Stopping may join workers. Count their outcomes but keep the wait out of wall_ms.
+        auto before = classified();
+        auto& finalProfile = generation::gProfile.emplace();
+        WorldServerTestAccess::world_storage(world).stop_planning();
+        drainCancelled = finalProfile.asyncCancelled;
+        add(finalProfile);
+        if (classified() != submitted ||
+            cancelled != abandoned + stale + evicted + bypassed + denied ||
+            timed > classified() || lostCpuNs > cpuNs)
+            return std::unexpected(StarException::format(
+                "Inconsistent async generation accounting after drain: {}", fields()));
+        pendingLast = submitted - before;
+        return {};
     }
 
     String fields() const {
         return Star::format("async_submitted,{},async_committed,{},async_cancelled,{},"
                             "async_repaired_cells,{},async_fallback,{},async_pending_peak,{},"
-                            "async_yielded,{}",
+                            "async_yielded,{},async_abandoned,{},async_stale,{},async_evicted,{},"
+                            "async_bypassed,{},async_denied,{},async_cpu_ns,{},async_lost_cpu_ns,{},"
+                            "async_timed,{},async_reused,{},async_splits,{},async_shared,{},"
+                            "async_budget_us_min,{},async_budget_us_max,{},async_slots_min,{},"
+                            "async_slots_max,{},async_pending_last,{},async_drain_cancelled,{},"
+                            "async_classified,{}",
                             submitted, committed, cancelled, repairedCells, fallback, pendingPeak,
-                            yielded);
+                            yielded, abandoned, stale, evicted, bypassed, denied, cpuNs, lostCpuNs,
+                            timed, reused, splits, shared, budgetUs.low, budgetUs.high, slots.low,
+                            slots.high, pendingLast, drainCancelled, classified());
     }
 };
+
+constexpr std::string_view OWNER_COLUMNS =
+    "base_self_ms,micro_self_ms,liquid_self_ms,finalize_self_ms,dungeons_self_ms,"
+    "spawn_search_self_ms,spawn_region_self_ms,async_budget_us,async_slots";
+
+using Ms = std::chrono::duration<double, std::milli>;
+
+double self_ms(generation::Profile const& profile, Stage stage) {
+    return Ms(profile.timings[std::size_t(stage)].self).count();
+}
 
 struct Visit {
     int visible = -1;
@@ -246,7 +321,7 @@ Result measure(Root& root, WorldServer& world, String const& route, std::uint64_
     int wait = 0, maxWait = 0;
     auto dt = root.timing().server_time_step() * root.timing().time_scale();
     if (auto row = Star::print("columns,tick,x,wall_ms,population_self_ms,activated,base,micro,"
-                               "finalize,view_active\n");
+                               "finalize,view_active,{}\n", OWNER_COLUMNS);
         !row)
         return row;
     // Allow queued terrain to catch up after an abrupt jump. Report every
@@ -290,20 +365,25 @@ Result measure(Root& root, WorldServer& world, String const& route, std::uint64_
         }
         async.add(profile);
         activated += details.activatedActors;
-        auto timing = [&](Stage stage) -> auto const& {
-            return profile.timings[std::size_t(stage)];
-        };
-        using Ms = std::chrono::duration<double, std::milli>;
         if (auto row =
-                Star::print("tick,{},{},{},{},{},{},{},{},{}\n", tick, x, Ms(elapsed).count(),
-                            Ms(timing(Stage::Population).self).count(), details.activatedActors,
-                            timing(Stage::Base).calls, timing(Stage::Micro).calls,
-                            timing(Stage::Finalize).calls, int(*active));
+                Star::print("tick,{},{},{},{},{},{},{},{},{},"
+                            "{},{},{},{},{},{},{},{},{}\n",
+                            tick, x, Ms(elapsed).count(), self_ms(profile, Stage::Population),
+                            details.activatedActors, profile.timings[std::size_t(Stage::Base)].calls,
+                            profile.timings[std::size_t(Stage::Micro)].calls,
+                            profile.timings[std::size_t(Stage::Finalize)].calls, int(*active),
+                            self_ms(profile, Stage::Base), self_ms(profile, Stage::Micro),
+                            self_ms(profile, Stage::Liquid), self_ms(profile, Stage::Finalize),
+                            self_ms(profile, Stage::Dungeons), self_ms(profile, Stage::SpawnSearch),
+                            self_ms(profile, Stage::SpawnRegion), profile.asyncBudgetUs,
+                            profile.asyncSlots);
             !row)
             return row;
         if (tick >= travel + 60 && *active)
             break;
     }
+    if (auto drained = async.drain(world); !drained)
+        return drained;
 
     // Disk variants retain the brush seeds even after movement or a sector reload.
     unsigned live = 0, duplicates = 0, preheated = 0;
@@ -429,7 +509,8 @@ Result measure_multi(Root& root, WorldServer& world, std::optional<String> const
         !row)
         return row;
     if (auto row = Star::print("columns,tick,live,wall_ms,base_tiles,border_tiles,micro,finalize,"
-                               "activated,center_ready_mask,view_ready_mask\n");
+                               "activated,center_ready_mask,view_ready_mask,population_self_ms,{}\n",
+                               OWNER_COLUMNS);
         !row)
         return row;
 
@@ -480,7 +561,7 @@ Result measure_multi(Root& root, WorldServer& world, std::optional<String> const
         auto& details = generation::gDetails.emplace();
         auto before = Clock::now();
         auto updated = world.update(dt);
-        double ms = std::chrono::duration<double, std::milli>(Clock::now() - before).count();
+        double ms = Ms(Clock::now() - before).count();
         if (!updated)
             return updated;
         ++ticks;
@@ -523,11 +604,19 @@ Result measure_multi(Root& root, WorldServer& world, std::optional<String> const
         }
         async.add(profile);
         peakWaiting = std::max(peakWaiting, waiting);
-        if (auto row = Star::print("tick,{},{},{},{},{},{},{},{},{},{}\n", tick, live, ms,
-                                   profile.baseTiles, profile.borderTiles,
-                                   profile.timings[std::size_t(Stage::Micro)].calls,
-                                   profile.timings[std::size_t(Stage::Finalize)].calls,
-                                   details.activatedActors, centers, views);
+        if (auto row =
+                Star::print("tick,{},{},{},{},{},{},{},{},{},{},{},"
+                            "{},{},{},{},{},{},{},{},{}\n",
+                            tick, live, ms, profile.baseTiles, profile.borderTiles,
+                            profile.timings[std::size_t(Stage::Micro)].calls,
+                            profile.timings[std::size_t(Stage::Finalize)].calls,
+                            details.activatedActors, centers, views,
+                            self_ms(profile, Stage::Population),
+                            self_ms(profile, Stage::Base), self_ms(profile, Stage::Micro),
+                            self_ms(profile, Stage::Liquid), self_ms(profile, Stage::Finalize),
+                            self_ms(profile, Stage::Dungeons), self_ms(profile, Stage::SpawnSearch),
+                            self_ms(profile, Stage::SpawnRegion), profile.asyncBudgetUs,
+                            profile.asyncSlots);
             !row)
             return row;
         if (tick >= finalJump + 60 && waiting == 0) {
@@ -535,6 +624,8 @@ Result measure_multi(Root& root, WorldServer& world, std::optional<String> const
             break;
         }
     }
+    if (auto drained = async.drain(world); !drained)
+        return drained;
     for (int i = 0; i < observers; ++i) {
         auto const& stat = stats[i];
         auto const& viewer = viewers[i];

@@ -20,6 +20,7 @@ import star.vector;
 
 import star.content_runtime;
 import star.dungeon_generator;
+import star.generation_profile;
 import star.player;
 import star.root;
 import star.spawner;
@@ -313,9 +314,32 @@ WorldServer::WorldPersistence::region_active(RectI const& region) {
     return true;
 }
 
+void WorldServer::WorldPersistence::observe_tick(std::chrono::steady_clock::duration elapsed,
+                                                  std::chrono::duration<double> interval) {
+    if (!adaptive_generation())
+        return;
+    // Charge the whole turn, including replication. Back off by a quarter on a
+    // miss, but restore only one sixteenth per turn with at least 10% to spare.
+    if (elapsed > interval)
+        terrainShare_ = std::max(FULL_SHARE / 4, terrainShare_ * 3 / 4);
+    else if (elapsed <= interval * 0.9 && terrainShare_ < FULL_SHARE)
+        ++terrainShare_;
+}
+
+std::chrono::steady_clock::duration WorldServer::WorldPersistence::terrain_allowance(
+    std::chrono::steady_clock::duration headroom) const {
+    using Duration = std::chrono::steady_clock::duration;
+    auto available = std::clamp<Duration>(headroom, Duration::zero(), generationBudget);
+    if (!adaptive_generation() || terrainShare_ == FULL_SHARE ||
+        available <= std::chrono::microseconds(1))
+        return available;
+    return std::max<Duration>(std::chrono::microseconds(1), available * terrainShare_ / FULL_SHARE);
+}
+
 std::expected<void, StarException>
 WorldServer::WorldPersistence::update(WorldServer& world,
-                                      std::chrono::steady_clock::time_point tickStart) {
+                                      std::chrono::steady_clock::time_point tickStart,
+                                      std::chrono::duration<double> interval) {
     using Timer = std::chrono::steady_clock;
     using View = WorldStorage::GenerationView;
     using Interest = WorldStorage::Interest;
@@ -344,9 +368,14 @@ WorldServer::WorldPersistence::update(WorldServer& world,
     bool const live = generationBudget.count() != 0;
     // Reserve the end of the tick for removal, replies and replication.
     auto now = Timer::now();
-    auto allowance = std::chrono::duration<double>(world.services().timing.server_time_step() * 0.8);
-    auto deadline = std::min(now + generationBudget,
-                             tickStart + std::chrono::duration_cast<Timer::duration>(allowance));
+    auto headroom = std::chrono::duration_cast<Timer::duration>(interval * 0.8) - (now - tickStart);
+    auto allowance = terrain_allowance(headroom);
+    auto deadline = now + allowance;
+    if (generation::gProfile)
+        generation::gProfile->asyncBudgetUs =
+            adaptive_generation() ? std::chrono::duration_cast<std::chrono::microseconds>(allowance)
+                                        .count()
+                                  : 0;
     bool spare = live && deadline > now + std::chrono::microseconds(500) &&
                  (!world.replication_.clients.empty() || storage->pending_arrival(now)) &&
                  storage->spare_capacity();
@@ -372,6 +401,9 @@ WorldServer::WorldPersistence::update(WorldServer& world,
             std::rotate(views.begin(), views.begin() + firstViewer % views.size(), views.end());
             ++firstViewer;
         }
+
+        if (live && asyncGeneration)
+            storage->tune_prediction(std::span<View>(views));
 
         WorldStorage::GenerationPriorityPositions predictions;
         for (auto const& view : views) {

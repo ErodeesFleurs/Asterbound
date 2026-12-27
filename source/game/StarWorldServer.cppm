@@ -641,14 +641,24 @@ private:
         [[nodiscard]] std::expected<WorldChunks, StarException>
         read_chunks(WorldServer const& world, ContentSnapshot const& content);
 
+        bool adaptive_generation() const {
+            return asyncGeneration && generationBudget.count() != 0;
+        }
+        void observe_tick(std::chrono::steady_clock::duration elapsed,
+                          std::chrono::duration<double> interval);
+        [[nodiscard]] std::chrono::steady_clock::duration
+        terrain_allowance(std::chrono::steady_clock::duration headroom) const;
         [[nodiscard]] std::expected<void, StarException>
-        update(WorldServer& world, std::chrono::steady_clock::time_point tickStart);
+        update(WorldServer& world, std::chrono::steady_clock::time_point tickStart,
+               std::chrono::duration<double> interval);
         [[nodiscard]] std::expected<bool, StarException>
         signal_region(RectI const& region, bool generatingDungeon,
                       WorldStorage::Interest interest = WorldStorage::Interest::Required);
         [[nodiscard]] std::expected<void, StarException> generate_region(RectI const& region);
         [[nodiscard]] std::expected<bool, StarException> region_active(RectI const& region);
     private:
+        static constexpr int FULL_SHARE = 16;
+        int terrainShare_ = FULL_SHARE;
         bool closeAttempted_ = false;
         bool initialized_ = false;
     };

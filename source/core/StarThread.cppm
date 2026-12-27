@@ -53,6 +53,8 @@ public:
     }
     // Wait against a monotonic deadline with a shorter, platform-specific tail.
     static void sleep_precise(std::uint64_t millis);
+    // Per-thread user + kernel time. Unlike elapsed time this excludes descheduling.
+    [[nodiscard]] static std::optional<std::chrono::nanoseconds> cpu_time() noexcept;
 
     template <typename Function, typename... Args>
     requires thread_invocable<Function, Args...>

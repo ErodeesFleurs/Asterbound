@@ -6,6 +6,16 @@ import star.format;
 
 namespace Star {
 
+std::optional<std::chrono::nanoseconds> Thread::cpu_time() noexcept {
+    FILETIME created, exited, kernel, user;
+    if (!GetThreadTimes(GetCurrentThread(), &created, &exited, &kernel, &user))
+        return {};
+    auto ticks = [](FILETIME time) {
+        return (std::uint64_t(time.dwHighDateTime) << 32) | time.dwLowDateTime;
+    };
+    return std::chrono::nanoseconds(100 * (ticks(kernel) + ticks(user)));
+}
+
 static DWORD WINAPI run_thread(void* data) {
     unsigned long exceptionStackSize = 131072;
     SetThreadStackGuarantee(&exceptionStackSize);

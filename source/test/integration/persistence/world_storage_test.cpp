@@ -34,11 +34,11 @@ import star.tile_sector_array;
 import star.world_parameters;
 import star.celestial_parameters;
 import star.world_layout;
- import star.world_tiles;
- import star.container_object;
- import star.item;
- import star.item_bag;
- import star.item_descriptor;
+import star.world_tiles;
+import star.container_object;
+import star.item;
+import star.item_bag;
+import star.item_descriptor;
 import star.tile_entity;
 import star.biome;
 import star.biome_placement;
@@ -456,8 +456,9 @@ const GameTestRegistration DUNGEON_ACTOR_LIFECYCLE(
             auto planned = dungeon.spawn_npc(wrapped, npc);
             ASSERT_TRUE(planned) << planned.error().what();
             auto patrol = npc;
-            patrol.set("parameters", JsonObject{{"scriptConfig", JsonObject{
-                {"guard", JsonObject{{"patrolDistance", 5}}}}}});
+            patrol.set("parameters",
+                       JsonObject{{"scriptConfig",
+                                   JsonObject{{"guard", JsonObject{{"patrolDistance", 5}}}}}});
             ASSERT_TRUE(dungeon.spawn_npc(Vec2F(pos + Vec2I{1, 0}), patrol));
             auto shop = npc;
             auto tuning = Json::parse_json(R"({"scriptConfig":{
@@ -494,8 +495,10 @@ const GameTestRegistration DUNGEON_ACTOR_LIFECYCLE(
             EXPECT_EQ(world->get_property("questgiver"), Json(1));
             EXPECT_NE(storage.entity_map()->unique_entity_id("questgiver"), NULL_ENTITY_ID);
             auto bespoke = npc;
-            bespoke.set("parameters", JsonObject{{"scriptConfig", JsonObject{
-                {"guard", JsonObject{{"patrolDistance", 3}, {"customQuest", true}}}}}});
+            bespoke.set("parameters",
+                        JsonObject{{"scriptConfig",
+                                    JsonObject{{"guard", JsonObject{{"patrolDistance", 3},
+                                                                    {"customQuest", true}}}}}});
             ASSERT_TRUE(dungeon.spawn_npc(Vec2F(pos + Vec2I{-2, 0}), bespoke));
             EXPECT_EQ(world->get_property("patrol3"), Json(1));
         }
@@ -560,18 +563,21 @@ const GameTestRegistration DUNGEON_RESIDENT_FAILURES(
         ASSERT_TRUE(File::write_file(String(R"({
             "type":"brokenresident", "baseType":"villager", "keepAlive":false,
             "movementParameters":{"walkSpeed":"invalid"}
-        })"), File::relative_to(overlay, "resident.npctype")));
+        })"),
+                                     File::relative_to(overlay, "resident.npctype")));
         ASSERT_TRUE(File::write_file(String(R"({
             "type":"brokenmonster", "categories":["brokenmonster"], "parts":[],
             "animation":"resident.animation",
             "baseParameters":{"scripts":[], "scale":1, "metaBoundBox":[0,0,1,1],
               "mouthOffset":[0,0], "feetOffset":[0,0], "statusSettings":{},
               "selfDamagePoly":[[0,0],[1,0],[0,1]]}
-        })"), File::relative_to(overlay, "resident.monstertype")));
+        })"),
+                                     File::relative_to(overlay, "resident.monstertype")));
         ASSERT_TRUE(File::write_file(String(R"({
             "animatedParts":{"stateTypes":{"movement":{"default":"idle",
               "states":{"idle":{"frames":0,"cycle":1}}}},"parts":{}}
-        })"), File::relative_to(overlay, "resident.animation")));
+        })"),
+                                     File::relative_to(overlay, "resident.animation")));
         auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
         ASSERT_TRUE(root) << root.error().what();
         auto created = create_scheduling_world(**root);
@@ -583,8 +589,10 @@ const GameTestRegistration DUNGEON_RESIDENT_FAILURES(
         ASSERT_TRUE(sector);
         auto pos = lifecycle_sector_probe(*sector);
         ASSERT_TRUE(storage.load_sector(*sector));
-        JsonObject const npc{{"kind", "npc"}, {"species", "human"},
-                             {"typeName", "brokenresident"}, {"seed", 1923}};
+        JsonObject const npc{{"kind", "npc"},
+                             {"species", "human"},
+                             {"typeName", "brokenresident"},
+                             {"seed", 1923}};
         JsonObject const monster{{"kind", "monster"}, {"typeName", "brokenmonster"}, {"seed", 9}};
         JsonObject const valid{{"kind", "monster"}, {"typeName", "poptop"}, {"seed", 321}};
         DungeonGeneratorWorld live(world, false);
@@ -633,6 +641,64 @@ const GameTestRegistration DUNGEON_RESIDENT_FAILURES(
         ASSERT_EQ(ids.size(), 1u);
         EXPECT_EQ(world.entity(ids.front())->position(), last);
     });
+
+const GameTestRegistration GENERATION_FEEDBACK("WorldGeneration",
+                                               "OverrunsReduceOnlyThisWorldAndRecoverWithSpareTime",
+                                               [](GameTest&) {
+                                                   using namespace std::chrono_literals;
+                                                   WorldServerTestAccess::Persistence busy, quiet;
+                                                   busy.generationBudget = quiet.generationBudget =
+                                                       6ms;
+                                                   busy.observe_tick(22ms, 20ms);
+                                                   auto reduced = busy.terrain_allowance(12ms);
+                                                   EXPECT_LT(reduced, 6ms);
+                                                   EXPECT_GT(reduced, 0us);
+                                                   EXPECT_EQ(quiet.terrain_allowance(12ms), 6ms);
+                                                   EXPECT_LT(busy.terrain_allowance(2ms), 2ms);
+                                                   EXPECT_EQ(busy.terrain_allowance(-1ms), 0us);
+
+                                                   busy.observe_tick(19ms, 20ms);
+                                                   EXPECT_EQ(busy.terrain_allowance(12ms), reduced);
+                                                   for (int i = 0; i < 32; ++i)
+                                                       busy.observe_tick(80ms, 20ms);
+                                                   auto floor = busy.terrain_allowance(12ms);
+                                                   EXPECT_GT(floor, 0us);
+                                                   EXPECT_LT(floor, reduced);
+                                                   busy.observe_tick(5ms, 20ms);
+                                                   EXPECT_GT(busy.terrain_allowance(12ms), floor);
+                                                   EXPECT_LT(busy.terrain_allowance(12ms), 6ms);
+                                                   for (int i = 0; i < 32; ++i)
+                                                       busy.observe_tick(5ms, 20ms);
+                                                   EXPECT_EQ(busy.terrain_allowance(12ms), 6ms);
+                                                   EXPECT_EQ(busy.terrain_allowance(2ms), 2ms);
+                                               });
+
+const GameTestRegistration
+    GENERATION_FEEDBACK_DISABLED("WorldGeneration",
+                                 "ReplayAndSynchronousTicksBypassTerrainFeedback", [](GameTest&) {
+                                     using namespace std::chrono_literals;
+                                     WorldServerTestAccess::Persistence state;
+                                     state.generationBudget = 4ms;
+                                     state.observe_tick(12ms, 10ms);
+                                     auto reduced = state.terrain_allowance(6ms);
+                                     ASSERT_LT(reduced, 4ms);
+
+                                     state.asyncGeneration = false;
+                                     state.observe_tick(12ms, 10ms);
+                                     EXPECT_EQ(state.terrain_allowance(6ms), 4ms);
+                                     EXPECT_EQ(state.terrain_allowance(2ms), 2ms);
+                                     state.asyncGeneration = true;
+                                     EXPECT_EQ(state.terrain_allowance(6ms), reduced);
+
+                                     // WorldReplayAccess temporarily clears the cap, not the async flag.
+                                     state.generationBudget = 0us;
+                                     state.observe_tick(1ms, 10ms);
+                                     EXPECT_EQ(state.terrain_allowance(6ms), 0us);
+                                     state.generationBudget = 4ms;
+                                     EXPECT_EQ(state.terrain_allowance(6ms), reduced);
+                                     state.generationBudget = 1us;
+                                     EXPECT_EQ(state.terrain_allowance(6ms), 1us);
+                                 });
 
 const GameTestRegistration DUNGEON_ACTOR_SLICES(
     "WorldGeneration", "SharedPopulationBudgetResumesAcrossWarpAndPartialSave",
@@ -1546,8 +1612,8 @@ const GameTestRegistration PARALLEL_BASE_TILES_PURE_PRECOMPUTE(
         (*world)->world_template()->set_world_layout(std::move(*replacement));
         generation::gProfile.emplace();
         auto stopProfile = make_scope_exit([] { generation::gProfile.reset(); });
-        ASSERT_TRUE(generator.generate_sector_level(storage, sector,
-                                                    SectorGenerationLevel::MicroDungeons));
+        ASSERT_TRUE(
+            generator.generate_sector_level(storage, sector, SectorGenerationLevel::MicroDungeons));
         auto finalized =
             generator.generate_sector_level(storage, sector, SectorGenerationLevel::Finalize);
         ASSERT_TRUE(finalized) << finalized.error().what();
@@ -1604,11 +1670,15 @@ const GameTestRegistration MICRO_DUNGEON_SECTOR_CROSSINGS(
         ASSERT_TRUE(dirt && stone);
 
         constexpr int WIDTH = 768, HEIGHT = 1024, Y = 144;
-        auto distribution = BiomeItemDistribution::create(
-            root, JsonObject{{"type", "microdungeon"},
-                             {"microdungeons", JsonArray{"asterboundTestCrossing"}},
-                             {"distribution", JsonObject{{"type", "periodic"}, {"modulus", 256}}}},
-            42);
+        auto distribution =
+            BiomeItemDistribution::create(root,
+                                          JsonObject{{"type", "microdungeon"},
+                                                     {"microdungeons",
+                                                      JsonArray{"asterboundTestCrossing"}},
+                                                     {"distribution",
+                                                      JsonObject{{"type", "periodic"},
+                                                                 {"modulus", 256}}}},
+                                          42);
         ASSERT_TRUE(distribution) << distribution.error().what();
         auto assets = root.assets();
         ASSERT_TRUE(assets) << assets.error().what();
@@ -1636,14 +1706,17 @@ const GameTestRegistration MICRO_DUNGEON_SECTOR_CROSSINGS(
                                                      {"baseHeight", Y},
                                                      {"seed", 42},
                                                      {"commonality", 1}}}};
-        JsonObject layer{{"yStart", 0}, {"boundaries", JsonArray{}},
+        JsonObject layer{{"yStart", 0},
+                         {"boundaries", JsonArray{}},
                          {"cells", JsonArray{region.to_json()}}};
-        auto layout = WorldLayout::create(
-            root, JsonObject{{"worldSize", JsonArray{WIDTH, HEIGHT}},
-                             {"biomes", JsonArray{std::move(*stored)}},
-                             {"terrainSelectors", JsonArray{std::move(terrain)}},
-                             {"layers", JsonArray{std::move(layer)}},
-                             {"regionBlending", 1}, {"playerStartSearchRegions", JsonArray{}}});
+        auto layout =
+            WorldLayout::create(root,
+                                JsonObject{{"worldSize", JsonArray{WIDTH, HEIGHT}},
+                                           {"biomes", JsonArray{std::move(*stored)}},
+                                           {"terrainSelectors", JsonArray{std::move(terrain)}},
+                                           {"layers", JsonArray{std::move(layer)}},
+                                           {"regionBlending", 1},
+                                           {"playerStartSearchRegions", JsonArray{}}});
         ASSERT_TRUE(layout) << layout.error().what();
 
         // The third candidate overlaps a player's background block at its far right.
@@ -1729,7 +1802,8 @@ const GameTestRegistration MICRO_DUNGEON_SECTOR_CROSSINGS(
             // A cold owner consumes two levels. Two more siblings each get
             // base + micro; the owner must not seal or finalize yet.
             ASSERT_TRUE(storage.generate_queue(6));
-            EXPECT_EQ(storage.sector_generation_level(middle), SectorGenerationLevel::MicroDungeons);
+            EXPECT_EQ(storage.sector_generation_level(middle),
+                      SectorGenerationLevel::MicroDungeons);
             EXPECT_EQ(generation::gProfile->waveSectors, 2u);
             EXPECT_EQ(generation::gProfile->microHits, 2u);
             ASSERT_TRUE(storage.generate_queue(std::nullopt));
@@ -1739,6 +1813,25 @@ const GameTestRegistration MICRO_DUNGEON_SECTOR_CROSSINGS(
             ASSERT_TRUE(block && *block);
             (*block)->get().background = *dirt;
             (*block)->get().dungeonId = CONSTRUCTION_DUNGEON_ID;
+            if (!neighborFirst) {
+                // Both natural trials hit the protected block. An expired
+                // slice must stop after the first rejection, then resume at
+                // the second without repeating the first or painting a house.
+                WorldGenerator generator(world);
+                std::array pair{side(storage, 256, false), side(storage, 256, true)};
+                ASSERT_TRUE(storage.load_sector(pair.front()));
+                ASSERT_TRUE(generator.generate_base_wave(storage, pair));
+                auto deadline = generation::Clock::time_point::min();
+                auto first = generator.advance_micro_dungeons(storage, pair.front(), deadline);
+                ASSERT_TRUE(first) << first.error().what();
+                EXPECT_FALSE(*first);
+                EXPECT_EQ(storage.tile_array()->tile(construction).background, *dirt);
+                auto second = generator.advance_micro_dungeons(storage, pair.front(), deadline);
+                ASSERT_TRUE(second) << second.error().what();
+                EXPECT_TRUE(*second);
+                EXPECT_EQ(storage.tile_array()->tile(construction).dungeonId,
+                          CONSTRUCTION_DUNGEON_ID);
+            }
             ASSERT_TRUE(storage.activate_sector(side(storage, 256, neighborFirst)));
             // Do not explicitly activate the opposite halves until after saving.
             ASSERT_NO_FATAL_FAILURE(verify(world, true));

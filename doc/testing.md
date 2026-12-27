@@ -463,7 +463,20 @@ Check `complete`, `reload,verified_tiles,4` and the four surviving viewers.
 `async_pending_peak` includes cancelled tasks awaiting retirement (limit 12).
 `async_committed` counts applied base sectors, `async_repaired_cells` counts
 non-pristine cells within them, and `async_yielded` counts deferred turns, not
-blocked worker time. A submitted sector can still be pending at the last tick.
+blocked worker time. `async_reused` counts late candidate lists retained after
+synchronous base demand. `async_shared` counts duplicate ring requests avoided
+within a planning turn, not unique sectors. `async_splits` counts turns stopped
+before a microdungeon stage or between rejected natural trials.
+
+`async_pending_last` is measured before an untimed final drain. After the drain,
+`async_classified` must equal `async_submitted`. Cancelled work is grouped by
+first reason: `abandoned` (interest, unload or shutdown), `stale` (template or
+content changed), `evicted` (window, expiry or pressure), `bypassed` (demand
+already covered it), `denied` (no lane or unusable result). `async_cpu_ns` sums
+worker thread CPU over `async_timed` sampled jobs. `async_lost_cpu_ns` is the
+cancelled subset, an upper bound on waste because some pages may have been
+reused. Neither value is elapsed time. Tick rows include owner stage self times,
+terrain allowance and slot target. Summary ranges exclude zero (inactive) turns.
 
 ### Choosing a workload
 

@@ -141,10 +141,11 @@ public:
     void enable_tile_batches() {
         tileBatches_ = true;
     }
-    [[nodiscard]] std::expected<void, StarException>
-    write_materials(WorldGeometry const& geometry, TileLayers const& layers, TileLayer layer) override;
-    [[nodiscard]] std::expected<void, StarException>
-    write_mods(WorldGeometry const& geometry, TileLayers const& layers) override;
+    [[nodiscard]] std::expected<void, StarException> write_materials(WorldGeometry const& geometry,
+                                                                     TileLayers const& layers,
+                                                                     TileLayer layer) override;
+    [[nodiscard]] std::expected<void, StarException> write_mods(WorldGeometry const& geometry,
+                                                                TileLayers const& layers) override;
     [[nodiscard]] std::expected<void, StarException>
     write_dungeon_ids(Map<Vec2I, DungeonId> const& ids) override;
 
@@ -251,12 +252,16 @@ public:
     WorldGenerator(WorldServer& server);
     ~WorldGenerator() override;
 
+    std::size_t plan_capacity() const override;
     bool plan_sectors(WorldStorage const& storage, std::span<Sector const> wanted,
                       std::uint64_t publication) override;
     BasePlan consume_plan(WorldStorage& storage, Sector sector, std::uint64_t publication,
                           bool idle) override;
     void cancel_plan(Sector sector) override;
     void stop_planning() override;
+    [[nodiscard]] std::expected<bool, StarException>
+    advance_micro_dungeons(WorldStorage& storage, Sector sector,
+                           std::chrono::steady_clock::time_point deadline) override;
 
     [[nodiscard]] std::expected<List<Sector>, StarException>
     generation_dependencies(WorldStorage const& storage, Sector const& sector,
@@ -308,6 +313,7 @@ private:
         std::optional<Set<Vec2I>> modifiedTiles;
         std::size_t nextTile = 0;
         bool painted = false;
+        bool paused = false;
     };
 
     struct ActiveMicroDungeonSector {
@@ -322,6 +328,7 @@ private:
         List<MicroDungeonFactory::Layout> layouts{};
         std::uint64_t publication{};
         std::weak_ptr<WorldTemplate const> source{};
+        std::size_t nextTrial = 0;
     };
     // Pure hints only. Missing, stale or evicted entries use the ordinary stage.
     HashLruCache<Sector, Candidates> candidates_{32};
@@ -333,14 +340,15 @@ private:
     [[nodiscard]] std::expected<void, StarException>
     prepare_tiles_(ContentSnapshot const& content, WorldStorage& worldStorage,
                    std::span<Sector const> sectors);
-    [[nodiscard]] std::expected<void, StarException>
-    generate_micro_dungeons_(WorldStorage& worldStorage, Sector const& sector);
+    void bypass_plan_(Sector sector);
+    void reuse_late_plan_(Sector sector);
     [[nodiscard]] std::expected<void, StarException>
     collect_micro_dungeon_trials_(WorldTemplate const& worldTemplate, RectI const& sectorTiles,
                                   MicroDungeonProgress& progress) const;
     [[nodiscard]] std::expected<void, StarException>
     run_micro_dungeon_trials_(WorldStorage& storage, WorldTemplate const& worldTemplate,
-                              RectI const& sectorTiles, MicroDungeonProgress& progress);
+                              RectI const& sectorTiles, MicroDungeonProgress& progress,
+                              std::chrono::steady_clock::time_point deadline);
     [[nodiscard]] std::expected<void, StarException>
     generate_cave_liquid_(ContentSnapshot const& content, WorldStorage& worldStorage,
                           Sector const& sector);

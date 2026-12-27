@@ -166,7 +166,8 @@ and stop under memory or storage pressure. The fidelity level cap applies to
 each turn. `0` restores fixed-cadence generation without terrain prediction.
 
 This is not a hard frame-time limit. A scheduled turn can finish one generation
-step even when out of time, and a running step or parallel batch is never split.
+step even when out of time. Natural microdungeon searches can pause after a
+rejected site, but a building being painted is never split between ticks.
 Changing direction or leaving drops unneeded camera requests, not explicit
 script requests or completed terrain. Synchronous region generation does not
 use this budget. Dungeon residents have their own budget below.
@@ -183,6 +184,12 @@ before applying a sector. Placement, entity creation and script callbacks stay
 on the world thread. Set it to `false` to keep predictive scheduling but compute
 the sectors synchronously. Fixed cadence (`worldGenerationBudgetUs: 0`), replay
 and direct synchronous generation do not depend on background completion.
+
+In asynchronous mode the budget is a ceiling. A world that exceeds its tick
+interval reduces the terrain share (down to one quarter) and restores it
+gradually when updates finish early. Players share the same background work
+for overlapping views. The server shortens the prediction distance when
+recent plans often go unused; this does not change the visible window.
 
 ## Dungeon inhabitants
 

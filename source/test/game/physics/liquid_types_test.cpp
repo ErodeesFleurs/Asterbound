@@ -324,8 +324,7 @@ const GameTestRegistration CAVE_LIQUID_ERRORS(
     });
 
 const GameTestRegistration CAVE_LIQUID_OWNER_WINDOW(
-    "WorldStorageGeneration", "DryBordersSettleOnlyReachableBuildingOwners",
-    [](GameTest& fixture) {
+    "WorldStorageGeneration", "DryBordersSettleOnlyReachableBuildingOwners", [](GameTest& fixture) {
         with_cave_liquid(fixture, {224, 224}, [](CaveLiquidFixture& cave) {
             using Level = SectorGenerationLevel;
             ASSERT_TRUE(cave.set_layout(0.0f));
@@ -354,7 +353,7 @@ const GameTestRegistration CAVE_LIQUID_INCOMING(
             with_cave_liquid(fixture, {224, 224}, [&](CaveLiquidFixture& cave) {
                 using Level = SectorGenerationLevel;
                 WorldStorage::Sector const target{3, 3}, source{3, 4};
-                ASSERT_TRUE(cave.set_layout(2.0f)); // Grid points at (100, 100) and (100, 150).
+                ASSERT_TRUE(cave.set_layout(2.0f));  // Grid points at (100, 100) and (100, 150).
                 for (int y = 126; y < 150; ++y)
                     cave.tile({100, y}).foreground = EMPTY_MATERIAL_ID;
                 if (sourceFirst)
@@ -374,20 +373,20 @@ const GameTestRegistration CAVE_LIQUID_INCOMING(
         }
     });
 
-const GameTestRegistration CAVE_LIQUID_SEALED(
-    "WorldStorageGeneration", "LaterSourceCannotFloodAnExcavatedSealedWall",
-    [](GameTest& fixture) {
-        with_cave_liquid(fixture, {224, 224}, [](CaveLiquidFixture& cave) {
-            ASSERT_TRUE(cave.set_layout(2.0f));
-            ASSERT_TRUE(cave.storage.activate_sector({3, 3}));
-            EXPECT_EQ(cave.storage.sector_generation_level({3, 4}),
-                      SectorGenerationLevel::MicroDungeons);
-            for (int y = 126; y < 150; ++y)
-                cave.tile({100, y}).foreground = EMPTY_MATERIAL_ID;
-            ASSERT_TRUE(cave.storage.activate_sector({3, 4}));
-            cave.expect_tile({100, 127}, 0, EMPTY_MATERIAL_ID);
-        });
-    });
+const GameTestRegistration
+    CAVE_LIQUID_SEALED("WorldStorageGeneration", "LaterSourceCannotFloodAnExcavatedSealedWall",
+                       [](GameTest& fixture) {
+                           with_cave_liquid(fixture, {224, 224}, [](CaveLiquidFixture& cave) {
+                               ASSERT_TRUE(cave.set_layout(2.0f));
+                               ASSERT_TRUE(cave.storage.activate_sector({3, 3}));
+                               EXPECT_EQ(cave.storage.sector_generation_level({3, 4}),
+                                         SectorGenerationLevel::MicroDungeons);
+                               for (int y = 126; y < 150; ++y)
+                                   cave.tile({100, y}).foreground = EMPTY_MATERIAL_ID;
+                               ASSERT_TRUE(cave.storage.activate_sector({3, 4}));
+                               cave.expect_tile({100, 127}, 0, EMPTY_MATERIAL_ID);
+                           });
+                       });
 
 const GameTestRegistration ASYNC_TERRAIN(
     "WorldStorageGeneration", "PendingBaseYieldsThenRepairsOnlyPaintedCells",
@@ -409,8 +408,10 @@ const GameTestRegistration ASYNC_TERRAIN(
             ASSERT_TRUE(cpu && workers);
             auto& stats = generation::gProfile.emplace();
             auto reset = make_scope_exit([] { generation::gProfile.reset(); });
-            WorldStorage::GenerationSlice slice{{}, std::chrono::steady_clock::time_point::max(),
-                                                 true, true};
+            WorldStorage::GenerationSlice slice{{},
+                                                std::chrono::steady_clock::time_point::max(),
+                                                true,
+                                                true};
             {
                 // No compute lane can finish a plan in this owner turn.
                 std::counting_semaphore<> entered{0}, release{0};
@@ -459,6 +460,15 @@ const GameTestRegistration ASYNC_TERRAIN(
             }
             ASSERT_TRUE(storage.generate_queue(1, {}, {}, true, slice));
             ASSERT_EQ(storage.sector_generation_level(key), SectorGenerationLevel::BaseTiles);
+            // The worker missed the second viewer's base deadline. Its
+            // candidate list is still useful after synchronous base demand.
+            WorldStorage::Sector const other{2, 0};
+            ASSERT_TRUE(cave.generator.generate_sector_level(storage, other,
+                                                             SectorGenerationLevel::BaseTiles));
+            ASSERT_TRUE(cave.generator.generate_sector_level(storage, other,
+                                                             SectorGenerationLevel::MicroDungeons));
+            EXPECT_EQ(stats.asyncReused, 1u);
+            EXPECT_EQ(stats.microHits, 1u);
             EXPECT_EQ(stats.asyncCommitted, 1u);
             EXPECT_EQ(stats.asyncRepaired, 2u);
             EXPECT_EQ(cells(28, 26).foreground, STRUCTURE_MATERIAL_ID);
@@ -487,6 +497,8 @@ const GameTestRegistration ASYNC_REVISION(
             WorldServices services(fixture.root());
             auto& pressure = services.execution.world_budget();
             auto baseline = pressure.resident_bytes();
+            auto& stats = generation::gProfile.emplace();
+            auto reset = make_scope_exit([] { generation::gProfile.reset(); });
             ASSERT_TRUE(generator.plan_sectors(storage, targets, publication));
             ASSERT_TRUE(cave.set_layout(1.f));
             EXPECT_EQ(generator.consume_plan(storage, targets[0], publication, true),
@@ -495,6 +507,9 @@ const GameTestRegistration ASYNC_REVISION(
                       WorldGeneratorFacade::BasePlan::Miss);
             EXPECT_EQ(marker.blockBiomeIndex, 250);
             generator.stop_planning();
+            EXPECT_EQ(stats.asyncStale, 2u);
+            EXPECT_EQ(stats.asyncCancelled, stats.asyncStale);
+            EXPECT_EQ(stats.asyncCpuNs, stats.asyncLostCpuNs);
             EXPECT_EQ(pressure.resident_bytes(), baseline);
             ASSERT_TRUE(generator.plan_sectors(storage, targets, publication));
             EXPECT_EQ(generator.consume_plan(storage, targets[1], publication + 1, true),
@@ -504,6 +519,51 @@ const GameTestRegistration ASYNC_REVISION(
             EXPECT_EQ(cave.tile({37, 43}).blockBiomeIndex, 250);
             ASSERT_TRUE(storage.activate_sector(targets[0]));
             EXPECT_TRUE(storage.sector_active(targets[0]));
+        });
+    });
+
+const GameTestRegistration ASYNC_FORECAST(
+    "WorldStorageGeneration", "OverlappingViewsShareWorkAndMissesShortenLead",
+    [](GameTest& fixture) {
+        with_cave_liquid(fixture, {320, 96}, [&](CaveLiquidFixture& cave) {
+            ASSERT_TRUE(cave.set_layout(0.f));
+            using View = WorldStorage::GenerationView;
+            using Time = std::chrono::steady_clock::time_point;
+            auto& storage = cave.storage;
+            auto& stats = generation::gProfile.emplace();
+            auto reset = make_scope_exit([] { generation::gProfile.reset(); });
+            std::array views{View(RectF(64, 32, 96, 64), {80, 48}, {160, 0}),
+                             View(RectF(96, 32, 128, 64), {112, 48}, {-160, 0})};
+            auto initial = cave.generator.plan_capacity();
+            ASSERT_TRUE(storage.queue_sector_activation({2, 1}));
+            ASSERT_TRUE(storage.queue_sector_activation({3, 1}));
+            WorldStorage::GenerationSlice slice{views, Time::min(), true, true};
+            // An expired spare turn plans without publishing any terrain.
+            ASSERT_TRUE(storage.generate_queue(1, {}, {}, true, slice));
+            EXPECT_GT(stats.asyncShared, 0u);
+            EXPECT_EQ(storage.sector_generation_level({2, 1}), SectorGenerationLevel::None);
+            EXPECT_EQ(storage.sector_generation_level({3, 1}), SectorGenerationLevel::None);
+            auto first = stats.asyncSubmitted;
+            ASSERT_TRUE(storage.generate_queue(1, {}, {}, true, slice));
+            EXPECT_EQ(stats.asyncSubmitted, first);
+            // Repeatedly withdraw the windows, without rebuilding the world.
+            auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while (cave.generator.plan_capacity() == initial &&
+                   std::chrono::steady_clock::now() < until) {
+                ASSERT_TRUE(storage.generate_queue(0, {}, {}, true, slice));
+                ASSERT_TRUE(storage.generate_queue(1, {}, {}, true, slice));
+                std::this_thread::yield();
+            }
+            ASSERT_LT(cave.generator.plan_capacity(), initial);
+            auto lead = views.front().lead[0];
+            storage.tune_prediction(views);
+            EXPECT_GT(views.front().lead[0], 0.f);
+            EXPECT_LT(views.front().lead[0], lead);
+            EXPECT_EQ(views.back().lead[0], -views.front().lead[0]);
+            storage.stop_planning();
+            EXPECT_EQ(stats.asyncCancelled, stats.asyncSubmitted);
+            EXPECT_EQ(stats.asyncCancelled, stats.asyncEvicted + stats.asyncAbandoned);
+            EXPECT_EQ(stats.asyncCpuNs, stats.asyncLostCpuNs);
         });
     });
 

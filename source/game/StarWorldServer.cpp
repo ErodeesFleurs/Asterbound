@@ -1769,6 +1769,7 @@ std::expected<void, StarException> WorldServer::refresh_physics_() {
 std::expected<void, StarException> WorldServer::update(float dt) {
     static bool const timings = std::getenv("ASTERBOUND_WORLD_TIMINGS") != nullptr;
     auto const started = performance::Clock::now();
+    auto const interval = std::chrono::duration<double>(services().timing.server_time_step());
     auto binding = services().content.pin();
     if (auto refreshed = refresh_physics_(); !refreshed)
         return refreshed;
@@ -1819,7 +1820,7 @@ std::expected<void, StarException> WorldServer::update(float dt) {
                     }
                 case P::Storage:
                     {
-                        return persistence_.update(*this, started);
+                        return persistence_.update(*this, started, interval);
                     }
                 case P::Removal:
                     {
@@ -1865,12 +1866,14 @@ std::expected<void, StarException> WorldServer::update(float dt) {
                     std::unreachable();
             }
         });
-    if (timings && updated) {
-        auto elapsed =
-            std::chrono::duration<double, std::micro>(performance::Clock::now() - started);
-        std::fprintf(stderr, "world_tick,%llu,%.3f,%zu\n",
-                     static_cast<unsigned long long>(tick.trace.step), elapsed.count(),
-                     worldState_.entities->size());
+    if (updated && (timings || persistence_.adaptive_generation())) {
+        auto elapsed = performance::Clock::now() - started;
+        persistence_.observe_tick(elapsed, interval);
+        if (timings)
+            std::fprintf(stderr, "world_tick,%llu,%.3f,%zu\n",
+                         static_cast<unsigned long long>(tick.trace.step),
+                         std::chrono::duration<double, std::micro>(elapsed).count(),
+                         worldState_.entities->size());
     }
     return updated;
 }

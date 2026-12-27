@@ -31,6 +31,9 @@ struct Profile {
     Clock::duration baseCommit{};
     std::uint64_t asyncSubmitted{}, asyncCommitted{}, asyncCancelled{}, asyncRepaired{};
     std::uint64_t asyncFallback{}, asyncPendingPeak{}, asyncYielded{};
+    std::uint64_t asyncAbandoned{}, asyncStale{}, asyncEvicted{}, asyncBypassed{}, asyncDenied{};
+    std::uint64_t asyncCpuNs{}, asyncLostCpuNs{}, asyncTimed{}, asyncReused{};
+    std::uint64_t asyncSplits{}, asyncShared{}, asyncBudgetUs{}, asyncSlots{};
 };
 // Only the benchmark opts in. The owner measures wall time including worker joins.
 inline thread_local constinit std::optional<Profile> gProfile;
@@ -98,7 +101,17 @@ enum class Detail {
 // One terminal outcome per microdungeon trial, including definition lookup.
 // The durations overlap the operation breakdown and are not additional work.
 enum class MicroOutcome {
-    NoAnchor, Bounds, Sealed, Conflict, Support, Space, Bitmap, Collision, Rules, Placed, Count
+    NoAnchor,
+    Bounds,
+    Sealed,
+    Conflict,
+    Support,
+    Space,
+    Bitmap,
+    Collision,
+    Rules,
+    Placed,
+    Count
 };
 struct Details {
     static constexpr std::array STAGES{Stage::Dungeons, Stage::Micro, Stage::Population};

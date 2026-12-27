@@ -34,6 +34,7 @@ import star.perlin;
 import star.weighted_pool;
 import std;
 import star.performance;
+import star.generation_profile;
 import star.worker_pool;
 
 import star.sector_array_2d;
@@ -873,6 +874,7 @@ struct WorldStorage::SectorResources {
     std::optional<ResourceSnapshot<MaterialDatabase, LiquidsDatabase>> tiles{};
     bool planning = false;
     bool idle = false;
+    bool sliced = false;
     bool yielded = false;
 
     [[nodiscard]] std::expected<void, StarException> load_factory() {
@@ -1087,8 +1089,10 @@ std::expected<void, StarException> WorldStorage::queue_sector_activation(Sector 
             return {};
     }
 
-    auto [it, inserted] = generationQueue_.insert(sector, GenerationQueueEntry{
-        .timeToLive = generationQueueTimeToLive_, .interest = interest});
+    auto [it, inserted] =
+        generationQueue_.insert(sector,
+                                GenerationQueueEntry{.timeToLive = generationQueueTimeToLive_,
+                                                     .interest = interest});
     auto& entry = it->second;
     if (!inserted && entry.interest != Interest::Required) {
         if (entry.refreshed || entry.interest == Interest::Arrival)
@@ -1135,8 +1139,9 @@ bool WorldStorage::spare_capacity() const {
     auto& pressure = services_.execution.world_budget();
     if (pressure.saturated() || pressure.storage_pressure())
         return false;
-    auto resident = (tileArray_->loaded_sector_count() + pendingTileSaves_.size()) *
-                        sizeof(TileArray) + saves_->cachedBytes + saves_->batchBytes;
+    auto resident =
+        (tileArray_->loaded_sector_count() + pendingTileSaves_.size()) * sizeof(TileArray) +
+        saves_->cachedBytes + saves_->batchBytes;
     return resident + PrefetchState::MAX_BYTES < prefetch_->residentBudget;
 }
 
@@ -1161,9 +1166,7 @@ WorldStorage::GenerationView::priority(WorldGeometry const& geometry, RectF cons
     auto extent = halfSize + radius;
     auto offset = geometry.diff(sector.center(), player);
     auto distance = vmag_squared(offset);
-    auto inside = [](Vec2F d, Vec2F r) {
-        return std::abs(d[0]) < r[0] && std::abs(d[1]) < r[1];
-    };
+    auto inside = [](Vec2F d, Vec2F r) { return std::abs(d[0]) < r[0] && std::abs(d[1]) < r[1]; };
     if (inside(delta, extent) || inside(offset, radius))
         return {0, 0.f, distance};
     auto gap = [&](Vec2F d) {
@@ -1173,8 +1176,7 @@ WorldStorage::GenerationView::priority(WorldGeometry const& geometry, RectF cons
     };
     auto now = gap(delta);
     auto ahead = std::min(gap(delta - lead * 0.5f), gap(delta - lead));
-    return {ahead < now || inside(delta - lead, extent) ? 1u : 2u,
-            std::min(now, ahead), distance};
+    return {ahead < now || inside(delta - lead, extent) ? 1u : 2u, std::min(now, ahead), distance};
 }
 
 std::expected<void, StarException> WorldStorage::trigger_terraform_sector(Sector sector) {
@@ -1268,6 +1270,104 @@ std::expected<EntityId, StarException> WorldStorage::load_unique_entity(String c
     return {};
 }
 
+void WorldStorage::stop_planning() {
+    generatorFacade_->stop_planning();
+}
+
+void WorldStorage::tune_prediction(std::span<GenerationView> views) const {
+    // GenerationView already projects velocity 750 ms ahead and caps at
+    // four sectors. Shorten that horizon when recent plans seldom land.
+    auto horizon = std::min(1.f, float(generatorFacade_->plan_capacity()) / 9.f);
+    if (horizon < 1.f)
+        for (auto& view : views)
+            view.lead *= horizon;
+}
+
+void WorldStorage::plan_generation_(SectorResources& resources, GenerationSlice const& slice) {
+    using Level = SectorGenerationLevel;
+    constexpr auto LIMIT = WorldGeneratorFacade::PLAN_LIMIT;
+    auto capacity = generatorFacade_->plan_capacity();
+    if (slice.views.size() == 1) {
+        // One leading edge is three sectors wide. Keep another column
+        // only as far ahead as the velocity projection warrants.
+        auto distance = vmag(slice.views.front().lead);
+        capacity = std::min(capacity, 3 + std::size_t(std::ceil(distance / WORLD_SECTOR_SIZE)));
+    }
+    if (generation::gProfile)
+        generation::gProfile->asyncSlots = capacity;
+    resources.idle = slice.idle && slice.views.size() <= 1;
+
+    // One queue entry per sector, including overlaps. Give each viewer a
+    // turn at its actual dependency front before extending any single ring.
+    struct Front {
+        std::size_t viewer;
+        SmallList<Sector, LIMIT> keys;
+        std::size_t cursor = 0;
+    };
+    SmallList<Front, LIMIT> fronts;
+    SmallList<Sector, LIMIT> wanted;
+    auto cold = [&](Sector key) {
+        return sector_generation_level(key).value_or(Level::None) == Level::None;
+    };
+    auto const head = generationQueue_.begin()->first;
+    for (auto const& [key, entry] : generationQueue_) {
+        if (fronts.size() == capacity ||
+            (slice.idle && !slice.views.empty() && std::get<0>(entry.priority) == 3))
+            break;
+        if (std::ranges::find(fronts, entry.viewer, &Front::viewer) != fronts.end())
+            continue;
+        auto level = sector_generation_level(key).value_or(Level::None);
+        if (level >= Level::CaveLiquid) {
+            if (slice.views.size() <= 1)
+                break;
+            continue;
+        }
+        auto& front = fronts.emplace_back(Front{entry.viewer, {}});
+        // Do not start a second cold sampler for the mandatory first step.
+        // A result from an earlier turn is still found by consume_plan.
+        if (level == Level::None && (key != head || resources.idle))
+            front.keys.push_back(key);
+        SmallList<Sector, LIMIT> ring;
+        auto region = tileArray_->sector_region(key).padded(WORLD_SECTOR_SIZE - 1);
+        if (tileArray_->append_valid_sectors(region, ring))
+            for (auto neighbor : ring)
+                if (neighbor != key && cold(neighbor) &&
+                    !std::ranges::contains(front.keys, neighbor))
+                    front.keys.push_back(neighbor);
+        if (fronts.size() >= slice.views.size())
+            break;
+    }
+    bool remaining = true;
+    while (remaining && wanted.size() < capacity) {
+        remaining = false;
+        for (auto& front : fronts) {
+            while (front.cursor < front.keys.size()) {
+                auto key = front.keys[front.cursor++];
+                if (std::ranges::contains(wanted, key)) {
+                    if (generation::gProfile)
+                        ++generation::gProfile->asyncShared;
+                    continue;
+                }
+                wanted.push_back(key);
+                remaining = true;
+                break;
+            }
+            if (wanted.size() == capacity)
+                break;
+        }
+    }
+    // Spare slots follow the already ranked movement corridor, not distant
+    // monitoring padding. Never load a sector to speculate on its contents.
+    for (auto const& [key, entry] : generationQueue_) {
+        if (wanted.size() == capacity || std::get<0>(entry.priority) > 1)
+            break;
+        if ((key != head || resources.idle) && !std::ranges::contains(wanted, key) && cold(key))
+            wanted.push_back(key);
+    }
+    resources.planning =
+        generatorFacade_->plan_sectors(*this, wanted, resources.content.publication());
+}
+
 std::expected<void, StarException> WorldStorage::generate_queue(
     std::optional<std::size_t> sectorGenerationLevelLimit,
     std::function<GenerationPriorityPositions()> const& collectPriorityPositions,
@@ -1333,56 +1433,11 @@ std::expected<void, StarException> WorldStorage::generate_queue(
             return slice && slice->idle && !slice->views.empty() &&
                    std::get<0>(generationQueue_.begin()->second.priority) == 3;
         };
-        // Plan only keys, not borrowed tile pages. A demand load can discover
-        // saved terrain or run scripts before the sector reaches BaseTiles.
-        SmallList<Sector, WorldGeneratorFacade::PLAN_LIMIT> wantedBases;
-        if (slice && slice->async && !offPath() && sectorGenerationLevelLimit != 0 &&
-            !floatingDungeonWorld_ && spare_capacity()) {
-            // With competing views a fresh miss would otherwise waste an
-            // entire viewer rotation. Let the first step run on demand.
-            resources.idle = slice->idle && slice->views.size() <= 1;
-            auto add = [&](Sector key) {
-                if (wantedBases.size() < WorldGeneratorFacade::PLAN_LIMIT &&
-                    sector_generation_level(key).value_or(SectorGenerationLevel::None) ==
-                        SectorGenerationLevel::None &&
-                    !std::ranges::contains(wantedBases, key))
-                    wantedBases.push_back(key);
-            };
-            if (slice->views.size() > 1) {
-                // Prime the next viewers before spending all slots on the
-                // current ring. The queue is sorted by tier, then viewer.
-                auto viewer = generationQueue_.begin()->second.viewer;
-                for (auto const& [key, entry] : generationQueue_) {
-                    if (std::get<0>(entry.priority) != 0 || wantedBases.size() >= 4)
-                        break;
-                    if (viewer != entry.viewer) {
-                        add(key);
-                        viewer = entry.viewer;
-                    }
-                }
-            }
-            // Include the cold ring consumed by the first liquid barrier. The
-            // authoritative DFS below still determines which neighbors run.
-            unsigned inspected = 0;
-            for (auto const& [key, entry] : generationQueue_) {
-                if (wantedBases.size() == WorldGeneratorFacade::PLAN_LIMIT ||
-                    (slice->idle && !slice->views.empty() && std::get<0>(entry.priority) == 3))
-                    break;
-                add(key);
-                if (inspected++ == 0 && sector_generation_level(key).value_or(
-                        SectorGenerationLevel::None) < SectorGenerationLevel::CaveLiquid) {
-                    SmallList<Sector, 12> ring;
-                    auto region = tileArray_->sector_region(key).padded(WORLD_SECTOR_SIZE - 1);
-                    if (tileArray_->append_valid_sectors(region, ring))
-                        for (auto neighbor : ring)
-                            add(neighbor);
-                }
-                if (inspected == WorldGeneratorFacade::PLAN_LIMIT)
-                    break;
-            }
-        }
-        resources.planning = generatorFacade_->plan_sectors(*this, wantedBases,
-                                                            resources.content.publication());
+        resources.sliced = slice && slice->async && !floatingDungeonWorld_;
+        if (resources.sliced && !offPath() && sectorGenerationLevelLimit != 0 && spare_capacity())
+            plan_generation_(resources, *slice);
+        else
+            generatorFacade_->plan_sectors(*this, {}, 0);
         if (offPath())
             return {};
         // The IO shortlist never changes the generation order or level cap.
@@ -2427,21 +2482,24 @@ WorldStorage::read_unique_index_store_(ByteArray const& data) {
 
 std::expected<ByteArray, StarException>
 WorldStorage::write_unique_index_store_(UniqueIndexStore const& store) {
-    auto serialized = DataStreamBuffer::
-        serialize_map_container(store,
-                                [](DataStream& ds, String const& key,
-                                   SectorAndPosition const& value)
-                                    -> std::expected<void, StarException> {
-                                    if (auto keyWritten = ds.write(key); !keyWritten)
-                                        return keyWritten;
-                                    if (auto xWritten = ds.cwrite<std::uint16_t>(value.first[0]);
-                                        !xWritten)
-                                        return xWritten;
-                                    if (auto yWritten = ds.cwrite<std::uint16_t>(value.first[1]);
-                                        !yWritten)
-                                        return yWritten;
-                                    return ds.write(value.second);
-                                });
+    auto serialized =
+        DataStreamBuffer::serialize_map_container(store,
+                                                  [](DataStream& ds, String const& key,
+                                                     SectorAndPosition const& value)
+                                                      -> std::expected<void, StarException> {
+                                                      if (auto keyWritten = ds.write(key);
+                                                          !keyWritten)
+                                                          return keyWritten;
+                                                      if (auto xWritten = ds.cwrite<std::uint16_t>(
+                                                              value.first[0]);
+                                                          !xWritten)
+                                                          return xWritten;
+                                                      if (auto yWritten = ds.cwrite<std::uint16_t>(
+                                                              value.first[1]);
+                                                          !yWritten)
+                                                          return yWritten;
+                                                      return ds.write(value.second);
+                                                  });
     if (!serialized)
         return serialized;
     return compress(*serialized);
@@ -2575,11 +2633,9 @@ std::expected<float, StarException> WorldStorage::randomized_sector_ttl_() const
     return services_.random.uniform_float(sectorTimeToLive_[0], sectorTimeToLive_[1]);
 }
 
-std::expected<std::pair<bool, std::size_t>, StarException>
-WorldStorage::generate_sector_to_level_(SectorResources& resources, Sector const& sector,
-                                        SectorGenerationLevel targetGenerationLevel,
-                                        std::size_t sectorGenerationLevelLimit,
-                                        std::chrono::steady_clock::time_point deadline) {
+std::expected<std::pair<bool, std::size_t>, StarException> WorldStorage::generate_sector_to_level_(
+    SectorResources& resources, Sector const& sector, SectorGenerationLevel targetGenerationLevel,
+    std::size_t sectorGenerationLevelLimit, std::chrono::steady_clock::time_point deadline) {
     performance::Span span(performance::Metric::Generate);
     if (!tileArray_->sector_valid(sector))
         return std::pair<bool, std::size_t>{false, 0};
@@ -2663,7 +2719,8 @@ WorldStorage::generate_sector_to_level_(SectorResources& resources, Sector const
                     // Entity loading may reenter activation. Keep only keys,
                     // then revalidate the *whole* set after the last callback.
                     for (auto const& key : cold) {
-                        if (auto loaded = load_sector_to_level_(resources, key, SectorLoadLevel::Loaded);
+                        if (auto loaded =
+                                load_sector_to_level_(resources, key, SectorLoadLevel::Loaded);
                             !loaded)
                             return std::unexpected(std::move(loaded.error()));
                     }
@@ -2710,16 +2767,34 @@ WorldStorage::generate_sector_to_level_(SectorResources& resources, Sector const
         using Plan = WorldGeneratorFacade::BasePlan;
         auto plan = Plan::Miss;
         if (resources.planning && step.pending == Level::BaseTiles) {
-            plan = generatorFacade_->consume_plan(*this, step.sector,
-                                                  resources.content.publication(),
-                                                  resources.idle || generated != 0);
+            plan =
+                generatorFacade_->consume_plan(*this, step.sector, resources.content.publication(),
+                                               resources.idle || generated != 0);
             if (plan == Plan::Pending) {
                 resources.yielded = true;
                 break;
             }
         }
-        if (plan != Plan::Committed) {
-            if (auto done = generatorFacade_->generate_sector_level(*this, step.sector, step.pending);
+        if (resources.sliced && step.pending == Level::MicroDungeons) {
+            // A new placement attempt can force several neighboring border
+            // loads. Do not begin one in the tail of an already productive turn.
+            if (generated && deadline != Clock::time_point::max() &&
+                Clock::now() + std::chrono::microseconds(750) >= deadline) {
+                resources.yielded = true;
+            } else {
+                auto ran = generatorFacade_->advance_micro_dungeons(*this, step.sector, deadline);
+                if (!ran)
+                    return std::unexpected(std::move(ran.error()));
+                resources.yielded = !*ran;
+            }
+            if (resources.yielded) {
+                if (generation::gProfile)
+                    ++generation::gProfile->asyncSplits;
+                break;
+            }
+        } else if (plan != Plan::Committed) {
+            if (auto done =
+                    generatorFacade_->generate_sector_level(*this, step.sector, step.pending);
                 !done)
                 return std::unexpected(std::move(done.error()));
         }

@@ -130,12 +130,18 @@ struct WorldGeneratorFacade {
     // consume a result, after load callbacks and before publishing BaseTiles.
     enum class BasePlan { Miss, Pending, Committed };
     static constexpr std::size_t PLAN_LIMIT = 12;
+    virtual std::size_t plan_capacity() const = 0;
     virtual bool plan_sectors(WorldStorage const& storage, std::span<Sector const> wanted,
                               std::uint64_t publication) = 0;
-    virtual BasePlan consume_plan(WorldStorage& storage, Sector sector,
-                                  std::uint64_t publication, bool idle) = 0;
+    virtual BasePlan consume_plan(WorldStorage& storage, Sector sector, std::uint64_t publication,
+                                  bool idle) = 0;
     virtual void cancel_plan(Sector sector) = 0;
     virtual void stop_planning() = 0;
+    // Only a rejected, unpainted natural trial can yield. Resume from the
+    // persisted BaseTiles level; a dropped hint restarts the search.
+    [[nodiscard]] virtual std::expected<bool, StarException>
+    advance_micro_dungeons(WorldStorage& storage, Sector sector,
+                           std::chrono::steady_clock::time_point deadline) = 0;
 
     // A cold dependency wave. All cells are loaded and distinct. Publish no
     // tile writes on failure; storage publishes the levels after the join.
@@ -312,6 +318,9 @@ public:
         using Priority = std::tuple<unsigned, float, float>;
         Priority priority(WorldGeometry const& geometry, RectF const& sector) const;
     };
+
+    void tune_prediction(std::span<GenerationView> views) const;
+    void stop_planning();
 
     struct GenerationSlice {
         std::span<GenerationView const> views;
@@ -540,6 +549,8 @@ private:
     // to the given sector
     [[nodiscard]] std::expected<void, StarException>
     remove_unique_index_entry_(String const& uniqueId, Sector const& sector);
+
+    void plan_generation_(SectorResources& resources, GenerationSlice const& slice);
 
     Vec2F sectorTimeToLive_;
     float generationQueueTimeToLive_;

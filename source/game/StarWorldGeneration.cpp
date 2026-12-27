@@ -266,7 +266,8 @@ struct BiomeResources {
         auto direction = seed % 2 ? Direction::Left : Direction::Right;
         // An empty pool historically passed a default name and parameters to placement.
         if (pool.empty())
-            return objects->create_for_placement(world, String{}, position, direction, Json{}, prepare);
+            return objects->create_for_placement(world, String{}, position, direction, Json{},
+                                                 prepare);
         auto const& [name, parameters] = pool.items()[pool.select_index(seed)].second;
         return objects->create_for_placement(world, name, position, direction, parameters, prepare);
     }
@@ -307,8 +308,8 @@ place_biome_item(BiomeResources& resources, WorldServer& world, BiomeItemPlaceme
             resources.treasures = std::move(*loaded);
         }
         auto direction = seed % 2 ? Direction::Left : Direction::Right;
-        auto chest = resources.treasures->create_treasure_chest(
-            world, treasure->name, position, direction, seed, resources.prepare);
+        auto chest = resources.treasures->create_treasure_chest(world, treasure->name, position,
+                                                                direction, seed, resources.prepare);
         if (!chest)
             return std::unexpected(std::move(chest.error()));
         if (*chest)
@@ -768,7 +769,7 @@ void DungeonGeneratorWorld::notify_tile_(Vec2I const& position) {
 
 std::expected<void, StarException>
 DungeonGeneratorWorld::write_materials(WorldGeometry const& geometry, TileLayers const& layers,
-                                        TileLayer layer) {
+                                       TileLayer layer) {
     if (!tileBatches_)
         return DungeonGeneratorWorldFacade::write_materials(geometry, layers, layer);
 
@@ -802,8 +803,8 @@ DungeonGeneratorWorld::write_materials(WorldGeometry const& geometry, TileLayers
             materials = std::move(*loaded);
         }
         auto& tile = cell->get();
-        if (auto cleared = worldServer_.modify_liquid_(tile, wrapped, EMPTY_LIQUID_ID, 0, false,
-                                                       *materials);
+        if (auto cleared =
+                worldServer_.modify_liquid_(tile, wrapped, EMPTY_LIQUID_ID, 0, false, *materials);
             !cleared)
             return std::unexpected(std::move(cleared.error()));
 
@@ -819,8 +820,8 @@ DungeonGeneratorWorld::write_materials(WorldGeometry const& geometry, TileLayers
     return {};
 }
 
-std::expected<void, StarException>
-DungeonGeneratorWorld::write_mods(WorldGeometry const& geometry, TileLayers const& layers) {
+std::expected<void, StarException> DungeonGeneratorWorld::write_mods(WorldGeometry const& geometry,
+                                                                     TileLayers const& layers) {
     if (!tileBatches_)
         return DungeonGeneratorWorldFacade::write_mods(geometry, layers);
     if ((layers.foregroundMods.empty() && layers.backgroundMods.empty()) ||
@@ -877,7 +878,8 @@ DungeonGeneratorWorld::set_foreground_material(Vec2I const& position, MaterialId
                 !operationResult)
                 return operationResult;
         }
-        paint_dungeon_material(tile->get(), TileLayer::Foreground, {material, hueShift, colorVariant});
+        paint_dungeon_material(tile->get(), TileLayer::Foreground,
+                               {material, hueShift, colorVariant});
         auto materialDatabaseResult = services.content.get<MaterialDatabase>();
         if (!materialDatabaseResult)
             return std::unexpected(std::move(materialDatabaseResult.error()));
@@ -904,7 +906,8 @@ DungeonGeneratorWorld::set_background_material(Vec2I const& position, MaterialId
                 !operationResult)
                 return operationResult;
         }
-        paint_dungeon_material(tile->get(), TileLayer::Background, {material, hueShift, colorVariant});
+        paint_dungeon_material(tile->get(), TileLayer::Background,
+                               {material, hueShift, colorVariant});
     }
 
     return {};
@@ -929,9 +932,9 @@ bool has_dungeon_identity(Json const& parameters) {
 std::expected<void, StarException> skip_dungeon_entity(WorldServer& world, std::string_view kind,
                                                        String const& name, auto const& position,
                                                        StarException const& error) {
-    return world.services().logger.warn_exception(
-        Star::format("Skipping dungeon {} '{}' at {}", kind, name, position),
-        ExceptionDiagnostic(error));
+    return world.services().logger.warn_exception(Star::format("Skipping dungeon {} '{}' at {}",
+                                                               kind, name, position),
+                                                  ExceptionDiagnostic(error));
 }
 }  // namespace
 
@@ -951,10 +954,10 @@ std::expected<void, StarException> DungeonGeneratorWorld::place_object(Vec2I con
         return std::unexpected(std::move(objectDatabaseResult.error()));
     // Registration follows immediately on the world thread. No other brush or
     // script can change the support tiles before Object::init consumes this probe.
-    auto objectResult = (*objectDatabaseResult)
-                            ->create_for_placement_(worldServer_, objectName, pos, direction,
-                                                    parameters, prepare_,
-                                                    ObjectDatabase::Placement::Immediate);
+    auto objectResult =
+        (*objectDatabaseResult)
+            ->create_for_placement_(worldServer_, objectName, pos, direction, parameters, prepare_,
+                                    ObjectDatabase::Placement::Immediate);
     if (!objectResult) {
         // Placement also probes existing tiles and anchors. Only an object-specific
         // failure identifies the brush rather than a world or material lookup.
@@ -1444,11 +1447,12 @@ WorldServer::activate_dungeon_actors_(WorldStorage::Sector const& sector, bool s
             skipped = true;
             std::string_view typeKey = actor.npc ? "typeName" : "type";
             auto type = actor.variant.get<String>(typeKey);
-            return services().logger.warn_exception(
-                Star::format("Skipping dormant dungeon {} '{}' at {} in sector {}",
-                             actor.npc ? "NPC" : "monster", type.value_or("<unknown>"),
-                             actor.position, sector),
-                ExceptionDiagnostic(error));
+            return services()
+                .logger
+                .warn_exception(Star::format("Skipping dormant dungeon {} '{}' at {} in sector {}",
+                                             actor.npc ? "NPC" : "monster",
+                                             type.value_or("<unknown>"), actor.position, sector),
+                                ExceptionDiagnostic(error));
         };
         auto publish = [&](std::expected<std::shared_ptr<Entity>, StarException> prepared) {
             if (!prepared)
@@ -1465,7 +1469,8 @@ WorldServer::activate_dungeon_actors_(WorldStorage::Sector const& sector, bool s
                 if (!variant)
                     return failed(std::move(variant.error()));
                 stage.next(generation::Detail::ActorCreate);
-                return publish(prepare_dungeon_npc(actor.position, **database, std::move(*variant)));
+                return publish(
+                    prepare_dungeon_npc(actor.position, **database, std::move(*variant)));
             }
             auto database = binding.snapshot().get<MonsterDatabase>();
             if (!database)
@@ -1474,7 +1479,8 @@ WorldServer::activate_dungeon_actors_(WorldStorage::Sector const& sector, bool s
             if (!variant)
                 return failed(std::move(variant.error()));
             stage.next(generation::Detail::ActorCreate);
-            return publish(prepare_dungeon_monster(actor.position, **database, std::move(*variant)));
+            return publish(
+                prepare_dungeon_monster(actor.position, **database, std::move(*variant)));
         };
         if (auto result = restore(); !result)
             return std::unexpected(
@@ -1508,7 +1514,7 @@ std::expected<void, StarException> DungeonGeneratorWorld::spawn_stagehand(Vec2F 
             !has_dungeon_identity(*parameters) &&
             recoverable_content_error<MapException>(stagehand.error()))
             return skip_dungeon_entity(worldServer_, "stagehand", *type, position,
-                                        stagehand.error());
+                                       stagehand.error());
         return std::unexpected(std::move(stagehand.error()));
     }
     (*stagehand)->set_position(position);
@@ -1563,7 +1569,8 @@ DungeonGeneratorWorld::connect_wire_group(List<Vec2I> const& wireGroup) {
                     if (!offset)
                         return std::unexpected(std::move(offset.error()));
                     if (location + *offset == entry)
-                        matches.push_back(WireConnection{.entityLocation = location, .nodeIndex = i});
+                        matches.push_back(
+                            WireConnection{.entityLocation = location, .nodeIndex = i});
                 }
             }
             return {};
@@ -1846,7 +1853,7 @@ std::shared_ptr<Entity> SpawnerWorld::get_entity(EntityId entityId) const {
 std::expected<void, StarException>
 WorldGenerator::generate_base_wave(WorldStorage& storage, std::span<Sector const> sectors) {
     for (auto sector : sectors)
-        cancel_plan(sector);
+        bypass_plan_(sector);
     OperationScope generation(worldServer_, {});
     auto binding = worldServer_.services().content.pin();
     generation::Scope profile(generation::Stage::Base);
@@ -1856,21 +1863,25 @@ WorldGenerator::generate_base_wave(WorldStorage& storage, std::span<Sector const
 std::expected<void, StarException>
 WorldGenerator::generate_sector_level(WorldStorage& worldStorage, Sector const& sector,
                                       SectorGenerationLevel generationLevel) {
+    if (generationLevel == SectorGenerationLevel::MicroDungeons) {
+        auto advanced =
+            advance_micro_dungeons(worldStorage, sector, generation::Clock::time_point::max());
+        if (!advanced)
+            return std::unexpected(std::move(advanced.error()));
+        return {};
+    }
     // A client request can synchronously load a sector, not author its contents.
     OperationScope generation(worldServer_, {});
     auto binding = worldServer_.services().content.pin();
     if (generationLevel == SectorGenerationLevel::BaseTiles) {
-        cancel_plan(sector);
+        bypass_plan_(sector);
         generation::Scope profile(generation::Stage::Base);
         {
-            if (auto prepared = prepare_tiles_(binding.snapshot(), worldStorage, std::span(&sector, 1));
+            if (auto prepared =
+                    prepare_tiles_(binding.snapshot(), worldStorage, std::span(&sector, 1));
                 !prepared)
                 return prepared;
         }
-    } else if (generationLevel == SectorGenerationLevel::MicroDungeons) {
-        generation::Scope profile(generation::Stage::Micro);
-        if (!worldStorage.floating_dungeon_world())
-            return generate_micro_dungeons_(worldStorage, sector);
     } else if (generationLevel == SectorGenerationLevel::CaveLiquid) {
         generation::Scope profile(generation::Stage::Liquid);
         if (!worldStorage.floating_dungeon_world()) {
@@ -2241,9 +2252,10 @@ void commit_base_tile(ServerTile& tile, PreparedBaseTile const& prepared) {
 // Probe tiles are normal base terrain, never a completed sector. They use
 // the same material, hue and liquid rules as the parallel base pass. Later
 // probes see the first committed sample, including any subsequent paint.
-std::expected<void, StarException>
-prepare_border_tile(WorldTemplate const& planet, MaterialDatabase const& materials,
-                    WorldTemplate::BlockSampler& samples, Vec2I wrapped, ServerTile& tile) {
+std::expected<void, StarException> prepare_border_tile(WorldTemplate const& planet,
+                                                       MaterialDatabase const& materials,
+                                                       WorldTemplate::BlockSampler& samples,
+                                                       Vec2I wrapped, ServerTile& tile) {
     auto block = samples.block_info(wrapped.x(), wrapped.y());
     if (!block)
         return std::unexpected(std::move(block.error()));
@@ -2256,17 +2268,21 @@ prepare_border_tile(WorldTemplate const& planet, MaterialDatabase const& materia
     return {};
 }
 
-std::expected<void, StarException>
-prepare_border(WorldTemplate const& planet, MaterialDatabase const& materials,
-               ServerTileSectorArray& tiles, RectI const& region) {
+std::expected<void, StarException> prepare_border(WorldTemplate const& planet,
+                                                  MaterialDatabase const& materials,
+                                                  ServerTileSectorArray& tiles,
+                                                  RectI const& region) {
     WorldTemplate::BlockSampler samples(planet);
     WorldGeometry geometry(tiles.size());
-    return tiles.tile_eval(region, [&](Vec2I const& pos, ServerTile& tile)
-                                       -> std::expected<void, StarException> {
-        if (tile.foreground != NULL_MATERIAL_ID && tile.background != NULL_MATERIAL_ID)
-            return {};
-        return prepare_border_tile(planet, materials, samples, geometry.xwrap(pos), tile);
-    });
+    return tiles.tile_eval(region,
+                           [&](Vec2I const& pos,
+                               ServerTile& tile) -> std::expected<void, StarException> {
+                               if (tile.foreground != NULL_MATERIAL_ID &&
+                                   tile.background != NULL_MATERIAL_ID)
+                                   return {};
+                               return prepare_border_tile(planet, materials, samples,
+                                                          geometry.xwrap(pos), tile);
+                           });
 }
 
 std::expected<TileNeighborFields, StarException>
@@ -2487,9 +2503,9 @@ struct alignas(64) BaseSlice {
     bool sampled = false;
 };
 
-std::expected<void, StarException>
-sample_base(BaseInput const& input, WorldTemplate const& planet, MaterialDatabase const& materials,
-            bool candidates, BaseSlice& output, std::stop_token stop = {}) {
+std::expected<void, StarException> sample_base(BaseInput const& input, WorldTemplate const& planet,
+                                               MaterialDatabase const& materials, bool candidates,
+                                               BaseSlice& output, std::stop_token stop = {}) {
     static ServerTile const pristine;
     auto const& range = input.range;
     WorldTemplate::BlockSampler samples(input.batch);
@@ -2518,16 +2534,15 @@ sample_base(BaseInput const& input, WorldTemplate const& planet, MaterialDatabas
             bool solid = tile.foreground != NULL_MATERIAL_ID &&
                          tile.foreground != EMPTY_MATERIAL_ID &&
                          tile.background != NULL_MATERIAL_ID && tile.dungeonId == NO_DUNGEON_ID;
-            bool plain = tile.foreground == NULL_MATERIAL_ID &&
-                         tile.background == NULL_MATERIAL_ID &&
-                         block.foregroundMod == NO_MOD_ID && block.backgroundMod == NO_MOD_ID &&
-                         (block.oceanLiquid == EMPTY_LIQUID_ID ||
-                          position.y() >= block.oceanLiquidLevel);
+            bool plain =
+                tile.foreground == NULL_MATERIAL_ID && tile.background == NULL_MATERIAL_ID &&
+                block.foregroundMod == NO_MOD_ID && block.backgroundMod == NO_MOD_ID &&
+                (block.oceanLiquid == EMPTY_LIQUID_ID || position.y() >= block.oceanLiquidLevel);
             if ((plain || solid) && extending) {
                 auto& run = output.runs.back();
                 if (run.setForeground == plain &&
-                    (solid || (run.foreground == block.foreground &&
-                               run.background == block.background)) &&
+                    (solid ||
+                     (run.foreground == block.foreground && run.background == block.background)) &&
                     run.blockBiomeIndex == block.blockBiomeIndex &&
                     run.environmentBiomeIndex == block.environmentBiomeIndex &&
                     run.biomeTransition == block.biomeTransition) {
@@ -2548,8 +2563,8 @@ sample_base(BaseInput const& input, WorldTemplate const& planet, MaterialDatabas
             auto sites = samples.biome_item_sites_at(pos, range.yMin, blocks);
             if (!sites) {
                 output.sampled = false;
-            } else if (sites->surface || sites->ocean || sites->caveFloor ||
-                       sites->caveCeiling || sites->caveBackground) {
+            } else if (sites->surface || sites->ocean || sites->caveFloor || sites->caveCeiling ||
+                       sites->caveBackground) {
                 output.sampled = planet.append_micro_dungeons(pos, *sites, output.trials) &&
                                  planet.append_decorations(pos, *sites, output.decorations);
             }
@@ -2578,9 +2593,12 @@ void sort_trials(List<WorldTemplate::MicroDungeonItem>& trials) {
 // entity, script or generator references. Cancellation retains a slot until
 // the receiver publishes completion, including rejection before dispatch.
 struct WorldGenerator::Planning {
+    enum class Outcome { Committed, Reused, Abandoned, Stale, Evicted, Bypassed, Denied };
     struct Job {
         Job(WorldPressure& pressure, Sector key, RectI region)
-            : reservation(pressure, 256u << 10), sector(key), bounds(region) {}
+            : reservation(pressure, 256u << 10),
+              sector(key),
+              bounds(region) {}
         WorldPressure::Reservation reservation;
         Sector const sector;
         RectI const bounds;
@@ -2588,6 +2606,9 @@ struct WorldGenerator::Planning {
         BaseSlice output{};
         List<MicroDungeonFactory::Layout> layouts;
         std::size_t absentTurns = 0;
+        bool late = false;
+        Outcome cancelled = Outcome::Abandoned;
+        std::optional<std::chrono::nanoseconds> cpu;
         bool success = false;
         std::atomic<bool> done{false};
 
@@ -2609,8 +2630,8 @@ struct WorldGenerator::Planning {
                 for (auto const& trial : output.trials) {
                     if (token.stop_requested())
                         return ExecutionStatus::Stopped;
-                    layouts.push_back(MicroDungeonFactory::prepare_layout(
-                        envelope, snapshot.size(), trial.position));
+                    layouts.push_back(MicroDungeonFactory::prepare_layout(envelope, snapshot.size(),
+                                                                          trial.position));
                 }
             }
             return ExecutionStatus::Succeeded;
@@ -2630,27 +2651,127 @@ struct WorldGenerator::Planning {
                source.lock() == planet;
     }
 
-    static void retire(std::shared_ptr<Job>& job) {
-        if (job->stop.request_stop() && generation::gProfile)
-            ++generation::gProfile->asyncCancelled;
+    static constexpr std::size_t INITIAL = 9;
+    std::size_t capacity = INITIAL;
+    unsigned retired = 0, hits = 0;
+
+    // Only the owner accounts a terminal result, after acquiring done or
+    // joining the scope. A cancelled slot can survive several reconciliations.
+    void finish(std::shared_ptr<Job>& job, Outcome outcome) {
+        bool hit = outcome == Outcome::Committed || outcome == Outcome::Reused;
+        hits += hit;
+        if (++retired == 16) {
+            if (hits < 7)
+                capacity = std::max<std::size_t>(4, capacity - 2);
+            else if (hits >= 10)
+                capacity = std::min(PLAN_LIMIT, capacity + 1);
+            retired = hits = 0;
+        }
+        if (generation::gProfile) {
+            auto& p = *generation::gProfile;
+            if (job->cpu) {
+                ++p.asyncTimed;
+                p.asyncCpuNs += job->cpu->count();
+                if (!hit)
+                    p.asyncLostCpuNs += job->cpu->count();
+            }
+            p.asyncCancelled += !hit;
+            switch (outcome) {
+                case Outcome::Committed:
+                    ++p.asyncCommitted;
+                    break;
+                case Outcome::Reused:
+                    ++p.asyncReused;
+                    break;
+                case Outcome::Abandoned:
+                    ++p.asyncAbandoned;
+                    break;
+                case Outcome::Stale:
+                    ++p.asyncStale;
+                    break;
+                case Outcome::Evicted:
+                    ++p.asyncEvicted;
+                    break;
+                case Outcome::Bypassed:
+                    ++p.asyncBypassed;
+                    break;
+                case Outcome::Denied:
+                    ++p.asyncDenied;
+                    break;
+            }
+        }
+        job.reset();
+    }
+
+    void retire(std::shared_ptr<Job>& job, Outcome reason) {
+        if (job->stop.request_stop())
+            job->cancelled = reason;
         if (job->done.load(std::memory_order_acquire))
-            job.reset();
+            finish(job, job->cancelled);
+    }
+
+    void publish(WorldGenerator& owner, Job& job) const {
+        auto& output = job.output;
+        owner.candidates_.insert_or_assign(job.sector,
+                                           Candidates{revision, std::move(output.trials),
+                                                      std::move(output.decorations),
+                                                      std::move(job.layouts), publication, source});
+        owner.candidates_.set_capacity(owner.candidates_.capacity());
     }
 };
+
+std::size_t WorldGenerator::plan_capacity() const {
+    return planning_ ? planning_->capacity : Planning::INITIAL;
+}
 
 void WorldGenerator::cancel_plan(Sector sector) {
     if (planning_)
         for (auto& job : planning_->slots)
             if (job && job->sector == sector)
-                Planning::retire(job);
+                planning_->retire(job, Planning::Outcome::Abandoned);
+}
+
+void WorldGenerator::bypass_plan_(Sector sector) {
+    if (planning_)
+        for (auto& job : planning_->slots)
+            if (job && job->sector == sector && !job->late)
+                planning_->retire(job, Planning::Outcome::Bypassed);
+}
+
+void WorldGenerator::reuse_late_plan_(Sector sector) {
+    if (!planning_)
+        return;
+    auto& state = *planning_;
+    for (auto& job : state.slots) {
+        if (!job || job->sector != sector || !job->late || job->stop.stop_requested())
+            continue;
+        if (!state.current(worldServer_.world_template(),
+                           worldServer_.root().assets_generation())) {
+            state.retire(job, Planning::Outcome::Stale);
+        } else if (!job->done.load(std::memory_order_acquire)) {
+            state.retire(job, Planning::Outcome::Bypassed);
+        } else if (!job->success || !job->output.sampled) {
+            state.finish(job, Planning::Outcome::Denied);
+        } else {
+            state.publish(*this, *job);
+            state.finish(job, Planning::Outcome::Reused);
+        }
+        break;
+    }
 }
 
 void WorldGenerator::stop_planning() {
+    if (!planning_)
+        return;
+    (void)planning_->scope.stop_and_join();
+    for (auto& job : planning_->slots)
+        if (job)
+            planning_->retire(job, Planning::Outcome::Abandoned);
     planning_.reset();
 }
 
 bool WorldGenerator::plan_sectors(WorldStorage const& storage, std::span<Sector const> wanted,
-                                   std::uint64_t publication) {
+                                  std::uint64_t publication) {
     if (!planning_ && wanted.empty())
         return false;
     auto planet = worldServer_.world_template();
@@ -2672,13 +2793,24 @@ bool WorldGenerator::plan_sectors(WorldStorage const& storage, std::span<Sector 
             continue;
         // Viewer priority rotates every turn. Not being first in the next
         // shortlist is not cancellation: keep the ring through a rotation.
-        if (!current || wanted.empty() || job->stop.stop_requested() ||
-            storage.sector_generation_level(job->sector) > SectorGenerationLevel::None) {
-            Planning::retire(job);
+        auto level = storage.sector_generation_level(job->sector);
+        if (job->stop.stop_requested()) {
+            state.retire(job, job->cancelled);
+        } else if (current && job->late && level == SectorGenerationLevel::BaseTiles &&
+                   job->done.load(std::memory_order_acquire)) {
+            reuse_late_plan_(job->sector);
+        } else if (wanted.empty()) {
+            state.retire(job, Planning::Outcome::Evicted);
+        } else if (!current) {
+            state.retire(job, Planning::Outcome::Stale);
+        } else if (job->late && level == SectorGenerationLevel::BaseTiles) {
+            continue;
+        } else if (level > SectorGenerationLevel::None) {
+            state.retire(job, Planning::Outcome::Bypassed);
         } else if (std::ranges::contains(wanted, job->sector)) {
             job->absentTurns = 0;
         } else if (++job->absentTurns >= PLAN_LIMIT) {
-            Planning::retire(job);
+            state.retire(job, Planning::Outcome::Evicted);
         }
     }
     if (wanted.empty()) {
@@ -2697,27 +2829,36 @@ bool WorldGenerator::plan_sectors(WorldStorage const& storage, std::span<Sector 
         state.publication = publication;
     }
     auto& budget = services.execution.world_budget();
+    auto occupied = PLAN_LIMIT - std::ranges::count(state.slots, nullptr);
     for (auto key : wanted) {
+        if (occupied >= state.capacity || budget.storage_pressure())
+            break;
         if (std::ranges::any_of(state.slots, [&](auto const& j) { return j && j->sector == key; }))
             continue;
         auto slot = std::ranges::find(state.slots, nullptr);
-        if (slot == state.slots.end() || budget.storage_pressure())
-            break;
-        auto job = std::make_shared<Planning::Job>(budget, key,
-                                                    storage.tile_array()->sector_region(key));
+        ++occupied;
+        auto job =
+            std::make_shared<Planning::Job>(budget, key, storage.tile_array()->sector_region(key));
         *slot = job;
         state.scope.submission().submit(
             [job, snapshot = state.snapshot, materials = state.materials,
+             measure = generation::gProfile.has_value(),
              &budget](std::stop_token token) -> ExecutionResult {
                 WorldBudget::Helpers lane(budget, 1);
                 if (!lane.count())
                     return ExecutionStatus::Stopped;
-                return job->compute(*snapshot, *materials, token);
+                auto start = measure ? Thread::cpu_time() : std::nullopt;
+                auto result = job->compute(*snapshot, *materials, token);
+                if (start)
+                    if (auto end = Thread::cpu_time())
+                        job->cpu = *end - *start;
+                return result;
             },
             [job](ExecutionTrace const&, ExecutionResult const& result) {
                 job->success = result && *result == ExecutionStatus::Succeeded;
                 job->done.store(true, std::memory_order_release);
-            }, job->stop.get_token());
+            },
+            job->stop.get_token());
         if (generation::gProfile)
             ++generation::gProfile->asyncSubmitted;
     }
@@ -2729,7 +2870,7 @@ bool WorldGenerator::plan_sectors(WorldStorage const& storage, std::span<Sector 
 }
 
 WorldGenerator::BasePlan WorldGenerator::consume_plan(WorldStorage& storage, Sector sector,
-                                                       std::uint64_t publication, bool idle) {
+                                                      std::uint64_t publication, bool idle) {
     if (!planning_)
         return BasePlan::Miss;
     auto& state = *planning_;
@@ -2738,21 +2879,27 @@ WorldGenerator::BasePlan WorldGenerator::consume_plan(WorldStorage& storage, Sec
     });
     if (slot == state.slots.end())
         return BasePlan::Miss;
-    auto fallback = [&] {
-        Planning::retire(*slot);
+    auto fallback = [&](Planning::Outcome reason = Planning::Outcome::Denied) {
+        state.retire(*slot, reason);
         if (generation::gProfile)
             ++generation::gProfile->asyncFallback;
         return BasePlan::Miss;
     };
     auto planet = worldServer_.world_template();
     if (!state.current(planet, publication))
-        return fallback();
+        return fallback(Planning::Outcome::Stale);
     auto& job = **slot;
     if (!job.done.load(std::memory_order_acquire)) {
         // The first mandatory step cannot wait for an occupied pool or
         // for the same viewer to win priority a second time.
-        if (!idle)
-            return fallback();
+        if (!idle) {
+            // Demand borrows ready pages now. Keep the worker's candidate
+            // pass until the first dungeon turn, but never apply its tiles.
+            job.late = true;
+            if (generation::gProfile)
+                ++generation::gProfile->asyncFallback;
+            return BasePlan::Miss;
+        }
         if (generation::gProfile)
             ++generation::gProfile->asyncYielded;
         return BasePlan::Pending;
@@ -2789,29 +2936,24 @@ WorldGenerator::BasePlan WorldGenerator::consume_plan(WorldStorage& storage, Sec
     auto repair = repairs.begin();
     for (auto const& run : output.runs) {
         for (unsigned i = 0; i < run.length; ++i, ++offset) {
-            auto const& patch = repair != repairs.end() && repair->first == offset
-                                    ? (repair++)->second : run;
+            auto const& patch =
+                repair != repairs.end() && repair->first == offset ? (repair++)->second : run;
             commit_base_tile(cells.elements[offset], patch);
         }
         if (offset % WORLD_SECTOR_SIZE == std::size_t(range.height))
             offset += WORLD_SECTOR_SIZE - range.height;
     }
     candidates_.erase(sector);
-    if (output.sampled) {
-        candidates_.insert_or_assign(sector, Candidates{
-            state.revision, std::move(output.trials), std::move(output.decorations),
-            std::move(job.layouts), publication, planet});
-        candidates_.set_capacity(candidates_.capacity());
-    }
+    if (output.sampled)
+        state.publish(*this, job);
     if (generation::gProfile) {
         auto& stats = *generation::gProfile;
-        ++stats.asyncCommitted;
         stats.asyncRepaired += repairs.size();
         stats.baseTiles += range.count();
         stats.baseRuns += output.runs.size();
         stats.runBytes += output.runs.size() * sizeof(PreparedBaseTile);
     }
-    slot->reset();
+    state.finish(*slot, Planning::Outcome::Committed);
     return BasePlan::Committed;
 }
 
@@ -2821,15 +2963,16 @@ WorldGenerator::WorldGenerator(WorldServer& server)
 
 WorldGenerator::~WorldGenerator() = default;
 
-std::expected<void, StarException>
-WorldGenerator::prepare_tiles_(ContentSnapshot const& content, WorldStorage& worldStorage,
-                               std::span<Sector const> sectors) {
+std::expected<void, StarException> WorldGenerator::prepare_tiles_(ContentSnapshot const& content,
+                                                                  WorldStorage& worldStorage,
+                                                                  std::span<Sector const> sectors) {
     auto live = worldServer_.world_template();
     // A demand miss can still reuse pages already filled by a worker, without
     // waiting for the rest of its sector or publishing into the live cache.
     auto const& planet =
         planning_ && planning_->snapshot && planning_->current(live, content.publication())
-            ? *planning_->snapshot : *live;
+            ? *planning_->snapshot
+            : *live;
     auto materials = content.get<MaterialDatabase>();
     if (!materials)
         return std::unexpected(std::move(materials.error()));
@@ -2977,8 +3120,12 @@ WorldGenerator::prepare_tiles_(ContentSnapshot const& content, WorldStorage& wor
         candidates_.erase(sector);
         if (!wave || !std::ranges::all_of(parts, &BaseSlice::sampled))
             continue;
-        Candidates plan{planet.block_revision(), List<WorldTemplate::MicroDungeonItem>{}, {},
-                        {}, content.publication(), worldServer_.world_template()};
+        Candidates plan{planet.block_revision(),
+                        List<WorldTemplate::MicroDungeonItem>{},
+                        {},
+                        {},
+                        content.publication(),
+                        worldServer_.world_template()};
         std::size_t trials = 0, decorations = 0;
         for (auto const& part : parts) {
             trials += part.trials.size();
@@ -3001,8 +3148,15 @@ WorldGenerator::prepare_tiles_(ContentSnapshot const& content, WorldStorage& wor
     return {};
 }
 
-std::expected<void, StarException>
-WorldGenerator::generate_micro_dungeons_(WorldStorage& worldStorage, Sector const& sector) {
+std::expected<bool, StarException>
+WorldGenerator::advance_micro_dungeons(WorldStorage& worldStorage, Sector sector,
+                                       generation::Clock::time_point deadline) {
+    OperationScope generation(worldServer_, {});
+    auto binding = worldServer_.services().content.pin();
+    generation::Scope profile(generation::Stage::Micro);
+    if (worldStorage.floating_dungeon_world())
+        return true;
+    reuse_late_plan_(sector);
     for (auto cursor = activeMicroDungeonSector_; cursor; cursor = cursor->get().previous) {
         if (cursor->get().sector == sector)
             return std::unexpected(
@@ -3019,17 +3173,19 @@ WorldGenerator::generate_micro_dungeons_(WorldStorage& worldStorage, Sector cons
         retry != microDungeonRetries_.end()) {
         // Nested generation of other sectors cannot invalidate a map node.
         if (auto ran =
-                run_micro_dungeon_trials_(worldStorage, *worldTemplate, sectorTiles, retry->second);
+                run_micro_dungeon_trials_(worldStorage, *worldTemplate, sectorTiles, retry->second,
+                                          generation::Clock::time_point::max());
             !ran)
-            return ran;
+            return std::unexpected(std::move(ran.error()));
         microDungeonRetries_.erase(retry);
     } else {
         MicroDungeonProgress progress;
         auto hints = candidates_.find_ref(active.sector);
         if (hints && hints->get().revision == worldTemplate->block_revision() &&
             hints->get().source.lock() == worldTemplate &&
-            hints->get().publication == worldServer_.services().content.capture().publication() &&
-            hints->get().trials && queuedPlacements_.empty()) {
+            hints->get().publication == binding.snapshot().publication() && hints->get().trials &&
+            queuedPlacements_.empty()) {
+            progress.nextTrial = hints->get().nextTrial;
             progress.trials = std::move(*hints->get().trials);
             progress.layouts = std::move(hints->get().layouts);
             hints->get().trials.reset();
@@ -3038,17 +3194,30 @@ WorldGenerator::generate_micro_dungeons_(WorldStorage& worldStorage, Sector cons
         } else {
             // Queue order, pending state and retries belong to this turn,
             // never to an earlier base wave.
-            if (auto collected = collect_micro_dungeon_trials_(*worldTemplate, sectorTiles, progress);
+            deadline = generation::Clock::time_point::max();
+            if (auto collected =
+                    collect_micro_dungeon_trials_(*worldTemplate, sectorTiles, progress);
                 !collected)
-                return collected;
+                return std::unexpected(std::move(collected.error()));
         }
-        if (generation::gDetails)
+        if (!progress.nextTrial && generation::gDetails)
             generation::gDetails->candidates += progress.trials.size();
-        if (progress.layouts.empty()) {
+        if (!progress.nextTrial && progress.layouts.empty()) {
             generation::DetailScope sort(generation::Detail::Sort);
             sort_trials(progress.trials);
         }
-        auto ran = run_micro_dungeon_trials_(worldStorage, *worldTemplate, sectorTiles, progress);
+        auto ran = run_micro_dungeon_trials_(worldStorage, *worldTemplate, sectorTiles, progress,
+                                             deadline);
+        if (progress.paused) {
+            // Loading probe borders may reenter generation and evict the
+            // original hints. Never carry a borrowed cache node across it.
+            if (auto saved = candidates_.find_ref(sector)) {
+                saved->get().trials.emplace(std::move(progress.trials));
+                saved->get().layouts = std::move(progress.layouts);
+                saved->get().nextTrial = progress.nextTrial;
+            }
+            return false;
+        }
         if (!ran) {
             // Flush writes to the world before biome replacement. Preserve the exact
             // sorted inputs and cursors once any of those writes have succeeded.
@@ -3064,7 +3233,7 @@ WorldGenerator::generate_micro_dungeons_(WorldStorage& worldStorage, Sector cons
                                    return placement->state == QueuedPlacementState::Fulfilled;
                                });
     queuedPlacements_.erase(fulfilled.begin(), fulfilled.end());
-    return {};
+    return true;
 }
 
 std::expected<void, StarException>
@@ -3119,7 +3288,8 @@ WorldGenerator::collect_micro_dungeon_trials_(WorldTemplate const& worldTemplate
 
 std::expected<void, StarException>
 WorldGenerator::run_micro_dungeon_trials_(WorldStorage& storage, WorldTemplate const& worldTemplate,
-                                          RectI const& sectorTiles, MicroDungeonProgress& progress) {
+                                          RectI const& sectorTiles, MicroDungeonProgress& progress,
+                                          generation::Clock::time_point deadline) {
     generation::DetailScope profile(generation::Detail::Trials);
     if (progress.trials.empty())
         return {};
@@ -3158,7 +3328,8 @@ WorldGenerator::run_micro_dungeon_trials_(WorldStorage& storage, WorldTemplate c
     // The neighboring rings are often already sampled. Hold an independent
     // reference across callbacks and switch back on the first terrain edit.
     auto frozen = planning_ && planning_->source.lock().get() == &worldTemplate
-                      ? planning_->snapshot : nullptr;
+                      ? planning_->snapshot
+                      : nullptr;
     std::optional<WorldTemplate::BlockSampler> samples;
     auto terrain = [&]() -> WorldTemplate const& {
         if (frozen && frozen->block_revision() != worldTemplate.block_revision()) {
@@ -3207,8 +3378,7 @@ WorldGenerator::run_micro_dungeon_trials_(WorldStorage& storage, WorldTemplate c
             materials = std::move(*loaded);
         }
         if (fill) {
-            if (auto ready =
-                    prepare_border(terrain(), *materials, *storage.tile_array(), region);
+            if (auto ready = prepare_border(terrain(), *materials, *storage.tile_array(), region);
                 !ready)
                 return std::unexpected(std::move(ready.error()));
         }
@@ -3218,22 +3388,35 @@ WorldGenerator::run_micro_dungeon_trials_(WorldStorage& storage, WorldTemplate c
         return admit(region, true);
     };
     WorldGeometry geometry(size);
-    MicroDungeonFactory::SiteSearch sites{
-        sectorTiles, index, prepare, [&](RectI const& region) { return admit(region, false); },
-        [&](Vec2I pos) -> std::expected<void, StarException> {
-            auto& tiles = *storage.tile_array();
-            auto& tile = tiles.modify_tile(pos)->get();
-            if (tile.foreground != NULL_MATERIAL_ID && tile.background != NULL_MATERIAL_ID)
-                return {};
-            // Never reconstruct a cleared cell in a sector past base generation.
-            if (storage.sector_generation_level(tiles.sector_for(pos)) != SectorGenerationLevel::None)
-                return {};
-            auto const& source = terrain();
-            if (!samples)
-                samples.emplace(source);
-            return prepare_border_tile(source, *materials, *samples, geometry.xwrap(pos), tile);
-        }};
+    MicroDungeonFactory::SiteSearch sites{sectorTiles, index, prepare,
+                                          [&](RectI const& region) { return admit(region, false); },
+                                          [&](Vec2I pos) -> std::expected<void, StarException> {
+                                              auto& tiles = *storage.tile_array();
+                                              auto& tile = tiles.modify_tile(pos)->get();
+                                              if (tile.foreground != NULL_MATERIAL_ID &&
+                                                  tile.background != NULL_MATERIAL_ID)
+                                                  return {};
+                                              // Never reconstruct a cleared cell in a sector past base generation.
+                                              if (storage.sector_generation_level(tiles.sector_for(
+                                                      pos)) != SectorGenerationLevel::None)
+                                                  return {};
+                                              auto const& source = terrain();
+                                              if (!samples)
+                                                  samples.emplace(source);
+                                              return prepare_border_tile(source, *materials,
+                                                                         *samples,
+                                                                         geometry.xwrap(pos), tile);
+                                          }};
+    auto const firstTrial = progress.nextTrial;
     for (; progress.nextTrial < progress.trials.size(); ++progress.nextTrial) {
+        // A rejected probe has no committed dungeon or pending promise.
+        // Once painting starts the whole suffix is atomic with the level.
+        if (progress.nextTrial != firstTrial && !progress.painted &&
+            deadline != generation::Clock::time_point::max() &&
+            generation::Clock::now() >= deadline) {
+            progress.paused = true;
+            return {};
+        }
         auto const& item = progress.trials[progress.nextTrial];
         auto queueOrder = item.queueOrder;
 
@@ -3277,18 +3460,18 @@ WorldGenerator::run_micro_dungeon_trials_(WorldStorage& storage, WorldTemplate c
                 auto& placements = generation::gDetails->microPlacements;
                 if (placements.empty())
                     records.clear();
-                auto& record = records.emplace_back(selected->get().utf8(), item.position[0],
-                                                    item.position[1], site.blockBiomeIndex,
-                                                    result.bounds.size(), result.modifiedTiles.size());
+                auto& record =
+                    records.emplace_back(selected->get().utf8(), item.position[0], item.position[1],
+                                         site.blockBiomeIndex, result.bounds.size(),
+                                         result.modifiedTiles.size());
                 placements = records;
                 // Raw absolute coordinates retain the lift across the world seam.
                 // Sum independent little-endian (x,y) hashes, not set iteration order.
                 for (auto const& pos : result.modifiedTiles) {
                     record.seam |= pos[0] < 0 || pos[0] >= width;
-                    record.outsideOwner |= pos[0] < sectorTiles.x_min() ||
-                                           pos[0] >= sectorTiles.x_max() ||
-                                           pos[1] < sectorTiles.y_min() ||
-                                           pos[1] >= sectorTiles.y_max();
+                    record.outsideOwner |=
+                        pos[0] < sectorTiles.x_min() || pos[0] >= sectorTiles.x_max() ||
+                        pos[1] < sectorTiles.y_min() || pos[1] >= sectorTiles.y_max();
                     XXHash64 hash;
                     hash_append(hash, pos[0]);
                     hash_append(hash, pos[1]);
@@ -3334,8 +3517,8 @@ struct CaveSeedGrid {
 
 // Test source eligibility without allocating a node set. Planning and the
 // actual flood share validation, spacing, and the half-open sector bounds.
-std::expected<std::optional<CaveSeedGrid>, StarException>
-cave_seed_grid(RectI const& sectorTiles, float const& seedDensity) {
+std::expected<std::optional<CaveSeedGrid>, StarException> cave_seed_grid(RectI const& sectorTiles,
+                                                                         float const& seedDensity) {
     // Keep nonfinite input in storage until classified: Release assumes
     // floating-point arguments passed by value are finite.
     auto const bits = std::bit_cast<std::uint32_t>(seedDensity);
@@ -3375,7 +3558,7 @@ bool has_liquid_inlet(ServerTileSectorArray const& tiles, RectI const& target) {
 
 std::expected<List<WorldGenerator::Sector>, StarException>
 WorldGenerator::generation_dependencies(WorldStorage const& storage, Sector const& sector,
-                                         SectorGenerationLevel level) const {
+                                        SectorGenerationLevel level) const {
     using Level = SectorGenerationLevel;
     auto const& tiles = *storage.tile_array();
     auto const target = tiles.sector_region(sector);
@@ -3396,8 +3579,8 @@ WorldGenerator::generation_dependencies(WorldStorage const& storage, Sector cons
         return nearby;
     std::size_t count = 0;
     for (auto candidate : *nearby) {
-        if (candidate == sector ||
-            std::find(nearby->begin(), nearby->begin() + count, candidate) != nearby->begin() + count)
+        if (candidate == sector || std::find(nearby->begin(), nearby->begin() + count, candidate) !=
+                                       nearby->begin() + count)
             continue;
         if (level == Level::Finalize) {
             if (storage.sector_generation_level(candidate) >= Level::CaveLiquid)
@@ -3612,8 +3795,9 @@ WorldGenerator::prepare_sector_(ContentSnapshot const& content, WorldStorage& wo
         placementQueue.erase(rejected.begin(), rejected.end());
         if (generation::gProfile)
             ++generation::gProfile->decorationHits;
-    } else if (auto collected = collect_sector_biome_placements(*worldTemplate, *tileArray,
-                                                                sectorTiles, batches, placementQueue);
+    } else if (auto collected =
+                   collect_sector_biome_placements(*worldTemplate, *tileArray, sectorTiles, batches,
+                                                   placementQueue);
                !collected) {
         return collected;
     }

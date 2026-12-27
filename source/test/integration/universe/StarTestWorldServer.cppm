@@ -40,6 +40,7 @@ namespace Star {
 struct WorldServerTestAccess {
     using Timing = WorldServer::UpdateTiming;
     using Limit = WorldServer::ProcessingLimit;
+    using Persistence = WorldServer::WorldPersistence;
 
     static List<Vec2I> damage_order(WorldServer const& world) {
         return world.damagedBlocks_.values();

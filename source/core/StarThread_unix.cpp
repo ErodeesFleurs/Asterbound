@@ -20,6 +20,13 @@ static constexpr std::size_t MAX_THREAD_NAME_LENGTH = 16;
 
 namespace Star {
 
+std::optional<std::chrono::nanoseconds> Thread::cpu_time() noexcept {
+    timespec now{};
+    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &now) != 0)
+        return {};
+    return std::chrono::seconds(now.tv_sec) + std::chrono::nanoseconds(now.tv_nsec);
+}
+
 static void* run_thread(void* data) {
     auto& thread = *static_cast<NativeThread*>(data);
 #ifdef STAR_SYSTEM_MACOS
