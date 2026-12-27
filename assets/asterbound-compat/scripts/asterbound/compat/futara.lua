@@ -1,3 +1,36 @@
+-- The session pane calls back into the player's status script during UI render.
+-- Its cached CanvasPosition already includes PlayerPositionNow. Replace only
+-- the follower delta; world spots and delayed commands keep their own origins.
+local function syncCanvas()
+  local path = "/scripts/customrender/customrender.lua"
+  local source = AsterCompat.provider(path, "Futara's Dragon Engine", "2.106")
+  if not source then return end
+  local hook = "/interface/DECanvasRender/DECanvasRender.lua"
+  if assets.origin(hook) ~= source or not AsterCompat.verified(source, hook, 206, "22b9b632f3323001") then
+    return
+  end
+  local text, raw = AsterCompat.verified(source, path, 53494, "3fb70e7b0822ab19")
+  if not text then return end
+
+  -- Remove the CPU-clock estimator on both sides of the hook. entity.position()
+  -- uses the same presentation sample as the player, even on zero-update frames.
+  local declarations, draw, update
+  text, declarations = text:gsub("local UICanvasUpdateClock =.-\nlocal UICanvasRenderDelay = [^\n]+\n", "")
+  text, draw = text:gsub(
+    "\t\tif %(MomentumUpdate%[1%].-\n\t\tend\n",
+    "\t\tlocal origin = entity.position()\n"
+      .. "\t\tFollowX = origin[1] - PlayerPositionNow[1]\n"
+      .. "\t\tFollowY = origin[2] - PlayerPositionNow[2]\n"
+  )
+  text, update = text:gsub("\tlocal ClockNow = os%.clock%(%)\n\tUICanvasUpdateTime =.-\n\tend\n", "")
+  if declarations ~= 1 or draw ~= 1 or update ~= 1 then return end
+  if raw:find("\r\n", 1, true) then text = text:gsub("\n", "\r\n") end
+  assets.add(path, text)
+  sb.logInfo("[Asterbound Compatibility] Synchronized Dragon Engine Canvas with player presentation")
+end
+
+syncCanvas()
+
 -- Even a disabled post-process group must compile during client startup.
 local target = "/rendering/effects/DECustomRenderEffect.config"
 local source = AsterCompat.provider(target, "Futara's Dragon Engine", "2.012")

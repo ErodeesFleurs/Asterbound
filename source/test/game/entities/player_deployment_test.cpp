@@ -306,9 +306,16 @@ const GameTestRegistration DEPLOYMENT_DRAWABLE_MOTION(
       return {line={{0,0},{1,1}}, width=1}
     end
     local fixed, moving, scratch, jumping = part(), part(), part(), part()
+    local late = part()
     local function draw(d, x)
       d.position = {x, 0}
       localAnimator.addDrawable(d)
+    end
+    -- Invoke the same animator from another callback after player movement.
+    function canDeploy()
+      draw(part(), 2)
+      draw(late, 15 - entity.position()[1])
+      return true
     end
     local step = 0
     function update()
@@ -367,6 +374,8 @@ const GameTestRegistration DEPLOYMENT_DRAWABLE_MOTION(
                 return {};
             }
         } sink;
+        auto& movement = setup.player->movement_controller();
+        movement.set_position(Vec2F{});
         auto tick = [&] {
             return deployment.update(1.f / 60, {}) && deployment.collect_render_events(sink, {});
         };
@@ -385,7 +394,6 @@ const GameTestRegistration DEPLOYMENT_DRAWABLE_MOTION(
         fixture.check(tick() && sample(.5f, {12}) && tick() && sample(.5f, {13}),
                       "neither a reused scratch table nor an absent tick supplies a stale pose");
 
-        auto& movement = setup.player->movement_controller();
         Vec2F before{10, 20};
         movement.set_position(before);
         for (float height : {20.f, 22.f, 23.f, 23.f, 22.f, 20.f}) {
@@ -398,6 +406,26 @@ const GameTestRegistration DEPLOYMENT_DRAWABLE_MOTION(
                 ASSERT_TRUE(deployment.render(sink, after));
                 // ClientRenderCallback applies the player's presentation offset last.
                 EXPECT_EQ(sink.lastPosition + (before - after) * (1.f - alpha), Vec2F(15, 30));
+            }
+            before = after;
+        }
+
+        for (float x : {10.f, 12.f, 11.f, 40.f}) {
+            ASSERT_TRUE(deployment.update(1.f / 60, before));
+            Vec2F after{x, 20};
+            movement.set_position(after);
+            ASSERT_TRUE(deployment.can_deploy().value_or(false));
+            ASSERT_TRUE(deployment.collect_render_events(sink, after));
+            for (float alpha : {0.f, .5f, 1.f}) {
+                sink.alpha = alpha;
+                sink.positions.clear();
+                ASSERT_TRUE(deployment.render(sink, after));
+                ASSERT_EQ(sink.positions.size(), 3u);
+                // The client snaps parent motion on the final teleport.
+                auto shift = x == 40.f ? 0.f : (before[0] - x) * (1.f - alpha);
+                EXPECT_EQ(sink.positions[0] + shift, x == 40.f ? 44.f : 15.f);
+                EXPECT_EQ(sink.positions[1] + shift, x + shift + 2.f);
+                EXPECT_EQ(sink.positions[2] + shift, 15.f);
             }
             before = after;
         }

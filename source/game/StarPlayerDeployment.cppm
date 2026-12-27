@@ -49,9 +49,6 @@ private:
 
     bool deploying_ = false;
     bool deployed_ = false;
-    std::optional<Vec2F> scriptPosition_;
-    std::optional<Vec2F> originOffset_;
-    Vec2F previousOriginOffset_{};
     LuaDeploymentScript scriptComponent_;
 };
 

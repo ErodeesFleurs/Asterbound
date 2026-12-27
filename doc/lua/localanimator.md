@@ -22,7 +22,9 @@ Immediately spawns a particle with the specified name or configuration at the sp
 
 Adds the specified drawable to the animator's list of drawables to be rendered. If a render layer is specified, this drawable will be drawn on that layer instead of the parent entity's render layer. Drawables set in this way are retained between script ticks and must be cleared manually using localAnimator.clearDrawables().
 
-In player deployment scripts, reuse the same drawable table once per tick for a moving part. After clearing and resubmitting it, its relative `position` is interpolated with the player position seen by the script, even if draw order changes. This keeps a part at `worldPos - entity.position()` stationary during jumps. A new table, a table submitted more than once in the same list, or a position change greater than eight tiles snaps to the current position. The engine does not modify the table.
+Player deployment drawables follow the interpolated player position, even with a new table every tick. Each call uses the player position at submission, so callbacks before and after movement can share the same animator.
+
+When the same table appears once in each of two consecutive ticks, the engine also interpolates its relative `position`, even if draw order changes. This keeps a part at `worldPos - entity.position()` stationary during jumps. New or repeated tables use the current relative position. Moves greater than eight tiles snap rather than interpolate. The engine does not modify the table.
 
 The drawable object must specify exactly one of the following keys to define its type:
 

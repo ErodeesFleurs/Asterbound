@@ -7,8 +7,11 @@ The `camera` table provides functions to interact with the world camera in clien
 Camera queries and coordinate conversions describe the displayed camera,
 including presentation interpolation, zoom and pixel snapping. During rendering
 they match the current display sample; input between presentations uses the last
-actually displayed transform. Logical entity positions remain simulation state:
-do not write sampled camera or display positions back into movement controllers.
+actually displayed transform. For a player-following Canvas, query
+`world.entityPosition(player.id())` inside the UI `render()` callback, add the
+local offset, then call `camera.worldToScreen()`. The player and camera already
+share a display sample. Do not interpolate it again using `os.clock()` (CPU
+time), or write display positions back into movement controllers.
 
 ---
 

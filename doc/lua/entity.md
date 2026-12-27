@@ -59,7 +59,7 @@ This Asterbound function checks the live entity on every call, regardless of fac
 
 #### `Vec2F` entity.position()
 
-Returns the position of the current entity.
+Returns the position of the current entity. During in-game UI rendering this matches the displayed entity position. Updates read the simulation position.
 
 ---
 

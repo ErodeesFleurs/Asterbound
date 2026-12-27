@@ -1,3 +1,4 @@
+import star.world_lua_bindings;
 import star.json_extra;
 import star.json;
 import star.xx_hash;
@@ -577,6 +578,35 @@ bool is_tile_protected(World& world, Vec2F const& position);
 }  // namespace Star
 
 namespace Star { namespace lua_bindings {
+
+namespace {
+thread_local RenderPositionScope const* gRenderPositions = nullptr;
+}
+
+RenderPositionScope::RenderPositionScope(WorldClient const* world, Player* player,
+                                         PresentationContext presentation)
+    : previous_(gRenderPositions), world_(world), player_(player), presentation_(presentation) {
+    gRenderPositions = this;
+}
+
+RenderPositionScope::~RenderPositionScope() {
+    gRenderPositions = previous_;
+}
+
+Vec2F RenderPositionScope::position(Entity const& entity) {
+    auto position = entity.position();
+    if (auto scope = gRenderPositions; scope && scope->world_)
+        position += scope->world_->sample_entity(entity, scope->presentation_).offset;
+    return position;
+}
+
+Vec2F RenderPositionScope::position(MovementController const& controller) {
+    auto position = controller.position();
+    if (auto scope = gRenderPositions; scope && scope->world_ && scope->player_ &&
+                                      &scope->player_->movement_controller() == &controller)
+        position += scope->world_->sample_entity(*scope->player_, scope->presentation_).offset;
+    return position;
+}
 
 enum class EntityBoundMode { MetaBoundBox, CollisionArea, Position };
 
@@ -5065,7 +5095,7 @@ world_entity_callbacks::entity_type(World& world, LuaEngine& engine, EntityId en
 std::expected<std::optional<Vec2F>, StarException>
 world_entity_callbacks::entity_position(World& world, EntityId entityId) {
     if (auto entity = world.entity(entityId)) {
-        return entity->position();
+        return RenderPositionScope::position(*entity);
     } else {
         return {};
     }

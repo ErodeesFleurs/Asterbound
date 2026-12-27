@@ -37,7 +37,7 @@ Returns the configured mass of the movement controller.
 
 #### `Vec2F` mcontroller.position()
 
-Returns the current position of the movement controller.
+Returns the current position of the movement controller. During in-game UI rendering the local player's controller follows the displayed player position. Updates read the simulation position.
 
 ---
 

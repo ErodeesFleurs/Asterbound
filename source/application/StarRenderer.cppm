@@ -260,6 +260,7 @@ struct RenderPreferences {
     RenderOutputSettings output;
     double fpsLimit = 0;
     bool vsync = true;
+    bool worldInterpolation = true;
     bool hdr = true;
     bool antiAliasing = false;
     bool limitTextureAtlasSize = false;

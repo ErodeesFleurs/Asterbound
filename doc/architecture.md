@@ -251,6 +251,11 @@ supported. VSync or the driver can impose a lower rate. Graphics stages both
 settings until **Apply**. Changing the cap keeps motion history; changing the
 simulation rate resets interpolation endpoints without adding a display slot.
 
+For older mods that draw at simulation positions, set `worldInterpolation`
+to `false` in `starbound.config` to show the latest tick for both the world
+and camera. This does not cap the display rate, change simulation speed or
+override a script's own animation clock. The default is `true`.
+
 A scheduler pass runs at most `maxFrameSkip + 1` due simulation ticks. A backward
 clock change or more than 250 ms of debt resynchronizes deadlines with one
 immediately due tick. While a frame is in flight, logic deadlines and completion

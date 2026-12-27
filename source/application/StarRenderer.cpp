@@ -236,6 +236,7 @@ RenderPreferences::observe(Json const& config) {
         if (changed(key))
             accept(key, config.get<bool>(key, fallback), destination);
     };
+    boolean("worldInterpolation", true, worldInterpolation);
     boolean("antiAliasing", false, antiAliasing);
     boolean("limitTextureAtlasSize", false, limitTextureAtlasSize);
     boolean("useMultiTexturing", true, useMultiTexturing);

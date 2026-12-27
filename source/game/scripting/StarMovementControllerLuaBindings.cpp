@@ -37,6 +37,7 @@ import star.movement_controller;
 import star.lua_game_converters;
 
 module star.movement_controller_lua_bindings;
+import star.world_lua_bindings;
 
 import star.rect;
 namespace Star {
@@ -108,12 +109,10 @@ lua_bindings::make_movement_controller_callbacks(MovementController& movementCon
         !registration)
         return std::unexpected(std::move(registration.error()));
 
-    if (auto registration =
-            callbacks
-                .register_callback_with_signature<Vec2F>("position",
-                                                         [&movementController]() -> decltype(auto) {
-                                                             return movementController.position();
-                                                         });
+    if (auto registration = callbacks.register_callback_with_signature<Vec2F>(
+            "position", [&movementController]() {
+                return lua_bindings::RenderPositionScope::position(movementController);
+            });
         !registration)
         return std::unexpected(std::move(registration.error()));
     if (auto registration =

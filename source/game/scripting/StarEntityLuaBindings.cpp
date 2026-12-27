@@ -97,6 +97,7 @@ import star.force_regions;
 import star.world;
 
 module star.entity_lua_bindings;
+import star.world_lua_bindings;
 
 namespace Star::lua_bindings::entity_callbacks {
 EntityId id(Entity const& entity);
@@ -162,7 +163,9 @@ lua_bindings::make_entity_callbacks(Entity const& entity) {
         return std::unexpected(std::move(registration.error()));
 
     if (auto registration =
-            callbacks.register_callback("position", [&entity]() { return entity.position(); });
+            callbacks.register_callback("position", [&entity]() {
+                return lua_bindings::RenderPositionScope::position(entity);
+            });
         !registration)
         return std::unexpected(std::move(registration.error()));
     if (auto registration = callbacks.register_callback("entityType",

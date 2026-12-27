@@ -17,6 +17,7 @@ import star.game_types;
 import star.message_types;
 import star.rpc_promise;
 import star.drawable;
+import star.entity;
 import star.entity_rendering;
 import star.entity_rendering_types;
 import star.mixer;
@@ -59,7 +60,11 @@ struct LuaConverter<LocalDrawableArgument> {
 
 class DeploymentDrawableMotion {
 public:
-    std::expected<void, StarException> submit(LuaStackValue source, std::size_t index) {
+    LuaBaseComponent::EntityOwner owner;
+    std::optional<Vec2F> tickStart;
+    bool updating = false;
+
+    std::expected<void, StarException> submit(LuaStackValue source) {
         // Weak keys neither pin a mod's tables nor confuse recycled Lua addresses.
         if (!identities_) {
             auto& engine = source.stack().engine();
@@ -83,49 +88,95 @@ public:
             if (auto result = identities_->raw_set(source, **id); !result)
                 return result;
         }
-        submissions_.push_back({**id, index});
+        submit(**id);
         return {};
+    }
+
+    // Shared callbacks can be invoked by a different script after movement.
+    void submit(LuaInt id = 0) {
+        submissions_.push_back({id, owner ? std::optional{owner->get().position()} : std::nullopt,
+                                updating, {}, {}});
     }
 
     void clear() {
         submissions_.clear();
-        offsets_.clear();
     }
 
     // Capture the final list once per simulation tick, not at clearDrawables
     // (which may run several times) or render (which may not run at all).
-    void capture(List<std::pair<Drawable, std::optional<EntityRenderLayer>>> const& drawables) {
+    void capture(List<std::pair<Drawable, std::optional<EntityRenderLayer>>> const& drawables,
+                 Vec2F const& position) {
+        auto const start = tickStart.value_or(position);
+        tickStart.reset();
+        auto const shift = start - position;
+        bool const snap = discontinuous_(shift) ||
+                          (previousPosition_ && discontinuous_(position - *previousPosition_));
+        previousPosition_ = position;
         current_.clear();
-        for (auto [id, index] : submissions_) {
-            auto [it, inserted] = current_.try_emplace(id, drawables[index].first.position);
-            if (!inserted)
-                it->second.reset();  // A scratch table submitted twice has no unique trajectory.
-        }
-        offsets_.clear();
-        for (auto [id, index] : submissions_) {
-            auto old = previous_.find(id);
-            if (old == previous_.end() || !old->second || !current_.find(id)->second)
+        for (std::size_t i = 0; i < submissions_.size(); ++i) {
+            auto& part = submissions_[i];
+            auto const origin = part.origin.value_or(position);
+            part.origin.reset(); // Retained drawables follow the parent, not a stale world point.
+            part.offset = origin - position;
+            bool const reset = snap || discontinuous_(part.offset);
+            if (reset)
+                part.offset = {};
+            // Fresh tables still use the parent's trajectory for their submission phase.
+            bool const beforeMove = origin == start && (part.updating || origin != position);
+            part.updating = false;
+            part.delta = !reset && beforeMove ? previousShift_.value_or(shift) - part.offset
+                                              : Vec2F{};
+            if (!part.id)
                 continue;
-            auto offset = *old->second - drawables[index].first.position;
-            // Snap discontinuous local moves, including a relative world wrap.
-            if (offset != Vec2F{} && offset.magnitude_squared() <= 8.f * 8.f) {
-                offsets_.resize(index + 1);
-                offsets_[index] = offset;
+            auto [it, inserted] = current_.try_emplace(
+                part.id, Pose{drawables[i].first.position, part.offset, i});
+            if (!inserted || (reset && !snap))
+                it->second.reset(); // Ambiguous or discontinuous samples have no trajectory.
+        }
+        previousShift_ = snap ? Vec2F{} : shift;
+        if (!snap) {
+            for (auto const& [id, pose] : current_) {
+                if (!pose)
+                    continue;
+                auto old = previous_.find(id);
+                if (old == previous_.end() || !old->second)
+                    continue;
+                auto const relative = old->second->position - pose->position;
+                if (!discontinuous_(relative))
+                    submissions_[pose->index].delta =
+                        relative + (old->second->offset - pose->offset);
             }
         }
         std::swap(previous_, current_);
     }
 
-    Vec2F offset(std::size_t index) const {
-        return index < offsets_.size() ? offsets_[index] : Vec2F{};
+    Vec2F offset(std::size_t index, float alpha) const {
+        auto const& part = submissions_[index];
+        return part.offset + part.delta * (1.f - alpha);
     }
 private:
+    static bool discontinuous_(Vec2F const& delta) {
+        return delta.magnitude_squared() > 8.f * 8.f;
+    }
+    struct Submission {
+        LuaInt id;
+        std::optional<Vec2F> origin;
+        bool updating;
+        Vec2F offset;
+        Vec2F delta;
+    };
+    struct Pose {
+        Vec2F position;
+        Vec2F offset;
+        std::size_t index;
+    };
     std::optional<LuaTable> identities_;
     LuaInt lastId_ = 0;
-    List<std::pair<LuaInt, std::size_t>> submissions_;
-    HashMap<LuaInt, std::optional<Vec2F>> previous_;
-    HashMap<LuaInt, std::optional<Vec2F>> current_;
-    List<Vec2F> offsets_;
+    std::optional<Vec2F> previousPosition_;
+    std::optional<Vec2F> previousShift_;
+    List<Submission> submissions_;
+    HashMap<LuaInt, std::optional<Pose>> previous_;
+    HashMap<LuaInt, std::optional<Pose>> current_;
 };
 
 // Local animation output is a value owned by its script host, not a context base.
@@ -225,9 +276,7 @@ private:
                                                   }
                                                   if (self.motion_) {
                                                       auto tracked =
-                                                          self.motion_->get()
-                                                              .submit(input.source,
-                                                                      self.drawables_.size());
+                                                          self.motion_->get().submit(input.source);
                                                       if (!tracked)
                                                           return tracked;
                                                   }
@@ -269,6 +318,8 @@ private:
                                                           drawable->part))
                                                       std::get<Drawable::ImagePart>(drawable->part)
                                                           .transformation.scale(0.125f);
+                                                  if (self.motion_)
+                                                      self.motion_->get().submit();
                                                   self.drawables_.push_back(
                                                       {std::move(*drawable), layer});
                                                   return {};
@@ -453,15 +504,23 @@ public:
         update_.destroy();
     }
     [[nodiscard]] std::expected<void, StarException> init(World& world, EntityOwner owner = {}) {
+        motion_.owner = owner;
         return world_.init(world, owner);
     }
     [[nodiscard]] std::expected<void, StarException> uninit() {
-        return world_.uninit();
+        auto result = world_.uninit();
+        motion_.owner.reset();
+        return result;
+    }
+    void begin_tick(Vec2F const& position) {
+        motion_.tickStart = position;
     }
     void set_update_delta(unsigned delta) {
         update_.set_update_delta(delta);
     }
     [[nodiscard]] std::expected<std::optional<LuaValue>, StarException> update(float dt) {
+        motion_.updating = true;
+        auto finish = make_scope_exit([&] { motion_.updating = false; });
         return update_.update(update_.update_dt(dt));
     }
     RpcPromise<Json> thread_pass_message(String const& thread, String const& message,
@@ -478,8 +537,8 @@ public:
                                                        JsonArray const& args = {}) {
         return messages_.handle_message(message, localMessage, args);
     }
-    Vec2F drawable_offset(std::size_t index) const {
-        return motion_.offset(index);
+    Vec2F drawable_offset(std::size_t index, float alpha) const {
+        return motion_.offset(index, alpha);
     }
     List<std::pair<Drawable, std::optional<EntityRenderLayer>>> const& drawables() {
         return animation_.drawables();
@@ -510,7 +569,9 @@ protected:
         else
             dispatch_ = Dispatch::Retired;
         animation_.context_shutdown();
+        auto owner = motion_.owner;
         motion_ = {};
+        motion_.owner = owner;
         messages_.context_shutdown();
         auto storage = storage_.read_storage();
         auto stopped = update_.context_shutdown();
@@ -554,7 +615,7 @@ LuaDeploymentScript::collect_render_events(RenderCallback& renderCallback, Vec2F
     if (dispatch_ != Dispatch::Idle)
         return {};
 
-    motion_.capture(animation_.drawables());
+    motion_.capture(animation_.drawables(), position);
     auto particleCount = animation_.pendingParticles_.size();
     auto audioCount = animation_.pendingAudios_.size();
     if (!animation_.activeAudio_.empty())

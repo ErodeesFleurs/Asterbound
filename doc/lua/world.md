@@ -494,7 +494,7 @@ Returns the entity type name of the specified entity, or `nil` if the entity doe
 
 #### `Vec2F` world.entityPosition(`EntityId` entityId)
 
-Returns the current world position of the specified entity, or `nil` if the entity doesn't exist.
+Returns the world position of the specified entity, or `nil` if the entity doesn't exist. During in-game UI rendering this matches the displayed entity position. Updates read the simulation position.
 
 ---
 

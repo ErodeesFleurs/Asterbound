@@ -123,8 +123,6 @@ std::expected<void, StarException> PlayerDeployment::uninit() {
         }
     };
     remember(recover_lua_script_error(scriptComponent_.uninit()));
-    scriptPosition_.reset();
-    originOffset_.reset();
     for (auto const name : std::array<std::string_view, 4>{"entity", "player", "status", "config"})
         remember(scriptComponent_.remove_callbacks(name));
     if (error)
@@ -145,7 +143,7 @@ MessageResponseResult PlayerDeployment::receive_message(String const& message, b
 }
 
 std::expected<void, StarException> PlayerDeployment::update(float dt, Vec2F const& position) {
-    scriptPosition_ = position;
+    scriptComponent_.begin_tick(position);
     auto updated = recover_lua_script_error(scriptComponent_.update(dt));
     if (!updated)
         return std::unexpected(std::move(updated.error()));
@@ -154,32 +152,16 @@ std::expected<void, StarException> PlayerDeployment::update(float dt, Vec2F cons
 
 std::expected<void, StarException>
 PlayerDeployment::collect_render_events(RenderCallback& renderCallback, Vec2F const& position) {
-    if (scriptPosition_) {
-        // The world samples post-movement positions. Shift both endpoints back
-        // to the origins Lua used, without interpolating across a teleport.
-        auto offset = *scriptPosition_ - position;
-        if (offset.magnitude_squared() > 8.f * 8.f)
-            offset = {};
-        previousOriginOffset_ = originOffset_.value_or(offset);
-        originOffset_ = offset;
-        scriptPosition_.reset();
-    }
     return scriptComponent_.collect_render_events(renderCallback, position);
 }
 
 std::expected<void, StarException> PlayerDeployment::render(RenderCallback& renderCallback,
                                                             Vec2F const& position) {
     auto const alpha = renderCallback.presentation().interpolation();
-    auto origin = position;
-    if (originOffset_)
-        origin += *originOffset_ + (previousOriginOffset_ - *originOffset_) * (1.f - alpha);
     std::size_t index = 0;
     for (auto const& [drawable, layer] : scriptComponent_.drawables()) {
         auto translated = drawable;
-        if (alpha < 1.f)
-            translated.translate(scriptComponent_.drawable_offset(index) * (1.f - alpha));
-        ++index;
-        translated.translate(origin);
+        translated.translate(position + scriptComponent_.drawable_offset(index++, alpha));
         auto added =
             renderCallback.add_drawable(std::move(translated), layer.value_or(RENDER_LAYER_PLAYER));
         if (!added)

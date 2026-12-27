@@ -23,6 +23,7 @@ TEST(RenderPreferences, RejectsMalformedFieldsIndependentlyAndRemembersThem) {
                       {"hdrPaperWhite", 300},
                       {"hdrPeakLuminance", 800},
                       {"renderFpsLimit", 119.875},
+                      {"worldInterpolation", false},
                       {"vsync", false},
                       {"hdr", false}};
     auto initial = prefs.observe(config);
@@ -34,11 +35,13 @@ TEST(RenderPreferences, RejectsMalformedFieldsIndependentlyAndRemembersThem) {
     config.set("hdrPeakLuminance", 299);
     config.set("renderFpsLimit", std::bit_cast<double>(std::uint64_t{0x7ff8000000000001}));
     config.set("hdr", "no");
+    config.set("worldInterpolation", "no");
     config.set("vsync", true);
     Json snapshot(config);
     auto rejected = prefs.observe(snapshot);
     ASSERT_TRUE(rejected);
-    EXPECT_EQ(rejected->size(), 3u);
+    EXPECT_EQ(rejected->size(), 4u);
+    EXPECT_FALSE(prefs.worldInterpolation);
     EXPECT_EQ(prefs.output, expected);
     EXPECT_EQ(prefs.fpsLimit, 119.875);
     EXPECT_FALSE(prefs.hdr);
@@ -53,12 +56,14 @@ TEST(RenderPreferences, RejectsMalformedFieldsIndependentlyAndRemembersThem) {
     config.set("renderFpsLimit", 60);
     config.set("hdr", true);
     config.set("vsync", 1);
+    config.set("worldInterpolation", true);
     auto corrected = prefs.observe(config);
     ASSERT_TRUE(corrected);
     EXPECT_EQ(corrected->size(), 1u);
     expected.peakNits = 600;
     EXPECT_EQ(prefs.output, expected);
     EXPECT_EQ(prefs.fpsLimit, 60);
+    EXPECT_TRUE(prefs.worldInterpolation);
     EXPECT_TRUE(prefs.hdr);
     EXPECT_TRUE(prefs.vsync);
 }

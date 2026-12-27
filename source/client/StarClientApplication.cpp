@@ -284,6 +284,7 @@ constexpr char ADDITIONAL_DEFAULT_CONFIGURATION[] = R"JSON(
       "allowAssetsMismatch" : false,
       "vsync" : true,
       "renderFpsLimit" : 0,
+      "worldInterpolation" : true,
       "limitTextureAtlasSize" : false,
       "useMultiTexturing" : true,
       "audioChannelSeparation" : [-25, 25],
@@ -1105,11 +1106,11 @@ std::expected<void, StarException> ClientApplication::render() {
 
     } else if (state_ > MainAppState::Title) {
         std::shared_ptr<WorldClient> worldClient = universeClient_->world_client();
-        PresentationContext const presentation(universeClient_->paused() ||
-                                                       root_->timing().time_scale() == 0.0f
-                                                   ? 1.0f
-                                                   : app_controller()->render_interpolation(),
-                                               app_controller()->render_epoch());
+        bool const interpolate = guiContext_->render_preferences().worldInterpolation &&
+                                 !universeClient_->paused() && root_->timing().time_scale() != 0.0f;
+        PresentationContext const presentation(
+            interpolate ? app_controller()->render_interpolation() : 1.0f,
+            app_controller()->render_epoch());
         if (worldClient) {
             auto& camera = worldPainter_->camera();
             auto playerEpoch = player_ ? player_->presentation_epoch() : 0;
@@ -1232,6 +1233,8 @@ std::expected<void, StarException> ClientApplication::render() {
                     return std::unexpected(std::move(inWorld.error()));
             } else if (pass == ui) {
                 // Keep world labels and panes in the same ordered interface batch.
+                lua_bindings::RenderPositionScope positions(worldClient.get(), player_.get(),
+                                                            presentation);
                 auto interfaceRendered = mainInterface_->render();
                 if (!interfaceRendered)
                     return std::unexpected(std::move(interfaceRendered.error()));
