@@ -80,6 +80,7 @@
       "/scripts/asterbound/compat/material_layers.lua",
       "/scripts/asterbound/compat/monster_team.lua",
       "/scripts/asterbound/compat/ui_fonts.lua",
+      "/scripts/asterbound/compat/metagui.lua",
       "/scripts/asterbound/compat/starcustomchat.lua"
     ]
   }
