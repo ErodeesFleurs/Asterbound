@@ -73,6 +73,7 @@
       "/scripts/asterbound/compat/postload.lua",
       "/scripts/asterbound/compat/duplicates.lua",
       "/scripts/asterbound/compat/collection.lua",
+      "/scripts/asterbound/compat/halloween.lua",
       "/scripts/asterbound/compat/futara.lua",
       "/scripts/asterbound/compat/gic_materials.lua",
       "/scripts/asterbound/compat/inventory_trays.lua",

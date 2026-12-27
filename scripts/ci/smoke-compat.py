@@ -35,7 +35,7 @@ def structural_fixtures(tmp):
     providers = []
     for name in (
         "Maple32", "M32CN", "The Aether Mod", "The Aether mod 中文汉化",
-        "FrackinUniverse", "XRC_BETA_STARBOUND", "Weapon Fusion Station",
+        "FrackinUniverse", "XRC_BETA_STARBOUND", "Weapon Fusion Station", "Halloween",
     ):
         root = tmp / name
         put(root, "_metadata", {"name": name, "version": "future", "priority": -200 + len(providers)})
@@ -91,6 +91,11 @@ def structural_fixtures(tmp):
     put(tmp / "Weapon Fusion Station", "/interface/WFstation/WFstation.config", {
         "gui": {"close": {"type": "button", "base": "/interface/inventory/x.png",
                           "hover": "/interface/xhover.png", "press": "/interface/inventory/xpress.png"}}
+    })
+    # An update may drop the duplicate without fixing the missing physics.
+    put(tmp / "Halloween", "/projectiles/pumpbomb/pumpkinfrag.projectile", {
+        "projectileName": "pumpkinfrag", "physics": "pumpkinfrag",
+        "speed": 31, "movementSettings": {"bounceFactor": 0.4},
     })
     egg, later = tmp / "egg", tmp / "later"
     put(egg, "_metadata", {"name": "Draconis Race(Humanoid Dragon Race)", "priority": -10})
@@ -333,6 +338,10 @@ assert(sb.jsonEqual(sky.spaceDebrisFields[#sky.spaceDebrisFields].velocityRange,
 assert(sb.jsonEqual(sky.other.velocityRange, {-7,-11}))
 local close = assets.json('/interface/WFstation/WFstation.config').gui.close
 assert(close.base == '/interface/inventory/x.png' and close.hover == '/interface/xhover.png')
+local fragment = assets.json('/projectiles/pumpbomb/pumpkinfrag.projectile')
+assert(fragment.physics == 'shrapnel' and fragment.projectileName == 'pumpkinfrag')
+assert(fragment.speed == 31 and fragment.movementSettings.bounceFactor == 0.4)
+assert(assets.json('/projectiles/physics.config').pumpkinfrag == nil)
 local egg = assets.json('/objects/generic/raptoregg/dragonpetspawner.object')
 assert(egg.scripts[1] == '/objects/spawner/shipPetSpawner.lua')
 sb.logInfo('Compatibility fixtures passed')
