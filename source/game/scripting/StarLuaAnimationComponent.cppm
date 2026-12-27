@@ -6,6 +6,7 @@ import star.vector;
 import star.string;
 import star.color;
 import star.list;
+import star.small_vector;
 import star.map;
 import star.lua;
 import star.format;
@@ -94,8 +95,8 @@ public:
 
     // Shared callbacks can be invoked by a different script after movement.
     void submit(LuaInt id = 0) {
-        submissions_.push_back({id, owner ? std::optional{owner->get().position()} : std::nullopt,
-                                updating, {}, {}});
+        submissions_.push_back(
+            {id, owner ? std::optional{owner->get().position()} : std::nullopt, updating, {}, {}});
     }
 
     void clear() {
@@ -111,13 +112,14 @@ public:
         auto const shift = start - position;
         bool const snap = discontinuous_(shift) ||
                           (previousPosition_ && discontinuous_(position - *previousPosition_));
+        auto const parentDelta = previousPosition_.value_or(position) - position;
         previousPosition_ = position;
         current_.clear();
         outputs_.clear();
         for (std::size_t i = 0; i < submissions_.size(); ++i) {
             auto& part = submissions_[i];
             auto const origin = part.origin.value_or(position);
-            part.origin.reset(); // Retained drawables follow the parent, not a stale world point.
+            part.origin.reset();  // Retained drawables follow the parent, not a stale world point.
             part.offset = origin - position;
             bool const reset = snap || discontinuous_(part.offset);
             if (reset)
@@ -125,22 +127,26 @@ public:
             // Fresh tables still use the parent's trajectory for their submission phase.
             bool const beforeMove = origin == start && (part.updating || origin != position);
             part.updating = false;
-            part.delta = !reset && beforeMove ? previousShift_.value_or(shift) - part.offset
-                                              : Vec2F{};
+            part.delta =
+                !reset && beforeMove ? previousShift_.value_or(shift) - part.offset : Vec2F{};
             auto const& [drawable, layer] = drawables[i];
             Pose pose{drawable.position, part.offset, i, part.id};
             // Frame names and directives may change within one sprite sheet.
             // A repeated signature on either tick is never paired by draw order.
             Output key{layer.value_or(RENDER_LAYER_PLAYER), drawable.part.index(),
                        drawable.is_image() ? drawable.image_part().image.basePath : String{}};
-            auto [output, unique] = outputs_.try_emplace(std::move(key), pose);
-            if (!unique || (reset && !snap))
-                output->second.reset();
+            auto [output, first] = outputs_.try_emplace(std::move(key));
+            auto& group = output->second;
+            // An empty existing bucket stays disabled for the rest of this tick.
+            if ((reset && !snap) || group.size() == MAX_GROUP)
+                group.clear();
+            else if (first || !group.empty())
+                group.push_back(pose);
             if (!part.id)
                 continue;
             auto [it, inserted] = current_.try_emplace(part.id, pose);
             if (!inserted || (reset && !snap))
-                it->second.reset(); // Ambiguous or discontinuous samples have no trajectory.
+                it->second.reset();  // Ambiguous or discontinuous samples have no trajectory.
         }
         previousShift_ = snap ? Vec2F{} : shift;
         if (!snap) {
@@ -157,19 +163,35 @@ public:
                     continue;
                 interpolate(*old->second, *pose);
             }
-            for (auto const& [key, pose] : outputs_) {
-                // A known table returning after a gap must not inherit another pose.
-                if (!pose || (pose->id && (pose->id <= capturedId_ ||
-                                           !current_.find(pose->id)->second)))
+            for (auto const& [key, group] : outputs_) {
+                if (group.empty())
                     continue;
                 auto old = previousOutputs_.find(key);
-                if (old == previousOutputs_.end() || !old->second)
+                if (old == previousOutputs_.end() || old->second.size() != group.size())
                     continue;
-                // Don't steal an old pose from a continuing table or a scratch table.
-                auto id = old->second->id;
-                if (id && (current_.contains(id) || !previous_.find(id)->second))
-                    continue;
-                interpolate(*old->second, *pose);
+                auto const& prior = old->second;
+                for (auto const& pose : group) {
+                    // Never reassign continuing, returning or scratch tables.
+                    if (pose.id && (pose.id <= capturedId_ || !current_.find(pose.id)->second))
+                        continue;
+                    std::size_t match = 0;
+                    if (group.size() > 1) {
+                        // Compare both endpoints in the current parent's coordinate frame.
+                        auto const point = pose.position + pose.offset;
+                        auto candidate = only_neighbor_(prior, point - parentDelta);
+                        if (!candidate)
+                            continue;
+                        match = *candidate;
+                        auto const& from = prior[match];
+                        auto reverse = only_neighbor_(group, from.position + from.offset + parentDelta);
+                        if (!reverse || group[*reverse].index != pose.index)
+                            continue;
+                    }
+                    auto const& from = prior[match];
+                    if (from.id && (current_.contains(from.id) || !previous_.find(from.id)->second))
+                        continue;
+                    interpolate(from, pose);
+                }
             }
         }
         std::swap(previous_, current_);
@@ -199,8 +221,24 @@ private:
         LuaInt id;
     };
     using Output = std::tuple<EntityRenderLayer, std::size_t, String>;
-    HashMap<Output, std::optional<Pose>> previousOutputs_;
-    HashMap<Output, std::optional<Pose>> outputs_;
+    static constexpr std::size_t MAX_GROUP = 16;
+    using Group = SmallVector<Pose, 2>;
+
+    static std::optional<std::size_t> only_neighbor_(Group const& group, Vec2F point) {
+        std::optional<std::size_t> match;
+        for (std::size_t i = 0; i < group.size(); ++i) {
+            auto const& pose = group[i];
+            if ((pose.position + pose.offset - point).magnitude_squared() > 0.25f)
+                continue;
+            if (match)
+                return {};
+            match = i;
+        }
+        return match;
+    }
+
+    HashMap<Output, Group> previousOutputs_;
+    HashMap<Output, Group> outputs_;
     std::optional<LuaTable> identities_;
     LuaInt lastId_ = 0;
     LuaInt capturedId_ = 0;

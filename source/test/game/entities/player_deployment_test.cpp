@@ -339,6 +339,13 @@ const GameTestRegistration DEPLOYMENT_DRAWABLE_MOTION(
         draw(scratch, 1)
       elseif step == 4 then
         draw(moving, 2)
+      elseif step >= 15 then
+        local x = entity.position()[1]
+        local left, right = 42, 47
+        if step == 16 then left, right = right, left end
+        if step == 17 then right = 42.25 end
+        draw(part(), left - x)
+        draw(part(), right - x)
       else
         local p = entity.position()
         local fresh = part()
@@ -429,6 +436,21 @@ const GameTestRegistration DEPLOYMENT_DRAWABLE_MOTION(
                 EXPECT_EQ(sink.positions[2] + shift, 15.f);
             }
             before = after;
+        }
+
+        // Fresh identical parts reverse order, then compete for the same old anchor.
+        for (float x : {40.f, 41.f, 42.f}) {
+            movement.set_position({x, 20});
+            ASSERT_TRUE(deployment.update(1.f / 60, setup.player->position()));
+            ASSERT_TRUE(deployment.collect_render_events(sink, setup.player->position()));
+            sink.alpha = .5f;
+            sink.positions.clear();
+            ASSERT_TRUE(deployment.render(sink, {(x + before[0]) * .5f, 20}));
+            if (x == 41.f)
+                EXPECT_EQ(sink.positions, (List<float>{47.f, 42.f}));
+            if (x == 42.f)
+                EXPECT_EQ(sink.positions, (List<float>{41.5f, 41.75f}));
+            before = setup.player->position();
         }
     });
 
