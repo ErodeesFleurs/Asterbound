@@ -1,4 +1,5 @@
 import star.json;
+import star.json_schema;
 import star.json_codec;
 import star.json_extra;
 import star.bi_map;
@@ -432,19 +433,17 @@ BiomeItemDistribution::create(Root& root, Json const& config, std::uint64_t seed
                               float biomeHueShift) {
     BiomeItemDistribution result;
     RandomSource rand(seed);
-    auto modeName = config.get<String>("mode", "floor");
-    if (!modeName)
-        return std::unexpected(std::move(modeName.error()));
-    auto mode = enum_value<BIOME_PLACEMENT_MODE_NAMES>(*modeName);
-    if (!mode)
-        return std::unexpected(std::move(mode.error()));
-    result.mode_ = *mode;
-    {
-        auto value = config.get<float>("priority", 0.0f);
-        if (!value)
-            return std::unexpected(std::move(value.error()));
-        result.priority_ = std::move(*value);
-    }
+    using namespace json_fields;
+    constexpr auto placement = json_read_schema(
+        read_defaulted("mode", &BiomeItemDistribution::mode_, BiomePlacementMode::Floor,
+                       [](Json const& value) {
+                           return value.as<String>().and_then([](String const& name) {
+                               return enum_value<BIOME_PLACEMENT_MODE_NAMES>(name);
+                           });
+                       }),
+        read_defaulted("priority", &BiomeItemDistribution::priority_, 0.0f));
+    if (auto fields = placement.read_into(config, result); !fields)
+        return std::unexpected(std::move(fields.error()));
     auto count = config.get<double>("variants", 1);
     if (!count)
         return std::unexpected(std::move(count.error()));
@@ -492,64 +491,58 @@ BiomeItemDistribution::create(Root& root, Json const& config, std::uint64_t seed
                 result.randomItems_.push_back(std::move(**item));
         }
     } else if (result.distribution_ == DistributionType::Periodic) {
-        auto octaves = settings->get<double>("octaves", 1);
-        if (!octaves)
-            return std::unexpected(std::move(octaves.error()));
-        auto alpha = settings->get<double>("alpha", 2.0);
-        if (!alpha)
-            return std::unexpected(std::move(alpha.error()));
-        auto beta = settings->get<double>("beta", 2.0);
-        if (!beta)
-            return std::unexpected(std::move(beta.error()));
-        // The legacy formulas round these inputs to float before multiplying the
-        // variance or taking the reciprocal. Keep that first rounding.
-        auto readScalar = [&](String const& key,
-                              double fallback) -> std::expected<float, StarException> {
-            auto value = settings->get<double>(key, fallback);
-            if (!value)
-                return std::unexpected(std::move(value.error()));
-            if (!is_finite(*value) || std::abs(*value) > std::numeric_limits<float>::max())
-                return std::unexpected(
-                    BiomeException::format("{} is outside the float range", key));
-            return static_cast<float>(*value);
+        struct Periodic {
+            double octaves, alpha, beta;
+            float modulusVariance, densityPeriod;
+            double densityOffset;
+            float typePeriod;
+            std::int64_t modulus;
+        } periodic;
+        // Round before multiplying variance or taking the reciprocal, as in the legacy formulas.
+        constexpr auto scalar = [](std::string_view key) {
+            return [key](Json const& input) -> std::expected<float, StarException> {
+                auto value = input.as<double>();
+                if (!value)
+                    return std::unexpected(std::move(value.error()));
+                if (!is_finite(*value) || std::abs(*value) > std::numeric_limits<float>::max())
+                    return std::unexpected(
+                        BiomeException::format("{} is outside the float range", key));
+                return static_cast<float>(*value);
+            };
         };
-        auto modulusVariance = readScalar("modulusVariance", 0.0);
-        if (!modulusVariance)
-            return std::unexpected(std::move(modulusVariance.error()));
-        auto densityPeriod = readScalar("densityPeriod", 10);
-        if (!densityPeriod)
-            return std::unexpected(std::move(densityPeriod.error()));
-        auto densityOffset = settings->get<double>("densityOffset", 2.0);
-        if (!densityOffset)
-            return std::unexpected(std::move(densityOffset.error()));
-        auto typePeriod = readScalar("typePeriod", 10);
-        if (!typePeriod)
-            return std::unexpected(std::move(typePeriod.error()));
-        {
-            auto value = settings->get<std::int64_t>("modulus", 1);
-            if (!value)
-                return std::unexpected(std::move(value.error()));
-            if (!std::in_range<int>(*value) || *value == std::numeric_limits<int>::min() ||
-                *value == 0)
-                return std::unexpected(BiomeException("Invalid periodic biome modulus"));
-            result.modulus_ = static_cast<int>(*value);
-        }
+        constexpr auto spec = json_read_schema(
+            read_defaulted("octaves", &Periodic::octaves, 1.0),
+            read_defaulted("alpha", &Periodic::alpha, 2.0),
+            read_defaulted("beta", &Periodic::beta, 2.0),
+            read_defaulted("modulusVariance", &Periodic::modulusVariance, 0.0f,
+                           scalar("modulusVariance")),
+            read_defaulted("densityPeriod", &Periodic::densityPeriod, 10.0f, scalar("densityPeriod")),
+            read_defaulted("densityOffset", &Periodic::densityOffset, 2.0),
+            read_defaulted("typePeriod", &Periodic::typePeriod, 10.0f, scalar("typePeriod")),
+            read_defaulted("modulus", &Periodic::modulus, 1));
+        if (auto fields = spec.read_into(*settings, periodic); !fields)
+            return std::unexpected(std::move(fields.error()));
+        auto const& [octaves, alpha, beta, modulusVariance, densityPeriod, densityOffset,
+                     typePeriod, modulus] = periodic;
+        if (!std::in_range<int>(modulus) || modulus == std::numeric_limits<int>::min() || !modulus)
+            return std::unexpected(BiomeException("Invalid periodic biome modulus"));
+        result.modulus_ = static_cast<int>(modulus);
         {
             auto value = rand.uniform_int(-result.modulus_, result.modulus_);
             if (!value)
                 return std::unexpected(std::move(value.error()));
             result.modulusOffset_ = *value;
         }
-        if (*densityPeriod == 0)
+        if (densityPeriod == 0)
             return std::unexpected(BiomeException("Periodic biome densityPeriod must be nonzero"));
-        auto density = PerlinF::create(PerlinType::Perlin, *octaves, 1.0f / *densityPeriod, 1.0,
-                                       *densityOffset, *alpha, *beta, rand.next_u64());
+        auto density = PerlinF::create(PerlinType::Perlin, octaves, 1.0f / densityPeriod, 1.0,
+                                       densityOffset, alpha, beta, rand.next_u64());
         if (!density)
             return std::unexpected(std::move(density.error()));
         result.densityFunction_ = std::move(*density);
         auto distortion =
-            PerlinF::create(PerlinType::Perlin, *octaves, 1.0f / result.modulus_, *modulusVariance,
-                            static_cast<double>(*modulusVariance) * 2, *alpha, *beta,
+            PerlinF::create(PerlinType::Perlin, octaves, 1.0f / result.modulus_, modulusVariance,
+                            static_cast<double>(modulusVariance) * 2, alpha, beta,
                             rand.next_u64());
         if (!distortion)
             return std::unexpected(std::move(distortion.error()));
@@ -561,12 +554,12 @@ BiomeItemDistribution::create(Root& root, Json const& config, std::uint64_t seed
                 return std::unexpected(std::move(item.error()));
             if (*item) {
                 if (!weightParameters) {
-                    if (*typePeriod == 0)
+                    if (typePeriod == 0)
                         return std::unexpected(
                             BiomeException("Periodic biome typePeriod must be nonzero"));
                     auto parameters =
-                        PerlinF::make_parameters(PerlinType::Perlin, *octaves, 1.0f / *typePeriod,
-                                                 1.0, 0.0, *alpha, *beta);
+                        PerlinF::make_parameters(PerlinType::Perlin, octaves, 1.0f / typePeriod,
+                                                 1.0, 0.0, alpha, beta);
                     if (!parameters)
                         return std::unexpected(std::move(parameters.error()));
                     weightParameters.emplace(*parameters);

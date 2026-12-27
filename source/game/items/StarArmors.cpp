@@ -1,4 +1,5 @@
 import star.json;
+import star.json_schema;
 import star.json_codec;
 import star.json_extra;
 import star.id_map;
@@ -107,6 +108,22 @@ import star.stored_functions;
 import star.math_common;
 namespace Star {
 
+namespace {
+std::expected<String, StarException> armor_image(Json const& value, String const& directory) {
+    return value.as<String>().transform(
+        [&](String const& path) { return AssetPath::relative_to(directory, path); });
+}
+
+template <auto Male, auto Female, typename Armor>
+std::expected<void, StarException> read_armor_frames(Json const& config, Armor& armor,
+                                                    String const& directory) {
+    using namespace json_fields;
+    constexpr auto frames = json_read_schema(read_required("maleFrames", Male, armor_image),
+                                             read_required("femaleFrames", Female, armor_image));
+    return frames.read_into(config, armor, directory);
+}
+}  // namespace
+
 std::expected<void, StarException>
 ArmorItem::initialize_armor(Json const& config, String const& directory, Json const& data) {
     if (auto initialized = initialize(config, directory, data); !initialized)
@@ -202,15 +219,11 @@ ArmorItem::initialize_armor(Json const& config, String const& directory, Json co
                 armorTypesToHide_->add(**type);
         }
     }
-    auto hideBody = config.get<bool>("hideBody", false);
-    if (!hideBody)
-        return std::unexpected(std::move(hideBody.error()));
-    hideBody_ = *hideBody;
-    auto cosmeticEffects = config.get<bool>("statusEffectsInCosmeticSlots", false);
-    if (!cosmeticEffects)
-        return std::unexpected(std::move(cosmeticEffects.error()));
-    statusEffectsInCosmeticSlot_ = *cosmeticEffects;
-    return {};
+    using namespace json_fields;
+    constexpr auto flags = json_read_schema(
+        read_defaulted("hideBody", &ArmorItem::hideBody_, false),
+        read_defaulted("statusEffectsInCosmeticSlots", &ArmorItem::statusEffectsInCosmeticSlot_, false));
+    return flags.read_into(config, *this);
 }
 
 std::expected<List<PersistentStatusEffect>, StarException> ArmorItem::status_effects() const {
@@ -388,14 +401,11 @@ HeadArmor::create(Root& root, Json const& config, String const& directory, Json 
     auto item = std::shared_ptr<HeadArmor>(new HeadArmor(root));
     if (auto initialized = item->initialize_armor(config, directory, data); !initialized)
         return std::unexpected(std::move(initialized.error()));
-    auto male = config.get<String>("maleFrames");
-    if (!male)
-        return std::unexpected(std::move(male.error()));
-    item->maleImage_ = AssetPath::relative_to(directory, *male);
-    auto female = config.get<String>("femaleFrames");
-    if (!female)
-        return std::unexpected(std::move(female.error()));
-    item->femaleImage_ = AssetPath::relative_to(directory, *female);
+    using Armor = std::remove_reference_t<decltype(*item)>;
+    if (auto frames = read_armor_frames<&Armor::maleImage_, &Armor::femaleImage_>(
+            config, *item, directory);
+        !frames)
+        return std::unexpected(std::move(frames.error()));
     auto mask = item->instance_value("mask").and_then(&Json::as<String>);
     if (!mask)
         return std::unexpected(std::move(mask.error()));
@@ -453,27 +463,22 @@ ChestArmor::create(Root& root, Json const& config, String const& directory, Json
     auto male = config.get("maleFrames");
     if (!male)
         return std::unexpected(std::move(male.error()));
-    for (auto const& [key, target] :
-         {std::pair{std::string_view("body"), std::ref(item->maleBodyImage_)},
-          std::pair{std::string_view("frontSleeve"), std::ref(item->maleFrontSleeveImage_)},
-          std::pair{std::string_view("backSleeve"), std::ref(item->maleBackSleeveImage_)}}) {
-        auto path = male->get<String>(key);
-        if (!path)
-            return std::unexpected(std::move(path.error()));
-        target.get() = AssetPath::relative_to(directory, *path);
-    }
+    using namespace json_fields;
+    constexpr auto maleFrames = json_read_schema(
+        read_required("body", &ChestArmor::maleBodyImage_, armor_image),
+        read_required("frontSleeve", &ChestArmor::maleFrontSleeveImage_, armor_image),
+        read_required("backSleeve", &ChestArmor::maleBackSleeveImage_, armor_image));
+    if (auto read = maleFrames.read_into(*male, *item, directory); !read)
+        return std::unexpected(std::move(read.error()));
     auto female = config.get("femaleFrames");
     if (!female)
         return std::unexpected(std::move(female.error()));
-    for (auto const& [key, target] :
-         {std::pair{std::string_view("body"), std::ref(item->femaleBodyImage_)},
-          std::pair{std::string_view("frontSleeve"), std::ref(item->femaleFrontSleeveImage_)},
-          std::pair{std::string_view("backSleeve"), std::ref(item->femaleBackSleeveImage_)}}) {
-        auto path = female->get<String>(key);
-        if (!path)
-            return std::unexpected(std::move(path.error()));
-        target.get() = AssetPath::relative_to(directory, *path);
-    }
+    constexpr auto femaleFrames = json_read_schema(
+        read_required("body", &ChestArmor::femaleBodyImage_, armor_image),
+        read_required("frontSleeve", &ChestArmor::femaleFrontSleeveImage_, armor_image),
+        read_required("backSleeve", &ChestArmor::femaleBackSleeveImage_, armor_image));
+    if (auto read = femaleFrames.read_into(*female, *item, directory); !read)
+        return std::unexpected(std::move(read.error()));
     return item;
 }
 
@@ -524,14 +529,11 @@ LegsArmor::create(Root& root, Json const& config, String const& directory, Json 
     auto item = std::shared_ptr<LegsArmor>(new LegsArmor(root));
     if (auto initialized = item->initialize_armor(config, directory, data); !initialized)
         return std::unexpected(std::move(initialized.error()));
-    auto male = config.get<String>("maleFrames");
-    if (!male)
-        return std::unexpected(std::move(male.error()));
-    item->maleImage_ = AssetPath::relative_to(directory, *male);
-    auto female = config.get<String>("femaleFrames");
-    if (!female)
-        return std::unexpected(std::move(female.error()));
-    item->femaleImage_ = AssetPath::relative_to(directory, *female);
+    using Armor = std::remove_reference_t<decltype(*item)>;
+    if (auto frames = read_armor_frames<&Armor::maleImage_, &Armor::femaleImage_>(
+            config, *item, directory);
+        !frames)
+        return std::unexpected(std::move(frames.error()));
     return item;
 }
 
@@ -568,14 +570,11 @@ BackArmor::create(Root& root, Json const& config, String const& directory, Json 
     auto item = std::shared_ptr<BackArmor>(new BackArmor(root));
     if (auto initialized = item->initialize_armor(config, directory, data); !initialized)
         return std::unexpected(std::move(initialized.error()));
-    auto male = config.get<String>("maleFrames");
-    if (!male)
-        return std::unexpected(std::move(male.error()));
-    item->maleImage_ = AssetPath::relative_to(directory, *male);
-    auto female = config.get<String>("femaleFrames");
-    if (!female)
-        return std::unexpected(std::move(female.error()));
-    item->femaleImage_ = AssetPath::relative_to(directory, *female);
+    using Armor = std::remove_reference_t<decltype(*item)>;
+    if (auto frames = read_armor_frames<&Armor::maleImage_, &Armor::femaleImage_>(
+            config, *item, directory);
+        !frames)
+        return std::unexpected(std::move(frames.error()));
     return item;
 }
 

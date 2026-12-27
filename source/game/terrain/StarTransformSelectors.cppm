@@ -4,6 +4,7 @@ import star.format;
 import star.string;
 import star.string_view;
 import star.json;
+import star.json_schema;
 import star.json_codec;
 import star.json_extra;
 
@@ -158,35 +159,24 @@ DisplacementSelector::create(Json const& config, TerrainSelectorParameters const
     if (!yFunction)
         return std::unexpected(std::move(yFunction.error()));
     result->yDisplacementFunction = std::move(*yFunction);
-    auto xXInfluence = config.get<float>("xXInfluence", 1.0f);
-    if (!xXInfluence)
-        return std::unexpected(std::move(xXInfluence.error()));
-    result->xXInfluence = *xXInfluence;
-    auto xYInfluence = config.get<float>("xYInfluence", 1.0f);
-    if (!xYInfluence)
-        return std::unexpected(std::move(xYInfluence.error()));
-    result->xYInfluence = *xYInfluence;
-    auto yXInfluence = config.get<float>("yXInfluence", 1.0f);
-    if (!yXInfluence)
-        return std::unexpected(std::move(yXInfluence.error()));
-    result->yXInfluence = *yXInfluence;
-    auto yYInfluence = config.get<float>("yYInfluence", 1.0f);
-    if (!yYInfluence)
-        return std::unexpected(std::move(yYInfluence.error()));
-    result->yYInfluence = *yYInfluence;
+    using namespace json_fields;
+    constexpr auto influences = json_read_schema(
+        read_defaulted("xXInfluence", &DisplacementSelector::xXInfluence, 1.0f),
+        read_defaulted("xYInfluence", &DisplacementSelector::xYInfluence, 1.0f),
+        read_defaulted("yXInfluence", &DisplacementSelector::yXInfluence, 1.0f),
+        read_defaulted("yYInfluence", &DisplacementSelector::yYInfluence, 1.0f));
+    if (auto fields = influences.read_into(config, *result); !fields)
+        return std::unexpected(std::move(fields.error()));
     auto yClamp = config.contains("yClamp");
     if (!yClamp)
         return std::unexpected(std::move(yClamp.error()));
     result->yClamp = *yClamp;
     if (*yClamp) {
-        auto range = config.get<Vec2F>("yClamp");
-        if (!range)
-            return std::unexpected(std::move(range.error()));
-        result->yClampRange = *range;
-        auto smoothing = config.get<float>("yClampSmoothing", 0);
-        if (!smoothing)
-            return std::unexpected(std::move(smoothing.error()));
-        result->yClampSmoothing = *smoothing;
+        constexpr auto clamp = json_read_schema(
+            read_required("yClamp", &DisplacementSelector::yClampRange),
+            read_defaulted("yClampSmoothing", &DisplacementSelector::yClampSmoothing, 0.0f));
+        if (auto fields = clamp.read_into(config, *result); !fields)
+            return std::unexpected(std::move(fields.error()));
     }
     auto sourceConfig = config.get("source");
     if (!sourceConfig)
@@ -208,8 +198,8 @@ DisplacementSelector::create(Json const& config, TerrainSelectorParameters const
             smoothing < 0 || smoothing > 4096)
             return result;
     }
-    auto xBand = noise_band(result->xDisplacementFunction, *xXInfluence, *xYInfluence);
-    auto yBand = noise_band(result->yDisplacementFunction, *yXInfluence, *yYInfluence);
+    auto xBand = noise_band(result->xDisplacementFunction, result->xXInfluence, result->xYInfluence);
+    auto yBand = noise_band(result->yDisplacementFunction, result->yXInfluence, result->yYInfluence);
     if (xBand == NoiseBand::Unsafe || yBand == NoiseBand::Unsafe)
         return result;
     if (xBand == NoiseBand::Rough || yBand == NoiseBand::Rough) {

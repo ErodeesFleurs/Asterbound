@@ -4,6 +4,7 @@ import star.format;
 import star.fault_isolation;
 import star.type_identity;
 import star.json;
+import star.json_schema;
 import star.json_codec;
 import star.json_extra;
 import star.math_common;
@@ -151,18 +152,22 @@ ConsumableItem::create(Root& root, Json const& config, String const& directory, 
     item->set_windup_time(0);
     item->set_cooldown_time(0.25f);
     item->requireEdgeTrigger = true;
-    auto start = config.get<float>("swingStart", -60);
-    if (!start)
-        return std::unexpected(std::move(start.error()));
-    item->swingStart = *start * std::numbers::pi / 180;
-    auto finish = config.get<float>("swingFinish", 40);
-    if (!finish)
-        return std::unexpected(std::move(finish.error()));
-    item->swingFinish = *finish * std::numbers::pi / 180;
-    auto aim = config.get<float>("swingAimFactor", 0.2f);
-    if (!aim)
-        return std::unexpected(std::move(aim.error()));
-    item->swingAimFactor = *aim;
+    struct Swing {
+        float start;
+        float finish;
+        float aim;
+    };
+    using namespace json_fields;
+    constexpr auto spec = json_read_schema(
+        read_defaulted("swingStart", &Swing::start, -60.0f),
+        read_defaulted("swingFinish", &Swing::finish, 40.0f),
+        read_defaulted("swingAimFactor", &Swing::aim, 0.2f));
+    Swing swing;
+    if (auto read = spec.read_into(config, swing); !read)
+        return std::unexpected(std::move(read.error()));
+    item->swingStart = swing.start * std::numbers::pi / 180;
+    item->swingFinish = swing.finish * std::numbers::pi / 180;
+    item->swingAimFactor = swing.aim;
     auto blocking =
         item->instance_value("blockingEffects", JsonArray()).and_then(json_decode<StringSet>);
     if (!blocking)

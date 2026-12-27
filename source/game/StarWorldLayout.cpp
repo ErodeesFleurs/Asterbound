@@ -418,30 +418,27 @@ WorldLayout::build_asteroids_layout(Root& root, AsteroidsWorldParameters const& 
     layout.worldSize_ = asteroidParameters.worldSize;
 
     auto readRegion = [&](Json const& terrain) -> std::expected<RegionParams, StarException> {
-        auto terrainSelector = terrain.get<String>("terrainSelector");
-        if (!terrainSelector)
-            return std::unexpected(std::move(terrainSelector.error()));
-        auto fgCaveSelector = terrain.get<String>("caveSelector");
-        if (!fgCaveSelector)
-            return std::unexpected(std::move(fgCaveSelector.error()));
-        auto bgCaveSelector = terrain.get<String>("bgCaveSelector");
-        if (!bgCaveSelector)
-            return std::unexpected(std::move(bgCaveSelector.error()));
-        auto oreSelector = terrain.get<String>("oreSelector");
-        if (!oreSelector)
-            return std::unexpected(std::move(oreSelector.error()));
-        auto subBlockSelector = terrain.get<String>("subBlockSelector");
-        if (!subBlockSelector)
-            return std::unexpected(std::move(subBlockSelector.error()));
+        using namespace json_fields;
+        struct Selectors {
+            String terrain, fgCave, bgCave, ore, subBlock;
+        } selectors;
+        constexpr auto spec = json_read_schema(
+            read_required("terrainSelector", &Selectors::terrain),
+            read_required("caveSelector", &Selectors::fgCave),
+            read_required("bgCaveSelector", &Selectors::bgCave),
+            read_required("oreSelector", &Selectors::ore),
+            read_required("subBlockSelector", &Selectors::subBlock));
+        if (auto fields = spec.read_into(terrain, selectors); !fields)
+            return std::unexpected(std::move(fields.error()));
         return RegionParams{.baseHeight = static_cast<int>(asteroidParameters.worldSize[1]) / 2,
                             .threatLevel = asteroidParameters.threatLevel,
                             .biomeName = asteroidParameters.asteroidBiome,
-                            .terrainSelector = std::move(*terrainSelector),
-                            .fgCaveSelector = std::move(*fgCaveSelector),
-                            .bgCaveSelector = std::move(*bgCaveSelector),
-                            .fgOreSelector = *oreSelector,
-                            .bgOreSelector = std::move(*oreSelector),
-                            .subBlockSelector = std::move(*subBlockSelector),
+                            .terrainSelector = std::move(selectors.terrain),
+                            .fgCaveSelector = std::move(selectors.fgCave),
+                            .bgCaveSelector = std::move(selectors.bgCave),
+                            .fgOreSelector = selectors.ore,
+                            .bgOreSelector = std::move(selectors.ore),
+                            .subBlockSelector = std::move(selectors.subBlock),
                             .regionLiquids = {}};
     };
 

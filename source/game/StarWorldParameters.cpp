@@ -130,12 +130,16 @@ VisitableWorldParameters::append_edge_force_regions(List<PhysicsForceRegion>& re
     if (worldEdgeForceRegions == WorldEdgeForceRegionType::None)
         return {};
     using namespace json_fields;
-    float height, force, velocity;
-    if (auto fields = read_fields(config, required("worldEdgeForceRegionHeight", height),
-                                  required("worldEdgeForceRegionForce", force),
-                                  required("worldEdgeForceRegionVelocity", velocity));
-        !fields)
+    struct Edge {
+        float height, force, velocity;
+    } edge;
+    constexpr auto spec = json_read_schema(
+        read_required("worldEdgeForceRegionHeight", &Edge::height),
+        read_required("worldEdgeForceRegionForce", &Edge::force),
+        read_required("worldEdgeForceRegionVelocity", &Edge::velocity));
+    if (auto fields = spec.read_into(config, edge); !fields)
         return fields;
+    auto const& [height, force, velocity] = edge;
 
     auto append = [&](float low, float high, float start, float end,
                       PhysicsCategoryFilter categories) {
@@ -468,49 +472,30 @@ std::expected<StringList, StarException> read_generation_effects(Json const& con
 
 std::expected<void, StarException> read_generation_overrides(Json const& config,
                                                              VisitableWorldParameters& parameters) {
-    auto tech = config.opt("overrideTech");
-    if (!tech)
-        return std::unexpected(std::move(tech.error()));
-    if (*tech) {
-        auto value = json_decode<StringList>(**tech);
-        if (!value)
-            return std::unexpected(std::move(value.error()));
-        parameters.overrideTech = std::move(*value);
-    }
-    auto directives = config.opt("globalDirectives");
-    if (!directives)
-        return std::unexpected(std::move(directives.error()));
-    if (*directives) {
-        auto value = json_decode<List<Directives>>(**directives);
-        if (!value)
-            return std::unexpected(std::move(value.error()));
-        parameters.globalDirectives = std::move(*value);
-    }
-    return {};
+    constexpr auto spec = json_read_schema(read_optional("overrideTech", &World::overrideTech),
+                                           read_optional("globalDirectives", &World::globalDirectives));
+    return spec.read_into(config, parameters);
 }
 
 std::expected<void, StarException> read_generation_rules(Json const& config,
                                                          VisitableWorldParameters& parameters,
-                                                         String const& defaultEdgeRegion) {
-    auto beamName = config.get<String>("beamUpRule", "Surface");
-    if (!beamName)
-        return std::unexpected(std::move(beamName.error()));
-    auto beam = enum_value<BEAM_UP_RULE_NAMES>(*beamName);
-    if (!beam)
-        return std::unexpected(std::move(beam.error()));
-    parameters.beamUpRule = *beam;
-    auto deathDrops = config.get<bool>("disableDeathDrops", false);
-    if (!deathDrops)
-        return std::unexpected(std::move(deathDrops.error()));
-    parameters.disableDeathDrops = *deathDrops;
-    auto edgeName = config.get<String>("worldEdgeForceRegions", defaultEdgeRegion);
-    if (!edgeName)
-        return std::unexpected(std::move(edgeName.error()));
-    auto edge = enum_value<WORLD_EDGE_FORCE_REGION_TYPE_NAMES>(*edgeName);
-    if (!edge)
-        return std::unexpected(std::move(edge.error()));
-    parameters.worldEdgeForceRegions = *edge;
-    return {};
+                                                         WorldEdgeForceRegionType defaultEdge) {
+    constexpr auto spec = json_read_schema(
+        read_defaulted("beamUpRule", &World::beamUpRule, BeamUpRule::Surface,
+                       [](Json const& value) {
+                           return value.as<String>().and_then([](String const& name) {
+                               return enum_value<BEAM_UP_RULE_NAMES>(name);
+                           });
+                       }),
+        read_defaulted("disableDeathDrops", &World::disableDeathDrops, false),
+        read_defaulted("worldEdgeForceRegions", &World::worldEdgeForceRegions,
+                       [](World const&, WorldEdgeForceRegionType edge) { return edge; },
+                       [](Json const& value) {
+                           return value.as<String>().and_then([](String const& name) {
+                               return enum_value<WORLD_EDGE_FORCE_REGION_TYPE_NAMES>(name);
+                           });
+                       }));
+    return spec.read_into(config, parameters, defaultEdge);
 }
 
 std::expected<int, StarException> generation_height(Json const& config, String const& key) {
@@ -679,14 +664,11 @@ struct TerrestrialRegionGenerator {
                     JsonException("oceanLevelOffset is outside the ocean height range"));
             region.oceanLiquidLevel = static_cast<int>(*offset + baseHeight);
         }
-        auto enclose = config.get<bool>("encloseLiquids", false);
-        if (!enclose)
-            return std::unexpected(std::move(enclose.error()));
-        region.encloseLiquids = *enclose;
-        auto fill = config.get<bool>("fillMicrodungeons", false);
-        if (!fill)
-            return std::unexpected(std::move(fill.error()));
-        region.fillMicrodungeons = *fill;
+        constexpr auto spec = json_read_schema(
+            read_defaulted("encloseLiquids", &TerrestrialRegion::encloseLiquids, false),
+            read_defaulted("fillMicrodungeons", &TerrestrialRegion::fillMicrodungeons, false));
+        if (auto fields = spec.read_into(config, region); !fields)
+            return std::unexpected(std::move(fields.error()));
         return region;
     }
 
@@ -942,7 +924,7 @@ generate_terrestrial_world_parameters(Root& root, String const& typeName, String
     parameters->environmentStatusEffects = std::move(*statusEffects);
     if (auto overrides = read_generation_overrides(config, *parameters); !overrides)
         return std::unexpected(std::move(overrides.error()));
-    if (auto rules = read_generation_rules(config, *parameters, "Top"); !rules)
+    if (auto rules = read_generation_rules(config, *parameters, WorldEdgeForceRegionType::Top); !rules)
         return std::unexpected(std::move(rules.error()));
     auto weather = (*biomes)->biome_weathers(primaryBiome, seed, *threat);
     if (!weather)
@@ -967,18 +949,12 @@ generate_terrestrial_world_parameters(Root& root, String const& typeName, String
     if (!dayLengthValue)
         return std::unexpected(std::move(dayLengthValue.error()));
     parameters->dayLength = *dayLengthValue;
-    auto blockNoise = config.get("blockNoise");
-    if (!blockNoise)
-        return std::unexpected(std::move(blockNoise.error()));
-    parameters->blockNoiseConfig = std::move(*blockNoise);
-    auto blendNoise = config.get("blendNoise");
-    if (!blendNoise)
-        return std::unexpected(std::move(blendNoise.error()));
-    parameters->blendNoiseConfig = std::move(*blendNoise);
-    auto blendSize = config.get<float>("blendSize");
-    if (!blendSize)
-        return std::unexpected(std::move(blendSize.error()));
-    parameters->blendSize = *blendSize;
+    constexpr auto noise = json_read_schema(
+        read_required("blockNoise", &Planet::blockNoiseConfig),
+        read_required("blendNoise", &Planet::blendNoiseConfig),
+        read_required("blendSize", &Planet::blendSize));
+    if (auto fields = noise.read_into(config, *parameters); !fields)
+        return std::unexpected(std::move(fields.error()));
 
     for (auto const& [name, field] : {
              std::pair{std::string_view("space"), &TerrestrialWorldParameters::spaceLayer},
@@ -1049,28 +1025,21 @@ generate_asteroids_world_parameters(Root& root, std::uint64_t seed) {
     parameters->environmentStatusEffects = std::move(*effects);
     if (auto overrides = read_generation_overrides(*config, *parameters); !overrides)
         return std::unexpected(std::move(overrides.error()));
-    if (auto rules = read_generation_rules(*config, *parameters, "TopAndBottom"); !rules)
+    if (auto rules = read_generation_rules(*config, *parameters, WorldEdgeForceRegionType::TopAndBottom);
+        !rules)
         return std::unexpected(std::move(rules.error()));
-    auto top = generation_int(config->get<std::int64_t>("asteroidsTop"), "asteroidsTop");
-    if (!top)
-        return std::unexpected(std::move(top.error()));
-    parameters->asteroidTopLevel = *top;
-    auto bottom = generation_int(config->get<std::int64_t>("asteroidsBottom"), "asteroidsBottom");
-    if (!bottom)
-        return std::unexpected(std::move(bottom.error()));
-    parameters->asteroidBottomLevel = *bottom;
-    auto blendSize = config->get<float>("blendSize");
-    if (!blendSize)
-        return std::unexpected(std::move(blendSize.error()));
-    parameters->blendSize = *blendSize;
+    constexpr auto spec = json_read_schema(
+        read_required("asteroidsTop", &Asteroids::asteroidTopLevel, [](Json const& value) {
+            return generation_int(value.as<std::int64_t>(), "asteroidsTop");
+        }),
+        read_required("asteroidsBottom", &Asteroids::asteroidBottomLevel, [](Json const& value) {
+            return generation_int(value.as<std::int64_t>(), "asteroidsBottom");
+        }),
+        read_required("blendSize", &Asteroids::blendSize),
+        read_required("ambientLightLevel", &Asteroids::ambientLightLevel));
+    if (auto fields = spec.read_into(*config, *parameters); !fields)
+        return std::unexpected(std::move(fields.error()));
     parameters->asteroidBiome = std::move(*biome);
-    auto ambient =
-        json_detail::require_field(*config, "ambientLightLevel").and_then([](auto value) {
-            return json_decode<Color>(value.get());
-        });
-    if (!ambient)
-        return std::unexpected(std::move(ambient.error()));
-    parameters->ambientLightLevel = *ambient;
     return parameters;
 }
 
@@ -1117,7 +1086,7 @@ generate_floating_dungeon_world_parameters(Root& root, String const& dungeonWorl
             return std::unexpected(std::move(pool.error()));
         parameters->weatherPool = std::move(*pool);
     }
-    if (auto rules = read_generation_rules(*config, *parameters, "Top"); !rules)
+    if (auto rules = read_generation_rules(*config, *parameters, WorldEdgeForceRegionType::Top); !rules)
         return std::unexpected(std::move(rules.error()));
 
     auto height =

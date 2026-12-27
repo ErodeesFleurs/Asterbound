@@ -1,6 +1,7 @@
 import std;
 import star.format;
 import star.json;
+import star.json_schema;
 import star.json_codec;
 import star.json_extra;
 import star.id_map;
@@ -416,35 +417,17 @@ std::expected<void, StarException> FireableItem::set_params(Json const& params) 
         auto fireTime = params.get<float>("fireTime", 0.15f);
         if (!fireTime)
             return std::unexpected(std::move(fireTime.error()));
-        auto cooldown = params.get<float>("cooldown", *fireTime - windupTime);
-        if (!cooldown)
-            return std::unexpected(std::move(cooldown.error()));
-        cooldownTime = *cooldown;
-        auto hasPosition = params.contains("handPosition");
-        if (!hasPosition)
-            return std::unexpected(std::move(hasPosition.error()));
-        if (*hasPosition) {
-            auto position = params.get<Vec2F>("handPosition");
-            if (!position)
-                return std::unexpected(std::move(position.error()));
-            handPosition = *position;
-        }
-        auto edge = params.get<bool>("edgeTrigger", false);
-        if (!edge)
-            return std::unexpected(std::move(edge.error()));
-        requireEdgeTrigger = *edge;
-        auto release = params.get<bool>("fireOnRelease", false);
-        if (!release)
-            return std::unexpected(std::move(release.error()));
-        fireOnRelease = *release;
-        auto walk = params.get<bool>("walkWhileFiring", false);
-        if (!walk)
-            return std::unexpected(std::move(walk.error()));
-        walkWhileFiring = *walk;
-        auto stop = params.get<bool>("stopWhileFiring", false);
-        if (!stop)
-            return std::unexpected(std::move(stop.error()));
-        stopWhileFiring = *stop;
+        using namespace json_fields;
+        constexpr auto spec = json_read_schema(
+            read_defaulted("cooldown", &FireableItem::cooldownTime,
+                           [](FireableItem const& item, float time) { return time - item.windupTime; }),
+            read_if_present("handPosition", &FireableItem::handPosition),
+            read_defaulted("edgeTrigger", &FireableItem::requireEdgeTrigger, false),
+            read_defaulted("fireOnRelease", &FireableItem::fireOnRelease, false),
+            read_defaulted("walkWhileFiring", &FireableItem::walkWhileFiring, false),
+            read_defaulted("stopWhileFiring", &FireableItem::stopWhileFiring, false));
+        if (auto read = spec.read_into(params, *this, *fireTime); !read)
+            return read;
         alreadyInit = true;
     }
     return {};

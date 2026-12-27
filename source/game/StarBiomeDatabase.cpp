@@ -1,4 +1,5 @@
 import star.json;
+import star.json_schema;
 import star.json_codec;
 import star.weighted_pool;
 import star.json_extra;
@@ -113,37 +114,33 @@ std::expected<BiomePlaceables, StarException>
 read_placeables(Root& root, MaterialDatabase const& materials, Json const& config,
                 std::uint64_t seed, float biomeHueShift) {
     RandomSource random(seed);
-    auto pickMod = [&](String const& key) -> std::expected<ModId, StarException> {
-        auto options = optional_array(config, key);
+    using namespace json_fields;
+    struct Context {
+        RandomSource& random;
+        MaterialDatabase const& materials;
+    } context{random, materials};
+    constexpr auto pickMod = [](Json const& value, Context& ctx) -> std::expected<ModId, StarException> {
+        auto options = value.array_ptr();
         if (!options)
             return std::unexpected(std::move(options.error()));
-        if (!*options || (*options)->empty())
+        if ((*options)->empty())
             return NO_MOD_ID;
-        auto choice = random.sample_ref(**options);
+        auto choice = ctx.random.sample_ref(**options);
         if (!choice)
             return std::unexpected(std::move(choice.error()));
         auto name = choice->get().string_ptr();
         if (!name)
             return std::unexpected(std::move(name.error()));
-        return materials.mod_id(**name);
+        return ctx.materials.mod_id(**name);
     };
+    constexpr auto spec = json_read_schema(
+        read_defaulted("grassMod", &BiomePlaceables::grassMod, NO_MOD_ID, pickMod),
+        read_defaulted("grassModDensity", &BiomePlaceables::grassModDensity, 0.0f),
+        read_defaulted("ceilingGrassMod", &BiomePlaceables::ceilingGrassMod, NO_MOD_ID, pickMod),
+        read_defaulted("ceilingGrassModDensity", &BiomePlaceables::ceilingGrassModDensity, 0.0f));
     BiomePlaceables result;
-    auto grass = pickMod("grassMod");
-    if (!grass)
-        return std::unexpected(std::move(grass.error()));
-    result.grassMod = *grass;
-    auto density = config.get<float>("grassModDensity", 0);
-    if (!density)
-        return std::unexpected(std::move(density.error()));
-    result.grassModDensity = *density;
-    auto ceiling = pickMod("ceilingGrassMod");
-    if (!ceiling)
-        return std::unexpected(std::move(ceiling.error()));
-    result.ceilingGrassMod = *ceiling;
-    auto ceilingDensity = config.get<float>("ceilingGrassModDensity", 0);
-    if (!ceilingDensity)
-        return std::unexpected(std::move(ceilingDensity.error()));
-    result.ceilingGrassModDensity = *ceilingDensity;
+    if (auto fields = spec.read_into(config, result, context); !fields)
+        return std::unexpected(std::move(fields.error()));
     auto items = optional_array(config, "items");
     if (!items)
         return std::unexpected(std::move(items.error()));

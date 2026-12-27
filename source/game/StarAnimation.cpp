@@ -1,5 +1,6 @@
 import star.json;
 import star.json_codec;
+import star.json_schema;
 import star.vector;
 import star.json_extra;
 import star.string;
@@ -153,24 +154,15 @@ std::expected<Animation::Preparation, StarException> Animation::prepare_(Root& r
                 JsonException("Animation offset components must fit in finite floats"));
         animation.offset_ = *offset;
     }
-    auto centered = config.get<bool>("centered", true);
-    if (!centered)
-        return std::unexpected(std::move(centered.error()));
-    animation.centered_ = *centered;
-    auto processing = config.get<String>("processing", "");
-    if (!processing)
-        return std::unexpected(std::move(processing.error()));
-    animation.processing_ = std::move(*processing);
-    auto colorConfig = config.opt("color");
-    if (!colorConfig)
-        return std::unexpected(std::move(colorConfig.error()));
-    animation.color_ = Color::PALETTE_WHITE;
-    if (*colorConfig) {
-        auto color = json_decode<Color>(**colorConfig);
-        if (!color)
-            return std::unexpected(std::move(color.error()));
-        animation.color_ = *color;
-    }
+    using namespace json_fields;
+    constexpr auto appearance = json_read_schema(
+        read_defaulted("centered", &Animation::centered_, true),
+        read_defaulted("processing", &Animation::processing_, {}, [](Json const& value) {
+            return value.as<String>().transform([](String text) { return DirectivesGroup(std::move(text)); });
+        }),
+        read_defaulted("color", &Animation::color_, [](Animation const&) { return Color::PALETTE_WHITE; }));
+    if (auto parsed = appearance.read_into(config, animation); !parsed)
+        return std::unexpected(std::move(parsed.error()));
     // The largest representable frame index is variants * frame_count - 1.
     constexpr auto FRAME_LIMIT = std::int64_t{std::numeric_limits<int>::max()} + 1;
     auto variants = positiveCount("variants", FRAME_LIMIT / *frameCount);

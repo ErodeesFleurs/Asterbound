@@ -5,6 +5,7 @@ import star.json_extra;
 import star.json;
 import star.json_diagnostic;
 import star.json_fields;
+import star.json_schema;
 import star.poly;
 import star.id_map;
 import star.random;
@@ -437,12 +438,16 @@ ObjectDatabase::parse_orientations_impl_(Root& root,
         }
         if (*layers) {
             auto readLayer = [&](Json const& layer) -> std::expected<Drawable, StarException> {
-                std::optional<String> image;
-                std::optional<bool> centered;
-                if (auto read = read_fields(layer, optional("image", image),
-                                            optional("centered", centered));
-                    !read)
+                struct LayerOverrides {
+                    std::optional<String> image;
+                    std::optional<bool> centered;
+                } settings;
+                constexpr auto layerFields = json_read_schema(
+                    read_optional("image", &LayerOverrides::image),
+                    read_optional("centered", &LayerOverrides::centered));
+                if (auto read = layerFields.read_into(layer, settings); !read)
                     return std::unexpected(std::move(read.error()));
+                auto const& [image, centered] = settings;
                 Json drawableConfig = layer;
                 if (image || !centered) {
                     // Resolve both overrides in one writable copy of the layer.
@@ -480,18 +485,18 @@ ObjectDatabase::parse_orientations_impl_(Root& root,
             drawable->fullbright = *fullbright;
             orientation->imageLayers.push_back(std::move(*drawable));
         }
-        auto renderLayer = [](Json const& value) {
+        constexpr auto renderLayer = [](Json const& value) {
             return value.as<String>().and_then(
                 [](String const& name) { return parse_render_layer(name); });
         };
-        Vec2F imagePosition;
-        if (auto read = read_fields(orientationSettings,
-                                    defaulted("renderLayer", orientation->renderLayer,
-                                              RENDER_LAYER_OBJECT, renderLayer),
-                                    defaulted("flipImages", orientation->flipImages, false),
-                                    defaulted("imagePosition", imagePosition, {}));
-            !read)
+        constexpr auto imageFields = json_read_schema(
+            read_defaulted("renderLayer", &ObjectOrientation::renderLayer, RENDER_LAYER_OBJECT,
+                           renderLayer),
+            read_defaulted("flipImages", &ObjectOrientation::flipImages, false),
+            read_defaulted("imagePosition", &ObjectOrientation::imagePosition, {}));
+        if (auto read = imageFields.read_into(orientationSettings, *orientation); !read)
             return std::unexpected(std::move(read.error()));
+        auto const imagePosition = orientation->imagePosition;
         orientation->imagePosition = imagePosition / TILE_PIXELS;
         auto frames = orientationSettings.get<double>("frames", 1.0);
         if (!frames)
@@ -565,22 +570,29 @@ ObjectDatabase::parse_orientations_impl_(Root& root,
         }
         customMedia.reset();
         orientation->boundBox = RectI::bound_box_of_points(orientation->spaces);
-        bool tilled;
-        bool soil;
-        std::optional<MaterialId> anchorMaterial;
-        auto materialId = [&](Json const& value) {
-            return value.as<String>().and_then(
-                [&](String const& name) { return inputs.materials.material_id(name); });
-        };
-        std::optional<Json> anchors;
+        struct AnchorSettings {
+            bool tilled;
+            bool soil;
+            std::optional<MaterialId> material;
+            std::optional<Json> anchors;
+        } anchorSettings;
+        constexpr auto anchorFields = json_read_schema(
+            read_defaulted("requireTilledAnchors", &AnchorSettings::tilled, false),
+            read_defaulted("requireSoilAnchors", &AnchorSettings::soil, false),
+            read_optional("anchorMaterial", &AnchorSettings::material,
+                          [](Json const& value, MaterialDatabase const& materials) {
+                              return value.as<String>().and_then(
+                                  [&](String const& name) { return materials.material_id(name); });
+                          }),
+            read_optional("anchors", &AnchorSettings::anchors));
         if (auto read = read_fields(orientationSettings,
-                                    optional("metaBoundBox", orientation->metaBoundBox),
-                                    defaulted("requireTilledAnchors", tilled, false),
-                                    defaulted("requireSoilAnchors", soil, false),
-                                    optional("anchorMaterial", anchorMaterial, materialId),
-                                    optional("anchors", anchors));
+                                    optional("metaBoundBox", orientation->metaBoundBox));
             !read)
             return std::unexpected(std::move(read.error()));
+        if (auto read = anchorFields.read_into(orientationSettings, anchorSettings, inputs.materials);
+            !read)
+            return std::unexpected(std::move(read.error()));
+        auto const& [tilled, soil, anchorMaterial, anchors] = anchorSettings;
         if (anchors) {
             auto types = anchors->array_ref();
             if (!types)
@@ -645,7 +657,7 @@ ObjectDatabase::parse_orientations_impl_(Root& root,
         if (auto read = addAnchors("fgAnchors", TileLayer::Foreground); !read)
             return std::unexpected(std::move(read.error()));
 
-        auto direction = [](Json const& value) -> std::expected<Direction, StarException> {
+        constexpr auto direction = [](Json const& value) -> std::expected<Direction, StarException> {
             // An absent key has no affinity, but a present null means left.
             if (value.is_null())
                 return Direction::Left;
@@ -654,12 +666,13 @@ ObjectDatabase::parse_orientations_impl_(Root& root,
                 return std::unexpected(std::move(name.error()));
             return enum_value<DIRECTION_NAMES>(*name);
         };
+        constexpr auto affinity = json_read_schema(
+            read_defaulted("anchorAny", &ObjectOrientation::anchorAny, false),
+            read_if_present("direction", &ObjectOrientation::directionAffinity, direction));
+        if (auto read = affinity.read_into(orientationSettings, *orientation); !read)
+            return std::unexpected(std::move(read.error()));
         String collisionType;
-        if (auto read =
-                read_fields(orientationSettings,
-                            defaulted("anchorAny", orientation->anchorAny, false),
-                            if_present("direction", orientation->directionAffinity, direction),
-                            defaulted("collision", collisionType, "none"));
+        if (auto read = read_fields(orientationSettings, defaulted("collision", collisionType, "none"));
             !read)
             return std::unexpected(std::move(read.error()));
         auto materialSpaces = orientationSettings.find("materialSpaces");
@@ -708,12 +721,12 @@ ObjectDatabase::parse_orientations_impl_(Root& root,
                 }
             }
         }
-        if (auto read = read_fields(orientationSettings,
-                                    if_present("interactiveSpaces", orientation->interactiveSpaces,
-                                               json_decode<List<Vec2I>>),
-                                    defaulted("lightPosition", orientation->lightPosition, {}),
-                                    defaulted("beamAngle", orientation->beamAngle, 0.0f));
-            !read)
+        constexpr auto spaceFields = json_read_schema(
+            read_if_present("interactiveSpaces", &ObjectOrientation::interactiveSpaces,
+                            json_decode<List<Vec2I>>),
+            read_defaulted("lightPosition", &ObjectOrientation::lightPosition, {}),
+            read_defaulted("beamAngle", &ObjectOrientation::beamAngle, 0.0f));
+        if (auto read = spaceFields.read_into(orientationSettings, *orientation); !read)
             return std::unexpected(std::move(read.error()));
         orientation->beamAngle *= constants::DEGREES_TO_RADIANS;
         // Placement only needs the effective geometry. In particular, parsing an
@@ -1145,16 +1158,23 @@ std::expected<ItemDescriptor, StarException> read_break_drop(Json const& choice)
 }
 
 std::expected<EntityDamageTeam, StarException> read_object_damage_team(Json const& value) {
-    auto type = value.get<String>("type", "environment")
-                    .and_then([](String const& name) -> std::expected<TeamType, StarException> {
-                        return enum_value<TEAM_TYPE_NAMES>(name);
-                    });
-    if (!type)
-        return std::unexpected(std::move(type.error()));
-    auto number = value.get<std::uint64_t>("team", 0);
-    if (!number)
-        return std::unexpected(std::move(number.error()));
-    return EntityDamageTeam(*type, static_cast<TeamNumber>(*number));
+    using namespace json_fields;
+    constexpr auto fields = json_read_schema(
+        read_defaulted("type", &EntityDamageTeam::type, TeamType::Environment,
+                       [](Json const& input) {
+                           return input.as<String>().and_then(
+                               [](String const& name) -> std::expected<TeamType, StarException> {
+                                   return enum_value<TEAM_TYPE_NAMES>(name);
+                               });
+                       }),
+        read_defaulted("team", &EntityDamageTeam::team, TeamNumber{}, [](Json const& input) {
+            return input.as<std::uint64_t>().transform(
+                [](std::uint64_t number) { return static_cast<TeamNumber>(number); });
+        }));
+    EntityDamageTeam team;
+    if (auto read = fields.read_into(value, team); !read)
+        return std::unexpected(std::move(read.error()));
+    return team;
 }
 
 std::expected<void, StarException> read_object_lighting(RandomService& random, Json const& config,
@@ -1174,21 +1194,28 @@ std::expected<void, StarException> read_object_lighting(RandomService& random, J
         return std::unexpected(std::move(type.error()));
     object.lightType = *type;
     std::optional<float> period;
-    if (auto read = read_fields(config, defaulted("pointBeam", object.pointBeam, 0.0f),
-                                defaulted("beamAmbience", object.beamAmbience, 0.0f),
-                                if_present("flickerPeriod", period, json_decode<float>));
+    constexpr auto beam = json_read_schema(
+        read_defaulted("pointBeam", &ObjectConfig::pointBeam, 0.0f),
+        read_defaulted("beamAmbience", &ObjectConfig::beamAmbience, 0.0f));
+    if (auto read = beam.read_into(config, object); !read)
+        return read;
+    if (auto read = read_fields(config, if_present("flickerPeriod", period, json_decode<float>));
         !read)
         return read;
     if (period) {
-        float minimum, maximum, periodVariance, intensityVariance;
-        if (auto read = read_fields(config, defaulted("flickerMinIntensity", minimum, 0.0f),
-                                    defaulted("flickerMaxIntensity", maximum, 0.0f),
-                                    defaulted("flickerPeriodVariance", periodVariance, 0.0f),
-                                    defaulted("flickerIntensityVariance", intensityVariance, 0.0f));
-            !read)
+        struct Flicker {
+            float minimum, maximum, periodVariance, intensityVariance;
+        } settings;
+        constexpr auto flickerFields = json_read_schema(
+            read_defaulted("flickerMinIntensity", &Flicker::minimum, 0.0f),
+            read_defaulted("flickerMaxIntensity", &Flicker::maximum, 0.0f),
+            read_defaulted("flickerPeriodVariance", &Flicker::periodVariance, 0.0f),
+            read_defaulted("flickerIntensityVariance", &Flicker::intensityVariance, 0.0f));
+        if (auto read = flickerFields.read_into(config, settings); !read)
             return read;
-        auto flicker = PeriodicFunction<float>::create(random, *period, minimum, maximum,
-                                                       periodVariance, intensityVariance);
+        auto flicker = PeriodicFunction<float>::create(random, *period, settings.minimum,
+                                                       settings.maximum, settings.periodVariance,
+                                                       settings.intensityVariance);
         if (!flicker)
             return std::unexpected(ObjectException("Invalid object light flicker settings",
                                                    std::move(flicker.error())));
@@ -1215,27 +1242,26 @@ ObjectDatabase::read_config_(String const& path,
         AssetReferenceScope reference(objectConfig->origin);
         objectConfig->config = std::move(*configResult);
         auto const& config = objectConfig->config;
-        auto relativePaths = [&](Json const& value) {
+        constexpr auto relativePaths = [](Json const& value, String const& base) {
             auto paths = value.as<StringList>();
             if (paths) {
                 for (auto& entry : *paths)
-                    entry = AssetPath::relative_to(path, entry);
+                    entry = AssetPath::relative_to(base, entry);
             }
             return paths;
         };
-        if (auto read =
-                read_fields(config, required("objectName", objectConfig->name),
-                            defaulted("objectType", objectConfig->type, "object"),
-                            defaulted("race", objectConfig->race, "generic"),
-                            defaulted("category", objectConfig->category, "other"),
-                            if_present("colonyTags", objectConfig->colonyTags),
-                            if_present("scripts", objectConfig->scripts, relativePaths),
-                            if_present("animationScripts", objectConfig->animationScripts,
-                                       relativePaths),
-                            defaulted("price", objectConfig->price, 0u, json_decode<std::int64_t>),
-                            defaulted("hasObjectItem", objectConfig->hasObjectItem, true),
-                            defaulted("scannable", objectConfig->scannable, true));
-            !read)
+        constexpr auto identity = json_read_schema(
+            read_required("objectName", &ObjectConfig::name),
+            read_defaulted("objectType", &ObjectConfig::type, std::string_view("object")),
+            read_defaulted("race", &ObjectConfig::race, std::string_view("generic")),
+            read_defaulted("category", &ObjectConfig::category, std::string_view("other")),
+            read_if_present("colonyTags", &ObjectConfig::colonyTags),
+            read_if_present("scripts", &ObjectConfig::scripts, relativePaths),
+            read_if_present("animationScripts", &ObjectConfig::animationScripts, relativePaths),
+            read_defaulted("price", &ObjectConfig::price, 0u, json_decode<std::int64_t>),
+            read_defaulted("hasObjectItem", &ObjectConfig::hasObjectItem, true),
+            read_defaulted("scannable", &ObjectConfig::scannable, true));
+        if (auto read = identity.read_into(config, *objectConfig, path); !read)
             return std::unexpected(std::move(read.error()));
         if (objectConfig->price == 0)
             objectConfig->price = 1;
@@ -1248,7 +1274,7 @@ ObjectDatabase::read_config_(String const& path,
             objectConfig->printable = false;
         }
 
-        auto breakDrops = [](Json const& options) {
+        constexpr auto breakDrops = [](Json const& options) {
             auto groups = json_to_list<List<ItemDescriptor>>(options, [](Json const& choices) {
                 return json_to_list<ItemDescriptor>(choices, read_break_drop);
             });
@@ -1257,33 +1283,27 @@ ObjectDatabase::read_config_(String const& path,
                 groups->push_back({});
             return groups;
         };
-        auto smashDrops = [](Json const& options) {
+        constexpr auto smashDrops = [](Json const& options) {
             return json_to_list<List<ItemDescriptor>>(options, [](Json const& choices) {
                 return json_to_list<ItemDescriptor>(choices, [](Json const& choice) {
                     return ItemDescriptor::create(choice);
                 });
             });
         };
-        if (auto read = read_fields(config,
-                                    defaulted("retainObjectParametersInItem",
-                                              objectConfig->retainObjectParametersInItem, false),
-                                    if_present("breakDropPool", objectConfig->breakDropPool),
-                                    if_present("breakDropOptions", objectConfig->breakDropOptions,
-                                               breakDrops),
-                                    if_present("smashDropPool", objectConfig->smashDropPool),
-                                    if_present("smashDropOptions", objectConfig->smashDropOptions,
-                                               smashDrops),
-                                    defaulted("smashSounds", objectConfig->smashSoundOptions, {},
-                                              relativePaths),
-                                    if_present("smashParticles", objectConfig->smashParticles),
-                                    defaulted("smashable", objectConfig->smashable, false));
-            !read)
-            return std::unexpected(std::move(read.error()));
-        if (auto read = read_fields(config,
-                                    defaulted("smashOnBreak", objectConfig->smashOnBreak,
-                                              objectConfig->smashable),
-                                    defaulted("unbreakable", objectConfig->unbreakable, false));
-            !read)
+        constexpr auto drops = json_read_schema(
+            read_defaulted("retainObjectParametersInItem",
+                           &ObjectConfig::retainObjectParametersInItem, false),
+            read_if_present("breakDropPool", &ObjectConfig::breakDropPool),
+            read_if_present("breakDropOptions", &ObjectConfig::breakDropOptions, breakDrops),
+            read_if_present("smashDropPool", &ObjectConfig::smashDropPool),
+            read_if_present("smashDropOptions", &ObjectConfig::smashDropOptions, smashDrops),
+            read_defaulted("smashSounds", &ObjectConfig::smashSoundOptions, {}, relativePaths),
+            read_if_present("smashParticles", &ObjectConfig::smashParticles),
+            read_defaulted("smashable", &ObjectConfig::smashable, false),
+            read_defaulted("smashOnBreak", &ObjectConfig::smashOnBreak,
+                           [](ObjectConfig const& object) { return object.smashable; }),
+            read_defaulted("unbreakable", &ObjectConfig::unbreakable, false));
+        if (auto read = drops.read_into(config, *objectConfig, path); !read)
             return std::unexpected(std::move(read.error()));
         if (objectConfig->unbreakable)
             objectConfig->smashable = false;
@@ -1312,39 +1332,35 @@ ObjectDatabase::read_config_(String const& path,
                                                               damageTablePath,
                                                               "Loading object damage table"));
         objectConfig->tileDamageParameters = std::move(*tileDamage);
-        if (auto read = read_fields(config,
-                                    defaulted("damageShakeMagnitude",
-                                              objectConfig->damageShakeMagnitude, 0.2f),
-                                    defaulted("damageMaterialKind",
-                                              objectConfig->damageMaterialKind, "solid"),
-                                    if_present("damageTeam", objectConfig->damageTeam,
-                                               read_object_damage_team));
-            !read)
+        constexpr auto damage = json_read_schema(
+            read_defaulted("damageShakeMagnitude", &ObjectConfig::damageShakeMagnitude, 0.2f),
+            read_defaulted("damageMaterialKind", &ObjectConfig::damageMaterialKind,
+                           std::string_view("solid")),
+            read_if_present("damageTeam", &ObjectConfig::damageTeam, read_object_damage_team));
+        if (auto read = damage.read_into(config, *objectConfig); !read)
             return std::unexpected(std::move(read.error()));
         if (auto lighting = read_object_lighting(root.presentation_random(), config, *objectConfig);
             !lighting)
             return std::unexpected(std::move(lighting.error()));
-        auto statusEffects = [](Json const& value) {
+        constexpr auto statusEffects = [](Json const& value) {
             return json_to_list<PersistentStatusEffect>(value, json_to_persistent_status_effect);
         };
-        if (auto read = read_fields(config, defaulted("soundEffect", objectConfig->soundEffect, ""),
-                                    defaulted("soundEffectRangeMultiplier",
-                                              objectConfig->soundEffectRangeMultiplier, 1.0f),
-                                    defaulted("statusEffects", objectConfig->statusEffects, {},
-                                              statusEffects));
-            !read)
+        constexpr auto effects = json_read_schema(
+            read_defaulted("soundEffect", &ObjectConfig::soundEffect, {}),
+            read_defaulted("soundEffectRangeMultiplier", &ObjectConfig::soundEffectRangeMultiplier,
+                           1.0f),
+            read_defaulted("statusEffects", &ObjectConfig::statusEffects, {}, statusEffects));
+        if (auto read = effects.read_into(config, *objectConfig); !read)
             return std::unexpected(std::move(read.error()));
         auto touchDamage = parse_touch_damage(*assets, path, config);
         if (!touchDamage)
             return std::unexpected(std::move(touchDamage.error()));
         objectConfig->touchDamageConfig = std::move(*touchDamage);
-        if (auto read =
-                read_fields(config,
-                            optional("minimumLiquidLevel", objectConfig->minimumLiquidLevel),
-                            optional("maximumLiquidLevel", objectConfig->maximumLiquidLevel),
-                            defaulted("liquidCheckInterval", objectConfig->liquidCheckInterval,
-                                      0.5f));
-            !read)
+        constexpr auto liquids = json_read_schema(
+            read_optional("minimumLiquidLevel", &ObjectConfig::minimumLiquidLevel),
+            read_optional("maximumLiquidLevel", &ObjectConfig::maximumLiquidLevel),
+            read_defaulted("liquidCheckInterval", &ObjectConfig::liquidCheckInterval, 0.5f));
+        if (auto read = liquids.read_into(config, *objectConfig); !read)
             return std::unexpected(std::move(read.error()));
         objectConfig->health = damageHealth.value_or(1.0f);
 
@@ -1392,9 +1408,10 @@ ObjectDatabase::read_config_(String const& path,
             return std::unexpected(std::move(emitters.error()));
         for (auto const& orientation : objectConfig->orientations)
             orientation->particleEmitters.append_range(particleEmitters);
-        if (auto read = read_fields(config, defaulted("rooting", objectConfig->rooting, false),
-                                    defaulted("biomePlaced", objectConfig->biomePlaced, false));
-            !read)
+        constexpr auto placement = json_read_schema(
+            read_defaulted("rooting", &ObjectConfig::rooting, false),
+            read_defaulted("biomePlaced", &ObjectConfig::biomePlaced, false));
+        if (auto read = placement.read_into(config, *objectConfig); !read)
             return std::unexpected(std::move(read.error()));
         return objectConfig;
     }();

@@ -2,6 +2,7 @@ module;
 import std;
 import star.format;
 import star.json;
+import star.json_schema;
 
 import star.bi_map;
 import star.random;
@@ -47,31 +48,30 @@ std::expected<std::shared_ptr<RidgeBlocksSelector>, StarException>
 RidgeBlocksSelector::create(Json const& config, TerrainSelectorParameters const& parameters) {
     auto result = std::make_shared<RidgeBlocksSelector>(ConstructionKey{}, config, parameters);
     result->commonality = parameters.commonality;
-    auto amplitude = config.get<double>("amplitude");
-    if (!amplitude)
-        return std::unexpected(std::move(amplitude.error()));
-    auto frequency = config.get<double>("frequency");
-    if (!frequency)
-        return std::unexpected(std::move(frequency.error()));
-    auto bias = config.get<float>("bias");
-    if (!bias)
-        return std::unexpected(std::move(bias.error()));
-    result->bias = *bias;
-    auto noiseAmplitude = config.get<double>("noiseAmplitude");
-    if (!noiseAmplitude)
-        return std::unexpected(std::move(noiseAmplitude.error()));
-    auto noiseFrequency = config.get<double>("noiseFrequency");
-    if (!noiseFrequency)
-        return std::unexpected(std::move(noiseFrequency.error()));
+    using namespace json_fields;
+    struct Ridge {
+        double amplitude, frequency;
+        float bias;
+        double noiseAmplitude, noiseFrequency;
+    } settings;
+    constexpr auto spec = json_read_schema(
+        read_required("amplitude", &Ridge::amplitude),
+        read_required("frequency", &Ridge::frequency),
+        read_required("bias", &Ridge::bias),
+        read_required("noiseAmplitude", &Ridge::noiseAmplitude),
+        read_required("noiseFrequency", &Ridge::noiseFrequency));
+    if (auto fields = spec.read_into(config, settings); !fields)
+        return std::unexpected(std::move(fields.error()));
+    result->bias = settings.bias;
     RandomSource random(parameters.seed);
-    auto ridge =
-        PerlinF::make_parameters(PerlinType::RidgedMulti, 2, *frequency, *amplitude, 0, 2, 2);
+    auto ridge = PerlinF::make_parameters(PerlinType::RidgedMulti, 2, settings.frequency,
+                                          settings.amplitude, 0, 2, 2);
     if (!ridge)
         return std::unexpected(std::move(ridge.error()));
     result->ridgePerlin1 = PerlinF(*ridge, random.next_u64());
     result->ridgePerlin2 = PerlinF(*ridge, random.next_u64());
-    auto noise = PerlinF::create(PerlinType::Perlin, 1, *noiseFrequency, *noiseAmplitude, 0, 1, 2,
-                                 random.next_u64());
+    auto noise = PerlinF::create(PerlinType::Perlin, 1, settings.noiseFrequency,
+                                 settings.noiseAmplitude, 0, 1, 2, random.next_u64());
     if (!noise)
         return std::unexpected(std::move(noise.error()));
     result->noisePerlin = std::move(*noise);

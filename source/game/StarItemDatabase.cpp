@@ -1,6 +1,7 @@
 import star.json_extra;
 import star.json;
 import star.json_codec;
+import star.json_schema;
 import star.thread;
 import star.data_stream;
 import star.bi_map;
@@ -133,6 +134,21 @@ import star.output_proxy;
 namespace Star {
 
 namespace {
+
+struct ItemMetadata {
+    String friendlyName;
+    StringSet tags;
+    StringList scripts;
+
+    std::expected<void, StarException> read(Json const& config) {
+        using namespace json_fields;
+        constexpr auto spec = json_read_schema(
+            read_defaulted("shortdescription", &ItemMetadata::friendlyName, {}),
+            read_default_if_missing("itemTags", &ItemMetadata::tags, {}),
+            read_default_if_missing("itemAgingScripts", &ItemMetadata::scripts, {}));
+        return spec.read_into(config, *this);
+    }
+};
 
 // Synchronous one-shot scripts settle shutdown while the caller still owns the
 // Lua lock. A shutdown error remains primary, with the earlier error as context.
@@ -663,19 +679,16 @@ ItemDatabase::parse_recipe_(Json const& config, RecipeDefaultDuration& defaultDu
         if (!filter)
             return std::unexpected(std::move(filter.error()));
         res.guiFilterString = std::move(*filter);
-        auto collectables =
-            config.get("collectables", JsonObject()).and_then([](Json const& value) {
-                return json_to_map_v<StringMap<String>>(value, [](Json const& entry) {
-                    return entry.as<String>();
-                });
-            });
-        if (!collectables)
-            return std::unexpected(std::move(collectables.error()));
-        res.collectables = std::move(*collectables);
-        auto match = config.get<bool>("matchInputParameters", false);
-        if (!match)
-            return std::unexpected(std::move(match.error()));
-        res.matchInputParameters = *match;
+        using namespace json_fields;
+        constexpr auto options = json_read_schema(
+            read_default_if_missing("collectables", &ItemRecipe::collectables, {},
+                                    [](Json const& value) {
+                                        return json_to_map_v<StringMap<String>>(
+                                            value, [](Json const& entry) { return entry.as<String>(); });
+                                    }),
+            read_defaulted("matchInputParameters", &ItemRecipe::matchInputParameters, false));
+        if (auto loaded = options.read_into(config, res); !loaded)
+            return std::unexpected(std::move(loaded.error()));
         return res;
     }();
     if (!parsed && parsed.error().is<JsonException>())
@@ -1000,26 +1013,15 @@ std::expected<void, StarException> ItemDatabase::add_item_set_(Assets const& ass
             auto name = config->get<String>("itemName");
             if (!name)
                 return std::unexpected(std::move(name.error()));
-            auto friendlyName = config->get<String>("shortdescription", {});
-            if (!friendlyName)
-                return std::unexpected(std::move(friendlyName.error()));
-            auto tags = config->get("itemTags", JsonArray{}).and_then([](Json const& value) {
-                return value.as<StringSet>();
-            });
-            if (!tags)
-                return std::unexpected(std::move(tags.error()));
-            auto scripts =
-                config->get("itemAgingScripts", JsonArray{}).and_then([](Json const& value) {
-                    return value.as<StringList>();
-                });
-            if (!scripts)
-                return std::unexpected(std::move(scripts.error()));
+            ItemMetadata metadata;
+            if (auto read = metadata.read(*config); !read)
+                return std::unexpected(std::move(read.error()));
             auto directory = AssetPath::directory(file);
-            for (auto& script : *scripts)
+            for (auto& script : metadata.scripts)
                 script = AssetPath::relative_to(directory, script);
             return std::pair(std::move(*name),
-                             ItemData{type, std::move(*friendlyName), std::move(*tags),
-                                      std::move(*scripts), std::move(*config), std::move(directory),
+                             ItemData{type, std::move(metadata.friendlyName), std::move(metadata.tags),
+                                      std::move(metadata.scripts), std::move(*config), std::move(directory),
                                       file, assets.origin(file), true});
         }();
         if (!loaded)
@@ -1046,20 +1048,9 @@ std::expected<void, StarException> ItemDatabase::add_object_drop_item_(Assets co
     auto name = objectConfig.get<String>("objectName");
     if (!name)
         return std::unexpected(std::move(name.error()));
-    auto friendlyName = objectConfig.get<String>("shortdescription", {});
-    if (!friendlyName)
-        return std::unexpected(std::move(friendlyName.error()));
-    auto tags = objectConfig.get("itemTags", JsonArray{}).and_then([](Json const& value) {
-        return value.as<StringSet>();
-    });
-    if (!tags)
-        return std::unexpected(std::move(tags.error()));
-    auto scripts =
-        objectConfig.get("itemAgingScripts", JsonArray{}).and_then([](Json const& value) {
-            return value.as<StringList>();
-        });
-    if (!scripts)
-        return std::unexpected(std::move(scripts.error()));
+    ItemMetadata metadata;
+    if (auto read = metadata.read(objectConfig); !read)
+        return read;
     auto config = objectConfig.as<JsonObject>();
     if (!config)
         return std::unexpected(std::move(config.error()));
@@ -1086,8 +1077,8 @@ std::expected<void, StarException> ItemDatabase::add_object_drop_item_(Assets co
         return std::unexpected(
             ItemException::format("Object drop '{}' shares name with existing item", entry->first));
     entry->second = std::make_shared<ItemData const>(
-        ItemData{ItemType::ObjectItem, std::move(*friendlyName), std::move(*tags),
-                 std::move(*scripts), std::move(*config), AssetPath::directory(object.path),
+        ItemData{ItemType::ObjectItem, std::move(metadata.friendlyName), std::move(metadata.tags),
+                 std::move(metadata.scripts), std::move(*config), AssetPath::directory(object.path),
                  object.path, object.origin});
     return {};
 }
@@ -1195,17 +1186,17 @@ std::expected<void, StarException> ItemDatabase::add_blueprints_(Assets const& a
         auto config = assets.json("/blueprint.config");
         if (!config)
             return std::unexpected(std::move(config.error()));
-        auto description = config->get<String>("description");
-        if (!description)
-            return std::unexpected(std::move(description.error()));
-        auto shortDescription = config->get<String>("shortdescription");
-        if (!shortDescription)
-            return std::unexpected(std::move(shortDescription.error()));
-        auto category = config->get<String>("category");
-        if (!category)
-            return std::unexpected(std::move(category.error()));
-        return BlueprintDefaults{std::move(*description), std::move(*shortDescription),
-                                 std::move(*category)};
+        using namespace json_fields;
+        constexpr auto spec = json_read_schema(
+            read_required("description", &BlueprintDefaults::description),
+            read_required("shortdescription", &BlueprintDefaults::shortDescription),
+            read_required("category", &BlueprintDefaults::category, [](Json const& value) {
+                return value.as<String>().transform([](String name) { return Json(std::move(name)); });
+            }));
+        BlueprintDefaults result;
+        if (auto read = spec.read_into(*config, result); !read)
+            return std::unexpected(std::move(read.error()));
+        return result;
     };
     // Check defaults only when a generated blueprint is needed. Keep a failed
     // result too, so each affected recipe can report the original asset error.

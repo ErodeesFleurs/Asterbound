@@ -185,6 +185,62 @@ static_assert(json_decodable<SchemaTable> && json_encodable<SchemaTable>);
 static_assert(!json_decodable<DerivedTable> && !json_encodable<DerivedTable>);
 }  // namespace
 
+TEST(JsonSchemaTest, ReadOnlyUsesContextLazyDefaultsAndOrderedValidation) {
+    struct Child {
+        double scale = 1;
+    };
+    struct Config {
+        Child child;
+        int count = 0;
+        int limit = 0;
+        std::optional<int> tag;
+        int revision = 4;
+    };
+    struct Context {
+        int defaults = 0;
+        Json document;
+    };
+    using namespace json_fields;
+    constexpr auto schema = json_read_schema(
+        read_required("scale", member_path(&Config::child, &Child::scale), bounded_value(0., 2.)),
+        read_required("count", &Config::count, [](Json const& input, Context& context) {
+            context.document = Json();
+            return input.as<int>();
+        }),
+        read_defaulted("limit", &Config::limit, [](Config const& value, Context& context) {
+            ++context.defaults;
+            return value.count * 2;
+        }),
+        read_optional("tag", &Config::tag),
+        read_default_if_missing("revision", &Config::revision, 1));
+    Context context;
+    Config config;
+    context.document = JsonObject{{"scale", 0}, {"count", 3}, {"limit", 0}, {"tag", 5}};
+    ASSERT_TRUE(schema.read_into(context.document, config, context));
+    EXPECT_EQ(config.child.scale, 0);
+    EXPECT_EQ(config.limit, 0);
+    EXPECT_EQ(config.tag, 5);
+    EXPECT_EQ(config.revision, 1);
+    EXPECT_EQ(context.defaults, 0);
+    auto failed = schema.read_into(JsonObject{{"scale", 2}, {"count", 6}, {"limit", Json()},
+                                              {"revision", Json()}}, config, context);
+    ASSERT_FALSE(failed);
+    ASSERT_TRUE(failed.error().diagnostic_summary()->json);
+    EXPECT_EQ(failed.error().diagnostic_summary()->json->path(), "revision");
+    EXPECT_EQ(config.limit, 12);
+    EXPECT_FALSE(config.tag);
+    EXPECT_EQ(context.defaults, 1);
+    for (double invalid : {-1., 3., std::numeric_limits<double>::infinity(),
+                           std::numeric_limits<double>::quiet_NaN()}) {
+        auto rejected = schema.read_into(JsonObject{{"scale", invalid}}, config, context);
+        ASSERT_FALSE(rejected);
+        ASSERT_TRUE(rejected.error().diagnostic_summary()->json);
+        EXPECT_EQ(rejected.error().diagnostic_summary()->json->path(), "scale");
+        EXPECT_EQ(config.child.scale, 2);
+    }
+    EXPECT_EQ(context.defaults, 1);
+}
+
 TEST(JsonSchemaTest, SparseFieldsDistinguishOmissionNullAndReadOnlyInput) {
     struct Settings {
         int count = 1;

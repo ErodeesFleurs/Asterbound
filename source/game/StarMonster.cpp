@@ -1,6 +1,7 @@
 import star.output_proxy;
 import star.json;
 import star.json_fields;
+import star.json_schema;
 import star.json_extra;
 import star.id_map;
 import star.poly;
@@ -728,17 +729,14 @@ std::expected<List<DamageSource>, StarException> Monster::damage_sources() const
         auto& part = animationDamageSourceTemplates_[index];
         if (!part) {
             using namespace json_fields;
-            String anchor;
-            Json damageConfig;
-            if (auto fields = read_fields(config, required("anchorPart", anchor),
-                                          required("damageSource", damageConfig));
-                !fields)
+            constexpr auto damage = json_read_schema(
+                read_required("anchorPart", &AnimationDamageSourceTemplate::anchorPart),
+                read_required("damageSource", &AnimationDamageSourceTemplate::source,
+                              [](Json const& value) { return DamageSource::create(value); }));
+            AnimationDamageSourceTemplate parsed;
+            if (auto fields = damage.read_into(config, parsed); !fields)
                 return std::unexpected(std::move(fields.error()));
-            auto source = DamageSource::create(damageConfig);
-            if (!source)
-                return std::unexpected(std::move(source.error()));
-            part.emplace(
-                AnimationDamageSourceTemplate{std::move(anchor), std::move(*source), std::nullopt});
+            part.emplace(std::move(parsed));
         }
 
         auto const& source = part->source;

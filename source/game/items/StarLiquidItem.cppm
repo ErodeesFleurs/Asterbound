@@ -3,6 +3,7 @@ import std;
 import star.format;
 import star.type_identity;
 import star.json;
+import star.json_schema;
 import star.id_map;
 import star.casting;
 import star.strong_typedef;
@@ -156,17 +157,22 @@ LiquidItem::create(Root& root, Json const& config, String const& directory, Json
     auto database = root.content().get<LiquidsDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
-    auto liquid = config.get<String>("liquid");
-    if (!liquid)
-        return std::unexpected(std::move(liquid.error()));
-    auto id = (*database)->liquid_id(*liquid);
-    if (!id)
-        return std::unexpected(std::move(id.error()));
-    item->liquidId_ = *id;
-    auto twoHanded = config.get<bool>("twoHanded", true);
-    if (!twoHanded)
-        return std::unexpected(std::move(twoHanded.error()));
-    item->set_two_handed(*twoHanded);
+    struct Placement {
+        LiquidId id;
+        bool twoHanded;
+    };
+    using namespace json_fields;
+    constexpr auto spec = json_read_schema(
+        read_required("liquid", &Placement::id, [](Json const& value, LiquidsDatabase const& liquids) {
+            return value.as<String>().and_then(
+                [&](String const& name) { return liquids.liquid_id(name); });
+        }),
+        read_defaulted("twoHanded", &Placement::twoHanded, true));
+    Placement placement;
+    if (auto read = spec.read_into(config, placement, **database); !read)
+        return std::unexpected(std::move(read.error()));
+    item->liquidId_ = placement.id;
+    item->set_two_handed(placement.twoHanded);
     auto assets = root.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));

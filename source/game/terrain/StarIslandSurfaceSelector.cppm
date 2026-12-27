@@ -2,6 +2,7 @@ module;
 import std;
 import star.format;
 import star.json;
+import star.json_schema;
 import star.string;
 import star.json_extra;
 
@@ -71,14 +72,12 @@ IslandSurfaceSelector::create(Json const& config, TerrainSelectorParameters cons
     auto result = std::make_shared<IslandSurfaceSelector>(ConstructionKey{}, config, parameters);
     result->layerBaseHeight = parameters.baseHeight;
     result->worldWidth = parameters.worldWidth;
-    auto elevation = config.get<float>("islandElevation");
-    if (!elevation)
-        return std::unexpected(std::move(elevation.error()));
-    result->islandElevation = *elevation;
-    auto taper = config.get<float>("islandTaperPoint");
-    if (!taper)
-        return std::unexpected(std::move(taper.error()));
-    result->islandTaperPoint = *taper;
+    using namespace json_fields;
+    constexpr auto spec = json_read_schema(
+        read_required("islandElevation", &IslandSurfaceSelector::islandElevation),
+        read_required("islandTaperPoint", &IslandSurfaceSelector::islandTaperPoint));
+    if (auto fields = spec.read_into(config, *result); !fields)
+        return std::unexpected(std::move(fields.error()));
     auto readFunction = [&](String const& name) -> std::expected<PerlinF, StarException> {
         auto functionConfig = config.get<JsonObject>(name);
         if (!functionConfig)

@@ -1,4 +1,5 @@
 import star.json;
+import star.json_schema;
 import star.json_codec;
 import star.json_extra;
 import star.vector;
@@ -48,91 +49,51 @@ std::expected<void, StarException> BeamItem::initialize_beam(Json config) {
     if (!merged)
         return std::unexpected(std::move(merged.error()));
     config = std::move(*merged);
-    auto configuredImage = config.get<String>("image");
-    if (!configuredImage)
-        return std::unexpected(std::move(configuredImage.error()));
-    image = std::move(*configuredImage);
-    auto configuredEndImages = config.get<StringList>("endImages");
-    if (!configuredEndImages)
-        return std::unexpected(std::move(configuredEndImages.error()));
-    endImages = std::move(*configuredEndImages);
+    using namespace json_fields;
+    constexpr auto images = json_read_schema(read_required("image", &BeamItem::image),
+                                             read_required("endImages", &BeamItem::endImages));
+    if (auto read = images.read_into(config, *this); !read)
+        return read;
     endType = EndType::Invalid;
-    for (auto const& [key, target] :
-         {std::pair{std::string_view("segmentsPerUnit"), std::ref(segmentsPerUnit)},
-          std::pair{std::string_view("nearControlPointElasticity"),
-                    std::ref(nearControlPointElasticity)},
-          std::pair{std::string_view("farControlPointElasticity"),
-                    std::ref(farControlPointElasticity)},
-          std::pair{std::string_view("nearControlPointDistance"),
-                    std::ref(nearControlPointDistance)}}) {
-        auto value = config.get<float>(key);
-        if (!value)
-            return std::unexpected(std::move(value.error()));
-        target.get() = *value;
-    }
-    auto hand = config.get<Vec2F>("handPosition");
-    if (!hand)
-        return std::unexpected(std::move(hand.error()));
-    handPosition = *hand;
-    auto fire = config.get<Vec2F>("firePosition");
-    if (!fire)
-        return std::unexpected(std::move(fire.error()));
-    firePosition = *fire;
+    constexpr auto geometry = json_read_schema(
+        read_required("segmentsPerUnit", &BeamItem::segmentsPerUnit),
+        read_required("nearControlPointElasticity", &BeamItem::nearControlPointElasticity),
+        read_required("farControlPointElasticity", &BeamItem::farControlPointElasticity),
+        read_required("nearControlPointDistance", &BeamItem::nearControlPointDistance),
+        read_required("handPosition", &BeamItem::handPosition),
+        read_required("firePosition", &BeamItem::firePosition));
+    if (auto read = geometry.read_into(config, *this); !read)
+        return read;
     range = 1.0f;
-    for (auto const& [key, target] :
-         {std::pair{std::string_view("targetSegmentRun"), std::ref(targetSegmentRun)},
-          std::pair{std::string_view("minBeamWidth"), std::ref(minBeamWidth)},
-          std::pair{std::string_view("maxBeamWidth"), std::ref(maxBeamWidth)}}) {
-        auto value = config.get<float>(key);
-        if (!value)
-            return std::unexpected(std::move(value.error()));
-        target.get() = *value;
-    }
-    auto widthDev = config.get<float>("beamWidthDev", (maxBeamWidth - minBeamWidth) / 3);
-    if (!widthDev)
-        return std::unexpected(std::move(widthDev.error()));
-    beamWidthDev = *widthDev;
-    auto minJitter = config.get<float>("minBeamJitter");
-    if (!minJitter)
-        return std::unexpected(std::move(minJitter.error()));
-    minBeamJitter = *minJitter;
-    auto maxJitter = config.get<float>("maxBeamJitter");
-    if (!maxJitter)
-        return std::unexpected(std::move(maxJitter.error()));
-    maxBeamJitter = *maxJitter;
-    auto jitterDev = config.get<float>("beamJitterDev", (maxBeamJitter * 2) / 3);
-    if (!jitterDev)
-        return std::unexpected(std::move(jitterDev.error()));
-    beamJitterDev = *jitterDev;
-    auto minTrans = config.get<float>("minBeamTrans");
-    if (!minTrans)
-        return std::unexpected(std::move(minTrans.error()));
-    minBeamTrans = *minTrans;
-    auto maxTrans = config.get<float>("maxBeamTrans");
-    if (!maxTrans)
-        return std::unexpected(std::move(maxTrans.error()));
-    maxBeamTrans = *maxTrans;
-    auto transDev = config.get<float>("beamTransDev", (maxBeamTrans - minBeamTrans) / 3);
-    if (!transDev)
-        return std::unexpected(std::move(transDev.error()));
-    beamTransDev = *transDev;
-    auto minLines = config.get<std::int64_t>("minBeamLines");
-    if (!minLines)
-        return std::unexpected(std::move(minLines.error()));
-    minBeamLines = *minLines;
-    auto maxLines = config.get<std::int64_t>("maxBeamLines");
-    if (!maxLines)
-        return std::unexpected(std::move(maxLines.error()));
-    maxBeamLines = *maxLines;
-    for (auto const& [key, target] :
-         {std::pair{std::string_view("innerBrightnessScale"), std::ref(innerBrightnessScale)},
-          std::pair{std::string_view("firstStripeThickness"), std::ref(firstStripeThickness)},
-          std::pair{std::string_view("secondStripeThickness"), std::ref(secondStripeThickness)}}) {
-        auto value = config.get<float>(key);
-        if (!value)
-            return std::unexpected(std::move(value.error()));
-        target.get() = *value;
-    }
+    constexpr auto lineCount = [](Json const& value) {
+        return value.as<std::int64_t>().transform([](std::int64_t count) {
+            return static_cast<int>(count);
+        });
+    };
+    constexpr auto appearance = json_read_schema(
+        read_required("targetSegmentRun", &BeamItem::targetSegmentRun),
+        read_required("minBeamWidth", &BeamItem::minBeamWidth),
+        read_required("maxBeamWidth", &BeamItem::maxBeamWidth),
+        read_defaulted("beamWidthDev", &BeamItem::beamWidthDev, [](BeamItem const& beam) {
+            return (beam.maxBeamWidth - beam.minBeamWidth) / 3;
+        }),
+        read_required("minBeamJitter", &BeamItem::minBeamJitter),
+        read_required("maxBeamJitter", &BeamItem::maxBeamJitter),
+        read_defaulted("beamJitterDev", &BeamItem::beamJitterDev, [](BeamItem const& beam) {
+            return (beam.maxBeamJitter * 2) / 3;
+        }),
+        read_required("minBeamTrans", &BeamItem::minBeamTrans),
+        read_required("maxBeamTrans", &BeamItem::maxBeamTrans),
+        read_defaulted("beamTransDev", &BeamItem::beamTransDev, [](BeamItem const& beam) {
+            return (beam.maxBeamTrans - beam.minBeamTrans) / 3;
+        }),
+        read_required("minBeamLines", &BeamItem::minBeamLines, lineCount),
+        read_required("maxBeamLines", &BeamItem::maxBeamLines, lineCount),
+        read_required("innerBrightnessScale", &BeamItem::innerBrightnessScale),
+        read_required("firstStripeThickness", &BeamItem::firstStripeThickness),
+        read_required("secondStripeThickness", &BeamItem::secondStripeThickness));
+    if (auto read = appearance.read_into(config, *this); !read)
+        return read;
     color = Color::PALETTE_WHITE;
     inRangeLastUpdate = false;
     return {};

@@ -1,5 +1,6 @@
 import star.json;
 import star.json_codec;
+import star.json_schema;
 import star.json_extra;
 import star.interpolation;
 import star.random;
@@ -620,6 +621,7 @@ NetworkedAnimator::create(Root& root, Json config, String relativePath) {
 
 std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
                                                                    String relativePath) {
+    using namespace json_fields;
     auto& root = root_.get();
     if (config.is_null())
         return setup_net_states_();
@@ -735,17 +737,11 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
         return std::unexpected(std::move(rotationGroupsEntries.error()));
     for (auto const& pair : *rotationGroupsEntries) {
         auto& rotationGroup = rotationGroups_[pair.first];
-        auto velocity = pair.second.get<float>("angularVelocity", 0.0f);
-        if (!velocity)
-            return std::unexpected(std::move(velocity.error()));
-        rotationGroup.angularVelocity = std::move(*velocity);
-        auto centerJson = pair.second.get("rotationCenter", JsonArray{0, 0});
-        if (!centerJson)
-            return std::unexpected(std::move(centerJson.error()));
-        auto center = centerJson->as<Vec2F>();
-        if (!center)
-            return std::unexpected(std::move(center.error()));
-        rotationGroup.rotationCenter = std::move(*center);
+        constexpr auto rotationFields = json_read_schema(
+            read_defaulted("angularVelocity", &RotationGroup::angularVelocity, 0.0f),
+            read_default_if_missing("rotationCenter", &RotationGroup::rotationCenter, {}));
+        if (auto parsed = rotationFields.read_into(pair.second, rotationGroup); !parsed)
+            return parsed;
     }
     auto particleEmittersConfig = config.get("particleEmitters", JsonObject());
     if (!particleEmittersConfig)
@@ -753,6 +749,13 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
     auto particleEmittersEntries = particleEmittersConfig->iterate_object();
     if (!particleEmittersEntries)
         return std::unexpected(std::move(particleEmittersEntries.error()));
+    constexpr auto attachmentFields = []<typename T>() {
+        return json_read_schema(
+            read_optional("anchorPart", &T::anchorPart),
+            read_default_if_missing("transformationGroups", &T::transformationGroups, {}),
+            read_optional("rotationGroup", &T::rotationGroup),
+            read_optional("rotationCenter", &T::rotationCenter));
+    };
     auto configureEmitter = [&](ParticleEmitter& emitter, Json const& particleEmitterConfig)
         -> std::expected<std::shared_ptr<JsonArray const>, StarException> {
         auto rate = particleEmitterConfig.get<float>("emissionRate", 1.0f);
@@ -776,28 +779,9 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
             offsetRegion = *regionValue;
         }
         emitter.offsetRegion.set(offsetRegion);
-        auto anchor = particleEmitterConfig.opt<String>("anchorPart");
-        if (!anchor)
-            return std::unexpected(std::move(anchor.error()));
-        emitter.anchorPart = std::move(*anchor);
-        auto groups = particleEmitterConfig.get("transformationGroups", JsonArray())
-                          .and_then(&Json::as<StringList>);
-        if (!groups)
-            return std::unexpected(std::move(groups.error()));
-        emitter.transformationGroups = std::move(*groups);
-        auto rotation = particleEmitterConfig.opt<String>("rotationGroup");
-        if (!rotation)
-            return std::unexpected(std::move(rotation.error()));
-        emitter.rotationGroup = std::move(*rotation);
-        auto center = particleEmitterConfig.opt("rotationCenter");
-        if (!center)
-            return std::unexpected(std::move(center.error()));
-        if (*center) {
-            auto centerValue = json_decode<Vec2F>(**center);
-            if (!centerValue)
-                return std::unexpected(std::move(centerValue.error()));
-            emitter.rotationCenter = *centerValue;
-        }
+        constexpr auto attachment = attachmentFields.operator()<ParticleEmitter>();
+        if (auto parsed = attachment.read_into(particleEmitterConfig, emitter); !parsed)
+            return std::unexpected(std::move(parsed.error()));
         auto particlesJson = particleEmitterConfig.get("particles");
         if (!particlesJson)
             return std::unexpected(std::move(particlesJson.error()));
@@ -863,14 +847,14 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
                 return std::unexpected(std::move(count.error()));
             if (*count > std::numeric_limits<unsigned>::max())
                 return std::unexpected(NetworkedAnimatorException("Particle count overflow"));
-            auto offset = particleConfig.get<Vec2F>("offset", Vec2F{});
-            if (!offset)
-                return std::unexpected(std::move(offset.error()));
-            auto flip = particleConfig.get<bool>("flip", false);
-            if (!flip)
-                return std::unexpected(std::move(flip.error()));
-            return ParticleEmitter::ParticleConfig{std::move(*creator),
-                                                    static_cast<unsigned>(*count), *offset, *flip};
+            using ParticleConfig = ParticleEmitter::ParticleConfig;
+            ParticleConfig result{std::move(*creator), static_cast<unsigned>(*count), {}, false};
+            constexpr auto placement = json_read_schema(
+                read_defaulted("offset", &ParticleConfig::offset, {}),
+                read_defaulted("flip", &ParticleConfig::flip, false));
+            if (auto parsed = placement.read_into(particleConfig, result); !parsed)
+                return std::unexpected(std::move(parsed.error()));
+            return result;
         };
         for (auto const& particleConfig : **particles) {
             auto particle = readParticle(particleConfig);
@@ -920,50 +904,27 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
             color = *colorConfigValue;
         }
         light.color.set(color);
-        auto anchor = lightConfig.opt<String>("anchorPart");
-        if (!anchor)
-            return std::unexpected(std::move(anchor.error()));
-        light.anchorPart = std::move(*anchor);
-        auto groups =
-            lightConfig.get("transformationGroups", JsonArray()).and_then(&Json::as<StringList>);
-        if (!groups)
-            return std::unexpected(std::move(groups.error()));
-        light.transformationGroups = std::move(*groups);
-        auto rotation = lightConfig.opt<String>("rotationGroup");
-        if (!rotation)
-            return std::unexpected(std::move(rotation.error()));
-        light.rotationGroup = std::move(*rotation);
-        auto center = lightConfig.opt("rotationCenter");
-        if (!center)
-            return std::unexpected(std::move(center.error()));
-        if (*center) {
-            auto centerValue = json_decode<Vec2F>(**center);
-            if (!centerValue)
-                return std::unexpected(std::move(centerValue.error()));
-            light.rotationCenter = *centerValue;
-        }
+        constexpr auto attachment = attachmentFields.operator()<Light>();
+        if (auto parsed = attachment.read_into(lightConfig, light); !parsed)
+            return std::unexpected(std::move(parsed.error()));
         auto hasFlicker = lightConfig.contains("flickerPeriod");
         if (!hasFlicker)
             return std::unexpected(std::move(hasFlicker.error()));
         if (*hasFlicker) {
-            auto period = lightConfig.get<float>("flickerPeriod");
-            if (!period)
-                return std::unexpected(std::move(period.error()));
-            auto minimum = lightConfig.get<float>("flickerMinIntensity", 0.0);
-            if (!minimum)
-                return std::unexpected(std::move(minimum.error()));
-            auto maximum = lightConfig.get<float>("flickerMaxIntensity", 0.0);
-            if (!maximum)
-                return std::unexpected(std::move(maximum.error()));
-            auto periodVariance = lightConfig.get<float>("flickerPeriodVariance", 0.0);
-            if (!periodVariance)
-                return std::unexpected(std::move(periodVariance.error()));
-            auto intensityVariance = lightConfig.get<float>("flickerIntensityVariance", 0.0);
-            if (!intensityVariance)
-                return std::unexpected(std::move(intensityVariance.error()));
-            auto flicker =
-                PeriodicFunction<float>::create(root.random(), *period, *minimum, *maximum,
-                                                *periodVariance, *intensityVariance);
+            struct Flicker {
+                float period, minimum, maximum, periodVariance, intensityVariance;
+            } settings;
+            constexpr auto flickerFields = json_read_schema(
+                read_required("flickerPeriod", &Flicker::period),
+                read_defaulted("flickerMinIntensity", &Flicker::minimum, 0.0f),
+                read_defaulted("flickerMaxIntensity", &Flicker::maximum, 0.0f),
+                read_defaulted("flickerPeriodVariance", &Flicker::periodVariance, 0.0f),
+                read_defaulted("flickerIntensityVariance", &Flicker::intensityVariance, 0.0f));
+            if (auto parsed = flickerFields.read_into(lightConfig, settings); !parsed)
+                return parsed;
+            auto flicker = PeriodicFunction<float>::create(
+                root.random(), settings.period, settings.minimum, settings.maximum,
+                settings.periodVariance, settings.intensityVariance);
             if (!flicker)
                 return std::unexpected(
                     NetworkedAnimatorException(Star::format("Invalid flicker settings for animator "
@@ -976,18 +937,12 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
         if (!angle)
             return std::unexpected(std::move(angle.error()));
         light.pointAngle.set(*angle * constants::DEGREES_TO_RADIANS);
-        auto point = lightConfig.get<bool>("pointLight", false);
-        if (!point)
-            return std::unexpected(std::move(point.error()));
-        light.pointLight = std::move(*point);
-        auto beam = lightConfig.get<float>("pointBeam", 0.0f);
-        if (!beam)
-            return std::unexpected(std::move(beam.error()));
-        light.pointBeam = std::move(*beam);
-        auto ambience = lightConfig.get<float>("beamAmbience", 0.0f);
-        if (!ambience)
-            return std::unexpected(std::move(ambience.error()));
-        light.beamAmbience = std::move(*ambience);
+        constexpr auto beamFields = json_read_schema(
+            read_defaulted("pointLight", &Light::pointLight, false),
+            read_defaulted("pointBeam", &Light::pointBeam, 0.0f),
+            read_defaulted("beamAmbience", &Light::beamAmbience, 0.0f));
+        if (auto parsed = beamFields.read_into(lightConfig, light); !parsed)
+            return parsed;
     }
     auto soundsConfig = config.get("sounds", JsonObject());
     if (!soundsConfig)
@@ -1073,18 +1028,13 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
         return std::unexpected(std::move(effectsEntries.error()));
     for (auto const& pair : *effectsEntries) {
         auto& effect = effects_[pair.first];
-        auto type = pair.second.get<String>("type");
-        if (!type)
-            return std::unexpected(std::move(type.error()));
-        effect.type = std::move(*type);
-        auto time = pair.second.get<float>("time", 0.0f);
-        if (!time)
-            return std::unexpected(std::move(time.error()));
-        effect.time = std::move(*time);
-        auto directives = pair.second.get<String>("directives");
-        if (!directives)
-            return std::unexpected(std::move(directives.error()));
-        effect.directives = *directives;
+        constexpr auto effectFields = json_read_schema(
+            read_required("type", &Effect::type), read_defaulted("time", &Effect::time, 0.0f),
+            read_required("directives", &Effect::directives, [](Json const& value) {
+                return value.as<String>().transform([](String text) { return Directives(std::move(text)); });
+            }));
+        if (auto parsed = effectFields.read_into(pair.second, effect); !parsed)
+            return parsed;
     }
     transformationGroups_.sort_by_key();
     rotationGroups_.sort_by_key();

@@ -2,6 +2,7 @@ module;
 import std;
 import star.format;
 import star.json;
+import star.json_schema;
 import star.string;
 import star.string_view;
 
@@ -84,36 +85,33 @@ PerlinSelector::create(Json const& config, TerrainSelectorParameters const& para
     auto type = enum_value<PERLIN_TYPE_NAMES>(StringView(*functionName));
     if (!type)
         return std::unexpected(std::move(type.error()));
-    auto octaves = config.get<double>("octaves");
-    if (!octaves)
-        return std::unexpected(std::move(octaves.error()));
-    auto freq = config.get<double>("freq");
-    if (!freq)
-        return std::unexpected(std::move(freq.error()));
-    auto amp = config.get<double>("amp");
-    if (!amp)
-        return std::unexpected(std::move(amp.error()));
-    auto bias = config.get<double>("bias", 0.0);
-    if (!bias)
-        return std::unexpected(std::move(bias.error()));
-    auto alpha = config.get<double>("alpha", 2.0);
-    if (!alpha)
-        return std::unexpected(std::move(alpha.error()));
-    auto beta = config.get<double>("beta", 2.0);
-    if (!beta)
-        return std::unexpected(std::move(beta.error()));
-    auto function =
-        PerlinF::create(*type, *octaves, *freq, *amp, *bias, *alpha, *beta, random.next_u64());
+    using namespace json_fields;
+    struct Noise {
+        double octaves, freq, amp, bias, alpha, beta;
+    } noise;
+    constexpr auto spec = json_read_schema(
+        read_required("octaves", &Noise::octaves),
+        read_required("freq", &Noise::freq),
+        read_required("amp", &Noise::amp),
+        read_defaulted("bias", &Noise::bias, 0.0),
+        read_defaulted("alpha", &Noise::alpha, 2.0),
+        read_defaulted("beta", &Noise::beta, 2.0));
+    if (auto fields = spec.read_into(config, noise); !fields)
+        return std::unexpected(std::move(fields.error()));
+    auto function = PerlinF::create(*type, noise.octaves, noise.freq, noise.amp, noise.bias,
+                                    noise.alpha, noise.beta, random.next_u64());
     if (!function)
         return std::unexpected(std::move(function.error()));
-    auto xInfluence = config.get<float>("xInfluence", 1.0f);
-    if (!xInfluence)
-        return std::unexpected(std::move(xInfluence.error()));
-    auto yInfluence = config.get<float>("yInfluence", 1.0f);
-    if (!yInfluence)
-        return std::unexpected(std::move(yInfluence.error()));
+    struct Influence {
+        float x, y;
+    } influence;
+    constexpr auto axes = json_read_schema(
+        read_defaulted("xInfluence", &Influence::x, 1.0f),
+        read_defaulted("yInfluence", &Influence::y, 1.0f));
+    if (auto fields = axes.read_into(config, influence); !fields)
+        return std::unexpected(std::move(fields.error()));
     return std::make_shared<PerlinSelector>(ConstructionKey{}, config, parameters,
-                                            std::move(*function), *xInfluence, *yInfluence);
+                                            std::move(*function), influence.x, influence.y);
 }
 
 std::expected<float, StarException> PerlinSelector::get(int x, int y) const {

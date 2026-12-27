@@ -1,5 +1,6 @@
 import star.json;
 import star.json_codec;
+import star.json_schema;
 import star.json_extra;
 import star.string;
 import star.list;
@@ -378,73 +379,41 @@ SpeciesDefinition::create(ContentRuntime& content, Assets const& assets, Json co
 std::expected<void, StarException> SpeciesDefinition::init_(Assets const& assets,
                                                             Json const& config) {
     config_ = config;
-    auto kind = config.get<String>("kind");
-    if (!kind)
-        return std::unexpected(std::move(kind.error()));
-    kind_ = std::move(*kind);
-    auto humanoidPath = config.get<String>("humanoidConfig", "/humanoid.config");
-    if (!humanoidPath)
-        return std::unexpected(std::move(humanoidPath.error()));
-    humanoidConfig_ = std::move(*humanoidPath);
-    auto overrides = config.find("humanoidOverrides");
-    if (!overrides)
-        return std::unexpected(std::move(overrides.error()));
-    if (*overrides && !(**overrides).get().is_null()) {
-        auto const& value = (**overrides).get();
+    using namespace json_fields;
+    constexpr auto overrides = [](Json const& value) -> std::expected<Json, StarException> {
         auto object = value.object_ptr();
         if (!object)
             return std::unexpected(std::move(object.error()));
-        if (!(**object).empty())
-            humanoidOverrides_ = value;
-    }
-
-    auto readStrings = [&](String const& key,
-                           StringList& destination) -> std::expected<void, StarException> {
-        auto value = config.find(key);
-        if (!value)
-            return std::unexpected(std::move(value.error()));
-        if (!*value)
-            return {};
-        auto strings = json_decode<StringList>((**value).get());
-        if (!strings)
-            return std::unexpected(std::move(strings.error()));
-        destination = std::move(*strings);
-        return {};
+        return (**object).empty() ? Json{} : value;
     };
-    if (auto build = readStrings("buildScripts", buildScripts_); !build)
-        return build;
-    if (auto creation = readStrings("createScripts", creationScripts_); !creation)
-        return creation;
+    constexpr auto identity = json_read_schema(
+        read_required("kind", &SpeciesDefinition::kind_),
+        read_defaulted("humanoidConfig", &SpeciesDefinition::humanoidConfig_,
+                       std::string_view("/humanoid.config")),
+        read_defaulted("humanoidOverrides", &SpeciesDefinition::humanoidOverrides_, {}, overrides),
+        read_if_present("buildScripts", &SpeciesDefinition::buildScripts_),
+        read_if_present("createScripts", &SpeciesDefinition::creationScripts_));
+    if (auto fields = identity.read_into(config, *this); !fields)
+        return fields;
 
     auto tooltip = config.get("charCreationTooltip");
     if (!tooltip)
         return std::unexpected(std::move(tooltip.error()));
-    auto title = tooltip->get<String>("title", "");
-    if (!title)
-        return std::unexpected(std::move(title.error()));
-    tooltip_.title = std::move(*title);
-    auto subtitle = tooltip->get<String>("subTitle", "");
-    if (!subtitle)
-        return std::unexpected(std::move(subtitle.error()));
-    tooltip_.subTitle = std::move(*subtitle);
-    auto description = tooltip->get<String>("description", "");
-    if (!description)
-        return std::unexpected(std::move(description.error()));
-    tooltip_.description = std::move(*description);
-    auto nameList = config.get<StringList>("nameGen");
-    if (!nameList)
-        return std::unexpected(std::move(nameList.error()));
-    nameGen_ = std::move(*nameList);
-    if (auto labels = readStrings("charGenTextLabels", charGenTextLabels_); !labels)
-        return labels;
-    auto skull = config.get<String>("skull", "/humanoid/any/dead.png");
-    if (!skull)
-        return std::unexpected(std::move(skull.error()));
-    skull_ = std::move(*skull);
-    auto noises = config.get<StringList>("ouchNoises");
-    if (!noises)
-        return std::unexpected(std::move(noises.error()));
-    ouchNoises_ = std::move(*noises);
+    constexpr auto tooltipFields = json_read_schema(
+        read_defaulted("title", &SpeciesCharCreationTooltip::title, {}),
+        read_defaulted("subTitle", &SpeciesCharCreationTooltip::subTitle, {}),
+        read_defaulted("description", &SpeciesCharCreationTooltip::description, {}));
+    if (auto fields = tooltipFields.read_into(*tooltip, tooltip_); !fields)
+        return fields;
+
+    constexpr auto creation = json_read_schema(
+        read_required("nameGen", &SpeciesDefinition::nameGen_),
+        read_if_present("charGenTextLabels", &SpeciesDefinition::charGenTextLabels_),
+        read_defaulted("skull", &SpeciesDefinition::skull_,
+                       std::string_view("/humanoid/any/dead.png")),
+        read_required("ouchNoises", &SpeciesDefinition::ouchNoises_));
+    if (auto fields = creation.read_into(config, *this); !fields)
+        return fields;
     if (nameGen_.size() < GENDER_NAMES.size() || ouchNoises_.size() < GENDER_NAMES.size())
         return std::unexpected(StarException::format("Species '{}' must have at least {} nameGen "
                                                      "and {} ouchNoises entries, has {} and {}",
@@ -478,69 +447,40 @@ std::expected<void, StarException> SpeciesDefinition::init_(Assets const& assets
                                                          "Loading species humanoid personalities"));
     personalities_ = std::move(*personalities);
 
-    auto effects = read_defaulted_list<PersistentStatusEffect>(config, "statusEffects",
-                                                               json_to_persistent_status_effect);
-    if (!effects)
-        return std::unexpected(std::move(effects.error()));
-    statusEffects_ = std::move(*effects);
-    auto directives = config.get<String>("effectDirectives", "");
-    if (!directives)
-        return std::unexpected(std::move(directives.error()));
-    effectDirectives_ = std::move(*directives);
+    constexpr auto status = json_read_schema(
+        read_defaulted("statusEffects", &SpeciesDefinition::statusEffects_, {},
+                       [](Json const& value) {
+                           return json_to_list<PersistentStatusEffect>(
+                               value, json_to_persistent_status_effect);
+                       }),
+        read_defaulted("effectDirectives", &SpeciesDefinition::effectDirectives_, {}));
+    if (auto fields = status.read_into(config, *this); !fields)
+        return fields;
 
     options_.species = kind_;
-    auto readBool = [&](String const& key,
-                        bool& destination) -> std::expected<void, StarException> {
-        auto value = config.get<bool>(key, false);
-        if (!value)
-            return std::unexpected(std::move(value.error()));
-        destination = *value;
-        return {};
-    };
-    if (auto value = readBool("headOptionAsHairColor", options_.headOptionAsHairColor); !value)
-        return value;
-    if (auto value = readBool("headOptionAsFacialhair", options_.headOptionAsFacialhair); !value)
-        return value;
-    if (auto value = readBool("altOptionAsUndyColor", options_.altOptionAsUndyColor); !value)
-        return value;
-    if (auto value = readBool("altOptionAsHairColor", options_.altOptionAsHairColor); !value)
-        return value;
-    if (auto value = readBool("altOptionAsFacialMask", options_.altOptionAsFacialMask); !value)
-        return value;
-    if (auto value = readBool("hairColorAsBodySubColor", options_.hairColorAsBodySubColor); !value)
-        return value;
-    if (auto value =
-            readBool("bodyColorAsFacialMaskSubColor", options_.bodyColorAsFacialMaskSubColor);
-        !value)
-        return value;
-    if (auto value =
-            readBool("altColorAsFacialMaskSubColor", options_.altColorAsFacialMaskSubColor);
-        !value)
-        return value;
-
-    auto readColors = [&](String const& key) -> std::expected<StringList, StarException> {
-        auto value = config.find(key);
-        if (!value)
-            return std::unexpected(std::move(value.error()));
-        if (!*value || (**value).get().is_null())
-            return StringList{String()};
-        auto entries = (**value).get().array_ref();
+    constexpr auto colors = [](Json const& value) -> std::expected<StringList, StarException> {
+        auto entries = value.array_ref();
         if (!entries)
             return std::unexpected(std::move(entries.error()));
         return color_directives_from_config(entries->get());
     };
-    auto body = readColors("bodyColor");
-    if (!body)
-        return std::unexpected(std::move(body.error()));
-    options_.bodyColorDirectives = std::move(*body);
-    auto undy = readColors("undyColor");
-    if (!undy)
-        return std::unexpected(std::move(undy.error()));
-    options_.undyColorDirectives = std::move(*undy);
-    auto hair = readColors("hairColor");
-    if (!hair)
-        return std::unexpected(std::move(hair.error()));
-    options_.hairColorDirectives = std::move(*hair);
+    constexpr auto blank = [](SpeciesOption const&) { return StringList{String()}; };
+    constexpr auto options = json_read_schema(
+        read_defaulted("headOptionAsHairColor", &SpeciesOption::headOptionAsHairColor, false),
+        read_defaulted("headOptionAsFacialhair", &SpeciesOption::headOptionAsFacialhair, false),
+        read_defaulted("altOptionAsUndyColor", &SpeciesOption::altOptionAsUndyColor, false),
+        read_defaulted("altOptionAsHairColor", &SpeciesOption::altOptionAsHairColor, false),
+        read_defaulted("altOptionAsFacialMask", &SpeciesOption::altOptionAsFacialMask, false),
+        read_defaulted("hairColorAsBodySubColor", &SpeciesOption::hairColorAsBodySubColor, false),
+        read_defaulted("bodyColorAsFacialMaskSubColor",
+                       &SpeciesOption::bodyColorAsFacialMaskSubColor, false),
+        read_defaulted("altColorAsFacialMaskSubColor",
+                       &SpeciesOption::altColorAsFacialMaskSubColor, false),
+        read_defaulted("bodyColor", &SpeciesOption::bodyColorDirectives, blank, colors),
+        read_defaulted("undyColor", &SpeciesOption::undyColorDirectives, blank, colors),
+        read_defaulted("hairColor", &SpeciesOption::hairColorDirectives, blank, colors));
+    if (auto fields = options.read_into(config, options_); !fields)
+        return fields;
 
     bool firstOption = true;
     auto genders = read_defaulted_list<
@@ -595,12 +535,12 @@ std::expected<void, StarException> SpeciesDefinition::init_(Assets const& assets
                                  else if (!creationScripts_.empty())
                                      gender.gender = firstOption ? Gender::Male : Gender::Female;
                                  firstOption = false;
-                                 if (auto value = readString("image", "", gender.image); !value)
-                                     return std::unexpected(std::move(value.error()));
-                                 if (auto value =
-                                         readString("characterImage", "", gender.characterImage);
-                                     !value)
-                                     return std::unexpected(std::move(value.error()));
+                                 constexpr auto images = json_read_schema(
+                                     read_defaulted("image", &SpeciesGenderOption::image, {}),
+                                     read_defaulted("characterImage",
+                                                    &SpeciesGenderOption::characterImage, {}));
+                                 if (auto fields = images.read_into(data, gender); !fields)
+                                     return std::unexpected(std::move(fields.error()));
                                  if (auto value = readOptions("hair", gender.hairOptions); !value)
                                      return std::unexpected(std::move(value.error()));
                                  if (auto value = readGroup("hairGroup", "HairGroup", "hair",

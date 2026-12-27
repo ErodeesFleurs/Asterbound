@@ -4,6 +4,7 @@ import star.algorithm;
 import star.json;
 import star.json_codec;
 import star.json_extra;
+import star.json_schema;
 import star.xx_hash;
 import star.id_map;
 import star.list;
@@ -305,52 +306,47 @@ parse_surface_liquid_optics(Json const& config) {
         return std::optional<SurfaceLiquidOptics>{};
 
     auto const& spec = (*node)->get();
-    auto absorptionJson = spec.get("absorption", JsonArray{0, 0, 0});
-    if (!absorptionJson)
-        return std::unexpected(std::move(absorptionJson.error()));
-    auto absorption = absorptionJson->as<Vec3F>();
-    if (!absorption)
-        return std::unexpected(std::move(absorption.error()));
-
-    auto readUnit = [&](String const& name, float fallback) -> std::expected<float, StarException> {
-        auto value = spec.get<double>(name, fallback);
-        if (!value)
-            return std::unexpected(std::move(value.error()));
-        if (!(*value >= 0.0 && *value <= 1.0))
+    using namespace json_fields;
+    constexpr auto absorption = [](Json const& value) -> std::expected<Vec3F, StarException> {
+        auto rgb = value.as<Vec3F>();
+        if (!rgb)
+            return rgb;
+        if (!is_finite(rgb->x()) || !is_finite(rgb->y()) || !is_finite(rgb->z()) ||
+            rgb->x() < 0.0f || rgb->y() < 0.0f || rgb->z() < 0.0f)
             return std::unexpected(StarException(
-                Star::format("Liquid opticalProperties {} must be finite and in [0, 1]", name)));
-        return static_cast<float>(*value);
+                "Liquid opticalProperties absorption must be finite and non-negative"));
+        return rgb;
     };
-    auto readNonNegative = [&](String const& name,
-                               float fallback) -> std::expected<float, StarException> {
-        auto value = spec.get<double>(name, fallback);
+    constexpr auto unit = [](std::string_view name) {
+        return [name](Json const& input) -> std::expected<float, StarException> {
+            auto value = input.as<double>();
+            if (!value)
+                return std::unexpected(std::move(value.error()));
+            if (!(*value >= 0.0 && *value <= 1.0))
+                return std::unexpected(StarException(Star::format(
+                    "Liquid opticalProperties {} must be finite and in [0, 1]", name)));
+            return static_cast<float>(*value);
+        };
+    };
+    constexpr auto refraction = [](Json const& input) -> std::expected<float, StarException> {
+        auto value = input.as<double>();
         if (!value)
             return std::unexpected(std::move(value.error()));
         if (!(*value >= 0.0 && *value <= std::numeric_limits<float>::max()))
             return std::unexpected(StarException(
-                Star::format("Liquid opticalProperties {} must be finite and non-negative", name)));
+                "Liquid opticalProperties refractionStrength must be finite and non-negative"));
         return static_cast<float>(*value);
     };
-
-    if (!is_finite(absorption->x()) || !is_finite(absorption->y()) || !is_finite(absorption->z()) ||
-        absorption->x() < 0.0f || absorption->y() < 0.0f || absorption->z() < 0.0f)
-        return std::unexpected(
-            StarException("Liquid opticalProperties absorption must be finite and non-negative"));
-    auto reflectivity = readUnit("reflectivity", 0.5f);
-    if (!reflectivity)
-        return std::unexpected(std::move(reflectivity.error()));
-    auto refraction = readNonNegative("refractionStrength", 0.0f);
-    if (!refraction)
-        return std::unexpected(std::move(refraction.error()));
-    auto roughness = readUnit("roughness", 0.5f);
-    if (!roughness)
-        return std::unexpected(std::move(roughness.error()));
-
+    constexpr auto fields = json_read_schema(
+        read_default_if_missing("absorption", &SurfaceLiquidOptics::absorption, {}, absorption),
+        read_defaulted("reflectivity", &SurfaceLiquidOptics::reflectivity, 0.5f,
+                       unit("reflectivity")),
+        read_defaulted("refractionStrength", &SurfaceLiquidOptics::refractionStrength, 0.0f,
+                       refraction),
+        read_defaulted("roughness", &SurfaceLiquidOptics::roughness, 0.5f, unit("roughness")));
     SurfaceLiquidOptics optics;
-    optics.absorption = *absorption;
-    optics.reflectivity = *reflectivity;
-    optics.refractionStrength = *refraction;
-    optics.roughness = *roughness;
+    if (auto read = fields.read_into(spec, optics); !read)
+        return std::unexpected(std::move(read.error()));
     return std::optional<SurfaceLiquidOptics>{std::move(optics)};
 }
 

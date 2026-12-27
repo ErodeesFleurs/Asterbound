@@ -3,6 +3,7 @@ import star.byte_array;
 import star.format;
 import star.json;
 import star.json_codec;
+import star.json_schema;
 import star.rect;
 import star.vector;
 import star.json_extra;
@@ -117,62 +118,33 @@ PlayerConfig::create(Root& root, Json const& json, std::shared_ptr<AssetOrigin c
             !blueprints)
             return std::unexpected(std::move(blueprints.error()));
     }
-    auto bounds = json.get<RectF>("metaBoundBox");
-    if (!bounds)
-        return std::unexpected(std::move(bounds.error()));
-    config->metaBoundBox = *bounds;
-    auto movementParameters = json.get("movementParameters");
-    if (!movementParameters)
-        return std::unexpected(std::move(movementParameters.error()));
-    config->movementParameters = std::move(*movementParameters);
+    using namespace json_fields;
+    constexpr auto physical = json_read_schema(
+        read_required("metaBoundBox", &PlayerConfig::metaBoundBox),
+        read_required("movementParameters", &PlayerConfig::movementParameters));
+    if (auto parsed = physical.read_into(json, *config); !parsed)
+        return std::unexpected(std::move(parsed.error()));
     auto zeroGConfig = json.get("zeroGMovementParameters");
     if (!zeroGConfig)
         return std::unexpected(std::move(zeroGConfig.error()));
-    for (auto const& field :
-         {std::pair{std::string_view{"statusControllerSettings"},
-                    std::ref(config->statusControllerSettings)},
-          std::pair{std::string_view{"companionsConfig"}, std::ref(config->companionsConfig)}}) {
-        auto value = json.get(field.first);
-        if (!value)
-            return std::unexpected(std::move(value.error()));
-        field.second.get() = std::move(*value);
-    }
-    for (auto const& field :
-         {std::pair{std::string_view{"footstepTiming"}, std::ref(config->footstepTiming)},
-          std::pair{std::string_view{"underwaterMinWaterLevel"},
-                    std::ref(config->underwaterMinWaterLevel)},
-          std::pair{std::string_view{"teleportInTime"}, std::ref(config->teleportInTime)},
-          std::pair{std::string_view{"teleportOutTime"}, std::ref(config->teleportOutTime)},
-          std::pair{std::string_view{"deployInTime"}, std::ref(config->deployInTime)},
-          std::pair{std::string_view{"deployOutTime"}, std::ref(config->deployOutTime)}}) {
-        auto value = json.get<float>(field.first);
-        if (!value)
-            return std::unexpected(std::move(value.error()));
-        field.second.get() = *value;
-    }
-    for (auto const& field :
-         {std::pair{std::string_view{"footstepSensor"}, std::ref(config->footstepSensor)},
-          std::pair{std::string_view{"underwaterSensor"}, std::ref(config->underwaterSensor)}}) {
-        auto vector = json.get(field.first).and_then(&Json::as<Vec2F>);
-        if (!vector)
-            return std::unexpected(std::move(vector.error()));
-        field.second.get() = *vector;
-    }
-    auto splashConfig = json.get("splashConfig");
-    if (!splashConfig)
-        return std::unexpected(std::move(splashConfig.error()));
-    auto splash = EntitySplashConfig::create(root, *splashConfig);
-    if (!splash)
-        return std::unexpected(std::move(splash.error()));
-    config->splashConfig = std::move(*splash);
-    for (auto const& field :
-         {std::pair{std::string_view{"effectsAnimator"}, std::ref(config->effectsAnimator)},
-          std::pair{std::string_view{"bodyMaterialKind"}, std::ref(config->bodyMaterialKind)}}) {
-        auto value = json.get<String>(field.first);
-        if (!value)
-            return std::unexpected(std::move(value.error()));
-        field.second.get() = std::move(*value);
-    }
+    constexpr auto presentation = json_read_schema(
+        read_required("statusControllerSettings", &PlayerConfig::statusControllerSettings),
+        read_required("companionsConfig", &PlayerConfig::companionsConfig),
+        read_required("footstepTiming", &PlayerConfig::footstepTiming),
+        read_required("underwaterMinWaterLevel", &PlayerConfig::underwaterMinWaterLevel),
+        read_required("teleportInTime", &PlayerConfig::teleportInTime),
+        read_required("teleportOutTime", &PlayerConfig::teleportOutTime),
+        read_required("deployInTime", &PlayerConfig::deployInTime),
+        read_required("deployOutTime", &PlayerConfig::deployOutTime),
+        read_required("footstepSensor", &PlayerConfig::footstepSensor),
+        read_required("underwaterSensor", &PlayerConfig::underwaterSensor),
+        read_required("splashConfig", &PlayerConfig::splashConfig, [](Json const& value, Root& owner) {
+            return EntitySplashConfig::create(owner, value);
+        }),
+        read_required("effectsAnimator", &PlayerConfig::effectsAnimator),
+        read_required("bodyMaterialKind", &PlayerConfig::bodyMaterialKind));
+    if (auto parsed = presentation.read_into(json, *config, root); !parsed)
+        return std::unexpected(std::move(parsed.error()));
     auto contextConfig = json.get("genericScriptContexts");
     if (!contextConfig)
         return std::unexpected(std::move(contextConfig.error()));

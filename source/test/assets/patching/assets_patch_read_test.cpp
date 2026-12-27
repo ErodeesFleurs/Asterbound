@@ -17,7 +17,7 @@ import star.game_test;
 import star.image;
 import star.io_device;
 import star.json;
-import star.json_fields;
+import star.json_schema;
 import star.list;
 import star.logging;
 import star.lua;
@@ -2001,11 +2001,13 @@ const GameTestRegistration JSON_FIELD_PROVENANCE(
         EXPECT_TRUE(wrongType.error().is<JsonException>());
         EXPECT_FALSE((*assets)->json_as<String>("/profile.json:active.unknown"));
 
-        float speed = 7;
+        struct Profile {
+            float speed = 7;
+        } profile;
+        constexpr auto schema = json_read_schema(json_fields::read_required("speed", &Profile::speed));
         auto read = (*assets)->read_json("/outer.json", [&](Json const&) {
             return (*assets)->read_json("/profile.json:active", [&](Json const& config) {
-                using namespace json_fields;
-                return read_fields(config, required("speed", speed));
+                return schema.read_into(config, profile);
             });
         });
         ASSERT_FALSE(read);
@@ -2020,7 +2022,7 @@ const GameTestRegistration JSON_FIELD_PROVENANCE(
         EXPECT_TRUE(summary->json->patchSources.front().second.contains("Settings Patch"));
         EXPECT_TRUE(exception_summary(read.error()).contains("/profile.json.patch"));
         EXPECT_TRUE(read.error().what().contains("settings_owner"));
-        EXPECT_EQ(speed, 7);
+        EXPECT_EQ(profile.speed, 7);
 
         auto origin = (*assets)->origin("/PROFILE.JSON");
         ASSERT_TRUE(origin);

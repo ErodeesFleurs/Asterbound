@@ -8,6 +8,7 @@ import star.item_descriptor;
 import star.json;
 import star.json_codec;
 import star.json_extra;
+import star.json_schema;
 import star.liquid_types;
 import star.liquids_database;
 import star.material_database;
@@ -107,25 +108,22 @@ LiquidsDatabase::create(Assets const& assets, MaterialDatabase const& materialDa
         auto engine = config->get("liquidEngineParameters");
         if (!engine)
             return std::unexpected(std::move(engine.error()));
-        auto& parameters = result->liquidEngineParameters_;
-        const std::pair<std::string_view, std::reference_wrapper<float>> fields[] =
-            {{"lateralMoveFactor", parameters.lateralMoveFactor},
-             {"spreadOverfillUpFactor", parameters.spreadOverfillUpFactor},
-             {"spreadOverfillLateralFactor", parameters.spreadOverfillLateralFactor},
-             {"spreadOverfillDownFactor", parameters.spreadOverfillDownFactor},
-             {"pressureEqualizeFactor", parameters.pressureEqualizeFactor},
-             {"pressureMoveFactor", parameters.pressureMoveFactor},
-             {"maximumPressureLevelImbalance", parameters.maximumPressureLevelImbalance},
-             {"minimumLivenPressureChange", parameters.minimumLivenPressureChange},
-             {"minimumLivenLevelChange", parameters.minimumLivenLevelChange},
-             {"minimumLiquidLevel", parameters.minimumLiquidLevel},
-             {"interactTransformationLevel", parameters.interactTransformationLevel}};
-        for (auto const& [name, member] : fields) {
-            auto value = engine->get<float>(name);
-            if (!value)
-                return std::unexpected(std::move(value.error()));
-            member.get() = *value;
-        }
+        using namespace json_fields;
+        using Params = LiquidCellEngineParameters;
+        constexpr auto fields = json_read_schema(
+            read_required("lateralMoveFactor", &Params::lateralMoveFactor),
+            read_required("spreadOverfillUpFactor", &Params::spreadOverfillUpFactor),
+            read_required("spreadOverfillLateralFactor", &Params::spreadOverfillLateralFactor),
+            read_required("spreadOverfillDownFactor", &Params::spreadOverfillDownFactor),
+            read_required("pressureEqualizeFactor", &Params::pressureEqualizeFactor),
+            read_required("pressureMoveFactor", &Params::pressureMoveFactor),
+            read_required("maximumPressureLevelImbalance", &Params::maximumPressureLevelImbalance),
+            read_required("minimumLivenPressureChange", &Params::minimumLivenPressureChange),
+            read_required("minimumLivenLevelChange", &Params::minimumLivenLevelChange),
+            read_required("minimumLiquidLevel", &Params::minimumLiquidLevel),
+            read_required("interactTransformationLevel", &Params::interactTransformationLevel));
+        if (auto read = fields.read_into(*engine, result->liquidEngineParameters_); !read)
+            return read;
         auto backgroundDrain = config->get<float>("backgroundDrain");
         if (!backgroundDrain)
             return std::unexpected(std::move(backgroundDrain.error()));
@@ -151,88 +149,71 @@ LiquidsDatabase::create(Assets const& assets, MaterialDatabase const& materialDa
             auto config = assets.json(file);
             if (!config)
                 return std::unexpected(std::move(config.error()));
-            auto id =
-                checked_unsigned<LiquidId>(config->get<std::uint64_t>("liquidId"), "liquidId");
-            if (!id)
-                return std::unexpected(std::move(id.error()));
-            auto name = config->get<String>("name");
-            if (!name)
-                return std::unexpected(std::move(name.error()));
-            auto description = config->get<String>("description", "");
-            if (!description)
-                return std::unexpected(std::move(description.error()));
-            auto tickDelta =
-                checked_unsigned<unsigned>(config->get<std::uint64_t>("tickDelta"), "tickDelta");
-            if (!tickDelta)
-                return std::unexpected(std::move(tickDelta.error()));
-
-            auto color = config->get<Vec4B>("color");
-            if (!color)
-                return std::unexpected(std::move(color.error()));
-            Vec3F radiantLightLevel;
-            auto lightConfig = config->opt("radiantLight");
-            if (!lightConfig)
-                return std::unexpected(std::move(lightConfig.error()));
-            if (*lightConfig) {
-                auto light = json_decode<Vec3B>(**lightConfig);
-                if (!light)
-                    return std::unexpected(std::move(light.error()));
-                radiantLightLevel = Color::rgb(*light).to_rgb_f();
-            }
+            using namespace json_fields;
+            constexpr auto definition = json_read_schema(
+                read_required("liquidId", &LiquidSettings::id, [](Json const& value) {
+                    return checked_unsigned<LiquidId>(value.as<std::uint64_t>(), "liquidId");
+                }),
+                read_required("name", &LiquidSettings::name),
+                read_defaulted("description", &LiquidSettings::description, {}),
+                read_required("tickDelta", &LiquidSettings::tickDelta, [](Json const& value) {
+                    return checked_unsigned<unsigned>(value.as<std::uint64_t>(), "tickDelta");
+                }),
+                read_required("color", &LiquidSettings::liquidColor),
+                read_defaulted("radiantLight", &LiquidSettings::radiantLightLevel, {},
+                               [](Json const& value) {
+                                   return json_decode<Vec3B>(value).transform(
+                                       [](Vec3B light) { return Color::rgb(light).to_rgb_f(); });
+                               }));
+            auto& entry = result->settings_.emplace_back();
+            if (auto read = definition.read_into(*config, entry); !read)
+                return read;
             auto itemDrop = config->get("itemDrop", {}).and_then([](Json const& spec) {
                 return ItemDescriptor::create(spec);
             });
             if (!itemDrop)
                 return std::unexpected(std::move(itemDrop.error()));
+            entry.itemDrop = std::move(*itemDrop);
             auto statusEffects = config->get<JsonArray>("statusEffects", {});
             if (!statusEffects)
                 return std::unexpected(std::move(statusEffects.error()));
-
-            auto& entry = result->settings_.emplace_back();
-            entry.id = *id;
+            entry.statusEffects = std::move(*statusEffects);
             if (auto interactions = load_interactions(*config, materialDatabase, entry);
                 !interactions)
                 return interactions;
 
-            if (*id == EMPTY_LIQUID_ID)
+            if (entry.id == EMPTY_LIQUID_ID)
                 return std::unexpected(
                     LiquidException::format("Reserved liquidId {} in '{}': the built-in 'empty' "
                                             "liquid already uses it",
-                                            *id, file));
-            if (auto previous = result->liquid_settings(*id)) {
+                                            entry.id, file));
+            if (auto previous = result->liquid_settings(entry.id)) {
                 auto const& originalPath = previous->get().path;
                 return std::unexpected(
                     assets.with_original_declaration(LiquidException::
                                                          format("Duplicate liquidId {} in '{}', "
                                                                 "first declared in '{}'",
-                                                                *id, file, originalPath),
+                                                                entry.id, file, originalPath),
                                                      originalPath, "Loading liquid"));
             }
-            auto [nameEntry, inserted] = result->liquidNames_.try_emplace(*name, *id);
+            auto [nameEntry, inserted] = result->liquidNames_.try_emplace(entry.name, entry.id);
             if (!inserted) {
                 if (nameEntry->second == EMPTY_LIQUID_ID)
                     return std::unexpected(
                         LiquidException::format("Reserved liquid name '{}' in '{}': the built-in "
                                                 "'empty' liquid already uses it",
-                                                *name, file));
+                                                entry.name, file));
                 auto const& originalPath = result->liquid_settings(nameEntry->second)->get().path;
                 return std::unexpected(
                     assets.with_original_declaration(LiquidException::
                                                          format("Duplicate liquid name '{}' in "
                                                                 "'{}', first declared in '{}'",
-                                                                *name, file, originalPath),
+                                                                entry.name, file, originalPath),
                                                      originalPath, "Loading liquid"));
             }
-            entry.name = std::move(*name);
-            entry.description = std::move(*description);
-            entry.tickDelta = *tickDelta;
-            entry.liquidColor = *color;
-            entry.radiantLightLevel = radiantLightLevel;
-            entry.itemDrop = std::move(*itemDrop);
-            entry.statusEffects = std::move(*statusEffects);
             entry.path = file;
             entry.config = std::move(*config);
-            result->settingSlots_[*id] = static_cast<LiquidId>(result->settings_.size());
+            result->settingSlots_[entry.id] = static_cast<LiquidId>(result->settings_.size());
             return {};
         };
         auto loaded = readFile();

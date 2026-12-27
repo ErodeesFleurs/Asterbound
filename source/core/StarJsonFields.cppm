@@ -16,7 +16,8 @@ template <typename T, typename Converter>
 concept field_decoder =
     (std::same_as<Converter, UseCodec> && json_decodable<T>) || json_converter<T, Converter&, Json>;
 
-template <Mode mode, typename T, typename Converter, typename Key = String>
+template <Mode mode, typename T, typename Converter, typename Key = String,
+          typename Factory = std::monostate>
 struct Field {
     using Target = std::conditional_t<mode == Mode::Optional, std::optional<T>, T>;
 
@@ -25,7 +26,9 @@ struct Field {
     Target& target;
     [[no_unique_address]] Converter converter;
     static constexpr bool HAS_DEFAULT = mode == Mode::Defaulted || mode == Mode::MissingDefault;
-    [[no_unique_address]] std::conditional_t<HAS_DEFAULT, T, std::monostate> fallback;
+    static constexpr bool LAZY = !std::same_as<Factory, std::monostate>;
+    [[no_unique_address]] std::conditional_t<LAZY, Factory,
+                                            std::conditional_t<HAS_DEFAULT, T, std::monostate>> fallback;
 
     std::expected<void, StarException> assign(Json const& value) {
         auto decoded = [&] {
@@ -66,6 +69,8 @@ struct Field {
                 return assign((*field)->get());
             if constexpr (mode == Mode::Optional)
                 target.reset();
+            else if constexpr (LAZY)
+                target = std::invoke(fallback);
             else if constexpr (HAS_DEFAULT)
                 target = std::move(fallback);
             return {};

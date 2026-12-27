@@ -2,6 +2,7 @@ module;
 import std;
 import star.format;
 import star.json;
+import star.json_schema;
 import star.json_extra;
 import star.string;
 
@@ -86,56 +87,49 @@ KarstCaveSelector::create(Json const& config, TerrainSelectorParameters const& p
     if (!*layerResolution || !std::in_range<int>(*layerResolution))
         return std::unexpected(TerrainException("Invalid karst cave layer resolution"));
     result->layerResolution_ = *layerResolution;
-    auto layerDensity = config.get<float>("layerDensity");
-    if (!layerDensity)
-        return std::unexpected(std::move(layerDensity.error()));
-    result->layerDensity_ = *layerDensity;
-    auto bufferHeight = config.get<std::int64_t>("bufferHeight");
-    if (!bufferHeight)
-        return std::unexpected(std::move(bufferHeight.error()));
-    result->bufferHeight_ = *bufferHeight;
-    auto caveTaperPoint = config.get<float>("caveTaperPoint");
-    if (!caveTaperPoint)
-        return std::unexpected(std::move(caveTaperPoint.error()));
-    result->caveTaperPoint_ = *caveTaperPoint;
-    auto caveDecision = config.get("caveDecision");
-    if (!caveDecision)
-        return std::unexpected(std::move(caveDecision.error()));
-    auto layerHeight = config.get("layerHeightVariation");
-    if (!layerHeight)
-        return std::unexpected(std::move(layerHeight.error()));
-    auto caveHeight = config.get("caveHeightVariation");
-    if (!caveHeight)
-        return std::unexpected(std::move(caveHeight.error()));
-    auto caveFloor = config.get("caveFloorVariation");
-    if (!caveFloor)
-        return std::unexpected(std::move(caveFloor.error()));
+    using namespace json_fields;
+    constexpr auto geometry = json_read_schema(
+        read_required("layerDensity", &KarstCaveSelector::layerDensity_),
+        read_required("bufferHeight", &KarstCaveSelector::bufferHeight_, [](Json const& value) {
+            return value.as<std::int64_t>().transform([](auto n) { return static_cast<int>(n); });
+        }),
+        read_required("caveTaperPoint", &KarstCaveSelector::caveTaperPoint_));
+    if (auto fields = geometry.read_into(config, *result); !fields)
+        return std::unexpected(std::move(fields.error()));
+
+    struct Layers {
+        Json decision, layerHeight, caveHeight, caveFloor;
+        std::uint64_t layerCacheSize, sectorCacheSize;
+    } layers;
+    constexpr auto spec = json_read_schema(
+        read_required("caveDecision", &Layers::decision),
+        read_required("layerHeightVariation", &Layers::layerHeight),
+        read_required("caveHeightVariation", &Layers::caveHeight),
+        read_required("caveFloorVariation", &Layers::caveFloor),
+        read_defaulted("layerPerlinsCacheSize", &Layers::layerCacheSize, 16),
+        read_defaulted("sectorCacheSize", &Layers::sectorCacheSize, 16));
+    if (auto fields = spec.read_into(config, layers); !fields)
+        return std::unexpected(std::move(fields.error()));
     result->worldWidth_ = parameters.worldWidth;
     result->seed_ = parameters.seed;
-    auto layerCacheSize = config.get<std::uint64_t>("layerPerlinsCacheSize", 16);
-    if (!layerCacheSize)
-        return std::unexpected(std::move(layerCacheSize.error()));
-    result->layerCache_.set_capacity(*layerCacheSize);
-    auto sectorCacheSize = config.get<std::uint64_t>("sectorCacheSize", 16);
-    if (!sectorCacheSize)
-        return std::unexpected(std::move(sectorCacheSize.error()));
-    result->sectorCache_.set_capacity(*sectorCacheSize);
+    result->layerCache_.set_capacity(layers.layerCacheSize);
+    result->sectorCache_.set_capacity(layers.sectorCacheSize);
 
     // Check the selector's own fields first, as before. Only the layer seed
     // changes on a cache miss; the four noise recipes belong to the selector.
-    auto decisionParameters = PerlinF::parse_parameters(*caveDecision);
+    auto decisionParameters = PerlinF::parse_parameters(layers.decision);
     if (!decisionParameters)
         return std::unexpected(std::move(decisionParameters.error()));
     result->caveDecisionParameters_ = *decisionParameters;
-    auto layerParameters = PerlinF::parse_parameters(*layerHeight);
+    auto layerParameters = PerlinF::parse_parameters(layers.layerHeight);
     if (!layerParameters)
         return std::unexpected(std::move(layerParameters.error()));
     result->layerHeightParameters_ = *layerParameters;
-    auto heightParameters = PerlinF::parse_parameters(*caveHeight);
+    auto heightParameters = PerlinF::parse_parameters(layers.caveHeight);
     if (!heightParameters)
         return std::unexpected(std::move(heightParameters.error()));
     result->caveHeightParameters_ = *heightParameters;
-    auto floorParameters = PerlinF::parse_parameters(*caveFloor);
+    auto floorParameters = PerlinF::parse_parameters(layers.caveFloor);
     if (!floorParameters)
         return std::unexpected(std::move(floorParameters.error()));
     result->caveFloorParameters_ = *floorParameters;

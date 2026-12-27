@@ -3,6 +3,7 @@ import std;
 import star.format;
 import star.type_identity;
 import star.json;
+import star.json_schema;
 import star.json_codec;
 import star.json_extra;
 import star.set;
@@ -76,14 +77,11 @@ CurrencyItem::create(Root& root, Json const& config, String const& directory) {
     auto item = std::make_shared<CurrencyItem>(ConstructionKey{}, root);
     if (auto initialized = item->initialize(config, directory); !initialized)
         return std::unexpected(std::move(initialized.error()));
-    auto currency = config.get<String>("currency");
-    if (!currency)
-        return std::unexpected(std::move(currency.error()));
-    item->currency_ = std::move(*currency);
-    auto value = config.get<std::uint64_t>("value");
-    if (!value)
-        return std::unexpected(std::move(value.error()));
-    item->value_ = *value;
+    using namespace json_fields;
+    constexpr auto spec = json_read_schema(read_required("currency", &CurrencyItem::currency_),
+                                           read_required("value", &CurrencyItem::value_));
+    if (auto read = spec.read_into(config, *item); !read)
+        return std::unexpected(std::move(read.error()));
     return item;
 }
 

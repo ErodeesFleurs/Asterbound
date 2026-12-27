@@ -2,6 +2,7 @@ import std;
 import star.format;
 import star.string;
 import star.json;
+import star.json_schema;
 import star.id_map;
 import star.casting;
 import star.data_stream;
@@ -69,23 +70,19 @@ std::expected<void, StarException> SwingableItem::initialize_swingable(Json cons
 }
 
 std::expected<void, StarException> SwingableItem::set_params(Json const& params) {
-    auto start = params.get<float>("swingStart", 60);
-    if (!start)
-        return std::unexpected(std::move(start.error()));
-    swingStart = *start * std::numbers::pi / 180;
-    auto finish = params.get<float>("swingFinish", -40);
-    if (!finish)
-        return std::unexpected(std::move(finish.error()));
-    swingFinish = *finish * std::numbers::pi / 180;
-    auto factor = params.get<float>("swingAimFactor", 1);
-    if (!factor)
-        return std::unexpected(std::move(factor.error()));
-    swingAimFactor = *factor;
-    auto coolingDown = params.opt<float>("coolingDownAngle");
-    if (!coolingDown)
-        return std::unexpected(std::move(coolingDown.error()));
-    coolingDownAngle =
-        coolingDown->transform([](float angle) { return angle * std::numbers::pi / 180; });
+    using namespace json_fields;
+    constexpr auto radians = [](Json const& value) {
+        return value.as<float>().transform([](float degrees) {
+            return static_cast<float>(degrees * std::numbers::pi / 180);
+        });
+    };
+    constexpr auto spec = json_read_schema(
+        read_defaulted("swingStart", &SwingableItem::swingStart, 60 * std::numbers::pi / 180, radians),
+        read_defaulted("swingFinish", &SwingableItem::swingFinish, -40 * std::numbers::pi / 180, radians),
+        read_defaulted("swingAimFactor", &SwingableItem::swingAimFactor, 1.0f),
+        read_optional("coolingDownAngle", &SwingableItem::coolingDownAngle, radians));
+    if (auto read = spec.read_into(params, *this); !read)
+        return read;
     return FireableItem::set_params(params);
 }
 

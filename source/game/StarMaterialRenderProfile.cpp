@@ -9,6 +9,7 @@ import star.image_metadata_database;
 import star.json;
 import star.json_codec;
 import star.json_extra;
+import star.json_schema;
 import star.list;
 import star.map;
 import star.material_render_profile;
@@ -204,14 +205,17 @@ std::expected<void, StarException> MaterialProfileCompiler::compile_settings_(Js
     auto transparent = spec.get<bool>("lightTransparent", false);
     if (!transparent)
         return std::unexpected(std::move(transparent.error()));
-    auto foreground = spec.get<bool>("foregroundLightTransparent", *transparent);
-    if (!foreground)
-        return std::unexpected(std::move(foreground.error()));
-    profile_.foregroundLightTransparent = *foreground;
-    auto background = spec.get<bool>("backgroundLightTransparent", *transparent);
-    if (!background)
-        return std::unexpected(std::move(background.error()));
-    profile_.backgroundLightTransparent = *background;
+    using namespace json_fields;
+    constexpr auto transparentDefault = [](MaterialRenderProfile const&, bool value) {
+        return value;
+    };
+    constexpr auto transparency = json_read_schema(
+        read_defaulted("foregroundLightTransparent",
+                       &MaterialRenderProfile::foregroundLightTransparent, transparentDefault),
+        read_defaulted("backgroundLightTransparent",
+                       &MaterialRenderProfile::backgroundLightTransparent, transparentDefault));
+    if (auto read = transparency.read_into(spec, profile_, *transparent); !read)
+        return read;
 
     auto multiColored = spec.get<bool>("multiColored", false);
     if (!multiColored)
@@ -242,16 +246,14 @@ std::expected<void, StarException> MaterialProfileCompiler::compile_settings_(Js
         }
     }
 
-    auto occludesBehind = spec.get<bool>("occludesBelow", true);
-    if (!occludesBehind)
-        return std::unexpected(std::move(occludesBehind.error()));
-    profile_.occludesBehind = *occludesBehind;
-
     // The storage width is independent of the renderer's mod-layer sort bit.
-    auto zLevel = checked_unsigned<std::uint32_t>(spec.get<std::uint64_t>("zLevel", 0), "zLevel");
-    if (!zLevel)
-        return std::unexpected(std::move(zLevel.error()));
-    profile_.zLevel = *zLevel;
+    constexpr auto layers = json_read_schema(
+        read_defaulted("occludesBelow", &MaterialRenderProfile::occludesBehind, true),
+        read_defaulted("zLevel", &MaterialRenderProfile::zLevel, 0u, [](Json const& value) {
+            return checked_unsigned<std::uint32_t>(value.as<std::uint64_t>(), "zLevel");
+        }));
+    if (auto read = layers.read_into(spec, profile_); !read)
+        return read;
 
     auto lightConfig = spec.get("radiantLight", JsonArray{0, 0, 0});
     if (!lightConfig)
@@ -267,39 +269,37 @@ std::expected<void, StarException> MaterialProfileCompiler::compile_settings_(Js
         return std::unexpected(std::move(opticalNode.error()));
     if (*opticalNode && !(*opticalNode)->get().is_null()) {
         auto const& optConfig = (*opticalNode)->get();
-        MaterialRenderProfile::OpticalProperties optical;
-
-        auto absVec = optConfig.get("absorption").and_then(&Json::as<Vec3F>);
-        if (!absVec)
-            return std::unexpected(std::move(absVec.error()));
-        if (!is_finite((*absVec)[0]) || !is_finite((*absVec)[1]) || !is_finite((*absVec)[2]) ||
-            (*absVec)[0] < 0.0f || (*absVec)[1] < 0.0f || (*absVec)[2] < 0.0f)
-            return std::unexpected(MaterialRenderProfileException(
-                "opticalProperties absorption must be finite and non-negative"));
-        optical.absorption = *absVec;
-
-        auto reflectivity = optConfig.get<double>("reflectivity", 0.5);
-        if (!reflectivity)
-            return std::unexpected(std::move(reflectivity.error()));
-        optical.reflectivity = static_cast<float>(*reflectivity);
-        if (!is_finite(optical.reflectivity) || optical.reflectivity < 0.0f ||
-            optical.reflectivity > 1.0f)
-            return std::unexpected(MaterialRenderProfileException(
-                "opticalProperties reflectivity must be finite and in [0, 1]"));
-
-        auto specularity = optConfig.get<double>("specularity", 0.25);
-        if (!specularity)
-            return std::unexpected(std::move(specularity.error()));
-        optical.specularity = static_cast<float>(*specularity);
-        if (!is_finite(optical.specularity) || optical.specularity < 0.0f ||
-            optical.specularity > 1.0f)
-            return std::unexpected(MaterialRenderProfileException(
-                "opticalProperties specularity must be finite and in [0, 1]"));
-
-        auto chromatic = optConfig.get<bool>("chromaticTransmission", false);
-        if (!chromatic)
-            return std::unexpected(std::move(chromatic.error()));
-        optical.chromaticTransmission = *chromatic;
+        using Optics = MaterialRenderProfile::OpticalProperties;
+        constexpr auto absorption = [](Json const& value) -> std::expected<Vec3F, StarException> {
+            auto rgb = value.as<Vec3F>();
+            if (!rgb)
+                return rgb;
+            if (!is_finite((*rgb)[0]) || !is_finite((*rgb)[1]) || !is_finite((*rgb)[2]) ||
+                (*rgb)[0] < 0.0f || (*rgb)[1] < 0.0f || (*rgb)[2] < 0.0f)
+                return std::unexpected(MaterialRenderProfileException(
+                    "opticalProperties absorption must be finite and non-negative"));
+            return rgb;
+        };
+        constexpr auto unit = [](std::string_view name) {
+            return [name](Json const& value) -> std::expected<float, StarException> {
+                auto number = value.as<double>();
+                if (!number)
+                    return std::unexpected(std::move(number.error()));
+                float const narrowed = static_cast<float>(*number);
+                if (!is_finite(narrowed) || narrowed < 0.0f || narrowed > 1.0f)
+                    return std::unexpected(MaterialRenderProfileException(Star::format(
+                        "opticalProperties {} must be finite and in [0, 1]", name)));
+                return narrowed;
+            };
+        };
+        constexpr auto fields = json_read_schema(
+            read_required("absorption", &Optics::absorption, absorption),
+            read_defaulted("reflectivity", &Optics::reflectivity, 0.5f, unit("reflectivity")),
+            read_defaulted("specularity", &Optics::specularity, 0.25f, unit("specularity")),
+            read_defaulted("chromaticTransmission", &Optics::chromaticTransmission, false));
+        Optics optical;
+        if (auto read = fields.read_into(optConfig, optical); !read)
+            return read;
 
         profile_.opticalProperties = std::move(optical);
     }
@@ -519,18 +519,13 @@ MaterialProfileCompiler::compile_match_(Json const& config) {
             return std::unexpected(std::move(value.error()));
         match.requiredLayer = *value;
     }
-    auto haltOnMatch = config.get<bool>("haltOnMatch", false);
-    if (!haltOnMatch)
-        return std::unexpected(std::move(haltOnMatch.error()));
-    match.haltOnMatch = *haltOnMatch;
-    auto haltOnSubMatch = config.get<bool>("haltOnSubMatch", false);
-    if (!haltOnSubMatch)
-        return std::unexpected(std::move(haltOnSubMatch.error()));
-    match.haltOnSubMatch = *haltOnSubMatch;
-    auto occlude = config.opt<bool>("occlude");
-    if (!occlude)
-        return std::unexpected(std::move(occlude.error()));
-    match.occlude = *occlude;
+    using namespace json_fields;
+    constexpr auto flags = json_read_schema(
+        read_defaulted("haltOnMatch", &MaterialRenderMatch::haltOnMatch, false),
+        read_defaulted("haltOnSubMatch", &MaterialRenderMatch::haltOnSubMatch, false),
+        read_optional("occlude", &MaterialRenderMatch::occlude));
+    if (auto read = flags.read_into(config, match); !read)
+        return std::unexpected(std::move(read.error()));
     return match;
 }
 

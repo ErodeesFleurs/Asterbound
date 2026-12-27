@@ -4,6 +4,7 @@ import star.assets;
 import star.format;
 import star.json;
 import star.json_extra;
+import star.json_schema;
 import star.map;
 import star.status_effect_database;
 import star.status_types;
@@ -13,85 +14,56 @@ namespace Star {
 
 namespace {
 
-std::expected<std::optional<String>, StarException>
-optional_asset_path(Json const& config, String const& key, String const& source) {
-    auto field = config.find(key);
-    if (!field)
-        return std::unexpected(std::move(field.error()));
-    if (!*field || (**field).get().is_null())
-        return std::nullopt;
-    auto path = (**field).get().string_ref();
-    if (!path)
-        return std::unexpected(std::move(path.error()));
-    return AssetPath::relative_to(source, path->get());
-}
-
 std::expected<UniqueStatusEffectConfig, StarException> parse_unique_effect(Json const& config,
                                                                            String const& path) {
-    UniqueStatusEffectConfig effect;
-    auto name = config.get<String>("name");
-    if (!name)
-        return std::unexpected(std::move(name.error()));
-    effect.name = std::move(*name);
-    auto blockingStat = config.opt<String>("blockingStat");
-    if (!blockingStat)
-        return std::unexpected(std::move(blockingStat.error()));
-    effect.blockingStat = std::move(*blockingStat);
-    auto settings = config.find("effectConfig");
-    if (!settings)
-        return std::unexpected(std::move(settings.error()));
-    if (*settings) {
-        effect.effectConfig = (**settings).get();
-    } else {
-        static Json const emptyConfig = JsonObject{};
-        effect.effectConfig = emptyConfig;
-    }
-    auto duration = config.get<float>("defaultDuration", 0.0f);
-    if (!duration)
-        return std::unexpected(std::move(duration.error()));
-    effect.defaultDuration = *duration;
-    auto scripts = config.find("scripts");
-    if (!scripts)
-        return std::unexpected(std::move(scripts.error()));
-    if (*scripts) {
-        auto entries = (**scripts).get().array_ref();
+    using namespace json_fields;
+    using C = UniqueStatusEffectConfig;
+    constexpr auto assetPath = [](Json const& value, String const& source) {
+        return value.string_ref().transform(
+            [&](auto text) { return AssetPath::relative_to(source, text.get()); });
+    };
+    constexpr auto scripts = [](Json const& value, String const& source)
+        -> std::expected<StringList, StarException> {
+        auto entries = value.array_ref();
         if (!entries)
             return std::unexpected(std::move(entries.error()));
-        effect.scripts.reserve(entries->get().size());
+        StringList paths;
+        paths.reserve(entries->get().size());
         for (auto const& entry : entries->get()) {
             auto script = entry.string_ref();
             if (!script)
                 return std::unexpected(std::move(script.error()));
-            effect.scripts.push_back(AssetPath::relative_to(path, script->get()));
+            paths.push_back(AssetPath::relative_to(source, script->get()));
         }
-    }
-    auto delta = config.get<std::uint64_t>("scriptDelta", 1);
-    if (!delta)
-        return std::unexpected(std::move(delta.error()));
-    if (!std::in_range<unsigned>(*delta))
-        return std::unexpected(JsonException::format("scriptDelta must be between 0 and {}",
-                                                     std::numeric_limits<unsigned>::max()));
-    effect.scriptDelta = static_cast<unsigned>(*delta);
-    auto animation = optional_asset_path(config, "animationConfig", path);
-    if (!animation)
-        return std::unexpected(std::move(animation.error()));
-    effect.animationConfig = std::move(*animation);
-    auto label = config.get<String>("label", "");
-    if (!label)
-        return std::unexpected(std::move(label.error()));
-    effect.label = std::move(*label);
-    auto description = config.get<String>("description", "");
-    if (!description)
-        return std::unexpected(std::move(description.error()));
-    effect.description = std::move(*description);
-    auto icon = optional_asset_path(config, "icon", path);
-    if (!icon)
-        return std::unexpected(std::move(icon.error()));
-    effect.icon = std::move(*icon);
-    auto includeBack = config.get<bool>("includeBack", false);
-    if (!includeBack)
-        return std::unexpected(std::move(includeBack.error()));
-    effect.includeBack = *includeBack;
+        return paths;
+    };
+    constexpr auto scriptDelta = [](Json const& value) -> std::expected<unsigned, StarException> {
+        auto delta = value.as<std::uint64_t>();
+        if (!delta)
+            return std::unexpected(std::move(delta.error()));
+        if (!std::in_range<unsigned>(*delta))
+            return std::unexpected(JsonException::format("scriptDelta must be between 0 and {}",
+                                                         std::numeric_limits<unsigned>::max()));
+        return static_cast<unsigned>(*delta);
+    };
+    static constexpr auto spec = json_read_schema(
+        read_required("name", &C::name),
+        read_optional("blockingStat", &C::blockingStat),
+        read_default_if_missing("effectConfig", &C::effectConfig, [](C const&) {
+            static Json const emptyConfig = JsonObject{};
+            return emptyConfig;
+        }),
+        read_defaulted("defaultDuration", &C::defaultDuration, 0.0f),
+        read_if_present("scripts", &C::scripts, scripts),
+        read_defaulted("scriptDelta", &C::scriptDelta, 1u, scriptDelta),
+        read_optional("animationConfig", &C::animationConfig, assetPath),
+        read_defaulted("label", &C::label, {}),
+        read_defaulted("description", &C::description, {}),
+        read_optional("icon", &C::icon, assetPath),
+        read_defaulted("includeBack", &C::includeBack, false));
+    UniqueStatusEffectConfig effect;
+    if (auto read = spec.read_into(config, effect, path); !read)
+        return std::unexpected(std::move(read.error()));
     return effect;
 }
 

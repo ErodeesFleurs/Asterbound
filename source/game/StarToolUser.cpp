@@ -1,4 +1,5 @@
 import star.json;
+import star.json_schema;
 import star.id_map;
 import star.data_stream;
 import star.bi_map;
@@ -185,22 +186,25 @@ ToolUser::ToolUser(Root& root)
     auto config = (*assets)->json("/player.config");
     if (!config)
         return std::unexpected(std::move(config.error()));
-    auto radius = config->get<float>("initialBeamGunRadius");
-    if (!radius)
-        return std::unexpected(std::move(radius.error()));
-    auto border = config->get<std::int64_t>("previewGlowBorder");
-    if (!border)
-        return std::unexpected(std::move(border.error()));
-    auto inner = config->get<float>("objectPreviewInnerAlpha");
-    if (!inner)
-        return std::unexpected(std::move(inner.error()));
-    auto outer = config->get<float>("objectPreviewOuterAlpha");
-    if (!outer)
-        return std::unexpected(std::move(outer.error()));
-    beamGunRadius_ = *radius;
-    beamGunGlowBorder_ = *border;
-    objectPreviewInnerAlpha_ = *inner;
-    objectPreviewOuterAlpha_ = *outer;
+    struct Preview {
+        float radius;
+        std::int64_t border;
+        float inner;
+        float outer;
+    };
+    using namespace json_fields;
+    constexpr auto spec = json_read_schema(
+        read_required("initialBeamGunRadius", &Preview::radius),
+        read_required("previewGlowBorder", &Preview::border),
+        read_required("objectPreviewInnerAlpha", &Preview::inner),
+        read_required("objectPreviewOuterAlpha", &Preview::outer));
+    Preview preview;
+    if (auto read = spec.read_into(*config, preview); !read)
+        return read;
+    beamGunRadius_ = preview.radius;
+    beamGunGlowBorder_ = preview.border;
+    objectPreviewInnerAlpha_ = preview.inner;
+    objectPreviewOuterAlpha_ = preview.outer;
     return {};
 }
 

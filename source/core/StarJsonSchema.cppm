@@ -7,6 +7,7 @@ import star.format;
 import star.json_diagnostic;
 import star.json_extra;
 import star.map;
+import star.math_common;
 import star.string;
 
 namespace Star::json_schema_detail {
@@ -105,16 +106,21 @@ struct Member {
     }
 };
 
+template <typename... Fields>
+constexpr void check_keys(Fields const&... fields) {
+    std::array keys{fields.key...};
+    for (std::size_t i = 0; i < keys.size(); ++i)
+        for (std::size_t j = 0; j < i; ++j)
+            if (keys[i] == keys[j])
+                std::unreachable();  // Duplicate JSON schema key.
+}
+
 template <typename T, typename Check, typename... Fields>
 class Schema {
 public:
     constexpr Schema(Check check, Fields... fields) : check_(check), fields_(fields...) {
         // Construction always runs in the immediate factory, including inherited keys.
-        std::array keys{fields.key...};
-        for (std::size_t i = 0; i < keys.size(); ++i)
-            for (std::size_t j = 0; j < i; ++j)
-                if (keys[i] == keys[j])
-                    std::unreachable();  // Duplicate JSON schema key.
+        check_keys(fields...);
         if ((!fields.member || ...))
             std::unreachable();
     }
@@ -213,9 +219,176 @@ template <typename T, typename S>
 inline constexpr bool SCHEMA_FOR = false;
 template <typename T, typename Check, typename... Fields>
 inline constexpr bool SCHEMA_FOR<T, Schema<T, Check, Fields...>> = true;
+
+template <typename Owner, typename... Steps>
+struct Path {
+    using Object = Owner;
+    std::tuple<Steps...> steps;
+
+    constexpr decltype(auto) get(Owner& owner) const {
+        return std::apply([&](auto... step) -> decltype(auto) { return (owner .* ... .* step); },
+                          steps);
+    }
+};
+
+template <typename Owner, typename T>
+constexpr auto path(T Owner::* member) {
+    if (!member)
+        std::unreachable();
+    return Path<Owner, decltype(member)>{{member}};
+}
+
+template <typename Owner, typename... Steps>
+constexpr auto path(Path<Owner, Steps...> value) {
+    return value;
+}
+
+template <Mode mode, typename Access, typename Decoder, typename Default = std::monostate>
+struct Input {
+    using Object = typename Access::Object;
+    std::string_view key;
+    Access access;
+    [[no_unique_address]] Decoder decoder;
+    [[no_unique_address]] Default fallback;
+
+    template <typename Context>
+    auto read(Json const& source, Object& owner, Context& context) const {
+        auto& target = access.get(owner);
+        using Target = std::remove_cvref_t<decltype(target)>;
+        using T = typename decltype([] {
+            if constexpr (mode == Mode::Optional)
+                return std::type_identity<typename Target::value_type>{};
+            else
+                return std::type_identity<Target>{};
+        }())::type;
+        auto decode = [&] {
+            if constexpr (std::same_as<Decoder, Native>)
+                return json_fields::detail::UseCodec{};
+            else if constexpr (std::invocable<Decoder const&, Json const&, Context&>)
+                return [&](Json const& input) { return std::invoke(decoder, input, context); };
+            else
+                return decoder;
+        }();
+        if constexpr (mode == Mode::Defaulted || mode == Mode::MissingDefault) {
+            auto make = [&]() -> T {
+                if constexpr (std::same_as<Default, std::monostate>)
+                    return T{};
+                else if constexpr (std::invocable<Default const&, Object const&, Context&>)
+                    return std::invoke(fallback, std::as_const(owner), context);
+                else if constexpr (std::invocable<Default const&, Object const&>)
+                    return std::invoke(fallback, std::as_const(owner));
+                else
+                    return T(fallback);
+            };
+            using Binding = json_fields::detail::Field<mode, T, decltype(decode),
+                                                        std::string_view, decltype(make)>;
+            return Binding{key, target, decode, make}.read(source);
+        } else {
+            using Binding = json_fields::detail::Field<mode, T, decltype(decode), std::string_view>;
+            return Binding{key, target, decode, {}}.read(source);
+        }
+    }
+};
+
+template <typename T, typename... Fields>
+class ReadSchema {
+public:
+    consteval ReadSchema(Fields... fields) : fields_(fields...) {
+        check_keys(fields...);
+    }
+
+    template <typename Context>
+    [[nodiscard]] std::expected<void, StarException> read_into(Json const& source, T& object,
+                                                               Context& context) const {
+        Json snapshot = source;
+        std::expected<void, StarException> result;
+        std::apply([&](auto const&... field) {
+            (void)((result = field.read(snapshot, object, context)) && ...);
+        }, fields_);
+        return result;
+    }
+
+    [[nodiscard]] auto read_into(Json const& source, T& object) const {
+        std::monostate context;
+        return read_into(source, object, context);
+    }
+
+private:
+    std::tuple<Fields...> fields_;
+};
 }  // namespace Star::json_schema_detail
 
 export namespace Star::json_fields {
+template <typename Owner, typename T, typename... Steps>
+[[nodiscard]] consteval auto member_path(T Owner::* first, Steps... rest) {
+    if (!first || (!rest || ...))
+        std::unreachable();
+    return json_schema_detail::Path<Owner, decltype(first), Steps...>{{first, rest...}};
+}
+
+template <typename Member, typename Decoder = json_schema_detail::Native>
+[[nodiscard]] constexpr auto read_required(std::string_view key, Member member, Decoder decode = {}) {
+    auto access = json_schema_detail::path(member);
+    return json_schema_detail::Input<detail::Mode::Required, decltype(access), Decoder>{
+        key, access, decode, {}};
+}
+
+template <typename Member, typename Decoder = json_schema_detail::Native>
+[[nodiscard]] constexpr auto read_optional(std::string_view key, Member member, Decoder decode = {}) {
+    auto access = json_schema_detail::path(member);
+    return json_schema_detail::Input<detail::Mode::Optional, decltype(access), Decoder>{
+        key, access, decode, {}};
+}
+
+template <typename Member, typename Decoder = json_schema_detail::Native>
+[[nodiscard]] constexpr auto read_if_present(std::string_view key, Member member, Decoder decode = {}) {
+    auto access = json_schema_detail::path(member);
+    return json_schema_detail::Input<detail::Mode::IfPresent, decltype(access), Decoder>{
+        key, access, decode, {}};
+}
+
+template <typename Member, typename Default = std::monostate,
+          typename Decoder = json_schema_detail::Native>
+[[nodiscard]] constexpr auto read_defaulted(std::string_view key, Member member,
+                                           Default fallback = {}, Decoder decode = {}) {
+    auto access = json_schema_detail::path(member);
+    return json_schema_detail::Input<detail::Mode::Defaulted, decltype(access), Decoder, Default>{
+        key, access, decode, fallback};
+}
+
+template <typename Member, typename Default = std::monostate,
+          typename Decoder = json_schema_detail::Native>
+[[nodiscard]] constexpr auto read_default_if_missing(std::string_view key, Member member,
+                                                    Default fallback = {}, Decoder decode = {}) {
+    auto access = json_schema_detail::path(member);
+    return json_schema_detail::Input<detail::Mode::MissingDefault, decltype(access), Decoder, Default>{
+        key, access, decode, fallback};
+}
+
+template <typename T, typename Check>
+[[nodiscard]] constexpr auto checked_value(Check check) {
+    return [check](Json const& source) -> std::expected<T, StarException> {
+        auto value = json_decode<T>(source);
+        if (value) {
+            if (auto valid = std::invoke(check, std::as_const(*value)); !valid)
+                return std::unexpected(std::move(valid.error()));
+        }
+        return value;
+    };
+}
+
+template <typename T>
+[[nodiscard]] constexpr auto bounded_value(T low, T high) {
+    return checked_value<T>([low, high](T const& value) -> std::expected<void, StarException> {
+        if constexpr (finite_classifiable<T>)
+            if (!is_finite(value))
+                return std::unexpected(JsonException("Expected a finite number"));
+        if (value < low || value > high)
+            return std::unexpected(JsonException::format("Expected a value in [{}, {}]", low, high));
+        return {};
+    });
+}
+
 template <typename Read, typename Write>
 [[nodiscard]] constexpr auto converted(Read decode, Write encode) {
     return json_schema_detail::Conversion<Read, Write>{decode, encode};
@@ -292,6 +465,12 @@ requires json_schema_detail::bidirectional<Codec, T> && std::is_move_constructib
 }  // namespace Star::json_fields
 
 export namespace Star {
+template <typename First, typename... Rest>
+requires (std::same_as<typename First::Object, typename Rest::Object> && ...)
+[[nodiscard]] consteval auto json_read_schema(First first, Rest... rest) {
+    return json_schema_detail::ReadSchema<typename First::Object, First, Rest...>(first, rest...);
+}
+
 template <typename First, typename... Rest>
 requires(std::same_as<typename First::Object, typename Rest::Object> && ...)
 [[nodiscard]] consteval auto json_schema(First first, Rest... rest) {

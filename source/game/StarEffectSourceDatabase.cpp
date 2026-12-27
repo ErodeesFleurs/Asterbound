@@ -2,7 +2,7 @@ import std;
 import star.resource_graph;
 import star.format;
 import star.json;
-import star.json_codec;
+import star.json_schema;
 import star.json_extra;
 import star.list;
 import star.map;
@@ -111,25 +111,29 @@ EffectSource::EffectSource(ConstructionKey, Root& root, Json definition, bool lo
 
 std::expected<std::unique_ptr<EffectSource>, StarException>
 EffectSource::create(Root& root, String const& suggestedSpawnLocation, Json definition) {
-    auto duration = definition.get<float>("duration", 0);
-    if (!duration)
-        return std::unexpected(std::move(duration.error()));
-    auto variance = definition.get<float>("durationVariance", 0);
-    if (!variance)
-        return std::unexpected(std::move(variance.error()));
-    auto loops = definition.get<bool>("loops", *duration != 0);
-    if (!loops)
-        return std::unexpected(std::move(loops.error()));
+    using namespace json_fields;
+    struct Timing {
+        float duration;
+        float variance;
+        bool loops;
+    } timing;
+    static constexpr auto spec = json_read_schema(
+        read_defaulted("duration", &Timing::duration, 0.0f),
+        read_defaulted("durationVariance", &Timing::variance, 0.0f),
+        read_defaulted("loops", &Timing::loops, [](Timing const& t) { return t.duration != 0; }));
+    if (auto read = spec.read_into(definition, timing); !read)
+        return std::unexpected(std::move(read.error()));
     // The timer draw historically precedes validation of the spawn location.
-    float timer = root.random().uniform_float() * (*duration + 0.5 * *variance);
+    float timer = root.random().uniform_float() * (timing.duration + 0.5 * timing.variance);
     auto location = definition.get<String>("location", "normal");
     if (!location)
         return std::unexpected(std::move(location.error()));
     auto spawnLocation = *location == "normal" && !suggestedSpawnLocation.empty()
                              ? suggestedSpawnLocation
                              : std::move(*location);
-    return std::make_unique<EffectSource>(ConstructionKey{}, root, std::move(definition), *loops,
-                                          *duration, *variance, timer, std::move(spawnLocation));
+    return std::make_unique<EffectSource>(ConstructionKey{}, root, std::move(definition),
+                                          timing.loops, timing.duration, timing.variance, timer,
+                                          std::move(spawnLocation));
 }
 
 EffectSource::~EffectSource() {
@@ -309,26 +313,27 @@ prepare_sound(Root& root, Assets const& assets, Json const& entry, Vec2F const& 
         return sample;
 
     if (isObject) {
-        auto loops = entry.get<std::int64_t>("loops", 0);
-        if (!loops)
-            return std::unexpected(std::move(loops.error()));
-        (*sample)->set_loops(*loops);
-        auto volume = entry.get<float>("volume", 1.0f);
-        if (!volume)
-            return std::unexpected(std::move(volume.error()));
-        (*sample)->set_volume(*volume);
-        auto pitch = entry.get<float>("pitch", 1.0f);
-        if (!pitch)
-            return std::unexpected(std::move(pitch.error()));
-        auto variability = entry.get<float>("pitchVariability", 0.0f);
-        if (!variability)
-            return std::unexpected(std::move(variability.error()));
-        auto range = entry.get<float>("audioRangeMultiplier", 1.0f);
-        if (!range)
-            return std::unexpected(std::move(range.error()));
+        using namespace json_fields;
+        struct Sound {
+            std::int64_t loops;
+            float volume;
+            float pitch;
+            float variability;
+            float range;
+        } sound;
+        static constexpr auto spec = json_read_schema(
+            read_defaulted("loops", &Sound::loops, 0),
+            read_defaulted("volume", &Sound::volume, 1.0f),
+            read_defaulted("pitch", &Sound::pitch, 1.0f),
+            read_defaulted("pitchVariability", &Sound::variability, 0.0f),
+            read_defaulted("audioRangeMultiplier", &Sound::range, 1.0f));
+        if (auto read = spec.read_into(entry, sound); !read)
+            return std::unexpected(std::move(read.error()));
+        (*sample)->set_loops(sound.loops);
+        (*sample)->set_volume(sound.volume);
         auto randomPitch = root.random().uniform_float() * 2.0f - 1.0f;
-        (*sample)->set_pitch_multiplier(*pitch + randomPitch * *variability);
-        (*sample)->set_range_multiplier(*range);
+        (*sample)->set_pitch_multiplier(sound.pitch + randomPitch * sound.variability);
+        (*sample)->set_range_multiplier(sound.range);
     } else {
         // Scalar sounds keep the default pitch but still consume the pitch draw.
         (void)root.random().uniform_float();

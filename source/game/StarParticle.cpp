@@ -3,7 +3,7 @@ import star.memory;
 import std;
 import star.optional;
 import star.json;
-import star.json_codec;
+import star.json_schema;
 import star.json_extra;
 import star.color;
 import star.bi_map;
@@ -37,33 +37,28 @@ namespace Star {
 
 namespace {
 
-std::expected<Vec2F, StarException> read_vec2f(Json const& config, String const& key,
-                                               Vec2F fallback = {}) {
-    auto value = config.find(key);
-    if (!value)
-        return std::unexpected(std::move(value.error()));
-    if (*value)
-        return json_decode<Vec2F>((*value)->get());
-    return fallback;
+// Payload, display and simulation fields are inherited from different owners.
+template <typename Owner, typename T>
+constexpr auto particle_field(T Owner::* member) -> T Particle::* {
+    return member;
 }
 
 }  // namespace
 
 std::expected<Particle, StarException> Particle::create(Root& root, Json const& config,
                                                         String const& path) {
+    using namespace json_fields;
     Particle particle;
-    auto typeName = config.get<String>("type", "variance");
-    if (!typeName)
-        return std::unexpected(std::move(typeName.error()));
-    auto type = enum_value<TYPE_NAMES>(*typeName);
-    if (!type)
-        return std::unexpected(std::move(type.error()));
-    particle.type = *type;
+    static constexpr auto shape = json_read_schema(
+        read_defaulted("type", particle_field(&Particle::type), Type::Variance,
+                       enum_codec<TYPE_NAMES>().decode),
+        read_defaulted("size", particle_field(&Particle::size), [](Particle const& p) {
+            return p.type == Type::Variance ? 0.0f : 1.0f;
+        }));
+    if (auto read = shape.read_into(config, particle); !read)
+        return std::unexpected(std::move(read.error()));
     particle.color = particle.type == Type::Variance ? Color::PALETTE_CLEAR : Color::PALETTE_WHITE;
-    auto size = config.get<float>("size", particle.type == Type::Variance ? 0.0f : 1.0f);
-    if (!size)
-        return std::unexpected(std::move(size.error()));
-    particle.size = particle.baseSize = *size;
+    particle.baseSize = particle.size;
     auto string = config.get<String>("string", "");
     if (!string)
         return std::unexpected(std::move(string.error()));
@@ -89,80 +84,52 @@ std::expected<Particle, StarException> Particle::create(Root& root, Json const& 
         if (auto initialized = particle.initialize_animation_(root); !initialized)
             return std::unexpected(std::move(initialized.error()));
     }
-    auto colorConfig = config.find("color");
-    if (!colorConfig)
-        return std::unexpected(std::move(colorConfig.error()));
-    if (*colorConfig) {
-        auto color = json_decode<Color>((*colorConfig)->get());
-        if (!color)
-            return std::unexpected(std::move(color.error()));
-        particle.color = *color;
-    }
-    auto lightConfig = config.find("light");
-    if (!lightConfig)
-        return std::unexpected(std::move(lightConfig.error()));
-    if (*lightConfig) {
-        auto light = json_decode<Color>((*lightConfig)->get());
-        if (!light)
-            return std::unexpected(std::move(light.error()));
-        particle.light = *light;
-    }
-    auto fade = config.get<float>("fade", 0.0f);
-    if (!fade)
-        return std::unexpected(std::move(fade.error()));
-    particle.fade = *fade;
-    auto fullbright = config.get<bool>("fullbright", false);
-    if (!fullbright)
-        return std::unexpected(std::move(fullbright.error()));
-    particle.fullbright = *fullbright;
-    auto position = read_vec2f(config, "position");
-    if (!position)
-        return std::unexpected(std::move(position.error()));
-    particle.position = *position;
+    static constexpr auto appearance = json_read_schema(
+        read_if_present("color", particle_field(&Particle::color)),
+        read_if_present("light", particle_field(&Particle::light)),
+        read_defaulted("fade", particle_field(&Particle::fade), 0.0f),
+        read_defaulted("fullbright", particle_field(&Particle::fullbright), false),
+        read_default_if_missing("position", particle_field(&Particle::position), {}));
+    if (auto read = appearance.read_into(config, particle); !read)
+        return std::unexpected(std::move(read.error()));
+
+    // A supplied initialVelocity shadows velocity even when the latter is malformed.
     auto initialVelocity = config.find("initialVelocity");
     if (!initialVelocity)
         return std::unexpected(std::move(initialVelocity.error()));
-    auto velocity = *initialVelocity ? json_decode<Vec2F>((*initialVelocity)->get())
-                                     : read_vec2f(config, "velocity");
-    if (!velocity)
-        return std::unexpected(std::move(velocity.error()));
-    particle.velocity = *velocity;
-    auto finalVelocity = read_vec2f(config, "finalVelocity",
-                                    particle.type == Type::Variance ? Vec2F() : particle.velocity);
-    if (!finalVelocity)
-        return std::unexpected(std::move(finalVelocity.error()));
-    particle.finalVelocity = *finalVelocity;
-    auto approach = read_vec2f(config, "approach");
-    if (!approach)
-        return std::unexpected(std::move(approach.error()));
-    particle.approach = *approach;
-    auto flip = config.get<bool>("flip", false);
-    if (!flip)
-        return std::unexpected(std::move(flip.error()));
-    particle.flip = *flip;
-    auto flippable = config.get<bool>("flippable", true);
-    if (!flippable)
-        return std::unexpected(std::move(flippable.error()));
-    particle.flippable = *flippable;
-    auto rotation = config.get<float>("rotation", 0.0f);
-    if (!rotation)
-        return std::unexpected(std::move(rotation.error()));
-    particle.rotation = *rotation * std::numbers::pi / 180.0f;
-    auto angularVelocity = config.get<float>("angularVelocity", 0.0f);
-    if (!angularVelocity)
-        return std::unexpected(std::move(angularVelocity.error()));
-    particle.angularVelocity = *angularVelocity * std::numbers::pi / 180.0f;
-    auto length = config.get<float>("length", 10.0f);
-    if (!length)
-        return std::unexpected(std::move(length.error()));
-    particle.length = *length;
-    auto actionName = config.get<String>("destructionAction", "None");
-    if (!actionName)
-        return std::unexpected(std::move(actionName.error()));
-    auto action = enum_value<DESTRUCTION_ACTION_NAMES>(*actionName);
-    if (!action)
-        return std::unexpected(std::move(action.error()));
-    particle.destructionAction = *action;
+    if (!*initialVelocity) {
+        initialVelocity = config.find("velocity");
+        if (!initialVelocity)
+            return std::unexpected(std::move(initialVelocity.error()));
+    }
+    if (*initialVelocity) {
+        auto velocity = json_decode<Vec2F>((*initialVelocity)->get());
+        if (!velocity)
+            return std::unexpected(std::move(velocity.error()));
+        particle.velocity = *velocity;
+    } else {
+        particle.velocity = Vec2F{};
+    }
+    constexpr auto radians = [](Json const& value) {
+        return value.as<float>().transform([](float degrees) {
+            return static_cast<float>(degrees * std::numbers::pi / 180.0f);
+        });
+    };
+    static constexpr auto motion = json_read_schema(
+        read_default_if_missing("finalVelocity", particle_field(&Particle::finalVelocity),
+                                [](Particle const& p) {
+                                    return p.type == Type::Variance ? Vec2F() : p.velocity;
+                                }),
+        read_default_if_missing("approach", particle_field(&Particle::approach), {}),
+        read_defaulted("flip", particle_field(&Particle::flip), false),
+        read_defaulted("flippable", particle_field(&Particle::flippable), true),
+        read_defaulted("rotation", particle_field(&Particle::rotation), 0.0f, radians),
+        read_defaulted("angularVelocity", particle_field(&Particle::angularVelocity), 0.0f, radians),
+        read_defaulted("length", particle_field(&Particle::length), 10.0f),
+        read_defaulted("destructionAction", particle_field(&Particle::destructionAction),
+                       DestructionAction::None, enum_codec<DESTRUCTION_ACTION_NAMES>().decode));
+    if (auto read = motion.read_into(config, particle); !read)
+        return std::unexpected(std::move(read.error()));
     auto destructionImage = config.get<String>("destructionImage", "");
     if (!destructionImage)
         return std::unexpected(std::move(destructionImage.error()));
@@ -189,43 +156,20 @@ std::expected<Particle, StarException> Particle::create(Root& root, Json const& 
             particle.destructionImage.referrer = std::move(origin);
         }
     }
-    auto destructionTime = config.get<float>("destructionTime", 0.0f);
-    if (!destructionTime)
-        return std::unexpected(std::move(destructionTime.error()));
-    particle.destructionTime = *destructionTime;
-    auto timeToLive = config.get<float>("timeToLive", 0.0f);
-    if (!timeToLive)
-        return std::unexpected(std::move(timeToLive.error()));
-    particle.timeToLive = *timeToLive;
-    auto layerName = config.get<String>("layer", "middle");
-    if (!layerName)
-        return std::unexpected(std::move(layerName.error()));
-    auto layer = enum_value<LAYER_NAMES>(*layerName);
-    if (!layer)
-        return std::unexpected(std::move(layer.error()));
-    particle.layer = *layer;
-    auto underwaterOnly = config.get<bool>("underwaterOnly", false);
-    if (!underwaterOnly)
-        return std::unexpected(std::move(underwaterOnly.error()));
-    particle.underwaterOnly = *underwaterOnly;
-    auto collidesForeground =
-        config.get<bool>("collidesForeground",
-                         particle.layer != Layer::Front || particle.underwaterOnly);
-    if (!collidesForeground)
-        return std::unexpected(std::move(collidesForeground.error()));
-    particle.collidesForeground = *collidesForeground;
-    auto collidesLiquid = config.get<bool>("collidesLiquid", particle.type == Type::Ember);
-    if (!collidesLiquid)
-        return std::unexpected(std::move(collidesLiquid.error()));
-    particle.collidesLiquid = *collidesLiquid;
-    auto ignoreWind = config.get<bool>("ignoreWind", true);
-    if (!ignoreWind)
-        return std::unexpected(std::move(ignoreWind.error()));
-    particle.ignoreWind = *ignoreWind;
-    auto trail = config.get<bool>("trail", false);
-    if (!trail)
-        return std::unexpected(std::move(trail.error()));
-    particle.trail = *trail;
+    static constexpr auto lifetime = json_read_schema(
+        read_defaulted("destructionTime", particle_field(&Particle::destructionTime), 0.0f),
+        read_defaulted("timeToLive", particle_field(&Particle::timeToLive), 0.0f),
+        read_defaulted("layer", particle_field(&Particle::layer), Layer::Middle,
+                       enum_codec<LAYER_NAMES>().decode),
+        read_defaulted("underwaterOnly", particle_field(&Particle::underwaterOnly), false),
+        read_defaulted("collidesForeground", particle_field(&Particle::collidesForeground),
+                       [](Particle const& p) { return p.layer != Layer::Front || p.underwaterOnly; }),
+        read_defaulted("collidesLiquid", particle_field(&Particle::collidesLiquid),
+                       [](Particle const& p) { return p.type == Type::Ember; }),
+        read_defaulted("ignoreWind", particle_field(&Particle::ignoreWind), true),
+        read_defaulted("trail", particle_field(&Particle::trail), false));
+    if (auto read = lifetime.read_into(config, particle); !read)
+        return std::unexpected(std::move(read.error()));
     return particle;
 }
 

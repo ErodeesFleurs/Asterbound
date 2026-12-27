@@ -138,6 +138,16 @@ records, `encode_into` appends fields in order and rejects key collisions;
 discard the partial output on failure. Reserve `encode_infallible` for records
 whose writers all produce JSON directly.
 
+For input-only configuration, use `json_read_schema` with `read_required`,
+`read_optional`, `read_if_present`, `read_defaulted` or `read_default_if_missing`.
+Use `member_path` for a flat key targeting a nested member. A decoder takes
+the input value and optionally the context passed to `read_into`. Use
+`checked_value<T>` for a custom check or `bounded_value(low, high)` for a
+finite inclusive range. A default factory receives the partially populated
+const object and optionally the context; it runs only when selected. Keep
+resource reads inside `Assets::read_json` for provider and patch diagnostics.
+Split groups around order-sensitive work; use `read_fields` for dynamic keys.
+
 ## Lua embedding
 
 `LuaConverter<T>` works through `LuaStack` and `LuaStackValue`, including on

@@ -2,6 +2,7 @@ module;
 import std;
 import star.format;
 import star.json;
+import star.json_schema;
 import star.math_common;
 
 export module star.terrain_basic;
@@ -85,14 +86,18 @@ std::string_view const FlatSurfaceSelector::NAME = "flatSurface";
 
 std::expected<std::shared_ptr<FlatSurfaceSelector>, StarException>
 FlatSurfaceSelector::create(Json const& config, TerrainSelectorParameters const& parameters) {
-    auto adjustment = config.get<float>("adjustment", 0);
-    if (!adjustment)
-        return std::unexpected(std::move(adjustment.error()));
-    auto flip = config.get<bool>("flip", false);
-    if (!flip)
-        return std::unexpected(std::move(flip.error()));
-    return std::make_shared<FlatSurfaceSelector>(ConstructionKey{}, config, parameters, *adjustment,
-                                                 *flip ? -1.0f : 1.0f);
+    using namespace json_fields;
+    struct Surface {
+        float adjustment;
+        bool flip;
+    } surface;
+    constexpr auto spec = json_read_schema(
+        read_defaulted("adjustment", &Surface::adjustment, 0.0f),
+        read_defaulted("flip", &Surface::flip, false));
+    if (auto fields = spec.read_into(config, surface); !fields)
+        return std::unexpected(std::move(fields.error()));
+    return std::make_shared<FlatSurfaceSelector>(ConstructionKey{}, config, parameters,
+                                                 surface.adjustment, surface.flip ? -1.0f : 1.0f);
 }
 
 FlatSurfaceSelector::FlatSurfaceSelector(ConstructionKey, Json const& config,

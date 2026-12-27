@@ -1,5 +1,6 @@
 import star.json_extra;
 import star.json;
+import star.json_schema;
 import star.json_codec;
 import star.random;
 import star.casting;
@@ -824,42 +825,28 @@ std::expected<void, StarException> ItemDrop::initialize_() {
             {mode_, owningEntity_, *movementController_, itemDescriptor_});
         !added)
         return added;
-    using FloatField = std::pair<std::string_view, std::reference_wrapper<float>>;
-    auto loadFloats =
-        [&](std::initializer_list<FloatField> fields) -> std::expected<void, StarException> {
-        for (auto const& [key, target] : fields) {
-            auto value = config_.get<float>(key);
-            if (!value)
-                return std::unexpected(std::move(value.error()));
-            target.get() = *value;
-        }
-        return {};
-    };
-    if (auto loaded = loadFloats({{"afterTakenLife", afterTakenLife_},
-                                  {"overheadTime", overheadTime_},
-                                  {"pickupDistance", pickupDistance_},
-                                  {"velocity", velocity_},
-                                  {"velocityApproach", velocityApproach_},
-                                  {"overheadApproach", overheadApproach_}});
-        !loaded)
+    using namespace json_fields;
+    constexpr auto pickup = json_read_schema(
+        read_required("afterTakenLife", &ItemDrop::afterTakenLife_),
+        read_required("overheadTime", &ItemDrop::overheadTime_),
+        read_required("pickupDistance", &ItemDrop::pickupDistance_),
+        read_required("velocity", &ItemDrop::velocity_),
+        read_required("velocityApproach", &ItemDrop::velocityApproach_),
+        read_required("overheadApproach", &ItemDrop::overheadApproach_));
+    if (auto loaded = pickup.read_into(config_, *this); !loaded)
         return loaded;
     auto overheadDistance = config_.get<float>("overheadRandomizedDistance");
     if (!overheadDistance)
         return std::unexpected(std::move(overheadDistance.error()));
     overheadOffset_ = Vec2F(*overheadDistance, 0)
                           .rotate(std::numbers::pi * 2.0 * root().random().uniform_float());
-    if (auto loaded =
-            loadFloats({{"combineChance", combineChance_}, {"combineRadius", combineRadius_}});
-        !loaded)
+    constexpr auto lifetime = json_read_schema(
+        read_required("combineChance", &ItemDrop::combineChance_),
+        read_required("combineRadius", &ItemDrop::combineRadius_),
+        read_defaulted("ageItemsEvery", &ItemDrop::ageItemsEvery_, 10.0),
+        read_defaulted("drawRarityBeam", &ItemDrop::drawRarityBeam_, false));
+    if (auto loaded = lifetime.read_into(config_, *this); !loaded)
         return loaded;
-    auto ageEvery = config_.get<double>("ageItemsEvery", 10);
-    if (!ageEvery)
-        return std::unexpected(std::move(ageEvery.error()));
-    ageItemsEvery_ = *ageEvery;
-    auto rarityBeam = config_.get<bool>("drawRarityBeam", false);
-    if (!rarityBeam)
-        return std::unexpected(std::move(rarityBeam.error()));
-    drawRarityBeam_ = *rarityBeam;
     eternal_ = false;
     overForeground_ = false;
     clientEntityMode_ = ClientEntityMode::ClientSlaveOnly;

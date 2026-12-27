@@ -3,6 +3,7 @@ import std;
 import star.format;
 import star.small_vector;
 import star.json;
+import star.json_schema;
 import star.json_codec;
 import star.string;
 import star.json_extra;
@@ -65,49 +66,32 @@ WormCaveSelector::create_sector_(Vec2I sector) const {
     };
     SmallVector<Worm, 16> worms;
 
-    auto readRange = [&](String const& name) -> std::expected<Vec2F, StarException> {
-        return config.get(name).and_then(&Json::as<Vec2F>);
-    };
-    auto countRange = readRange("numberOfWormsPerSectorRange");
-    if (!countRange)
-        return std::unexpected(std::move(countRange.error()));
-    Vec2F numberOfWormsPerSectorRange = *countRange;
-    auto sizeRange = readRange("wormSizeRange");
-    if (!sizeRange)
-        return std::unexpected(std::move(sizeRange.error()));
-    Vec2F wormSizeRange = *sizeRange;
-    auto lengthRange = readRange("wormLengthRange");
-    if (!lengthRange)
-        return std::unexpected(std::move(lengthRange.error()));
-    Vec2F wormLengthRange = *lengthRange;
-    auto taperDistance = config.get<float>("wormTaperDistance");
-    if (!taperDistance)
-        return std::unexpected(std::move(taperDistance.error()));
-    float wormTaperDistance = *taperDistance;
-    auto angleRange = readRange("wormAngleRange");
-    if (!angleRange)
-        return std::unexpected(std::move(angleRange.error()));
-    Vec2F wormAngleRange = *angleRange;
-    auto turnChance = config.get<float>("wormTurnChance");
-    if (!turnChance)
-        return std::unexpected(std::move(turnChance.error()));
-    float wormTurnChance = *turnChance;
-    auto turnRate = config.get<float>("wormTurnRate");
-    if (!turnRate)
-        return std::unexpected(std::move(turnRate.error()));
-    float wormTurnRate = *turnRate;
-    auto speed = config.get<float>("wormSpeed", 1);
-    if (!speed)
-        return std::unexpected(std::move(speed.error()));
-    float wormSpeed = *speed;
-
+    using namespace json_fields;
+    struct WormSettings {
+        Vec2F countRange, sizeRange, lengthRange;
+        float taperDistance;
+        Vec2F angleRange;
+        float turnChance, turnRate, speed;
+        std::int64_t radius;
+    } settings;
+    constexpr auto spec = json_read_schema(
+        read_required("numberOfWormsPerSectorRange", &WormSettings::countRange),
+        read_required("wormSizeRange", &WormSettings::sizeRange),
+        read_required("wormLengthRange", &WormSettings::lengthRange),
+        read_required("wormTaperDistance", &WormSettings::taperDistance),
+        read_required("wormAngleRange", &WormSettings::angleRange),
+        read_required("wormTurnChance", &WormSettings::turnChance),
+        read_required("wormTurnRate", &WormSettings::turnRate),
+        read_defaulted("wormSpeed", &WormSettings::speed, 1.0f),
+        read_required("sectorRadius", &WormSettings::radius));
+    if (auto fields = spec.read_into(config, settings); !fields)
+        return std::unexpected(std::move(fields.error()));
+    auto const& [numberOfWormsPerSectorRange, wormSizeRange, wormLengthRange, wormTaperDistance,
+                 wormAngleRange, wormTurnChance, wormTurnRate, wormSpeed, configuredRadius] = settings;
     float twoPi = std::numbers::pi * 2;
 
     // determine worms for the neighbouring sectors
-    auto configuredRadius = config.get<std::int64_t>("sectorRadius");
-    if (!configuredRadius)
-        return std::unexpected(std::move(configuredRadius.error()));
-    int sectorRadius = sectorSize * *configuredRadius;
+    int sectorRadius = sectorSize * configuredRadius;
     for (int x = sector[0] - sectorRadius; x <= sector[0] + sectorRadius; x += sectorSize)
         for (int y = sector[1] - sectorRadius; y <= sector[1] + sectorRadius; y += sectorSize) {
             RandomSource rs(static_random_u64(x, y, seed));

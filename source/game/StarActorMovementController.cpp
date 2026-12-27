@@ -193,24 +193,30 @@ ActorMovementParameters::create(Json const& config) {
     if (config.is_null())
         return value;
 
-    Json collision, standing, crouching;
-    if (auto physics = read_fields(config, optional("mass", value.mass),
-                                   optional("gravityMultiplier", value.gravityMultiplier),
-                                   optional("liquidBuoyancy", value.liquidBuoyancy),
-                                   optional("airBuoyancy", value.airBuoyancy),
-                                   optional("bounceFactor", value.bounceFactor),
-                                   optional("stopOnFirstBounce", value.stopOnFirstBounce),
-                                   optional("enableSurfaceSlopeCorrection",
-                                            value.enableSurfaceSlopeCorrection),
-                                   optional("slopeSlidingFactor", value.slopeSlidingFactor),
-                                   optional("maxMovementPerStep", value.maxMovementPerStep),
-                                   optional("maximumCorrection", value.maximumCorrection),
-                                   optional("speedLimit", value.speedLimit),
-                                   if_present("collisionPoly", collision),
-                                   if_present("standingPoly", standing),
-                                   if_present("crouchingPoly", crouching));
-        !physics)
-        return std::unexpected(std::move(physics.error()));
+    constexpr auto physics = json_read_schema(
+        read_optional("mass", &ActorMovementParameters::mass),
+        read_optional("gravityMultiplier", &ActorMovementParameters::gravityMultiplier),
+        read_optional("liquidBuoyancy", &ActorMovementParameters::liquidBuoyancy),
+        read_optional("airBuoyancy", &ActorMovementParameters::airBuoyancy),
+        read_optional("bounceFactor", &ActorMovementParameters::bounceFactor),
+        read_optional("stopOnFirstBounce", &ActorMovementParameters::stopOnFirstBounce),
+        read_optional("enableSurfaceSlopeCorrection", &ActorMovementParameters::enableSurfaceSlopeCorrection),
+        read_optional("slopeSlidingFactor", &ActorMovementParameters::slopeSlidingFactor),
+        read_optional("maxMovementPerStep", &ActorMovementParameters::maxMovementPerStep),
+        read_optional("maximumCorrection", &ActorMovementParameters::maximumCorrection),
+        read_optional("speedLimit", &ActorMovementParameters::speedLimit));
+    if (auto result = physics.read_into(config, value); !result)
+        return std::unexpected(std::move(result.error()));
+    struct Polygons {
+        Json collision, standing, crouching;
+    } polygons;
+    constexpr auto shapes = json_read_schema(
+        read_if_present("collisionPoly", &Polygons::collision),
+        read_if_present("standingPoly", &Polygons::standing),
+        read_if_present("crouchingPoly", &Polygons::crouching));
+    if (auto result = shapes.read_into(config, polygons); !result)
+        return std::unexpected(std::move(result.error()));
+    auto const& [collision, standing, crouching] = polygons;
 
     // Decode only the selected polygons, standing first. Both poses may use the same fallback.
     auto standingPoly = (standing.is_null() ? collision : standing).opt<PolyF>();
@@ -226,41 +232,37 @@ ActorMovementParameters::create(Json const& config) {
         value.crouchingPoly = std::move(*crouchingPoly);
     }
 
-    if (auto movement =
-            read_fields(config, optional("stickyCollision", value.stickyCollision),
-                        optional("stickyForce", value.stickyForce),
-                        optional("walkSpeed", value.walkSpeed),
-                        optional("runSpeed", value.runSpeed), optional("flySpeed", value.flySpeed),
-                        optional("airFriction", value.airFriction),
-                        optional("liquidFriction", value.liquidFriction),
-                        optional("minimumLiquidPercentage", value.minimumLiquidPercentage),
-                        optional("liquidImpedance", value.liquidImpedance),
-                        optional("normalGroundFriction", value.normalGroundFriction),
-                        optional("ambulatingGroundFriction", value.ambulatingGroundFriction),
-                        optional("groundForce", value.groundForce),
-                        optional("airForce", value.airForce),
-                        optional("liquidForce", value.liquidForce),
-                        defaulted("airJumpProfile", value.airJumpProfile, {},
-                                  ActorJumpProfile::create),
-                        defaulted("liquidJumpProfile", value.liquidJumpProfile, {},
-                                  ActorJumpProfile::create),
-                        optional("fallStatusSpeedMin", value.fallStatusSpeedMin),
-                        optional("fallThroughSustainFrames", value.fallThroughSustainFrames),
-                        optional("maximumPlatformCorrection", value.maximumPlatformCorrection),
-                        optional("maximumPlatformCorrectionVelocityFactor",
-                                 value.maximumPlatformCorrectionVelocityFactor),
-                        optional("physicsEffectCategories", value.physicsEffectCategories),
-                        optional("groundMovementMinimumSustain",
-                                 value.groundMovementMinimumSustain),
-                        optional("groundMovementMaximumSustain",
-                                 value.groundMovementMaximumSustain),
-                        optional("groundMovementCheckDistance", value.groundMovementCheckDistance),
-                        optional("collisionEnabled", value.collisionEnabled),
-                        optional("frictionEnabled", value.frictionEnabled),
-                        optional("gravityEnabled", value.gravityEnabled),
-                        optional("pathExploreRate", value.pathExploreRate));
-        !movement)
-        return std::unexpected(std::move(movement.error()));
+    constexpr auto movement = json_read_schema(
+        read_optional("stickyCollision", &ActorMovementParameters::stickyCollision),
+        read_optional("stickyForce", &ActorMovementParameters::stickyForce),
+        read_optional("walkSpeed", &ActorMovementParameters::walkSpeed),
+        read_optional("runSpeed", &ActorMovementParameters::runSpeed),
+        read_optional("flySpeed", &ActorMovementParameters::flySpeed),
+        read_optional("airFriction", &ActorMovementParameters::airFriction),
+        read_optional("liquidFriction", &ActorMovementParameters::liquidFriction),
+        read_optional("minimumLiquidPercentage", &ActorMovementParameters::minimumLiquidPercentage),
+        read_optional("liquidImpedance", &ActorMovementParameters::liquidImpedance),
+        read_optional("normalGroundFriction", &ActorMovementParameters::normalGroundFriction),
+        read_optional("ambulatingGroundFriction", &ActorMovementParameters::ambulatingGroundFriction),
+        read_optional("groundForce", &ActorMovementParameters::groundForce),
+        read_optional("airForce", &ActorMovementParameters::airForce),
+        read_optional("liquidForce", &ActorMovementParameters::liquidForce),
+        read_defaulted("airJumpProfile", &ActorMovementParameters::airJumpProfile, {}, ActorJumpProfile::create),
+        read_defaulted("liquidJumpProfile", &ActorMovementParameters::liquidJumpProfile, {}, ActorJumpProfile::create),
+        read_optional("fallStatusSpeedMin", &ActorMovementParameters::fallStatusSpeedMin),
+        read_optional("fallThroughSustainFrames", &ActorMovementParameters::fallThroughSustainFrames),
+        read_optional("maximumPlatformCorrection", &ActorMovementParameters::maximumPlatformCorrection),
+        read_optional("maximumPlatformCorrectionVelocityFactor", &ActorMovementParameters::maximumPlatformCorrectionVelocityFactor),
+        read_optional("physicsEffectCategories", &ActorMovementParameters::physicsEffectCategories),
+        read_optional("groundMovementMinimumSustain", &ActorMovementParameters::groundMovementMinimumSustain),
+        read_optional("groundMovementMaximumSustain", &ActorMovementParameters::groundMovementMaximumSustain),
+        read_optional("groundMovementCheckDistance", &ActorMovementParameters::groundMovementCheckDistance),
+        read_optional("collisionEnabled", &ActorMovementParameters::collisionEnabled),
+        read_optional("frictionEnabled", &ActorMovementParameters::frictionEnabled),
+        read_optional("gravityEnabled", &ActorMovementParameters::gravityEnabled),
+        read_optional("pathExploreRate", &ActorMovementParameters::pathExploreRate));
+    if (auto result = movement.read_into(config, value); !result)
+        return std::unexpected(std::move(result.error()));
     return value;
 }
 

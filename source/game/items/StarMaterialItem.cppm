@@ -3,6 +3,7 @@ import std;
 import star.type_identity;
 import star.xx_hash;
 import star.json;
+import star.json_schema;
 import star.json_codec;
 import star.json_extra;
 import star.id_map;
@@ -391,14 +392,14 @@ MaterialItem::create(Root& root, Json const& config, String const& directory,
     auto collision = (*database)->material_collision_kind(item->material_);
     if (!collision)
         return std::unexpected(std::move(collision.error()));
-    auto multiplace = config.get<bool>("allowMultiplace", BLOCK_COLLISION_SET.contains(*collision));
-    if (!multiplace)
-        return std::unexpected(std::move(multiplace.error()));
-    item->multiplace_ = *multiplace;
-    auto sounds = config.get("placeSounds", JsonArray()).and_then(json_decode<StringList>);
-    if (!sounds)
-        return std::unexpected(std::move(sounds.error()));
-    item->placeSounds_ = std::move(*sounds);
+    using namespace json_fields;
+    constexpr auto placement = json_read_schema(
+        read_defaulted("allowMultiplace", &MaterialItem::multiplace_,
+                       [](MaterialItem const&, bool allowed) { return allowed; }),
+        read_default_if_missing("placeSounds", &MaterialItem::placeSounds_, {}));
+    bool const allowMultiplace = BLOCK_COLLISION_SET.contains(*collision);
+    if (auto read = placement.read_into(config, *item, allowMultiplace); !read)
+        return std::unexpected(std::move(read.error()));
     if (item->placeSounds_.empty()) {
         auto mining = (*database)->mining_sound(item->material_);
         if (!mining)

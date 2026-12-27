@@ -1,4 +1,5 @@
 import star.json;
+import star.json_schema;
 import star.json_codec;
 import star.vector;
 import star.json_extra;
@@ -37,6 +38,8 @@ import star.biome_database;
 namespace Star {
 namespace {
 
+using namespace json_fields;
+
 // The caller owns config throughout the traversal. Only these two typed array fields
 // treat an explicit null like a missing field.
 std::expected<std::span<Json const>, StarException> spawn_entries(Json const& config,
@@ -57,22 +60,22 @@ read_particles(Root& root, Json const& config, String const& path) {
     auto entries = spawn_entries(config, "particles");
     if (!entries)
         return std::unexpected(std::move(entries.error()));
-    List<WeatherType::ParticleConfig> result;
+    using Entry = WeatherType::ParticleConfig;
+    struct Context {
+        Root& root;
+        String const& path;
+    } context{root, path};
+    constexpr auto spec = json_read_schema(
+        read_required("particle", &Entry::particle, [](Json const& value, Context& ctx) {
+            return Particle::create(ctx.root, value, ctx.path);
+        }),
+        read_required("density", &Entry::density),
+        read_defaulted("autoRotate", &Entry::autoRotate, false));
+    List<Entry> result;
     result.reserve(entries->size());
     for (auto const& entry : *entries) {
-        auto definition = json_detail::require_field(entry, "particle");
-        if (!definition)
-            return std::unexpected(std::move(definition.error()));
-        auto particle = Particle::create(root, definition->get(), path);
-        if (!particle)
-            return std::unexpected(std::move(particle.error()));
-        auto density = entry.get<float>("density");
-        if (!density)
-            return std::unexpected(std::move(density.error()));
-        auto rotate = entry.get<bool>("autoRotate", false);
-        if (!rotate)
-            return std::unexpected(std::move(rotate.error()));
-        result.emplace_back(std::move(*particle), *density, *rotate);
+        if (auto fields = spec.read_into(entry, result.emplace_back(), context); !fields)
+            return std::unexpected(std::move(fields.error()));
     }
     return result;
 }
@@ -82,47 +85,26 @@ read_projectiles(Json const& config) {
     auto entries = spawn_entries(config, "projectiles");
     if (!entries)
         return std::unexpected(std::move(entries.error()));
-    List<WeatherType::ProjectileConfig> result;
+    using Entry = WeatherType::ProjectileConfig;
+    constexpr auto narrow = [](Json const& value) {
+        return value.as<std::int64_t>().transform([](auto n) { return static_cast<int>(n); });
+    };
+    constexpr auto spec = json_read_schema(
+        read_required("projectile", &Entry::projectile),
+        read_default_if_missing("parameters", &Entry::parameters,
+                                [](Entry const&) { return Json(JsonObject{}); }),
+        read_required("velocity", &Entry::velocity),
+        read_required("ratePerX", &Entry::ratePerX),
+        read_required("spawnAboveRegion", &Entry::spawnAboveRegion, narrow),
+        read_required("spawnHorizontalPad", &Entry::spawnHorizontalPad, narrow),
+        read_defaulted("windAffectAmount", &Entry::windAffectAmount, 0.0f));
+    List<Entry> result;
     result.reserve(entries->size());
     for (auto const& entry : *entries) {
-        auto projectile = entry.get<String>("projectile");
-        if (!projectile)
-            return std::unexpected(std::move(projectile.error()));
-        auto parameters = entry.find("parameters");
-        if (!parameters)
-            return std::unexpected(std::move(parameters.error()));
-        auto velocityConfig = json_detail::require_field(entry, "velocity");
-        if (!velocityConfig)
-            return std::unexpected(std::move(velocityConfig.error()));
-        auto velocity = json_decode<Vec2F>(velocityConfig->get());
-        if (!velocity)
-            return std::unexpected(std::move(velocity.error()));
-        auto rate = entry.get<float>("ratePerX");
-        if (!rate)
-            return std::unexpected(std::move(rate.error()));
-        auto above = entry.get<std::int64_t>("spawnAboveRegion");
-        if (!above)
-            return std::unexpected(std::move(above.error()));
-        auto pad = entry.get<std::int64_t>("spawnHorizontalPad");
-        if (!pad)
-            return std::unexpected(std::move(pad.error()));
-        auto wind = entry.get<float>("windAffectAmount", 0.0f);
-        if (!wind)
-            return std::unexpected(std::move(wind.error()));
-        result.emplace_back(std::move(*projectile),
-                            *parameters ? (*parameters)->get() : Json(JsonObject{}), *velocity,
-                            *rate, static_cast<int>(*above), static_cast<int>(*pad), *wind);
+        if (auto fields = spec.read_into(entry, result.emplace_back()); !fields)
+            return std::unexpected(std::move(fields.error()));
     }
     return result;
-}
-
-std::expected<StringList, StarException> read_string_list(Json const& config, String const& key) {
-    auto entry = config.find(key);
-    if (!entry)
-        return std::unexpected(std::move(entry.error()));
-    if (!*entry)
-        return StringList{};
-    return json_decode<StringList>((*entry)->get());
 }
 
 }  // namespace
@@ -159,33 +141,22 @@ std::expected<WeatherType, StarException> WeatherType::create(Root& root, Json c
     if (!projectiles)
         return std::unexpected(std::move(projectiles.error()));
     result.projectiles = std::move(*projectiles);
-    auto maximumWind = config.get<float>("maximumWind", 0.0f);
-    if (!maximumWind)
-        return std::unexpected(std::move(maximumWind.error()));
-    result.maximumWind = *maximumWind;
-    auto durationConfig = json_detail::require_field(config, "duration");
-    if (!durationConfig)
-        return std::unexpected(std::move(durationConfig.error()));
-    auto duration = json_decode<Vec2F>(durationConfig->get());
-    if (!duration)
-        return std::unexpected(std::move(duration.error()));
-    result.duration = *duration;
-    auto noises = read_string_list(config, "weatherNoises");
-    if (!noises)
-        return std::unexpected(std::move(noises.error()));
-    result.weatherNoises = std::move(*noises);
-    auto effects = read_string_list(config, "statusEffects");
-    if (!effects)
-        return std::unexpected(std::move(effects.error()));
-    result.statusEffects = std::move(*effects);
-    auto parallax = config.opt<String>("parallax");
-    if (!parallax)
-        return std::unexpected(std::move(parallax.error()));
-    if (*parallax && !(*parallax)->empty()) {
-        auto absolute = (*parallax)->starts_with("/");
+    constexpr auto spec = json_read_schema(
+        read_defaulted("maximumWind", &WeatherType::maximumWind, 0.0f),
+        read_required("duration", &WeatherType::duration),
+        read_default_if_missing("weatherNoises", &WeatherType::weatherNoises, {}),
+        read_default_if_missing("statusEffects", &WeatherType::statusEffects, {}),
+        read_optional("parallax", &WeatherType::parallax));
+    if (auto fields = spec.read_into(config, result); !fields)
+        return std::unexpected(std::move(fields.error()));
+    if (result.parallax && result.parallax->empty())
+        result.parallax.reset();
+    if (result.parallax) {
+        auto absolute = result.parallax->starts_with("/");
         if (!absolute)
             return std::unexpected(std::move(absolute.error()));
-        result.parallax = *absolute ? **parallax : "/parallax/weather/" + **parallax + ".parallax";
+        if (!*absolute)
+            result.parallax = "/parallax/weather/" + *result.parallax + ".parallax";
     }
     return result;
 }

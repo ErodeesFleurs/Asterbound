@@ -26,18 +26,13 @@ std::expected<PlayerModeConfig, StarException> PlayerModeConfig::create(Json con
     if (config.is_null())
         return PlayerModeConfig{};
     PlayerModeConfig result;
-    auto hunger = config.get<bool>("hunger", true);
-    if (!hunger)
-        return std::unexpected(std::move(hunger.error()));
-    result.hunger = *hunger;
-    auto beam = config.get<bool>("allowBeamUpUnderground", false);
-    if (!beam)
-        return std::unexpected(std::move(beam.error()));
-    result.allowBeamUpUnderground = *beam;
-    auto cost = config.get<float>("reviveCostPercentile", 0.0f);
-    if (!cost)
-        return std::unexpected(std::move(cost.error()));
-    result.reviveCostPercentile = *cost;
+    using namespace json_fields;
+    constexpr auto mode = json_read_schema(
+        read_defaulted("hunger", &PlayerModeConfig::hunger, true),
+        read_defaulted("allowBeamUpUnderground", &PlayerModeConfig::allowBeamUpUnderground, false),
+        read_defaulted("reviveCostPercentile", &PlayerModeConfig::reviveCostPercentile, 0.0f));
+    if (auto parsed = mode.read_into(config, result); !parsed)
+        return std::unexpected(std::move(parsed.error()));
     auto dropTypes = config.find("deathDropItemTypes");
     if (!dropTypes)
         return std::unexpected(std::move(dropTypes.error()));

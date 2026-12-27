@@ -1,5 +1,5 @@
 import star.json;
-import star.json_codec;
+import star.json_schema;
 import star.json_extra;
 import star.id_map;
 import star.color;
@@ -69,50 +69,51 @@ std::expected<EntitySplashConfig, StarException> EntitySplashConfig::create(Root
             return std::unexpected(JsonException::format("{} must be an object", key));
         return Particle::create(root, (**value).get());
     };
-    auto speed = config.get<float>("splashSpeedMin");
-    if (!speed)
-        return std::unexpected(std::move(speed.error()));
-    if (!is_finite(*speed))
-        return std::unexpected(JsonException("splashSpeedMin must be finite"));
-    auto level = config.get<float>("splashMinWaterLevel");
-    if (!level)
-        return std::unexpected(std::move(level.error()));
-    if (!is_finite(*level))
-        return std::unexpected(JsonException("splashMinWaterLevel must be finite"));
-    auto bottom = config.get<Vec2F>("splashBottomSensor");
-    if (!bottom)
-        return std::unexpected(std::move(bottom.error()));
-    if (!is_finite((*bottom)[0]) || !is_finite((*bottom)[1]))
-        return std::unexpected(JsonException("splashBottomSensor must be finite"));
-    auto top = config.get<Vec2F>("splashTopSensor");
-    if (!top)
-        return std::unexpected(std::move(top.error()));
-    if (!is_finite((*top)[0]) || !is_finite((*top)[1]))
-        return std::unexpected(JsonException("splashTopSensor must be finite"));
-    auto count = config.get<std::int64_t>("numSplashParticles");
-    if (!count)
-        return std::unexpected(std::move(count.error()));
-    if (*count < 0 || !std::in_range<int>(*count))
-        return std::unexpected(JsonException("numSplashParticles must be a nonnegative int"));
-    auto factor = config.get<float>("splashYVelocityFactor");
-    if (!factor)
-        return std::unexpected(std::move(factor.error()));
-    if (!is_finite(*factor))
-        return std::unexpected(JsonException("splashYVelocityFactor must be finite"));
+    using namespace json_fields;
+    using C = EntitySplashConfig;
+    constexpr auto scalar = [](std::string_view key, float C::* member) {
+        return read_required(key, member, checked_value<float>(
+            [key](float const& value) -> std::expected<void, StarException> {
+                if (!is_finite(value))
+                    return std::unexpected(JsonException::format("{} must be finite", key));
+                return {};
+            }));
+    };
+    constexpr auto sensor = [](std::string_view key, Vec2F C::* member) {
+        return read_required(key, member, checked_value<Vec2F>(
+            [key](Vec2F const& value) -> std::expected<void, StarException> {
+                if (!is_finite(value[0]) || !is_finite(value[1]))
+                    return std::unexpected(JsonException::format("{} must be finite", key));
+                return {};
+            }));
+    };
+    constexpr auto count = [](Json const& value) -> std::expected<int, StarException> {
+        auto n = value.as<std::int64_t>();
+        if (!n)
+            return std::unexpected(std::move(n.error()));
+        if (*n < 0 || !std::in_range<int>(*n))
+            return std::unexpected(JsonException("numSplashParticles must be a nonnegative int"));
+        return static_cast<int>(*n);
+    };
+    static constexpr auto spec = json_read_schema(
+        scalar("splashSpeedMin", &C::splashSpeedMin),
+        scalar("splashMinWaterLevel", &C::splashMinWaterLevel),
+        sensor("splashBottomSensor", &C::splashBottomSensor),
+        sensor("splashTopSensor", &C::splashTopSensor),
+        read_required("numSplashParticles", &C::numSplashParticles, count),
+        scalar("splashYVelocityFactor", &C::splashYVelocityFactor));
+    EntitySplashConfig result;
+    if (auto read = spec.read_into(config, result); !read)
+        return std::unexpected(std::move(read.error()));
     auto particle = readParticle("splashParticle");
     if (!particle)
         return std::unexpected(std::move(particle.error()));
     auto variance = readParticle("splashParticleVariance");
     if (!variance)
         return std::unexpected(std::move(variance.error()));
-    return EntitySplashConfig{.splashSpeedMin = *speed,
-                              .splashBottomSensor = *bottom,
-                              .splashTopSensor = *top,
-                              .splashMinWaterLevel = *level,
-                              .numSplashParticles = static_cast<int>(*count),
-                              .splashParticle = std::move(*particle),
-                              .splashParticleVariance = std::move(*variance),
-                              .splashYVelocityFactor = *factor};
+    result.splashParticle = std::move(*particle);
+    result.splashParticleVariance = std::move(*variance);
+    return result;
 }
 
 std::expected<List<Particle>, StarException>
