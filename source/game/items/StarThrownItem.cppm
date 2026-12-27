@@ -80,6 +80,11 @@ import star.root;
 import star.image_metadata_database;
 
 export module star.thrown_item;
+import star.inventory_types;
+import star.item_database;
+import star.item_drop;
+import star.player;
+import star.player_inventory;
 import star.projectile_database;
 
 export namespace Star {
@@ -172,6 +177,75 @@ ThrownItem::preview(std::optional<std::reference_wrapper<TileDrawer>>,
     return icon_drawables();
 }
 
+namespace {
+// A tool may be held outside the inventory (e.g. by an NPC or as an essential).
+std::expected<bool, StarException> managed_throw(PlayerInventory const& inventory, ToolHand hand,
+                                                 Item const& item) {
+    auto slot =
+        hand == ToolHand::Primary ? inventory.primary_held_slot() : inventory.secondary_held_slot();
+    if (!slot)
+        return std::unexpected(std::move(slot.error()));
+    if (!*slot)
+        return false;
+    auto held = inventory.items_at(**slot);
+    if (!held)
+        return std::unexpected(std::move(held.error()));
+    return held->get() == &item;
+}
+
+std::expected<void, StarException>
+refund_throw(Item& item, std::uint64_t amount, std::uint64_t originalCount,
+             std::optional<std::reference_wrapper<Player>> player) {
+    // Init may have consumed or added other units. Undo only our own debit.
+    auto const remaining = item.count();
+    auto const limit = player ? std::max(originalCount, item.max_stack())
+                              : std::numeric_limits<std::uint64_t>::max();
+    auto const restored = remaining < limit ? std::min(amount, limit - remaining) : 0;
+    item.set_count(remaining + restored, true);
+    if (!player || !amount)
+        return {};
+
+    // Restore first: queries hide exhausted stacks. Follow a moved stack by
+    // identity, but never credit a replacement occupying the old slot.
+    bool retained = false;
+    auto found = std::as_const(*player->get().inventory())
+                     .for_each_item([&](InventorySlot const&, std::shared_ptr<Item> const& current)
+                                        -> std::expected<void, StarException> {
+                         retained |= current.get() == &item;
+                         return {};
+                     });
+    if (!found)
+        return found;
+    if (retained)
+        amount -= restored;
+    else
+        item.set_count(remaining, true);
+    if (!amount)
+        return {};
+
+    // This is restitution, not a pickup: don't replay unlocks, scripts or statistics.
+    auto& owner = player->get();
+    auto database = owner.root().content().get<ItemDatabase>();
+    if (!database)
+        return std::unexpected(std::move(database.error()));
+    auto returned = (*database)->item(item.descriptor().with_count(amount));
+    if (!returned)
+        return std::unexpected(std::move(returned.error()));
+    auto spill = owner.inventory()->add_items(std::move(*returned));
+    if (!spill)
+        return std::unexpected(std::move(spill.error()));
+    if (!*spill)
+        return {};
+    auto world = owner.world();
+    if (!world)
+        return std::unexpected(std::move(world.error()));
+    auto drop = ItemDrop::create_randomized_drop(owner.root(), *spill, owner.position());
+    if (!drop)
+        return std::unexpected(std::move(drop.error()));
+    return world->get().add_entity(*drop);
+}
+}  // namespace
+
 std::expected<void, StarException> ThrownItem::fire_triggered() {
     if (!initialized())
         return std::unexpected(
@@ -197,7 +271,7 @@ std::expected<void, StarException> ThrownItem::fire_triggered() {
         return std::unexpected(std::move(collision.error()));
     if (*collision)
         return {};
-    if (consume(ammoUsage_)) {
+    if (count() >= ammoUsage_) {
         auto database = root().content().get<ProjectileDatabase>();
         if (!database)
             return std::unexpected(std::move(database.error()));
@@ -211,9 +285,31 @@ std::expected<void, StarException> ThrownItem::fire_triggered() {
         if (!multiplier)
             return std::unexpected(std::move(multiplier.error()));
         (*projectile)->set_power_multiplier(*multiplier);
-        auto added = itemWorld->get().add_entity(*projectile);
-        if (!added)
-            return std::unexpected(std::move(added.error()));
+
+        auto player = as_ref<Player>(itemOwner->get());
+        if (player && ammoUsage_) {
+            auto heldHand = hand();
+            if (!heldHand)
+                return std::unexpected(std::move(heldHand.error()));
+            auto managed = managed_throw(*player->get().inventory(), *heldHand, *this);
+            if (!managed)
+                return std::unexpected(std::move(managed.error()));
+            if (!*managed)
+                player.reset();
+        }
+
+        // Reserve before projectile init can re-enter scripts. Successful insertion
+        // commits the debit, even if the subsequent fireTriggered callback fails.
+        auto const originalCount = count();
+        if (!consume(ammoUsage_))
+            return FireableItem::fire_triggered();
+        if (auto added = itemWorld->get().add_entity(*projectile); !added) {
+            auto error = std::move(added.error());
+            if (auto refund = refund_throw(*this, ammoUsage_, originalCount, player); !refund)
+                error =
+                    std::move(error).with_related(refund.error(), "Error refunding rejected throw");
+            return std::unexpected(std::move(error));
+        }
     }
     return FireableItem::fire_triggered();
 }

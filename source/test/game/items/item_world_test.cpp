@@ -74,6 +74,8 @@ import star.world_tiles;
 import star.collision_block;
 import star.object;
 import star.object_item;
+import star.test_player_world;
+import star.thrown_item;
 import star.material_database;
 import star.material_types;
 import star.tile_entity;
@@ -221,6 +223,138 @@ const GameTestRegistration UNIVERSE_MAP_LUA_BINDINGS(
         fixture.check(objects == expectedObjects, objects ? "mapped objects preserve UUID keys and "
                                                             "the legacy orbit and parameter fields"
                                                           : objects.error().what());
+    });
+
+const GameTestRegistration THROW_TRANSACTION(
+    "ItemTest", "ThrownItemChargesOnlyCommittedProjectiles", [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        ASSERT_TRUE(
+            write_test_assets(overlay,
+                              {{"player.config.patch",
+                                R"([{"op":"replace","path":"/genericScriptContexts",
+                "value":{"throwProbe":"/throw-owner.lua"}}])"},
+                               {"throw-owner.lua", R"(
+                function init()
+                  message.setHandler("throwProbe", function(_, _, action)
+                    local held = player.swapSlotItem()
+                    root.setConfiguration("throwReserved", held and held.count or 0)
+                    if action == "consume" then
+                      player.consumeItem({name="throwprobe", count=1})
+                    elseif action == "replace" then
+                      player.setSwapSlotItem({name="dirtmaterial", count=2})
+                    end
+                    return true
+                  end)
+                end
+            )"},
+                               {"throw-init.lua", R"(
+                function init()
+                  world.sendEntityMessage(projectile.sourceEntity(), "throwProbe",
+                                          config.getParameter("probeAction"))
+                end
+            )"},
+                               {"throw-item.lua", R"(
+                function fireTriggered()
+                  root.setConfiguration("throwTriggered", item.count())
+                  if config.getParameter("failCallback") then error("post-commit") end
+                end
+            )"},
+                               {"probe.thrownitem", R"({"itemName":"throwprobe","rarity":"common",
+                "image":"/assetmissing.png","projectileType":"grenade"})"}}));
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
+        ASSERT_TRUE(root) << root.error().what();
+        auto configuration = (*root)->configuration();
+        ASSERT_TRUE(configuration);
+        PlayerWorldContext context;
+        auto initialized = context.init(**root, Vec2F(1024.5f, 1024.5f));
+        ASSERT_TRUE(initialized) << initialized.error().what();
+        auto& world = *context.world;
+        auto& player = *context.player;
+        auto inventory = player.inventory();
+        ASSERT_TRUE(world.generate_region(RectI(1008, 1008, 1040, 1040)));
+        player.aim({1028, 1026});
+
+        enum class Result { Spawned, Rejected, Insufficient, Blocked };
+        using enum Result;
+        auto readCount = [&](String const& key) {
+            return (*configuration)->get(key).and_then(&Json::as<int>);
+        };
+        auto attempt = [&](int stock, int cost, int remaining, Result result,
+                           JsonObject projectile = {}, bool release = false,
+                           String type = "grenade", bool failCallback = false) {
+            SCOPED_TRACE(
+                Star::format("stock={} cost={} type={} release={}", stock, cost, type, release));
+            ASSERT_TRUE((*configuration)->set("throwTriggered", -1));
+            ASSERT_TRUE((*configuration)->set("throwReserved", -1));
+            auto item = ThrownItem::create(**root,
+                                           JsonObject{{"itemName", "throwprobe"},
+                                                      {"rarity", "common"},
+                                                      {"image", "/assetmissing.png"},
+                                                      {"scripts", JsonArray{"/throw-item.lua"}},
+                                                      {"fireOnRelease", release},
+                                                      {"ammoUsage", cost},
+                                                      {"projectileType", type},
+                                                      {"projectileConfig", projectile},
+                                                      {"failCallback", failCallback}},
+                                           "/");
+            ASSERT_TRUE(item) << item.error().what();
+            ASSERT_EQ((*item)->set_count(stock), 0u);
+            ASSERT_TRUE(inventory->set_swap_slot_item(*item));
+            ASSERT_TRUE((*item)->init(player, ToolHand::Primary));
+            auto cleanup = make_scope_exit([&] { EXPECT_TRUE((*item)->uninit()); });
+            auto before = world.entity_ids();
+            ASSERT_TRUE((*item)->fire(FireMode::Primary, false, true));
+            auto fired = (*item)->update(1.f / 60, FireMode::Primary, false, {});
+            if (release) {
+                ASSERT_TRUE(fired) << fired.error().what();
+                EXPECT_EQ((*item)->count(), stock);
+                fired = (*item)->end_fire(FireMode::Primary, false);
+            }
+            EXPECT_EQ(bool(fired), result != Rejected) << (fired ? "" : fired.error().what());
+            EXPECT_EQ((*item)->count(), remaining);
+            EXPECT_EQ(readCount("throwTriggered"),
+                      result == Spawned || result == Insufficient ? remaining : -1);
+            if (result == Spawned)
+                EXPECT_EQ(world.entity_ids().size(), before.size() + 1);
+            else
+                EXPECT_TRUE(std::ranges::is_permutation(world.entity_ids(), before));
+        };
+
+        attempt(10, 1, 10, Rejected, {}, false, "missing-throw-projectile");
+        attempt(1, 1, 1, Rejected, {{"referenceVelocity", "invalid"}}, true);
+        attempt(2, 3, 2, Insufficient, {}, false, "missing-throw-projectile");
+        attempt(10, 0, 10, Spawned);
+        attempt(10, 3, 7, Spawned, {}, true);
+        attempt(1, 1, 0, Spawned, {}, false, "grenade", true);
+        auto tile = world.modify_server_tile({1024, 1024});
+        ASSERT_TRUE(tile && *tile);
+        auto collision = (**tile).get().get_collision();
+        (**tile).get().update_collision(CollisionKind::Block);
+        attempt(10, 1, 10, Blocked);
+        (**tile).get().update_collision(collision);
+
+        // Reject after init, not during construction: the first grenade owns this ID.
+        attempt(10, 1, 9, Spawned, {{"uniqueId", "throw-id"}});
+        attempt(10, 3, 10, Rejected, {{"uniqueId", "throw-id"}});
+        auto duplicate = [](String action) {
+            return JsonObject{{"uniqueId", "throw-id"},
+                              {"scripts", JsonArray{"/throw-init.lua"}},
+                              {"probeAction", action}};
+        };
+        attempt(5, 3, 4, Rejected, duplicate("consume"));
+        EXPECT_EQ(readCount("throwReserved"), 2);
+        attempt(1, 1, 0, Rejected, duplicate("replace"));
+        EXPECT_EQ(readCount("throwReserved"), 0);
+        auto replacement = inventory->swap_slot_item();
+        ASSERT_TRUE(replacement);
+        EXPECT_EQ(replacement->name(), "dirtmaterial");
+        EXPECT_EQ(replacement->count(), 2u);
+        auto descriptor = ItemDescriptor::create("throwprobe", 1);
+        ASSERT_TRUE(descriptor);
+        EXPECT_EQ(inventory->has_count_of_item(*descriptor), 1u);
     });
 
 const GameTestRegistration OBJECT_PLACEMENT_TRANSACTION(
