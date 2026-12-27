@@ -169,10 +169,11 @@ StarException::StarException(std::string_view type, std::string&& message, bool 
                                        ExceptionSummary const& origin) {
                 append_native_error(buffer, origin.category, origin.reason, fullStacktrace, stack);
             },
-            matcher, std::move(summary));
+            matcher, std::move(summary), false);
         return;
     }
     auto summary = cause->summary;
+    bool const related = cause->related;
     payload_ = make_payload_(
         [type = std::string(type), message = std::move(message), stack = std::move(stack),
          cause = std::move(cause)](TextBuffer& buffer, bool fullStacktrace,
@@ -181,7 +182,7 @@ StarException::StarException(std::string_view type, std::string&& message, bool 
             buffer.append("\nCaused by: ");
             cause->emit(buffer, fullStacktrace);
         },
-        matcher, std::move(summary));
+        matcher, std::move(summary), related);
 }
 
 OutputProxy output_exception(ExceptionDiagnostic const& diagnostic, bool fullStacktrace) {

@@ -710,8 +710,7 @@ private:
         [[nodiscard]] std::expected<void, StarException>
         begin_frame(ContentSnapshot const& content, WorldRenderData& renderData, bool inWorld);
         [[nodiscard]] std::expected<void, StarException>
-        prepare_lighting(Root& root, WorldServices const& services, ContentSnapshot const& content,
-                         ClientScene const& scene, RectI const& window,
+        prepare_lighting(WorldClient& client, ContentSnapshot const& content, RectI const& window,
                          std::optional<std::reference_wrapper<TileDrawer>> tileDrawer,
                          PresentationContext presentation, WorldRenderData& renderData);
 

@@ -1028,6 +1028,9 @@ TEST(ExceptionTest, RelatedDiagnosticsRetainPrimaryClassificationAndBothTraceMod
     auto primaryFull = Star::print_exception(primary, true);
     auto secondaryFull = Star::print_exception(secondary, true);
     auto related = primary.with_related(secondary, "related-operation-marker");
+    EXPECT_FALSE(primary.has_related_error());
+    auto enriched = related.with_context("rollback").with_summary(*primary.diagnostic_summary());
+    EXPECT_TRUE(StarException(ExceptionDiagnostic(enriched)).has_related_error());
     auto shortText = Star::print_exception(related, false);
     auto fullText = Star::print_exception(related, true);
     EXPECT_TRUE(related.is<OutOfRangeException>());

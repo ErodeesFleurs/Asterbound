@@ -1,5 +1,7 @@
 import std;
 import star.format;
+import star.logging;
+import star.root;
 import star.json;
 import star.json_codec;
 import star.json_extra;
@@ -482,11 +484,36 @@ void PaneManager::cancel_blocked_drags_() {
 }
 
 std::expected<bool, StarException> PaneManager::send_input_event(InputEvent const& event) {
+    auto order = displays_;
+    auto input = input_range_(*order);
+    auto dispatch = [&](std::shared_ptr<Pane> const& pane) -> std::expected<bool, StarException> {
+        auto handled = pane->send_event(event);
+        if (handled || !handled.error().is<PaneInputException>() ||
+            handled.error().has_related_error())
+            return handled;
+
+        // Consume the event even if the callback replaced its own display. Never reset
+        // a replacement's focus or pass the failed click through to the window below.
+        auto const& display = *std::ranges::find(input, pane, &Display::pane);
+        if (display->attached) {
+            pane->remove_focus();
+            auto reset = pane->cancel_pointer_input();
+            if (!reset)
+                return std::unexpected(handled.error().with_related(
+                    reset.error(), "Cancelling failed pane input also failed"));
+            if (auto removed = dismiss_(display); !removed)
+                return std::unexpected(handled.error().with_related(
+                    removed.error(), "Dismissing failed input pane also failed"));
+        }
+        auto logged = context_.root().logger().warn("Rejected input in {}: {}",
+                                                    pane->dynamic_type_name(), handled.error().what());
+        if (!logged)
+            return std::unexpected(std::move(logged.error()));
+        return true;
+    };
     bool const moving = std::holds_alternative<MouseMoveEvent>(event);
     bool const pressing = std::holds_alternative<MouseButtonDownEvent>(event);
     bool const releasing = std::holds_alternative<MouseButtonUpEvent>(event);
-    auto order = displays_;
-    auto input = input_range_(*order);
     if (moving || pressing || releasing || std::holds_alternative<MouseWheelEvent>(event)) {
         auto position = context_.mouse_position(event);
         if (!position)
@@ -528,7 +555,7 @@ std::expected<bool, StarException> PaneManager::send_input_event(InputEvent cons
                 if (!capturer)
                     return std::unexpected(std::move(capturer.error()));
                 if (capturer->mode == KeyboardCaptureMode::KeyEvents && display->attached) {
-                    auto handled = display->pane->send_event(event);
+                    auto handled = dispatch(display->pane);
                     if (!handled || *handled)
                         return handled;
                 }
@@ -542,13 +569,13 @@ std::expected<bool, StarException> PaneManager::send_input_event(InputEvent cons
         if (!captured)
             return std::unexpected(std::move(captured.error()));
         if (captured->pane)
-            return captured->pane->send_event(event);
+            return dispatch(captured->pane);
     }
 
     for (auto const& display : input) {
         if (display == activeTooltip_ || !display->accepts_input())
             continue;
-        auto consumed = display->pane->send_event(event);
+        auto consumed = dispatch(display->pane);
         if (!consumed)
             return std::unexpected(std::move(consumed.error()));
         if (*consumed) {

@@ -145,6 +145,7 @@ protected:
     virtual std::expected<void, StarException> start_triggered();
     [[nodiscard]]
     virtual std::expected<void, StarException> fire_triggered();
+    void cancel_rejected_fire();
 
     // firePosition translated by the hand in the owner's space
     [[nodiscard]]
@@ -174,6 +175,8 @@ protected:
     Vec2F handPosition;
 
     FireMode mode;
+private:
+    bool rejectedUntilPress_{};
 };
 
 }  // namespace Star

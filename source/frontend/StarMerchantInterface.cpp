@@ -371,10 +371,10 @@ MerchantPane::initialize_(std::shared_ptr<WorldClient> worldClient, std::shared_
         auto body = pane->tabSet_->selected_tab() == 0 ? pane->settings_.get<String>("buyBody")
                                                        : pane->settings_.get<String>("sellBody");
         if (!body)
-            return std::unexpected(std::move(body.error()));
+            return std::unexpected(pane_local_input_error(std::move(body.error())));
         auto background = pane->get_bg();
         background.body = std::move(*body);
-        return pane->set_bg(background);
+        return pane->set_bg(background).transform_error(pane_local_input_error);
     });
     auto findChildResult600 = find_child<ListWidget>("itemList");
     if (!findChildResult600)
@@ -392,7 +392,6 @@ MerchantPane::initialize_(std::shared_ptr<WorldClient> worldClient, std::shared_
     if (!findChildResult603)
         return std::unexpected(std::move(findChildResult603.error()));
     buyButton_ = std::move(*findChildResult603);
-    buyButton_->disable();
     auto findChildResult604 = find_child<LabelWidget>("lblSellTotal");
     if (!findChildResult604)
         return std::unexpected(std::move(findChildResult604.error()));
@@ -406,6 +405,10 @@ MerchantPane::initialize_(std::shared_ptr<WorldClient> worldClient, std::shared_
     if (!findChildResult606)
         return std::unexpected(std::move(findChildResult606.error()));
     itemGrid_ = std::move(*findChildResult606);
+    if (!itemGuiList_ || !countTextBox_ || !buyTotalLabel_ || !buyButton_ || !sellTotalLabel_ ||
+        !sellButton_ || !itemGrid_)
+        return std::unexpected(GuiException("Merchant layout is missing required trading controls"));
+    buyButton_->disable();
     auto setItemBagResult607 = itemGrid_->set_item_bag(itemBag_);
     if (!setItemBagResult607)
         return std::unexpected(std::move(setItemBagResult607.error()));
@@ -728,7 +731,7 @@ MerchantPane::setup_widget_(std::shared_ptr<Widget> const& widget, Json const& i
     if (item->count() > 1)
         name = Star::format("{} (x{})", name, item->count());
 
-    auto fetchChildResult656 = widget->fetch_child<LabelWidget>("itemName");
+    auto fetchChildResult656 = widget->require_child<LabelWidget>("itemName");
     if (!fetchChildResult656)
         return std::unexpected(std::move(fetchChildResult656.error()));
     auto itemName = std::move(*fetchChildResult656);
@@ -756,7 +759,7 @@ MerchantPane::setup_widget_(std::shared_ptr<Widget> const& widget, Json const& i
 
     bool unavailable =
         price == 0 || price > player_->currency("money") || item->empty() || item->max_stack() == 0;
-    auto fetchChildResult660 = widget->fetch_child<ImageWidget>("unavailableoverlay");
+    auto fetchChildResult660 = widget->require_child<ImageWidget>("unavailableoverlay");
     if (!fetchChildResult660)
         return std::unexpected(std::move(fetchChildResult660.error()));
     auto unavailableoverlay = std::move(*fetchChildResult660);
@@ -772,7 +775,7 @@ MerchantPane::setup_widget_(std::shared_ptr<Widget> const& widget, Json const& i
             return std::unexpected(std::move(hideResult662.error()));
     }
 
-    auto fetchChildResult663 = widget->fetch_child<ItemSlotWidget>("itemIcon");
+    auto fetchChildResult663 = widget->require_child<ItemSlotWidget>("itemIcon");
     if (!fetchChildResult663)
         return std::unexpected(std::move(fetchChildResult663.error()));
     std::move(*fetchChildResult663)->set_item(item);
@@ -804,28 +807,20 @@ std::expected<void, StarException> MerchantPane::update_selection_() {
             if (!selectedItemResult)
                 return std::unexpected(std::move(selectedItemResult.error()));
             selectedItem_ = std::move(*selectedItemResult);
-            auto findChildResult669 = find_child<ButtonWidget>("spinCount.up");
-            if (!findChildResult669)
-                return std::unexpected(std::move(findChildResult669.error()));
-            std::move(*findChildResult669)->enable();
-            auto findChildResult670 = find_child<ButtonWidget>("spinCount.down");
-            if (!findChildResult670)
-                return std::unexpected(std::move(findChildResult670.error()));
-            std::move(*findChildResult670)->enable();
             countTextBox_->set_color(Color::PALETTE_WHITE);
             buyCount_ = std::min(maxBuyCount_, 1);
         } else {
-            auto findChildResult671 = find_child<ButtonWidget>("spinCount.up");
-            if (!findChildResult671)
-                return std::unexpected(std::move(findChildResult671.error()));
-            std::move(*findChildResult671)->disable();
-            auto findChildResult672 = find_child<ButtonWidget>("spinCount.down");
-            if (!findChildResult672)
-                return std::unexpected(std::move(findChildResult672.error()));
-            std::move(*findChildResult672)->disable();
             countTextBox_->set_color(Color::PALETTE_GRAY);
             selectedItem_.reset();
             buyCount_ = 0;
+        }
+        static std::array<String, 2> const spinNames{"spinCount.up", "spinCount.down"};
+        for (auto const& name : spinNames) {
+            auto button = find_child<ButtonWidget>(name);
+            if (!button)
+                return std::unexpected(std::move(button.error()));
+            if (*button)
+                (*button)->set_enabled(selectedIndex_ != npos);
         }
 
         return count_changed_();

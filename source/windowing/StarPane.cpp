@@ -12,6 +12,8 @@ import star.color;
 import star.font;
 import star.list;
 import star.format;
+import star.fault_isolation;
+import star.map;
 import star.output_proxy;
 import star.string;
 import star.string_view;
@@ -35,6 +37,13 @@ import star.image_widget;
 import star.random;
 
 namespace Star {
+
+StarException pane_local_input_error(StarException error) {
+    if (!recoverable_content_error<WidgetParserException, GUIBuilderException, MapException,
+                                   ColorException>(error))
+        return error;
+    return PaneInputException(ExceptionDiagnostic(error));
+}
 
 Vec2I pane_anchor_base(PaneAnchor anchor, Vec2I windowSize, Vec2I paneSize) {
     switch (anchor) {

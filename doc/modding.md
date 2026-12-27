@@ -471,3 +471,21 @@ Bad optional sounds, cursors and cinematics need not end a session. Invalid
 Invalid preferences keep the last usable value. Device loss, mixer failure and
 failed frame submission are not preference errors. A rejected login permits
 retrying the connection, not continuing a disconnected world.
+
+## Content failure isolation
+
+A rejected throw (unknown projectile or invalid projectile data) cancels that
+attempt. A failed insertion must refund the reserved stack before play can
+continue. Release the button before trying again. A successful insertion is
+not undone if a later callback fails. Malformed consumable effect lists are
+rejected before applying effects or consuming the item.
+
+A bad entity sprite can show an error marker even on the local player. Invalid
+lights and inspection highlights can be omitted independently. A malformed
+interaction window can be rejected without leaving the world. Check the log
+for the failed operation and its asset or entity context.
+
+These are local recovery points, not a general option to ignore errors.
+Failed rollback, loss of the graphics device and invalid world state still
+propagate. An error after gameplay changes have been committed is not a
+request to repeat the action.

@@ -24,6 +24,7 @@ import star.bi_map;
 import star.random;
 import star.weighted_pool;
 import star.logging;
+import star.fault_isolation;
 import star.output_proxy;
 import star.lexical_cast;
 import star.casting;
@@ -314,6 +315,20 @@ install_pane(MainInterfacePaneManager& paneManager, MainInterfacePanes id, PaneL
         return std::unexpected(std::move(registered.error()));
     destination = std::move(*pane);
     return {};
+}
+
+// Only for rejected configuration or an unpublished pane. Dismissal, script hooks and
+// inventory changes have their own commit points and must not be classified here.
+std::expected<void, StarException> reject_pane(MainInterface& ui, std::string_view kind,
+                                                EntityId source, StarException error) {
+    if (!recoverable_content_error<WidgetParserException, GUIBuilderException, GuiException,
+                                   MapException, ColorException, ItemException>(error))
+        return std::unexpected(std::move(error));
+    auto logged = ui.context().root().logger().warn("Ignoring malformed {} from entity {}: {}",
+                                                   kind, source, error.what());
+    if (!logged)
+        return logged;
+    return ui.queue_message("Could not open interface. Check the log for details.");
 }
 
 std::expected<float, StarException> adjacent_gap(GuiContext& context) {
@@ -1143,6 +1158,10 @@ bool MainInterface::inventory_changed() const {
 
 std::expected<void, StarException> MainInterface::open_crafting_window(Json const& config,
                                                                        EntityId sourceEntityId) {
+    auto window = CraftingPane::create(context(), client_->world_client(), client_->main_player(),
+                                       config, sourceEntityId);
+    if (!window)
+        return reject_pane(*this, "OpenCraftingInterface", sourceEntityId, std::move(window.error()));
     if (craftingWindow_) {
         auto dismissed = paneManager_.dismiss_if_displayed(craftingWindow_);
         if (!dismissed)
@@ -1153,10 +1172,6 @@ std::expected<void, StarException> MainInterface::open_crafting_window(Json cons
             return {};
         }
     }
-    auto window = CraftingPane::create(context(), client_->world_client(), client_->main_player(),
-                                       config, sourceEntityId);
-    if (!window)
-        return std::unexpected(std::move(window.error()));
     craftingWindow_ = std::move(*window);
     auto displayed = paneManager_.display_pane(PaneLayer::Window, craftingWindow_,
                                                [this](std::shared_ptr<Pane> const&)
@@ -1174,6 +1189,19 @@ std::expected<void, StarException> MainInterface::open_crafting_window(Json cons
 
 std::expected<void, StarException> MainInterface::open_merchant_window(Json const& config,
                                                                        EntityId sourceEntityId) {
+    auto reject = [&](StarException error) {
+        return reject_pane(*this, "OpenMerchantInterface", sourceEntityId, std::move(error));
+    };
+    auto openWithInventory = config.get<bool>("openWithInventory", true);
+    if (!openWithInventory)
+        return reject(std::move(openWithInventory.error()));
+    auto closeWithInventory = config.opt<bool>("closeWithInventory");
+    if (!closeWithInventory)
+        return reject(std::move(closeWithInventory.error()));
+    auto window = MerchantPane::create(context(), client_->world_client(), client_->main_player(),
+                                       config, sourceEntityId);
+    if (!window)
+        return reject(std::move(window.error()));
     if (merchantWindow_) {
         auto dismissed = paneManager_.dismiss_if_displayed(merchantWindow_);
         if (!dismissed)
@@ -1184,21 +1212,11 @@ std::expected<void, StarException> MainInterface::open_merchant_window(Json cons
             return {};
         }
     }
-    auto openWithInventory = config.get<bool>("openWithInventory", true);
-    if (!openWithInventory)
-        return std::unexpected(std::move(openWithInventory.error()));
-    auto closeWithInventory =
-        config.get<bool>("closeWithInventory", !paneManager_.is_displayed(inventoryWindow_));
-    if (!closeWithInventory)
-        return std::unexpected(std::move(closeWithInventory.error()));
-    auto window = MerchantPane::create(context(), client_->world_client(), client_->main_player(),
-                                       config, sourceEntityId);
-    if (!window)
-        return std::unexpected(std::move(window.error()));
+    bool const close = closeWithInventory->value_or(!paneManager_.is_displayed(inventoryWindow_));
     merchantWindow_ = std::move(*window);
     auto displayed =
         paneManager_.display_pane(PaneLayer::Window, merchantWindow_,
-                                  [this, close = *closeWithInventory](std::shared_ptr<Pane> const&)
+                                  [this, close](std::shared_ptr<Pane> const&)
                                       -> std::expected<void, StarException> {
                                       if (close) {
                                           auto dismissed = paneManager_.dismiss_registered_pane(
@@ -1491,7 +1509,8 @@ MainInterface::handle_interact_action(InteractAction interactAction) {
                     containerPane.error().with_related(closed.error(),
                                                        "Closing container after pane construction "
                                                        "failure also failed"));
-            return std::unexpected(std::move(containerPane.error()));
+            return reject_pane(*this, "OpenContainer", interactAction.entityId,
+                               std::move(containerPane.error()));
         }
         auto inventory = paneManager_.display_registered_pane(MainInterfacePanes::Inventory);
         if (!inventory) {
@@ -1540,7 +1559,7 @@ MainInterface::handle_interact_action(InteractAction interactAction) {
     } else if (interactAction.type == InteractActionType::SitDown) {
         auto index = interactAction.data.as<std::uint64_t>();
         if (!index)
-            return std::unexpected(std::move(index.error()));
+            return context().root().logger().warn("Ignoring malformed SitDown: {}", index.error().what());
         auto lounged = client_->main_player()->lounge(interactAction.entityId, *index);
         if (!lounged)
             return std::unexpected(std::move(lounged.error()));
@@ -1577,7 +1596,8 @@ MainInterface::handle_interact_action(InteractAction interactAction) {
             return std::unexpected(std::move(assets.error()));
         auto config = (*assets)->fetch_json(interactAction.data);
         if (!config)
-            return reject(config.error());
+            return reject_pane(*this, "OpenTeleportDialog", interactAction.entityId,
+                               std::move(config.error()));
         auto request = TeleportDialog::Request::parse(*config);
         if (!request)
             return reject(request.error());
@@ -1693,23 +1713,18 @@ MainInterface::handle_interact_action(InteractAction interactAction) {
         return send_pane_event("popup", "show", std::move(payload));
     } else if (interactAction.type == InteractActionType::ScriptPane) {
         auto sourceEntity = interactAction.entityId;
-        if (sourceEntity != NULL_ENTITY_ID) {
-            if (auto previous = interactionScriptPanes_.find_ref(sourceEntity)) {
-                if (auto dismissed = paneManager_.dismiss_if_displayed(previous->get()); !dismissed)
-                    return std::unexpected(std::move(dismissed.error()));
-            }
-        }
         auto pane = ScriptPane::create(context(), client_, interactAction.data, sourceEntity);
         if (!pane)
-            return std::unexpected(std::move(pane.error()));
+            return reject_pane(*this, "ScriptPane", sourceEntity, std::move(pane.error()));
         return display_script_pane_(*pane, sourceEntity);
     } else if (interactAction.type == InteractActionType::Message) {
         auto type = interactAction.data.get<String>("messageType");
         if (!type)
-            return std::unexpected(std::move(type.error()));
+            return context().root().logger().warn("Ignoring malformed Message: {}", type.error().what());
         auto arguments = interactAction.data.get<JsonArray>("messageArgs");
         if (!arguments)
-            return std::unexpected(std::move(arguments.error()));
+            return context().root().logger().warn("Ignoring malformed Message: {}",
+                                                  arguments.error().what());
         auto owner = connection_for_entity(interactAction.entityId);
         if (!owner)
             return context()
@@ -2604,25 +2619,33 @@ std::expected<void, StarException> MainInterface::init_http_trust_dialog_() {
 std::expected<void, StarException>
 MainInterface::display_script_pane_(std::shared_ptr<ScriptPane>& scriptPane,
                                     EntityId sourceEntity) {
-    if (sourceEntity != NULL_ENTITY_ID)
-        interactionScriptPanes_[sourceEntity] = scriptPane;
+    auto reject = [&](StarException error) {
+        return reject_pane(*this, "ScriptPane", sourceEntity, std::move(error));
+    };
     PaneLayer layer = PaneLayer::Window;
     auto layerName = scriptPane->config().opt<String>("paneLayer");
     if (!layerName)
-        return std::unexpected(std::move(layerName.error()));
+        return reject(std::move(layerName.error()));
     if (*layerName) {
         auto parsed = enum_value<PANE_LAYER_NAMES>(**layerName);
         if (!parsed)
-            return std::unexpected(std::move(parsed.error()));
+            return reject(std::move(parsed.error()));
         layer = *parsed;
     }
     auto withInventory = scriptPane->open_with_inventory();
     if (!withInventory)
-        return std::unexpected(std::move(withInventory.error()));
+        return reject(std::move(withInventory.error()));
+    auto close = scriptPane->close_with_inventory();
+    if (!close)
+        return reject(std::move(close.error()));
+    if (sourceEntity != NULL_ENTITY_ID) {
+        if (auto previous = interactionScriptPanes_.find_ref(sourceEntity)) {
+            if (auto dismissed = paneManager_.dismiss_if_displayed(previous->get()); !dismissed)
+                return std::unexpected(std::move(dismissed.error()));
+        }
+        interactionScriptPanes_[sourceEntity] = scriptPane;
+    }
     if (*withInventory) {
-        auto close = scriptPane->close_with_inventory();
-        if (!close)
-            return std::unexpected(std::move(close.error()));
         auto gap = adjacent_gap(context());
         if (!gap)
             return std::unexpected(std::move(gap.error()));

@@ -731,6 +731,58 @@ const GameTestRegistration PANE_DRAG_VISIBILITY(
         ASSERT_TRUE(manager.dismiss_all_panes());
     });
 
+const GameTestRegistration PANE_INPUT_FAILURE(
+    "PaneManager", "BadInputReleasesCaptureButKeepsCleanupAndHostFailures", [](GameTest& fixture) {
+        struct InputPane final : Pane {
+            explicit InputPane(GuiContext& context) : Pane(context) {}
+            std::expected<bool, StarException> send_event(InputEvent const&) override {
+                return std::unexpected(pane_local_input_error(error));
+            }
+            StarException error = JsonException("bad pane field");
+        };
+        auto context = text_editor_context(fixture);
+        ASSERT_TRUE(context);
+        PaneManager manager(**context);
+        auto window = Pane::create(**context);
+        auto editor = text_editor(**context, "A");
+        ASSERT_TRUE(window && editor);
+        (*window)->set_anchor(PaneAnchor::BottomLeft);
+        ASSERT_TRUE((*window)->add_child("editor", *editor));
+        ASSERT_TRUE(manager.display_pane(PaneLayer::Window, *window));
+        ASSERT_TRUE((*editor)->focus());
+
+        auto pane = std::make_shared<InputPane>(**context);
+        pane->set_anchor(PaneAnchor::BottomLeft);
+        auto captured = text_editor(**context, "");
+        ASSERT_TRUE(captured);
+        ASSERT_TRUE(pane->add_child("captured", *captured));
+        ASSERT_TRUE(manager.display_pane(PaneLayer::ModalWindow, pane));
+        ASSERT_TRUE((*captured)->focus());
+        pane->set_drag_active(true, {});
+        ASSERT_EQ(manager.keyboard_captured_pane(), pane);
+        ASSERT_EQ(manager.send_input_event(TextInputEvent{"B"}), true);
+        EXPECT_FALSE(manager.is_displayed(pane));
+        EXPECT_FALSE(pane->drag_active());
+        EXPECT_FALSE(pane->has_focused_child());
+        EXPECT_EQ((*editor)->get_text(), String("A"));
+        ASSERT_EQ(manager.send_input_event(TextInputEvent{"C"}), true);
+        EXPECT_EQ((*editor)->get_text(), String("AC"));
+
+        auto fail = [](std::shared_ptr<Pane> const&) -> std::expected<void, StarException> {
+            return std::unexpected(StarException("dismissal failed"));
+        };
+        ASSERT_TRUE(manager.display_pane(PaneLayer::ModalWindow, pane, fail));
+        pane->error = StarException("host failed");
+        EXPECT_FALSE(manager.send_input_event(TextInputEvent{"D"}));
+        ASSERT_TRUE(manager.is_displayed(pane));
+        pane->error = JsonException("bad pane field");
+        auto result = manager.send_input_event(TextInputEvent{"E"});
+        ASSERT_FALSE(result);
+        EXPECT_TRUE(result.error().has_related_error());
+        EXPECT_FALSE(manager.is_displayed(pane));
+        ASSERT_TRUE(manager.dismiss_all_panes());
+    });
+
 const GameTestRegistration PANE_DISPLAY_ROLLBACK(
     "PaneManager", "FailedDisplayDoesNotRetainPaneOrDismissCallback", [](GameTest& fixture) {
         struct FailingPane final : Pane {

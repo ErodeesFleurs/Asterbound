@@ -110,6 +110,7 @@ FireableItem::FireableItem(FireableItem const& rhs) : ToolUserItem(rhs), StatusE
     fireableParams = rhs.fireableParams;
     handPosition = rhs.handPosition;
     mode = rhs.mode;
+    rejectedUntilPress_ = rhs.rejectedUntilPress_;
 }
 
 std::expected<void, StarException> FireableItem::init(ToolUserEntity& owner, ToolHand hand) {
@@ -118,6 +119,7 @@ std::expected<void, StarException> FireableItem::init(ToolUserEntity& owner, Too
         return std::unexpected(std::move(initialized.error()));
     fireWhenReady = false;
     startWhenReady = false;
+    rejectedUntilPress_ = false;
     auto scriptValue = fireableParams.opt("scripts");
     if (!scriptValue)
         return std::unexpected(std::move(scriptValue.error()));
@@ -190,7 +192,26 @@ std::expected<void, StarException> FireableItem::uninit() {
     return {};
 }
 
+void FireableItem::cancel_rejected_fire() {
+    // A held trigger is dispatched every tick, including after a failed windup.
+    rejectedUntilPress_ = true;
+    attemptedFire = false;
+    fireWhenReady = false;
+    startWhenReady = false;
+    startTimingFire = false;
+    timeFiring = 0;
+    inUse = false;
+    cooldown = false;
+    set_fire_timer(0);
+    mode = FireMode::None;
+}
+
 std::expected<void, StarException> FireableItem::fire(FireMode fireMode, bool, bool edgeTriggered) {
+    if (rejectedUntilPress_) {
+        if (!edgeTriggered)
+            return {};
+        rejectedUntilPress_ = false;
+    }
     attemptedFire = true;
     if (ready()) {
         inUse = true;

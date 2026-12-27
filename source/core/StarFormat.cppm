@@ -48,9 +48,10 @@ using ExceptionMatcher = bool(TypeKey) noexcept;
 class ExceptionPayload {
 public:
     explicit ExceptionPayload(ExceptionMatcher& matcher,
-                              std::shared_ptr<ExceptionSummary const> summary)
+                              std::shared_ptr<ExceptionSummary const> summary, bool related)
         : matcher(matcher),
-          summary(std::move(summary)) {}
+          summary(std::move(summary)),
+          related(related) {}
     virtual ~ExceptionPayload() noexcept = default;
 
     virtual void emit(TextBuffer& buffer, bool fullStacktrace) const = 0;
@@ -68,6 +69,7 @@ public:
 
     ExceptionMatcher& matcher;
     std::shared_ptr<ExceptionSummary const> const summary;
+    bool const related;
 private:
     mutable std::array<std::once_flag, 2> renderOnce_;
     mutable std::array<std::string, 2> rendered_;
@@ -87,8 +89,8 @@ public:
     template <typename Source>
     requires std::constructible_from<Printer, Source>
     PrintedExceptionPayload(Source&& printer, ExceptionMatcher& matcher,
-                            std::shared_ptr<ExceptionSummary const> summary)
-        : ExceptionPayload(matcher, std::move(summary)),
+                            std::shared_ptr<ExceptionSummary const> summary, bool related)
+        : ExceptionPayload(matcher, std::move(summary), related),
           printer_(std::forward<Source>(printer)) {}
 
     void emit(TextBuffer& buffer, bool fullStacktrace) const override {
@@ -383,6 +385,10 @@ public:
         return key == type_key<StarException>();
     }
 
+    bool has_related_error() const noexcept {
+        return payload_->related;
+    }
+
     std::shared_ptr<ExceptionSummary const> const& diagnostic_summary() const& noexcept {
         return payload_->summary;
     }
@@ -430,12 +436,10 @@ private:
     requires exception_printer<std::remove_cvref_t<Printer>> &&
              std::constructible_from<std::remove_cvref_t<Printer>, Printer>
     static PayloadHandle make_payload_(Printer&& printer, ExceptionMatcher& matcher,
-                                       std::shared_ptr<ExceptionSummary const> summary) {
-        return std::make_shared<
-            PrintedExceptionPayload<std::remove_cvref_t<Printer>> const>(std::forward<Printer>(
-                                                                             printer),
-                                                                         matcher,
-                                                                         std::move(summary));
+                                       std::shared_ptr<ExceptionSummary const> summary, bool related) {
+        using Payload = PrintedExceptionPayload<std::remove_cvref_t<Printer>>;
+        return std::make_shared<Payload const>(std::forward<Printer>(printer), matcher,
+                                              std::move(summary), related);
     }
 
     StarException(std::string_view type, std::string&& message, bool genStackTrace,
@@ -443,14 +447,17 @@ private:
 
     static StarException make_summary_(PayloadHandle source, ExceptionSummary&& summary) {
         auto& matcher = source->matcher;
+        bool const related = source->related;
         return StarException([source = std::move(source)](
                                  TextBuffer& buffer, bool fullStacktrace,
                                  ExceptionSummary const&) { source->emit(buffer, fullStacktrace); },
-                             matcher, std::make_shared<ExceptionSummary const>(std::move(summary)));
+                             matcher, std::make_shared<ExceptionSummary const>(std::move(summary)),
+                             related);
     }
 
     static StarException make_context_(PayloadHandle cause, std::string&& context) {
         auto& matcher = cause->matcher;
+        bool const related = cause->related;
         auto summary = cause->summary;
         return StarException(
             [context = std::move(context), cause = std::move(cause)](TextBuffer& buffer,
@@ -460,7 +467,7 @@ private:
                 buffer.append("\nCaused by: ");
                 cause->emit(buffer, fullStacktrace);
             },
-            matcher, std::move(summary));
+            matcher, std::move(summary), related);
     }
 
     static StarException make_related_(PayloadHandle primary, PayloadHandle secondary,
@@ -477,15 +484,16 @@ private:
                 buffer.append("\nRelated error: ");
                 secondary->emit(buffer, fullStacktrace);
             },
-            matcher, std::move(summary));
+            matcher, std::move(summary), true);
     }
 
     template <typename Printer>
     requires exception_printer<std::remove_cvref_t<Printer>> &&
              std::constructible_from<std::remove_cvref_t<Printer>, Printer>
     StarException(Printer&& printer, ExceptionMatcher& matcher,
-                  std::shared_ptr<ExceptionSummary const> summary) noexcept
-        : payload_(make_payload_(std::forward<Printer>(printer), matcher, std::move(summary))) {}
+                  std::shared_ptr<ExceptionSummary const> summary, bool related) noexcept
+        : payload_(make_payload_(std::forward<Printer>(printer), matcher, std::move(summary),
+                                 related)) {}
     PayloadHandle payload_;
 };
 

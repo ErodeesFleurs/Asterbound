@@ -80,6 +80,7 @@ import star.root;
 import star.image_metadata_database;
 
 export module star.thrown_item;
+import star.fault_isolation;
 import star.inventory_types;
 import star.item_database;
 import star.item_drop;
@@ -275,9 +276,17 @@ std::expected<void, StarException> ThrownItem::fire_triggered() {
         auto database = root().content().get<ProjectileDatabase>();
         if (!database)
             return std::unexpected(std::move(database.error()));
+        auto reject = [&](StarException error) -> std::expected<void, StarException> {
+            if (!recoverable_content_error<ProjectileDatabaseException>(error))
+                return std::unexpected(std::move(error));
+            cancel_rejected_fire();
+            return root().logger().error_exception(
+                Star::format("Cancelled throw of '{}' with projectile '{}'", name(), projectileType_),
+                ExceptionDiagnostic(error));
+        };
         auto projectile = (*database)->create_projectile(projectileType_, projectileConfig_);
         if (!projectile)
-            return std::unexpected(std::move(projectile.error()));
+            return reject(std::move(projectile.error()));
         (*projectile)->set_initial_position(firePosition);
         (*projectile)->set_initial_direction(direction);
         (*projectile)->set_source_entity(itemOwner->get().entity_id(), false);
@@ -306,9 +315,9 @@ std::expected<void, StarException> ThrownItem::fire_triggered() {
         if (auto added = itemWorld->get().add_entity(*projectile); !added) {
             auto error = std::move(added.error());
             if (auto refund = refund_throw(*this, ammoUsage_, originalCount, player); !refund)
-                error =
-                    std::move(error).with_related(refund.error(), "Error refunding rejected throw");
-            return std::unexpected(std::move(error));
+                return std::unexpected(
+                    std::move(error).with_related(refund.error(), "Error refunding rejected throw"));
+            return reject(std::move(error));
         }
     }
     return FireableItem::fire_triggered();

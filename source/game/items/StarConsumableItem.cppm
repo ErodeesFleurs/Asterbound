@@ -1,6 +1,7 @@
 module;
 import std;
 import star.format;
+import star.fault_isolation;
 import star.type_identity;
 import star.json;
 import star.json_codec;
@@ -247,7 +248,8 @@ std::expected<void, StarException> ConsumableItem::fire_triggered() {
         auto triggered = trigger_effects_();
         if (!triggered)
             return std::unexpected(std::move(triggered.error()));
-        return FireableItem::fire_triggered();
+        if (consuming_)
+            return FireableItem::fire_triggered();
     }
     return {};
 }
@@ -269,9 +271,16 @@ std::expected<bool, StarException> ConsumableItem::can_use_() const {
 }
 
 std::expected<void, StarException> ConsumableItem::trigger_effects_() {
+    // Only decoding is reversible. Applying even one effect can run scripts.
+    auto reject = [&](StarException error) -> std::expected<void, StarException> {
+        if (!recoverable_content_error(error))
+            return std::unexpected(std::move(error));
+        return root().logger().warn_exception(Star::format("Rejected effects for '{}'", name()),
+                                              ExceptionDiagnostic(error));
+    };
     auto options = instance_value("effects", JsonArray()).and_then(&Json::as<JsonArray>);
     if (!options)
-        return std::unexpected(std::move(options.error()));
+        return reject(std::move(options.error()));
     auto itemOwner = owner();
     if (!itemOwner)
         return std::unexpected(std::move(itemOwner.error()));
@@ -281,12 +290,12 @@ std::expected<void, StarException> ConsumableItem::trigger_effects_() {
             return std::unexpected(std::move(selected.error()));
         auto option = selected->get().as<JsonArray>();
         if (!option)
-            return std::unexpected(std::move(option.error()));
+            return reject(std::move(option.error()));
         List<EphemeralStatusEffect> effects;
         for (auto const& value : *option) {
             auto effect = json_to_ephemeral_status_effect(value);
             if (!effect)
-                return std::unexpected(std::move(effect.error()));
+                return reject(std::move(effect.error()));
             effects.push_back(std::move(*effect));
         }
         auto added = itemOwner->get().status_controller().add_ephemeral_effects(effects);

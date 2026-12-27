@@ -101,7 +101,7 @@ private:
                 Json const& settings, EntityId sourceEntityId);
     [[nodiscard]] std::expected<void, StarException> upgrade_table_();
     [[nodiscard]] std::expected<void, StarException>
-    unlock_configured_recipes_(String const& setting);
+    unlock_configured_recipes_(StringList const& itemNames);
 
     [[nodiscard]] std::expected<RecipeInventory, StarException> capture_recipe_inventory_() const;
     [[nodiscard]] std::expected<RecipeListing, StarException>
@@ -144,6 +144,8 @@ private:
     std::size_t displayedRecipe_;
 
     StringSet filter_;
+    StringList initialRecipeUnlocks_;
+    StringList upgradeRecipeUnlocks_;
 
     int maxSpinCount_;
 

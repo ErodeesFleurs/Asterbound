@@ -715,6 +715,104 @@ public:
 
 }  // namespace
 
+const GameTestRegistration PRESENTATION_FAILURES(
+    "WorldClientTest", "FailedPresentationDiscardsPartialSpritesAndLights",
+    [](GameTest& fixture) {
+        struct Probe final : PresentationLifecycleEntity {
+            using PresentationLifecycleEntity::PresentationLifecycleEntity;
+            bool broken = false;
+            bool fatal = false;
+
+            std::expected<void, StarException> render(RenderCallback& renderer) override {
+                Drawable marker;
+                marker.position = position();
+                if (auto added = renderer.add_drawable(std::move(marker), FIXTURE_LAYER); !added)
+                    return added;
+                if (fatal)
+                    return std::unexpected(StarException("unclassified display failure"));
+                if (broken)
+                    return std::unexpected(AssetException("broken sprite"));
+                return {};
+            }
+
+            std::expected<void, StarException>
+            render_light_sources(RenderCallback& renderer) override {
+                if (auto added = PresentationLifecycleEntity::render_light_sources(renderer); !added)
+                    return added;
+                if (broken) {
+                    renderer.track_light_pose(lightCollections);
+                    return std::unexpected(AssetException("broken light"));
+                }
+                return {};
+            }
+        };
+
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto root = Root::create(private_root_settings(fixture.root_settings(), *directory));
+        ASSERT_TRUE(root);
+        TestClientWorld scene(**root);
+        ASSERT_TRUE(scene.start());
+        auto& world = *scene.world();
+        world.set_full_bright(false);
+        world.set_async_lighting(false);
+        world.set_client_window(RectI(60, 60, 68, 68));
+        auto config = (*root)->configuration();
+        ASSERT_TRUE(config);
+        ASSERT_TRUE((*config)->set("waterEffects", true));
+
+        auto good = std::make_shared<Probe>(**root);
+        auto bad = std::make_shared<Probe>(**root);
+        good->currentPosition = {62, 64};
+        bad->currentPosition = {65, 64};
+        good->light = LightSource{.position = good->position(),
+                                  .color = {1, 0.25f, 0.5f},
+                                  .type = LightType::Point};
+        bad->light = LightSource{.position = bad->position(),
+                                 .color = {0.25f, 0.5f, 1},
+                                 .type = LightType::Point};
+        bad->broken = true;
+        ASSERT_TRUE(world.add_entity(good, 301));
+        ASSERT_TRUE(world.add_entity(bad, 302));
+        ASSERT_TRUE(world.update(1.f / 60));
+
+        WorldRenderData frame;
+        for (bool master : {false, true}) {
+            if (master) {
+                ASSERT_TRUE(bad->promote(world));
+            }
+            auto rendered = world.render(frame, 0, std::nullopt, PresentationContext());
+            ASSERT_TRUE(rendered) << rendered.error().what();
+            List<Vec2F> positions;
+            unsigned placeholders = 0;
+            for (auto const& entity : frame.entityDrawables)
+                for (auto const& [layer, values] : entity.layers)
+                    for (auto const& drawable : values) {
+                        if (layer == Probe::FIXTURE_LAYER)
+                            positions.push_back(drawable.position);
+                        if (layer == RENDER_LAYER_MIDDLE_PARTICLE && drawable.is_image() &&
+                            drawable.fullbright && drawable.position == bad->position())
+                            ++placeholders;
+                    }
+            EXPECT_EQ(positions, (List<Vec2F>{good->position()}));
+            EXPECT_EQ(placeholders, 1u);
+            auto lights = std::span(frame.surfaceLightEmitters).first(frame.surfaceLightEmitterCount);
+            EXPECT_NE(std::ranges::find(lights, good->light->color, &SurfaceLightEmitter::color),
+                      lights.end());
+            EXPECT_EQ(std::ranges::find(lights, bad->light->color, &SurfaceLightEmitter::color),
+                      lights.end());
+        }
+
+        bad->broken = false;
+        bad->fatal = true;
+        EXPECT_FALSE(world.render(frame, 0, std::nullopt, PresentationContext()));
+        bad->fatal = false;
+        ASSERT_TRUE(world.render(frame, 0, std::nullopt, PresentationContext()));
+        auto lights = std::span(frame.surfaceLightEmitters).first(frame.surfaceLightEmitterCount);
+        EXPECT_NE(std::ranges::find(lights, bad->light->color, &SurfaceLightEmitter::color),
+                  lights.end());
+    });
+
 const GameTestRegistration PRESENTATION_HISTORY(
     "WorldClientTest", "StationaryTileClosesMotionAndKeepsIndependentDisplayChannels",
     [](GameTest& fixture) {

@@ -63,7 +63,7 @@ std::expected<ItemDescriptor, StarException> ItemDescriptor::create(Json const& 
         if (!key)
             key = entries.find_ref("item");
         if (!key)
-            return std::unexpected(StarException("Item name missing."));
+            return std::unexpected(JsonException("Item name missing."));
         auto name = key->get().as<String>();
         if (!name)
             return std::unexpected(std::move(name.error()));

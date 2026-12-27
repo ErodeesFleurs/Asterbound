@@ -257,6 +257,9 @@ const GameTestRegistration THROW_TRANSACTION(
                 end
             )"},
                                {"throw-item.lua", R"(
+                function attemptedFire()
+                  root.setConfiguration("throwAttempted", 1)
+                end
                 function fireTriggered()
                   root.setConfiguration("throwTriggered", item.count())
                   if config.getParameter("failCallback") then error("post-commit") end
@@ -277,7 +280,7 @@ const GameTestRegistration THROW_TRANSACTION(
         ASSERT_TRUE(world.generate_region(RectI(1008, 1008, 1040, 1040)));
         player.aim({1028, 1026});
 
-        enum class Result { Spawned, Rejected, Insufficient, Blocked };
+        enum class Result { Spawned, Cancelled, Rejected, Insufficient, Blocked };
         using enum Result;
         auto readCount = [&](String const& key) {
             return (*configuration)->get(key).and_then(&Json::as<int>);
@@ -314,6 +317,21 @@ const GameTestRegistration THROW_TRANSACTION(
                 fired = (*item)->end_fire(FireMode::Primary, false);
             }
             EXPECT_EQ(bool(fired), result != Rejected) << (fired ? "" : fired.error().what());
+            if (result == Cancelled) {
+                EXPECT_TRUE((*item)->ready());
+                EXPECT_FALSE((*item)->firing());
+                EXPECT_FALSE((*item)->in_use());
+                EXPECT_FALSE((*item)->cooling_down());
+                ASSERT_TRUE((*configuration)->set("throwAttempted", 0));
+                ASSERT_TRUE((*item)->fire(FireMode::Primary, false, false));
+                ASSERT_TRUE((*item)->update(1.f / 60, FireMode::Primary, false, {}));
+                ASSERT_TRUE((*item)->end_fire(FireMode::Primary, false));
+                EXPECT_EQ(readCount("throwAttempted"), 0);
+                ASSERT_TRUE((*item)->fire(FireMode::Primary, false, true));
+                EXPECT_EQ(readCount("throwAttempted"), 1);
+                ASSERT_TRUE((*item)->update(1.f / 60, FireMode::Primary, false, {}));
+                ASSERT_TRUE((*item)->end_fire(FireMode::Primary, false));
+            }
             EXPECT_EQ((*item)->count(), remaining);
             EXPECT_EQ(readCount("throwTriggered"),
                       result == Spawned || result == Insufficient ? remaining : -1);
@@ -323,8 +341,8 @@ const GameTestRegistration THROW_TRANSACTION(
                 EXPECT_TRUE(std::ranges::is_permutation(world.entity_ids(), before));
         };
 
-        attempt(10, 1, 10, Rejected, {}, false, "missing-throw-projectile");
-        attempt(1, 1, 1, Rejected, {{"referenceVelocity", "invalid"}}, true);
+        attempt(10, 1, 10, Cancelled, {}, false, "missing-throw-projectile");
+        attempt(1, 1, 1, Cancelled, {{"referenceVelocity", "invalid"}}, true);
         attempt(2, 3, 2, Insufficient, {}, false, "missing-throw-projectile");
         attempt(10, 0, 10, Spawned);
         attempt(10, 3, 7, Spawned, {}, true);

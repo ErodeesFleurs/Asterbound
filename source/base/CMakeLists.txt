@@ -5,6 +5,7 @@ target_sources(
     FILE_SET CXX_MODULES
       FILES
         StarAssets.cppm
+        StarFaultIsolation.cppm
         StarAssetDependencies.cppm
         StarAssetChanges.cppm
         StarCellularLiquid.cppm

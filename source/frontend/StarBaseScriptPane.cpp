@@ -282,7 +282,7 @@ std::expected<bool, StarException> BaseScriptPane::send_event(InputEvent const& 
     if (context().has_action(event, InterfaceAction::GuiClose)) {
         auto dismissable = resolvedConfig.get<bool>("dismissable", true);
         if (!dismissable)
-            return std::unexpected(std::move(dismissable.error()));
+            return std::unexpected(pane_local_input_error(std::move(dismissable.error())));
         if (*dismissable) {
             dismiss();
             return true;

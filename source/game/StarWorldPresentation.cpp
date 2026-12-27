@@ -83,6 +83,8 @@ import star.image_metadata_database;
 import star.entity_rendering_types;
 import star.algorithm;
 import star.entity_rendering;
+import star.fault_isolation;
+import star.networked_animator;
 import star.parallax;
 import star.sky_render_data;
 import star.stored_functions;
@@ -1284,8 +1286,8 @@ WorldClient::render(WorldRenderData& renderData, unsigned bufferTiles,
 
     if (!presentation_.fullBright) {
         if (auto prepared =
-                presentation_.prepare_lighting(root(), services(), content, worldState_, window,
-                                               tileDrawer, presentation, renderData);
+                presentation_.prepare_lighting(*this, content, window, tileDrawer, presentation,
+                                               renderData);
             !prepared)
             return prepared;
     }
@@ -1366,45 +1368,47 @@ WorldClient::render(WorldRenderData& renderData, unsigned bufferTiles,
             renderCallback.drawableTarget = ed.layers;
 
             AssetRenderScope rendering(entity_render_context(*entity));
-            auto rendered = entity->render(renderCallback);
-            if (!rendered) {
-                auto error = with_entity_context(std::move(rendered.error()), *entity, "render");
-                if (entity->is_master()) {
-                    return std::unexpected(std::move(error));
-                } else {
-                    if (auto logged = self.report_entity_failure_(error, false); !logged)
-                        return logged;
-                    auto toolUser = as<ToolUserEntity>(entity);
-                    String image = "/rendering/sprites/error.png";
-                    if (toolUser) {
-                        auto result65 = enum_name<DIRECTION_NAMES>(toolUser->facing_direction());
-                        if (!result65)
-                            return std::unexpected(with_entity_context(std::move(result65.error()),
-                                                                       *entity, "renderFallback"));
-                        image = Star::format("/rendering/sprites/error_{}.png", *result65);
-                    }
-                    Color color =
-                        Color::rgb_f(0.8f + static_cast<float>(std::sin(self.worldState_.elapsed() *
-                                                                        std::numbers::pi * 2.0)) *
-                                                0.2f,
-                                     0.0f, 0.0f);
-                    if (auto loaded = acquireMetadata(); !loaded)
-                        return std::unexpected(with_entity_context(std::move(loaded.error()),
+            auto fallback = [&](StarException failure, auto const& stage)
+                -> std::expected<void, StarException> {
+                // Drawables are written in place; previews and bars are still local.
+                // Return directly, never reapply the failing directive to the marker.
+                ed.layers.prepare_frame();
+                ed.castsWaterSpriteShadow = false;
+                if (!recoverable_content_error<NetworkedAnimatorException, MapException>(failure))
+                    return std::unexpected(with_entity_context(std::move(failure), *entity, stage));
+                if (auto logged = self.report_entity_failure_(
+                        with_entity_context(std::move(failure), *entity, stage), true);
+                    !logged)
+                    return logged;
+
+                String image = "/rendering/sprites/error.png";
+                if (auto toolUser = as<ToolUserEntity>(entity)) {
+                    auto direction = enum_name<DIRECTION_NAMES>(toolUser->facing_direction());
+                    if (!direction)
+                        return std::unexpected(with_entity_context(std::move(direction.error()),
                                                                    *entity, "renderFallback"));
-                    auto result67 = Drawable::make_image(*imageMetadata, image, 1.0f / TILE_PIXELS,
-                                                         true, entity->position(), color);
-                    if (!result67)
-                        return std::unexpected(with_entity_context(std::move(result67.error()),
-                                                                   *entity, "renderFallback"));
-                    auto drawable = (std::move(*result67));
-                    drawable.fullbright = true;
-                    auto result68 = renderCallback.add_drawable(std::move(drawable),
-                                                                RENDER_LAYER_MIDDLE_PARTICLE);
-                    if (!result68)
-                        return std::unexpected(with_entity_context(std::move(result68.error()),
-                                                                   *entity, "renderFallback"));
+                    image = Star::format("/rendering/sprites/error_{}.png", *direction);
                 }
-            }
+                auto wave = std::sin(self.worldState_.elapsed() * std::numbers::pi * 2.0);
+                auto color = Color::rgb_f(0.8f + static_cast<float>(wave) * 0.2f, 0.0f, 0.0f);
+                if (auto loaded = acquireMetadata(); !loaded)
+                    return std::unexpected(with_entity_context(std::move(loaded.error()), *entity,
+                                                               "renderFallback"));
+                auto marker = Drawable::make_image(*imageMetadata, image, 1.0f / TILE_PIXELS, true,
+                                                   entity->position(), color);
+                if (!marker) {
+                    bool const skip = recoverable_content_error(marker.error());
+                    auto error = with_entity_context(std::move(marker.error()), *entity,
+                                                     "renderFallback");
+                    if (!skip)
+                        return std::unexpected(std::move(error));
+                    return self.report_entity_failure_(error, true);
+                }
+                marker->fullbright = true;
+                return renderCallback.add_drawable(std::move(*marker), RENDER_LAYER_MIDDLE_PARTICLE);
+            };
+            if (auto rendered = entity->render(renderCallback); !rendered)
+                return fallback(std::move(rendered.error()), "render");
 
             if (auto selected = select_directive(directives, entity->entity_id())) {
                 for (auto& layer : ed.layers) {
@@ -1417,9 +1421,7 @@ WorldClient::render(WorldRenderData& renderData, unsigned bufferTiles,
                             auto result70 = d.image_part().add_directives(*imageMetadata,
                                                                           selected->get(), true);
                             if (!result70)
-                                return std::unexpected(
-                                    with_entity_context(std::move(result70.error()), *entity,
-                                                        "render"));
+                                return fallback(std::move(result70.error()), "renderDirectives");
                         }
                     }
                 }
@@ -1436,11 +1438,18 @@ WorldClient::render(WorldRenderData& renderData, unsigned bufferTiles,
             } else if (inspecting) {
                 if (auto inspectable = as<InspectableEntity>(entity)) {
                     auto result71 = self.mainPlayer_->inspection_highlight(inspectable);
-                    if (!result71)
-                        return std::unexpected(with_entity_context(std::move(result71.error()),
-                                                                   *entity, "inspectionHighlight"));
-                    ed.highlightEffect = (std::move(*result71));
-                    ed.highlightEffect.level *= self.presentation_.inspectionFlickerMultiplier;
+                    if (!result71) {
+                        bool const skip = recoverable_content_error<MapException>(result71.error());
+                        auto error = with_entity_context(std::move(result71.error()), *entity,
+                                                         "inspectionHighlight");
+                        if (!skip)
+                            return std::unexpected(std::move(error));
+                        if (auto logged = self.report_entity_failure_(error, true); !logged)
+                            return logged;
+                    } else {
+                        ed.highlightEffect = std::move(*result71);
+                        ed.highlightEffect.level *= self.presentation_.inspectionFlickerMultiplier;
+                    }
                 }
             }
 
@@ -1826,10 +1835,11 @@ std::expected<void, StarException> WorldClient::WorldPresentation::gather_tiles_
 }
 
 std::expected<void, StarException> WorldClient::WorldPresentation::prepare_lighting(
-    Root& root, WorldServices const& services, ContentSnapshot const& content,
-    ClientScene const& scene, RectI const& window,
+    WorldClient& client, ContentSnapshot const& content, RectI const& window,
     std::optional<std::reference_wrapper<TileDrawer>> tileDrawer, PresentationContext presentation,
     WorldRenderData& renderData) {
+    auto const& services = client.services();
+    auto const& scene = client.worldState_;
     auto& log = services.logMap;
     ClientRenderCallback lightingCallback(tileDrawer, presentation, timestep);
     lightingCallback.lightSources = std::move(gatherLights_);
@@ -1845,11 +1855,19 @@ std::expected<void, StarException> WorldClient::WorldPresentation::prepare_light
         lightingCallback.positionOffset = sampled->offset;
         lightingCallback.sampleContext = sampled->context;
         AssetRenderScope rendering(entity_render_context(*entity));
+        auto const lightsBefore = lightingCallback.lightSources.size();
+        auto const posesBefore = lightingCallback.lightPoses.size();
         auto rendered = entity->render_light_sources(lightingCallback);
-        if (!rendered)
-            return std::unexpected(
-                with_entity_context(std::move(rendered.error()), *entity, "renderLightSources"));
-        return {};
+        if (rendered)
+            return {};
+        lightingCallback.lightSources.resize(lightsBefore);
+        lightingCallback.lightPoses.resize(posesBefore);
+        bool const skip =
+            recoverable_content_error<NetworkedAnimatorException, MapException>(rendered.error());
+        auto error = with_entity_context(std::move(rendered.error()), *entity, "renderLightSources");
+        if (!skip)
+            return std::unexpected(std::move(error));
+        return client.report_entity_failure_(error, true);
     };
     auto lights = scene.entities->for_each_checked(std::ref(gather), EntityMap::Capability::Lights);
     if (lights) {
@@ -1867,7 +1885,7 @@ std::expected<void, StarException> WorldClient::WorldPresentation::prepare_light
     // Pad by one tile so lights spread correctly across the frame's edges.
     auto const lightRange = window.padded(1);
     auto const prepStart = LightingClock::now();
-    auto configuration = root.configuration();
+    auto configuration = client.root().configuration();
     if (!configuration)
         return std::unexpected(std::move(configuration.error()));
     auto settings = (*configuration)->current_configuration();

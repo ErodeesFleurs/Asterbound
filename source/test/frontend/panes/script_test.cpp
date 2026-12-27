@@ -742,6 +742,61 @@ const GameTestRegistration CANVAS_REBINDING(
         run_surface_scenario(fixture, exercise_main_interface<exercise_canvas_rebinding>);
     });
 
+void exercise_bad_interactions(MainInterface& ui, Application const&) {
+    auto& manager = ui.pane_manager();
+    auto open = [&](Json config) {
+        return ui.handle_interact_action({InteractActionType::ScriptPane, 17, std::move(config)});
+    };
+    Json valid = JsonObject{{"gui", JsonObject{}}, {"size", JsonArray{24, 16}}};
+    ASSERT_TRUE(open(valid));
+    auto previous = manager.top_pane({PaneLayer::Window});
+    ASSERT_TRUE(previous);
+    for (auto const& config : JsonArray{
+             JsonObject{{"baseConfig", 42}},
+             JsonObject{{"gui", JsonObject{{"bad", JsonObject{{"type", "unknownWidget"}}}}}},
+             JsonObject{{"gui", JsonObject{}}, {"paneLayer", "notALayer"}},
+             JsonObject{{"gui", JsonObject{}}, {"openWithInventory", true},
+                        {"closeWithInventory", JsonArray{}}}}) {
+        auto rejected = open(config);
+        ASSERT_TRUE(rejected) << rejected.error().what();
+        EXPECT_EQ(manager.top_pane({PaneLayer::Window}), previous);
+        EXPECT_FALSE(previous->is_dismissed());
+    }
+    testing::TestPartResultArray diagnostics;
+    for (auto type : {InteractActionType::OpenCraftingInterface,
+                      InteractActionType::OpenNpcCraftingInterface,
+                      InteractActionType::OpenMerchantInterface}) {
+        auto rejected = [&] {
+            testing::ScopedFakeTestPartResultReporter capture(
+                testing::ScopedFakeTestPartResultReporter::INTERCEPT_ALL_THREADS, &diagnostics);
+            return ui.handle_interact_action(
+                {type, NULL_ENTITY_ID, JsonObject{{"config", "/missing/invalid-pane.config"}}});
+        }();
+        ASSERT_TRUE(rejected) << rejected.error().what();
+        EXPECT_EQ(manager.top_pane({PaneLayer::Window}), previous);
+    }
+    // The asset loader reports the first failed read and caches the failure.
+    ASSERT_EQ(diagnostics.size(), 1);
+    EXPECT_NE(std::string_view(diagnostics.GetTestPartResult(0).message())
+                  .find("Error loading asset: /missing/invalid-pane.config"),
+              std::string_view::npos);
+    Json malformedOffer = JsonObject{{"item", JsonObject{}}};
+    auto rejected = ui.handle_interact_action(
+        {InteractActionType::OpenMerchantInterface, NULL_ENTITY_ID,
+         JsonObject{{"items", JsonArray{malformedOffer}}}});
+    ASSERT_TRUE(rejected) << rejected.error().what();
+    EXPECT_EQ(manager.top_pane({PaneLayer::Window}), previous);
+    ASSERT_TRUE(open(valid));
+    EXPECT_TRUE(previous->is_dismissed());
+    EXPECT_NE(manager.top_pane({PaneLayer::Window}), previous);
+}
+
+const GameTestRegistration BAD_INTERACTIONS(
+    "MainInterface", "RejectedPaneConfigurationKeepsPreviousAndAcceptsNext",
+    [](GameTest& fixture) {
+        run_surface_scenario(fixture, exercise_main_interface<exercise_bad_interactions>);
+    });
+
 void exercise_pane_instances(MainInterface& ui, Application const&) {
     auto& panes = ui.pane_manager();
     String const id = "instanceProbe";

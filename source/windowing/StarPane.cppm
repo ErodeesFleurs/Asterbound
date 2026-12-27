@@ -20,6 +20,16 @@ class AudioInstance;
 class GuiReader;
 class Item;
 
+// Only the callback knows whether a failure changed anything outside this pane.
+// Never mark inventory operations, script lifecycle or cleanup errors as disposable.
+struct PaneInputExceptionTag {
+    static constexpr std::string_view name() {
+        return "PaneInputException";
+    }
+};
+using PaneInputException = StarError<PaneInputExceptionTag, StarException>;
+[[nodiscard]] StarException pane_local_input_error(StarException error);
+
 enum class PaneAnchor {
     None,
     BottomLeft,
@@ -216,6 +226,9 @@ using ::Star::Item;
 using ::Star::LuaCallbacks;
 using ::Star::Pane;
 using ::Star::PaneAnchor;
+using ::Star::PaneInputException;
+using ::Star::PaneInputExceptionTag;
+using ::Star::pane_local_input_error;
 using ::Star::pane_anchor_base;
 using ::Star::PANE_ANCHOR_NAMES;
 }  // namespace Star

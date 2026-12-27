@@ -251,6 +251,17 @@ CraftingPane::initialize_(std::shared_ptr<WorldClient> worldClient, std::shared_
     if (!jsonToStringListResult337)
         return std::unexpected(std::move(jsonToStringListResult337.error()));
     filter_ = StringSet::from(std::move(*jsonToStringListResult337));
+    // Decode both lists before display or an upgrade can commit changes to the player.
+    auto initial = settings_.opt<StringList>("initialRecipeUnlocks");
+    if (!initial)
+        return std::unexpected(std::move(initial.error()));
+    if (*initial)
+        initialRecipeUnlocks_ = std::move(**initial);
+    auto upgrade = settings_.opt<StringList>("upgradeRecipeUnlocks");
+    if (!upgrade)
+        return std::unexpected(std::move(upgrade.error()));
+    if (*upgrade)
+        upgradeRecipeUnlocks_ = std::move(**upgrade);
     auto maxSpinCount = settings_.get<std::uint64_t>("maxSpinCount", 1000);
     if (!maxSpinCount)
         return std::unexpected(std::move(maxSpinCount.error()));
@@ -301,9 +312,12 @@ CraftingPane::initialize_(std::shared_ptr<WorldClient> worldClient, std::shared_
                                  return refresh_recipes_();
                              });
 
-    reader.register_callback("filter", [this](Widget&) { return refresh_recipes_(); });
-    reader.register_callback("categories", [this](Widget&) { return refresh_recipes_(); });
-    reader.register_callback("rarities", [this](Widget&) { return refresh_recipes_(); });
+    auto refresh = [this](Widget&) {
+        return refresh_recipes_().transform_error(pane_local_input_error);
+    };
+    reader.register_callback("filter", refresh);
+    reader.register_callback("categories", refresh);
+    reader.register_callback("rarities", refresh);
     reader.register_callback("btnUpgrade", [this](Widget&) { return upgrade_table_(); });
 
     // this is where the GUI gets built and the buttons begin to have existence.
@@ -361,7 +375,9 @@ CraftingPane::initialize_(std::shared_ptr<WorldClient> worldClient, std::shared_
         }
     }
 
-    auto fetchChildResult363 = fetch_child<ListWidget>("scrollArea.itemList");
+    if (auto description = require_child<Widget>("description"); !description)
+        return std::unexpected(std::move(description.error()));
+    auto fetchChildResult363 = require_child<ListWidget>("scrollArea.itemList");
     if (!fetchChildResult363)
         return std::unexpected(std::move(fetchChildResult363.error()));
     guiList_ = std::move(*fetchChildResult363);
@@ -387,7 +403,7 @@ CraftingPane::initialize_(std::shared_ptr<WorldClient> worldClient, std::shared_
         filterHaveMaterials_->set_checked(*checked);
     }
 
-    auto fetchChildResult369 = fetch_child<ButtonWidget>("btnCraft");
+    auto fetchChildResult369 = require_child<ButtonWidget>("btnCraft");
     if (!fetchChildResult369)
         return std::unexpected(std::move(fetchChildResult369.error()));
     std::move(*fetchChildResult369)->disable();
@@ -507,7 +523,7 @@ std::expected<void, StarException> CraftingPane::displayed() {
 
     if (auto result = refresh_recipes_(); !result)
         return std::unexpected(std::move(result.error()));
-    return unlock_configured_recipes_("initialRecipeUnlocks");
+    return unlock_configured_recipes_(initialRecipeUnlocks_);
 }
 
 std::expected<void, StarException> CraftingPane::dismissed() {
@@ -541,17 +557,9 @@ EntityId CraftingPane::source_entity_id() const {
     return sourceEntityId_;
 }
 
-std::expected<void, StarException> CraftingPane::unlock_configured_recipes_(String const& setting) {
-    auto recipeUnlocks = settings_.opt(setting);
-    if (!recipeUnlocks)
-        return std::unexpected(std::move(recipeUnlocks.error()));
-    if (!*recipeUnlocks)
-        return {};
-
-    auto itemNames = json_decode<StringList>(**recipeUnlocks);
-    if (!itemNames)
-        return std::unexpected(std::move(itemNames.error()));
-    for (String const& itemName : *itemNames) {
+std::expected<void, StarException>
+CraftingPane::unlock_configured_recipes_(StringList const& itemNames) {
+    for (String const& itemName : itemNames) {
         auto descriptor = ItemDescriptor::create(itemName);
         if (!descriptor)
             return std::unexpected(std::move(descriptor.error()));
@@ -571,7 +579,7 @@ std::expected<void, StarException> CraftingPane::upgrade_table_() {
     auto requestUpgrade = worldClient_->send_entity_message(sourceEntityId_, "requestUpgrade");
     if (!requestUpgrade)
         return std::unexpected(std::move(requestUpgrade.error()));
-    if (auto result = unlock_configured_recipes_("upgradeRecipeUnlocks"); !result)
+    if (auto result = unlock_configured_recipes_(upgradeRecipeUnlocks_); !result)
         return std::unexpected(std::move(result.error()));
 
     dismiss();
@@ -826,10 +834,10 @@ CraftingPane::setup_widget_(std::shared_ptr<Widget> const& widget, ItemRecipe co
     if (recipe.output.count() > 1)
         name = Star::format("{} (x{})", name, recipe.output.count());
 
-    auto itemName = widget->fetch_child<LabelWidget>("itemName");
+    auto itemName = widget->require_child<LabelWidget>("itemName");
     if (!itemName)
         return std::unexpected(std::move(itemName.error()));
-    auto unavailableOverlay = widget->fetch_child<ImageWidget>("notcraftableoverlay");
+    auto unavailableOverlay = widget->require_child<ImageWidget>("notcraftableoverlay");
     if (!unavailableOverlay)
         return std::unexpected(std::move(unavailableOverlay.error()));
     if (auto result = (*itemName)->set_text(name); !result)
@@ -862,7 +870,7 @@ CraftingPane::setup_widget_(std::shared_ptr<Widget> const& widget, ItemRecipe co
             return std::unexpected(std::move(result.error()));
     }
 
-    auto itemIcon = widget->fetch_child<ItemSlotWidget>("itemIcon");
+    auto itemIcon = widget->require_child<ItemSlotWidget>("itemIcon");
     if (!itemIcon)
         return std::unexpected(std::move(itemIcon.error()));
     (*itemIcon)->set_item(item);
@@ -995,23 +1003,23 @@ std::expected<void, StarException> CraftingPane::toggle_craft_() {
         return craft_(count_);
     auto disableTimer = settings_.get<bool>("disableTimer", false);
     if (!disableTimer)
-        return std::unexpected(std::move(disableTimer.error()));
+        return std::unexpected(pane_local_input_error(std::move(disableTimer.error())));
     if (*disableTimer)
         return craft_(count_);
 
     auto batchSize = settings_.get<std::int64_t>("craftCount", 1);
     if (!batchSize)
-        return std::unexpected(std::move(batchSize.error()));
+        return std::unexpected(pane_local_input_error(std::move(batchSize.error())));
     auto sound = settings_.opt<String>("craftingSound");
     if (!sound)
-        return std::unexpected(std::move(sound.error()));
+        return std::unexpected(pane_local_input_error(std::move(sound.error())));
     if (*sound) {
         auto assets = context().root().assets();
         if (!assets)
             return std::unexpected(std::move(assets.error()));
         auto audio = (*assets)->audio(**sound);
         if (!audio)
-            return std::unexpected(std::move(audio.error()));
+            return std::unexpected(pane_local_input_error(std::move(audio.error())));
         auto instance = AudioInstance::create(**audio);
         if (!instance)
             return std::unexpected(std::move(instance.error()));
