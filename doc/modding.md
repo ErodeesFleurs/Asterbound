@@ -92,6 +92,15 @@ To check a script against Lua 5.5's loop restrictions without executing it,
 use `local ok, chunkOrError = pcall(loadstring, source, name, nil, true)`.
 This option applies only to the supplied source, not its dependencies.
 
+Legacy scripts can use `unpack` (the same function as `table.unpack`) and
+`math.atan2`, `math.pow`, `math.log10`, `math.cosh`, `math.sinh` and `math.tanh`.
+
+In game script contexts, `_SBLOADED[path]` reads `true` for a loaded module
+and `nil` otherwise. Set a key to `nil` or `false` to run that entry again
+on the next `require(path)`, or `true` to skip it. This affects only the
+current context, not dependencies or compiled code. Use indexed access:
+replacing the proxy table does not reset the loader. Cycles remain errors.
+
 Use the [Lua API index](lua/README.md) to find the script host and related tables, and the [stub setup guide](lua/stubs/README.md) for LuaLS. Editor completion is not proof that an API exists in a particular runtime context.
 
 ## Embedded assets

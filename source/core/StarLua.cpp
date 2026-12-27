@@ -987,6 +987,8 @@ std::expected<LuaEnginePtr, StarException> LuaEngine::create(bool safe) {
         loadBaseLibrary(*state, "math", luaopen_math);
         loadBaseLibrary(*state, "string", luaopen_string);
         loadBaseLibrary(*state, "table", luaopen_table);
+        lua_getfield(state, -1, "unpack");
+        lua_setglobal(state, "unpack");
         loadBaseLibrary(*state, "utf8", luaopen_utf8);
         lua_pop(state, 5);
 

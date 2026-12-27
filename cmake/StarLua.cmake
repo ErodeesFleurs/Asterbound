@@ -38,6 +38,7 @@ set(
 )
 list(TRANSFORM lua_sources PREPEND "${star_lua_SOURCE_DIR}/")
 add_library(star_lua STATIC ${lua_sources})
+target_compile_definitions(star_lua PRIVATE LUA_COMPAT_MATHLIB)
 set_target_properties(
   star_lua
   PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF

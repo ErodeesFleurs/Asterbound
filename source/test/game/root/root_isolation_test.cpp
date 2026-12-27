@@ -172,6 +172,12 @@ const GameTestRegistration LUA_MODULES_EXECUTE_ONCE_PER_CONTEXT(
         ASSERT_TRUE(second) << second.error().what();
         for (auto* context : {&*first, &*second}) {
             auto result = context->eval<Json>(R"LUA(
+      assert(unpack == table.unpack and select("#", unpack({1,nil,3},1,3)) == 3)
+      assert(math.atan2(1, -1) == math.atan(1, -1) and math.pow(2, 3) == 8)
+      assert(math.log10(100) == 2 and math.cosh(0) == 1)
+      assert(math.sinh(0) == 0 and math.tanh(0) == 0)
+      assert(_SBLOADED["/p5-top.lua"] and _SBLOADED["/p5-entry.lua"])
+      savedMarks = _SBLOADED
       _SBLOADED = {}
       return {
         top = topRuns, entry = entryRuns, dependency = dependencyRuns,
@@ -189,6 +195,21 @@ const GameTestRegistration LUA_MODULES_EXECUTE_ONCE_PER_CONTEXT(
                                                {"value", 10}}));
             EXPECT_EQ(context->eval<int>("topRuns"), 1);
         }
+        auto reload = first->eval<int>(R"LUA(
+          local path = "/p5-entry.lua"
+          savedMarks[path] = nil
+          assert(savedMarks[path] == nil)
+          require(path)
+          assert(savedMarks[path] and dependencyRuns == 1)
+          savedMarks[path] = false
+          assert(savedMarks[path] == nil)
+          savedMarks[path] = true
+          require(path)
+          return entryRuns
+        )LUA");
+        ASSERT_TRUE(reload) << reload.error().what();
+        EXPECT_EQ(*reload, 2);
+        EXPECT_EQ(second->eval<int>("entryRuns"), 1);
         EXPECT_EQ(first->invoke_path<int>("advance"), 11);
         EXPECT_EQ(first->invoke_path<int>("advance"), 12);
         EXPECT_EQ(second->eval<int>("state.value"), 10);
@@ -247,7 +268,10 @@ const GameTestRegistration LUA_MODULES_RETRY_FAILURES_AND_CYCLES(
     )LUA"},
                                                 {"p5-self.lua", R"LUA(
       selfRuns = (selfRuns or 0) + 1
-      if not allowSelf then require("/p5-self.lua") end
+      if not allowSelf then
+        _SBLOADED["/p5-self.lua"] = true
+        require("/p5-self.lua")
+      end
       selfReady = true
     )LUA"},
                                                 {"p5-cycle-a.lua", R"LUA(
@@ -257,6 +281,7 @@ const GameTestRegistration LUA_MODULES_RETRY_FAILURES_AND_CYCLES(
     )LUA"},
                                                 {"p5-cycle-b.lua", R"LUA(
       cycleBRuns = (cycleBRuns or 0) + 1
+      if not allowCycle then _SBLOADED["/p5-cycle-a.lua"] = nil end
       require("/p5-cycle-a.lua")
       cycleBReady = true
     )LUA"}}));

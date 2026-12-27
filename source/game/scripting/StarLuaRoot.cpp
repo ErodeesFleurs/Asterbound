@@ -266,14 +266,51 @@ LuaRoot::create_context(StringList const& scriptPaths, std::stop_token loadLifet
     if (!created)
         return std::unexpected(std::move(created.error()));
     auto context = std::move(*created);
+    // The proxy may outlive the global require function. Share execution marks
+    // only, never the cache, environment or borrowed paths on the loading stack.
+    using LoadedModules = HashSet<String, ValueHash<String>, std::equal_to<>>;
+    auto loaded = std::make_shared<LoadedModules>();
+    auto proxy = context.create_table();
+    if (!proxy)
+        return std::unexpected(std::move(proxy.error()));
+    auto meta = context.create_table();
+    if (!meta)
+        return std::unexpected(std::move(meta.error()));
+    auto read = context.create_function([loaded](LuaTable const&, String const& path)
+                                            -> std::optional<bool> {
+        if (loaded->contains(path))
+            return true;
+        return {};
+    });
+    if (!read)
+        return std::unexpected(std::move(read.error()));
+    auto write = context.create_function(
+        [loaded](LuaTable const&, String path, std::optional<bool> mark) {
+            if (mark.value_or(false))
+                loaded->insert(std::move(path));
+            else
+                loaded->erase(path);
+        });
+    if (!write)
+        return std::unexpected(std::move(write.error()));
+    if (auto result = meta->raw_set("__index", *read); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = meta->raw_set("__newindex", *write); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = meta->raw_set("__metatable", false); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = proxy->set_metatable(*meta); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = context.set("_SBLOADED", *proxy); !result)
+        return std::unexpected(std::move(result.error()));
     if (auto required = context.set_require_function(
-            [cache, publication, loaded = HashSet<String, ValueHash<String>, std::equal_to<>>{},
-             loading = std::vector<StringView>{}](LuaStackValue environment,
-                                                  StringView module) mutable
+            [cache, publication, loaded, loading = std::vector<StringView>{}](
+                LuaStackValue environment, StringView module) mutable
                 -> std::expected<void, StarException> {
-                if (loaded.contains(module))
+                auto active = std::ranges::find(loading, module);
+                if (active == loading.end() && loaded->contains(module))
                     return {};
-                if (std::ranges::find(loading, module) != loading.end()) {
+                if (active != loading.end()) {
                     String chain;
                     for (auto const& entry : loading) {
                         if (!chain.empty())
@@ -293,7 +330,13 @@ LuaRoot::create_context(StringList const& scriptPaths, std::stop_token loadLifet
                 // The local path lives across recursive require calls. Only the
                 // per-environment set needs to own it after the chunk succeeds.
                 loading.emplace_back(path);
-                auto popped = make_scope_exit([&] { loading.pop_back(); });
+                bool succeeded = false;
+                auto popped = make_scope_exit([&] {
+                    loading.pop_back();
+                    // A failed chunk cannot mark itself successfully loaded.
+                    if (!succeeded)
+                        loaded->erase(path);
+                });
                 if (auto result = environment.stack().load(environment, (*script)->span(), path);
                     !result)
                     return std::unexpected(std::move(result.error()));
@@ -302,7 +345,8 @@ LuaRoot::create_context(StringList const& scriptPaths, std::stop_token loadLifet
                         LuaException::format("Lua script cache changed while loading '{}'; "
                                              "recreate the context",
                                              path));
-                (void)loaded.insert(std::move(path));
+                (void)loaded->insert(std::move(path));
+                succeeded = true;
                 return {};
             });
         !required)
