@@ -33,7 +33,7 @@ VMA, shaderc, Vulkan-enabled SDL and ImGui's Vulkan backend.
 On Windows update `SDL3.dll` alongside the executable.
 
 Both build routes use the [pinned Lua sources](../cmake/dependencies/lua.json)
-and [project patch](../cmake/patches/lua-openstarbound.patch). Native builds
+and [project patch](../cmake/patches/lua-asterbound.patch). Native builds
 need Git unless using prepatched sources. For offline builds provide
 `FETCHCONTENT_SOURCE_DIR_STAR_LUA` with `lua.h` and the C sources directly at
 its root, and set `FETCHCONTENT_FULLY_DISCONNECTED=ON`.

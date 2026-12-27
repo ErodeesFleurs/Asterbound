@@ -461,7 +461,7 @@ appearance may have no local call site. These fields are not sent over the wire.
 
 A provider identifies the source, not necessarily the cause. Check the most
 specific nested path first. For animation failures inspect the named state and
-its [frame count and cycle](json/openstarbound/animation.md#state-timing).
+its [frame count and cycle](json/asterbound/animation.md#state-timing).
 
 ### Summaries, full details and failure limits
 

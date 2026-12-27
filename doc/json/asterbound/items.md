@@ -1,6 +1,6 @@
 # Shared item parameters
 
-[JSON reference](../README.md#openstarbound-compatible-extensions) · [Modding guide](../../modding.md)
+[JSON reference](../README.md#asterbound-extensions) · [Modding guide](../../modding.md)
 
 Not to be confused with generic items (items with the `.item` extension). This is for parameters shared amongst most or all item types.
 

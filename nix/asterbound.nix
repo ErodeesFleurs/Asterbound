@@ -78,13 +78,13 @@ let
   luaRevision = builtins.elemAt (builtins.match "https://github.com/lua/lua/archive/([0-9a-f]{40})\\.tar\\.gz" luaMetadata.url) 0;
   # Isolate the patch's store identity from unrelated edits to the flake source.
   luaPatch = builtins.path {
-    path = ../cmake/patches/lua-openstarbound.patch;
-    name = "openstarbound-lua.patch";
+    path = ../cmake/patches/lua-asterbound.patch;
+    name = "asterbound-lua.patch";
   };
   # Fetch and patch sources only: the project's compiler builds the Lua target,
   # including sanitizer instrumentation, rather than linking a separate package.
   luaSource = stdenvNoCC.mkDerivation {
-    pname = "openstarbound-lua-source";
+    pname = "asterbound-lua-source";
     version = luaMetadata.version;
     src = fetchFromGitHub {
       owner = "lua";
@@ -167,7 +167,7 @@ let
       name = baseNameOf relative;
     };
   sdks = stdenvNoCC.mkDerivation {
-    pname = "openstarbound-sdks";
+    pname = "asterbound-sdks";
     inherit version;
     dontUnpack = true;
     dontConfigure = true;

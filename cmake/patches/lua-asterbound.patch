@@ -71,7 +71,7 @@
  
  
 +/*
-+** OpenStarbound's safe navigation preserves a false/nil receiver and
++** Asterbound's safe navigation preserves a false/nil receiver and
 +** skips evaluation of an indexed key on that path.
 +*/
 +static void safe_navigation (LexState *ls, expdesc *v) {
@@ -467,7 +467,7 @@
  }
  
  
-+/* OpenStarbound math extensions. */
++/* Asterbound math extensions. */
 +static int math_round (lua_State *L) {
 +  if (lua_isinteger(L, 1))
 +    lua_settop(L, 1);

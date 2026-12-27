@@ -19,7 +19,7 @@ set(previous_patch "${STAR_LUA_PATCH_STATE}/applied.patch")
 get_filename_component(source_parent "${STAR_LUA_SOURCE_DIR}" DIRECTORY)
 
 function(lua_git_apply result diagnostic)
-  # Do not discover a surrounding OpenStarbound Git checkout when the fetched
+  # Do not discover a surrounding Asterbound Git checkout when the fetched
   # source lives inside its build directory. git apply needs no repository.
   execute_process(
     COMMAND

@@ -1,6 +1,6 @@
 # object
 
-[JSON reference](../README.md#openstarbound-compatible-extensions) · [Modding guide](../../modding.md)
+[JSON reference](../README.md#asterbound-extensions) · [Modding guide](../../modding.md)
 
 ## Orientation timing
 

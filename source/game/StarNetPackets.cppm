@@ -186,7 +186,7 @@ enum class PacketType : std::uint8_t {
     // Packets sent system client -> system server
     SystemObjectSpawn,
 
-    // OpenStarbound packets
+    // Asterbound extension packets
     ReplaceTileList,
     UpdateWorldTemplate,
 

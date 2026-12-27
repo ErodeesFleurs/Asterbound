@@ -11,7 +11,7 @@
 }:
 
 stdenv.mkDerivation (finalAttrs: {
-  pname = "openstarbound-imgui";
+  pname = "asterbound-imgui";
   version = "1.93.1";
   src = fetchFromGitHub {
     owner = "ocornut";

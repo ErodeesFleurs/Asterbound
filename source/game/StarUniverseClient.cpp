@@ -525,10 +525,10 @@ UniverseClient::connect(UniverseConnection connection, bool allowAssetsMismatch,
             connection_ = std::move(connection);
             mainWorldBatch_ = mainWorldBatch;
             if (auto logged =
-                    root_.logger()
-                        .info("UniverseClient: Joined {} server as client {} (Open protocol {})",
-                              legacyServer ? "Starbound" : "OpenStarbound-compatible",
-                              success->clientId, rules.version());
+                    root_.logger().info("UniverseClient: Joined {} server as client {} (extension "
+                                        "protocol {})",
+                                        legacyServer ? "Starbound" : "Asterbound-compatible",
+                                        success->clientId, rules.version());
                 !logged)
                 return std::unexpected(std::move(logged.error()));
             return {};

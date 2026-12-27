@@ -29,7 +29,7 @@
               # without this, `packages.full`, `devShells.full` and therefore
               # `nix flake check` cannot be evaluated at all.  Nothing else is
               # allowed to be unfree.
-              config.allowUnfreePredicate = pkg: (pkg.pname or pkg.name or "") == "openstarbound-sdks";
+              config.allowUnfreePredicate = pkg: (pkg.pname or pkg.name or "") == "asterbound-sdks";
             }
           )
         );

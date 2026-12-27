@@ -251,7 +251,7 @@ constexpr auto PACKET_REGISTRATIONS = std::to_array<PacketRegistration>(
      register_packet<SystemObjectSpawnPacket,
                      [](SystemObjectSpawnPacket& packet) -> Uuid& { return packet.uuid; }>(
          "SystemObjectSpawn"),
-     // OpenStarbound packets
+     // Asterbound extension packets
      register_packet<ReplaceTileListPacket>("ReplaceTileList"),
      register_packet<UpdateWorldTemplatePacket>("UpdateWorldTemplate"),
      register_packet<ClientCustomWorldRequest>("ClientCustomWorldRequest"),

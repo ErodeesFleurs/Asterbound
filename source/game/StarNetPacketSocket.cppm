@@ -69,7 +69,7 @@ struct PreparedPacketBatch {
     static constexpr std::size_t WORLD_CHUNK_BYTES = 512u << 10;
     static constexpr std::size_t WORLD_HEADER_BYTES = sizeof(std::uint64_t) + 1;
     static constexpr auto WORLD_TRANSFER_TIMEOUT = std::chrono::seconds(120);
-    // Private transport envelope, not a game packet or an Open protocol ID.
+    // Private transport envelope, not a game packet or an extension protocol ID.
     static constexpr PacketType WORLD_FRAGMENT = static_cast<PacketType>(254);
     struct EntryErrorTag {
         static constexpr std::string_view name() {

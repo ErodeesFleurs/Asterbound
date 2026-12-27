@@ -1,6 +1,6 @@
 # animation
 
-[JSON reference](../README.md#openstarbound-compatible-extensions) · [Base format](../animation.md) · [Modding guide](../../modding.md)
+[JSON reference](../README.md#asterbound-extensions) · [Base format](../animation.md) · [Modding guide](../../modding.md)
 
 This page documents extensions to the [base animation format](../animation.md).
 
@@ -9,7 +9,7 @@ Changes that introduce new animator behavior require a `version` field at the ro
 | Animator format | `version` |
 | --- | --- |
 | Retail Starbound | `0` |
-| Asterbound (OpenStarbound-compatible extensions) | `1` |
+| Asterbound | `1` |
 
 ## includes
 

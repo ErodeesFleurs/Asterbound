@@ -4517,8 +4517,8 @@ UniverseServer::accept_connection_(ContentSnapshot const& content, UniverseConne
                 peerVersion = LEGACY_VERSION;
         }
         if (*latest && peerVersion < OPEN_PROTOCOL_VERSION)
-            return fail(Star::format("OpenStarbound protocol {} or later is required.\nAsterbound "
-                                     "v{}, Source ID: {}...",
+            return fail(Star::format("Asterbound extension protocol {} or later is required.\n"
+                                     "Asterbound v{}, Source ID: {}...",
                                      OPEN_PROTOCOL_VERSION, PRODUCT_VERSION,
                                      SOURCE_IDENTIFIER.substr(0, 8)));
         if (!speciesShips_.contains(connect->shipSpecies))
@@ -4622,7 +4622,7 @@ UniverseServer::accept_connection_(ContentSnapshot const& content, UniverseConne
             }
         }
         NetCompatibilityRules rules(peerVersion, administrator);
-        connectionLog += Star::format(" (Open protocol {})", rules.version());
+        connectionLog += Star::format(" (extension protocol {})", rules.version());
         bool mainWorldBatch = false;
         if (!legacyClient && !rules.is_legacy() && connect->info) {
             auto capability = connect->info.get<bool>(STATUS_EFFECT_NAMES_CAPABILITY, false);

@@ -1,6 +1,6 @@
 # species
 
-[JSON reference](../README.md#openstarbound-compatible-extensions) · [Base format](../species.md) · [Modding guide](../../modding.md)
+[JSON reference](../README.md#asterbound-extensions) · [Base format](../species.md) · [Modding guide](../../modding.md)
 
 This page documents extensions to the [base species format](../species.md).
 

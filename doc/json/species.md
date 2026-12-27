@@ -1,6 +1,6 @@
 # species
 
-[JSON reference](README.md#base-formats) · [Extensions](openstarbound/species.md) · [Modding guide](../modding.md)
+[JSON reference](README.md#base-formats) · [Extensions](asterbound/species.md) · [Modding guide](../modding.md)
 
 Files with the `.species` extension define a humanoid species for players and NPCs.
 

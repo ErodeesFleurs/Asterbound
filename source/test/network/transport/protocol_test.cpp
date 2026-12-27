@@ -69,7 +69,7 @@ const GameTestRegistration LOCAL_LEGACY_HANDSHAKE(
                                ->client_state()
                                .net_compatibility_rules()
                                .supports_status_effect_names(),
-                      "force-legacy never enables negotiated Open protocol capabilities");
+                      "force-legacy never enables negotiated extension protocol capabilities");
         ASSERT_TRUE((*legacy)->close());
 
         auto config = fixture.root().configuration();
@@ -92,7 +92,7 @@ const GameTestRegistration LOCAL_LEGACY_HANDSHAKE(
         auto const& logged = errors.GetTestPartResult(0);
         EXPECT_EQ(logged.type(), testing::TestPartResult::kNonFatalFailure);
         EXPECT_TRUE(std::string_view(logged.message())
-                        .contains("UniverseClient: Join failed: OpenStarbound protocol"));
+                        .contains("UniverseClient: Join failed: Asterbound extension protocol"));
         ASSERT_FALSE(rejected);
         EXPECT_TRUE(std::string_view(rejected.error().what()).contains("or later is required"));
         auto current = TestUniverse::create(fixture.root(), Vec2U(100, 100));

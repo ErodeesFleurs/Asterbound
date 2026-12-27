@@ -2,7 +2,7 @@ include_guard(GLOBAL)
 include(FetchContent)
 
 set(lua_metadata "${CMAKE_CURRENT_LIST_DIR}/dependencies/lua.json")
-set(lua_patch "${CMAKE_CURRENT_LIST_DIR}/patches/lua-openstarbound.patch")
+set(lua_patch "${CMAKE_CURRENT_LIST_DIR}/patches/lua-asterbound.patch")
 set(lua_patch_script "${CMAKE_CURRENT_LIST_DIR}/StarPatchLua.cmake")
 set_property(
   DIRECTORY
@@ -71,6 +71,6 @@ if(NOT FETCHCONTENT_SOURCE_DIR_STAR_LUA)
     RESULT_VARIABLE lua_patch_result
   )
   if(NOT lua_patch_result EQUAL 0)
-    message(FATAL_ERROR "Applying the OpenStarbound Lua patch failed")
+    message(FATAL_ERROR "Applying the Asterbound Lua patch failed")
   endif()
 endif()
