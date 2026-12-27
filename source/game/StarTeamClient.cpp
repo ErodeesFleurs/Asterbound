@@ -143,6 +143,7 @@ import star.world_client;
 
 import star.client_context;
 import star.team_client;
+import star.team_manager;
 
 import star.algorithm;
 namespace Star {
@@ -347,7 +348,8 @@ std::expected<void, StarException> TeamClient::update() {
                     auto name = response.get<String>("inviterName");
                     if (!name)
                         return std::unexpected(std::move(name.error()));
-                    self.pendingInvitation_ = {*uuid, std::move(*name)};
+                    // Older servers can forward arbitrary inviter-supplied markup.
+                    self.pendingInvitation_ = {*uuid, team_invitation_name(*name, *uuid)};
                     self.hasPendingInvitation_ = true;
                     return {};
                 },

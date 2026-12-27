@@ -31,6 +31,8 @@ namespace Star {
 extern VersionNumber const TEAM_MANAGER_VERSION;
 class Root;
 
+String team_invitation_name(String const& name, Uuid const& inviter);
+
 class TeamManager {
 public:
     struct TeamMembership {
@@ -76,15 +78,6 @@ private:
         Map<Uuid, TeamMember> members;
     };
 
-    struct Invitation {
-        Invitation(Uuid const& inviter, String const& name)
-            : inviterUuid(inviter),
-              inviterName(name) {}
-
-        Uuid inviterUuid;
-        String inviterName;
-    };
-
     using InvitationTime =
         std::chrono::time_point<std::chrono::steady_clock, std::chrono::duration<double>>;
 
@@ -101,7 +94,8 @@ private:
     void purge_invitations_from_(Uuid const& playerUuid);
     void expire_polled_invitations_();
 
-    bool player_with_uuid_exists_(Uuid const& playerUuid) const;
+    std::optional<std::reference_wrapper<String const>>
+    connected_player_name_(Uuid const& playerUuid) const;
 
     Uuid create_team_(Uuid const& leaderUuid);
     bool add_to_team_(Uuid const& playerUuid, Uuid const& teamUuid);
@@ -111,7 +105,7 @@ private:
     std::recursive_mutex mutex_;
     Map<Uuid, Team> teams_;
     StringMap<List<Uuid>> connectedPlayers_;
-    Map<Uuid, Invitation> invitations_;
+    Map<Uuid, Uuid> invitations_;  // Invitee to inviter; never retain a supplied display name.
     // New grants append in polling order; a new invite revokes the old grant for that player.
     OrderedHashMap<Uuid, PolledInvitation> polledInvitations_;
 
@@ -146,4 +140,5 @@ export module star.team_manager;
 export namespace Star {
 using ::Star::TEAM_MANAGER_VERSION;
 using ::Star::TeamManager;
+using ::Star::team_invitation_name;
 }  // namespace Star

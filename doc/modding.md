@@ -123,6 +123,22 @@ pixels each have a 64 MiB limit; embedded JSON parsing is bounded to depth 256.
 Use matching capable clients and servers: vanilla and older clients cannot
 consume these paths.
 
+## Image directive limits
+
+Asterbound limits the images a directive chain actually builds, not the length
+of its text. Each intermediate image can be up to 16,384 pixels on either axis
+and 64 MiB (16,777,216 RGBA pixels). The chain has a shared processing budget
+of 134,217,728 pixel samples. Interpolation, border searches and multiple mask
+or blend inputs cost more than a plain pixel pass. A `?replace` palette is one
+pass regardless of its number of colors. When a nearest or bilinear scale and
+crop are fused, only the resulting window counts.
+
+Over-budget assets follow the normal missing-image policy. `image:process()`
+raises a Lua error and leaves its source intact. Text glyphs retain the last
+safe result under smaller limits (512 pixels per axis, 256 KiB, 4,194,304
+samples and an eight-pixel border radius). These limits do not apply to
+loading an unmodified sprite sheet.
+
 ## Dungeon inhabitants
 
 On newly generated terrestrial planets, ordinary persistent dungeon NPCs and

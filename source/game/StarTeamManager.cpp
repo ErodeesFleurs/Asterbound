@@ -83,6 +83,29 @@ authorize_team_caller(Json const& arguments, std::optional<Uuid> const& trustedC
 
 }  // namespace
 
+String team_invitation_name(String const& name, Uuid const& inviter) {
+    // The dialog opens without user input. Match both of the painter's command
+    // prefixes, not just the caret syntax used for player-name matching.
+    constexpr std::size_t MAX_NAME_BYTES = 256;
+    std::string_view remaining = name.utf8();
+    std::string plain;
+    while (auto command = text::find_next_command(remaining, 0, true)) {
+        if (command->begin > MAX_NAME_BYTES - plain.size())
+            return inviter.hex();
+        plain.append(remaining.substr(0, command->begin));
+        remaining.remove_prefix(command->end);
+    }
+    if (remaining.size() > MAX_NAME_BYTES - plain.size())
+        return inviter.hex();
+    plain.append(remaining);
+    std::erase_if(plain, [](unsigned char c) { return c < 0x20 || c == 0x7f; });
+    // Removing nested markup can join fragments into a new command.
+    if (plain.find_first_not_of(' ') == std::string::npos ||
+        text::find_next_command(plain, 0, true))
+        return inviter.hex();
+    return String(std::move(plain));
+}
+
 std::expected<std::shared_ptr<TeamManager>, StarException> TeamManager::create(Root& root) {
     auto config = root.configuration();
     if (!config)
@@ -174,7 +197,7 @@ void TeamManager::purge_invitations_for_(Uuid const& playerUuid) {
 
 void TeamManager::purge_invitations_from_(Uuid const& playerUuid) {
     Star::erase_if(invitations_, [playerUuid](auto const& invitation) {
-        return invitation.second.inviterUuid == playerUuid;
+        return invitation.second == playerUuid;
     });
     Star::erase_if(polledInvitations_, [playerUuid](auto const& polled) {
         return polled.second.inviterUuid == playerUuid;
@@ -193,12 +216,13 @@ void TeamManager::expire_polled_invitations_() {
         oldest = polledInvitations_.erase(oldest);
 }
 
-bool TeamManager::player_with_uuid_exists_(Uuid const& playerUuid) const {
-    for (auto const& p : connectedPlayers_) {
-        if (p.second.contains(playerUuid))
-            return true;
+std::optional<std::reference_wrapper<String const>>
+TeamManager::connected_player_name_(Uuid const& playerUuid) const {
+    for (auto const& [name, players] : connectedPlayers_) {
+        if (players.contains(playerUuid))
+            return std::cref(name);
     }
-    return false;
+    return {};
 }
 
 Uuid TeamManager::create_team_(Uuid const& leaderUuid) {
@@ -547,7 +571,6 @@ std::expected<Json, StarException> TeamManager::invite_(Json const& arguments,
         return Json("unauthorized");
 
     JsonArray invited;
-    std::optional<std::reference_wrapper<String const>> inviterName;
     for (auto&& entry : connectedPlayers_) {
         auto matches =
             text::strip_escape_codes(entry.first).starts_with(inviteeName, String::CaseInsensitive);
@@ -557,19 +580,7 @@ std::expected<Json, StarException> TeamManager::invite_(Json const& arguments,
             continue;
 
         for (auto const& inviteeUuid : entry.second) {
-            if (!inviterName) {
-                auto name = json_detail::string_field(arguments, "inviterName");
-                if (!name)
-                    return std::unexpected(std::move(name.error()));
-                inviterName = *name;
-            }
-
-            auto [position, inserted] =
-                invitations_.try_emplace(inviteeUuid, inviterUuid, inviterName->get());
-            if (!inserted) {
-                position->second.inviterUuid = inviterUuid;
-                position->second.inviterName = inviterName->get();
-            }
+            invitations_.insert_or_assign(inviteeUuid, inviterUuid);
             polledInvitations_.remove(inviteeUuid);
             invited.emplace_back(JsonArray{entry.first, inviteeUuid.hex()});
         }
@@ -606,13 +617,16 @@ TeamManager::poll_invitation_(Json const& arguments, std::optional<Uuid> const& 
 
     expire_polled_invitations_();
 
-    if (auto invite = invitations_.try_extract_value(playerUuid)) {
+    if (auto inviter = invitations_.try_extract_value(playerUuid)) {
+        auto name = connected_player_name_(*inviter);
+        if (!name)
+            return {};
         // Inserting the pending invitation revoked any grant for this player.
         InvitationTime polledAt = std::chrono::steady_clock::now();
-        polledInvitations_.try_emplace(playerUuid, invite->inviterUuid, polledAt);
+        polledInvitations_.try_emplace(playerUuid, *inviter, polledAt);
         JsonObject result;
-        result["inviterUuid"] = invite->inviterUuid.hex();
-        result["inviterName"] = std::move(invite->inviterName);
+        result["inviterUuid"] = inviter->hex();
+        result["inviterName"] = team_invitation_name(name->get(), *inviter);
         return Json(std::move(result));
     }
     return {};
@@ -650,7 +664,7 @@ TeamManager::accept_invitation_(Json const& arguments, std::optional<Uuid> const
     if (!*authorized)
         return Json("unauthorized");
 
-    if (!player_with_uuid_exists_(inviterUuid) || !player_with_uuid_exists_(inviteeUuid))
+    if (!connected_player_name_(inviterUuid) || !connected_player_name_(inviteeUuid))
         return Json("acceptInvitationFailed");
 
     expire_polled_invitations_();

@@ -233,13 +233,24 @@ const GameTestRegistration TEAM_POLL_CADENCE(
                              JsonObject{{"inviterUuid", inviter.hex()}, {"inviterName", "peer"}}));
         ASSERT_TRUE(team.update());
         ASSERT_TRUE(team.has_invitation_pending());
-        EXPECT_EQ(team.pull_invitation().first, inviter);
+        EXPECT_EQ(team.pull_invitation(), std::make_pair(inviter, String("peer")));
         team.force_update();
         ASSERT_TRUE(team.update());
         auto next = take_requests(**context);
         ASSERT_TRUE(next);
         ASSERT_EQ(next->size(), 1u);
         EXPECT_EQ(next->front().get<String>("handler"), "team.pollInvitation");
+
+        // A legacy server can relay rich text verbatim. Both painter prefixes
+        // must be gone before Lua can consume the invitation.
+        ASSERT_TRUE(reply_to(*rpc, next->front(),
+                             JsonObject{{"inviterUuid", inviter.hex()},
+                                        {"inviterName", "^directives=?scale=2;小"
+                                                        "\x1b" "backdirectives=?scale=2;星"}}));
+        ASSERT_TRUE(team.update());
+        ASSERT_TRUE(team.has_invitation_pending());
+        EXPECT_EQ(team.pull_invitation(), std::make_pair(inviter, String("小星")));
+        EXPECT_FALSE(team.has_invitation_pending());
     });
 
 const GameTestRegistration TEAM_RPC_RETIREMENT(
@@ -588,6 +599,36 @@ const GameTestRegistration TEAM_STATUS_SYNCHRONIZATION(
         ASSERT_TRUE(File::write_file(intervalPatch, intervalPath));
         ASSERT_TRUE((*root)->hot_reload());
         ASSERT_TRUE(team.update());
+    });
+
+const GameTestRegistration TEAM_INVITATION_DISPLAY(
+    "TeamManagerTest", "InvitationsDisplayOnlyTheConnectedCharactersPlainName",
+    [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto root = team_root(fixture, *directory);
+        ASSERT_TRUE(root) << root.error().what();
+        auto manager = server_team_manager(**root);
+        ASSERT_TRUE(manager) << manager.error().what();
+        TeamRpcPlayer sender(**manager, **root, "^green;星 Nova^reset;");
+        TeamRpcPlayer recipient(**manager, **root, "Recipient");
+        connect_team_players(**manager, {sender, recipient});
+        sender.name = "Different name";
+        send_team_invitation(sender, recipient);
+        expect_team_reply(recipient.poll(), JsonObject{{"inviterUuid", sender.uuid.hex()},
+                                                       {"inviterName", "星 Nova"}});
+        expect_team_reply(recipient.accept(sender), {});
+        EXPECT_TRUE((*manager)->get_team(sender.uuid));
+        EXPECT_EQ((*manager)->get_team(sender.uuid), (*manager)->get_team(recipient.uuid));
+
+        for (String const& name : {String("^red; \n"), String("^fo^red;nt=x;Name"),
+                                   String(std::string(257, 'a'))}) {
+            sender.name = name;
+            connect_team_players(**manager, {sender, recipient});
+            send_team_invitation(sender, recipient);
+            expect_team_reply(recipient.poll(), JsonObject{{"inviterUuid", sender.uuid.hex()},
+                                                           {"inviterName", sender.uuid.hex()}});
+        }
     });
 
 const GameTestRegistration TEAM_TRANSFER_AND_DISCONNECT(

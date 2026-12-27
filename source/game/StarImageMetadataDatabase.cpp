@@ -4,7 +4,7 @@ import star.rect;
 import star.thread;
 import star.list;
 import star.image_processing;
-import star.image_scaling;
+import star.image_operation_budget;
 import star.hash;
 import star.data_stream;
 import star.string_view;
@@ -155,6 +155,31 @@ AssetPath const& geometry_path(auto const& entry) {
 
 bool byte_image(Image const& image) {
     return image.bytes_per_pixel() == 3 || image.bytes_per_pixel() == 4;
+}
+
+// A sequential estimate is conservative: the actual optimizer can move colors
+// before an enlargement or produce just a cropped window. Let the asset loader
+// decide in those cases, including its normal placeholder and diagnostic policy.
+std::optional<std::pair<Vec2U, PixelFormat>>
+planned_layout(DirectivesGroup const& groups, Vec2U size, PixelFormat format) {
+    if (format == PixelFormat::RGB24)
+        format = PixelFormat::RGBA32;
+    else if (format == PixelFormat::BGR24)
+        format = PixelFormat::BGRA32;
+    ImageOperationBudget budget;
+    if (!budget.fits(size, bytes_per_pixel(format)))
+        return {};
+    for (auto const& directives : groups.list()) {
+        for (auto const& operation : directives.operations()) {
+            auto output = budget.plan(operation, size, bytes_per_pixel(format));
+            if (!output)
+                return {};
+            size = *output;
+            if (std::holds_alternative<BorderImageOperation>(operation))
+                format = PixelFormat::RGBA32;
+        }
+    }
+    return std::pair{size, format};
 }
 
 float occupancy_key_value(float value) {
@@ -327,11 +352,19 @@ auto ImageMetadataDatabase::cached_geometry_(Cache& cache, typename Cache::key_t
     lock.unlock();
     std::optional<Key> filtered;
     if (auto normalized = filter_processing_(path)) {
-        if constexpr (std::same_as<Key, SpacesEntry>)
-            filtered.emplace(std::move(*normalized), std::get<1>(key), std::get<2>(key),
-                             std::get<3>(key));
-        else
-            filtered = std::move(normalized);
+        // Dropping an alpha-neutral suffix must not turn a rejected request
+        // into a successful geometry cache hit for the cheaper prefix.
+        Assets::MediaTrace baseTrace;
+        auto base = cached_image_layout_({path.basePath, path.subPath, {}}, baseTrace);
+        if (base && planned_layout(path.directives, base->first, base->second)) {
+            if constexpr (std::same_as<Key, SpacesEntry>)
+                filtered.emplace(std::move(*normalized), std::get<1>(key), std::get<2>(key),
+                                 std::get<3>(key));
+            else
+                filtered = std::move(normalized);
+        }
+    }
+    if (filtered) {
         lock.lock();
         if (revision == cachedRevision_) {
             auto alias = cache.find_ref(*filtered);
@@ -432,63 +465,6 @@ std::optional<AssetPath> ImageMetadataDatabase::filter_processing_(AssetPath con
     return filtered;
 }
 
-namespace {
-template <typename T>
-concept size_neutral_operation =
-    std::same_as<T, NullImageOperation> || std::same_as<T, ErrorImageOperation> ||
-    std::same_as<T, HueShiftImageOperation> || std::same_as<T, SaturationShiftImageOperation> ||
-    std::same_as<T, BrightnessMultiplyImageOperation> ||
-    std::same_as<T, FadeToColorImageOperation> || std::same_as<T, ScanLinesImageOperation> ||
-    std::same_as<T, SetColorImageOperation> || std::same_as<T, ColorReplaceImageOperation> ||
-    std::same_as<T, AlphaMaskImageOperation> || std::same_as<T, BlendImageOperation> ||
-    std::same_as<T, MultiplyImageOperation> || std::same_as<T, FlipImageOperation>;
-
-struct ImageLayoutAdjust {
-    Vec2U size;
-    PixelFormat format;
-    bool needsCrop = false;
-
-    bool operator()(size_neutral_operation auto const&) const {
-        return !needsCrop;
-    }
-
-    bool operator()(BorderImageOperation const& border) {
-        if (needsCrop)
-            return false;
-        auto result = bordered_image_size(size, border.pixels);
-        if (!result)
-            return false;
-        size = *result;
-        format = PixelFormat::RGBA32;
-        return true;
-    }
-
-    bool operator()(ScaleImageOperation const& scale) {
-        if (needsCrop)
-            return false;
-        auto result = scaled_image_size(size, scale.scale, ImageScaleExtent::LegacyDirective);
-        if (!result)
-            return false;
-        size = *result;
-        // A fused byte-format scale/crop needs storage for the window only.
-        needsCrop = !Image::size_bytes(size, format);
-        return !needsCrop ||
-               (bytes_per_pixel(format) == 4 && scale.mode != ScaleImageOperation::Bicubic);
-    }
-
-    bool operator()(CropImageOperation const& crop) {
-        auto min = crop.subset.min(), max = crop.subset.max();
-        for (unsigned axis = 0; axis < 2; ++axis)
-            if (min[axis] < 0 || max[axis] < min[axis] ||
-                static_cast<unsigned>(max[axis]) > size[axis])
-                return false;
-        size = Vec2U(crop.subset.size());
-        needsCrop = false;
-        return Image::size_bytes(size, format).has_value();
-    }
-};
-}  // namespace
-
 auto ImageMetadataDatabase::calculate_image_size_(Assets const& assets, AssetPath const& path,
                                                   Assets::MediaTrace& trace) const
     -> std::expected<ImageLayout, StarException> {
@@ -536,18 +512,9 @@ auto ImageMetadataDatabase::calculate_image_size_(Assets const& assets, AssetPat
     }
     if (path.directives.empty())
         return ImageLayout{size, format};
-    if (format == PixelFormat::RGB24)
-        format = PixelFormat::RGBA32;
-    else if (format == PixelFormat::BGR24)
-        format = PixelFormat::BGRA32;
-    ImageLayoutAdjust adjust{size, format};
-    for (auto const& directives : path.directives.list())
-        for (auto const& operation : directives.operations())
-            if (!std::visit(adjust, operation))
-                return fallback();
-    if (adjust.needsCrop)
-        return fallback();
-    return ImageLayout{adjust.size, adjust.format};
+    if (auto layout = planned_layout(path.directives, size, format))
+        return *layout;
+    return fallback();
 }
 
 }  // namespace Star

@@ -113,6 +113,67 @@ TEST(ImageDirectivePipelineTest, ColorTerminatorDoesNotTruncateFollowingDirectiv
     }
 }
 
+TEST(ImageDirectivePipelineTest, LongOutfitPalettePreservesAllAddressesAndHiddenColors) {
+    Image source(256, 256);
+    std::string expression = "?replace";
+    expression.reserve(expression.size() + 65536 * 18);
+    for (unsigned y = 0; y < 256; ++y) {
+        for (unsigned x = 0; x < 256; ++x) {
+            source.set32(x, y, Vec4B(0, x, y, 255));
+            std::format_to(std::back_inserter(expression), ";00{:02x}{:02x}ff={:02x}80{:02x}{:02x}",
+                           x, y, y, 255 - x, x);
+        }
+    }
+    DirectivesGroup group{String(std::move(expression))};
+    auto outfit = group.apply_new_image(source);
+    ASSERT_TRUE(outfit) << outfit.error().what();
+    ASSERT_EQ(outfit->size(), source.size());
+    for (unsigned y = 0; y < 256; ++y)
+        for (unsigned x = 0; x < 256; ++x)
+            ASSERT_EQ(outfit->get32(x, y), Vec4B(y, 128, 255 - x, x)) << x << "," << y;
+}
+
+TEST(ImageDirectivePipelineTest, LimitsAllocatedWindowsNotVirtualScaleOrSourcePalette) {
+    auto source = Image::filled(Vec2U(1, 1), Vec4B(11, 22, 33, 255));
+    auto row = DirectivesGroup(String("?scalenearest=16384;1")).apply_new_image(source);
+    ASSERT_TRUE(row);
+    EXPECT_EQ(row->size(), Vec2U(16384, 1));
+    EXPECT_EQ(row->get32(16383, 0), source.get32(0, 0));
+    for (std::string_view text : {"?scalenearest=16385;1", "?scale=4097;4096",
+                                  "?scalebicubic=3000?crop=0;0;1;1", "?outline=64;ffffff",
+                                  "?scale=20000;1?crop=0;0;16385;1"}) {
+        auto rejected = DirectivesGroup(String(text)).apply_new_image(source);
+        ASSERT_FALSE(rejected) << text;
+        EXPECT_TRUE(rejected.error().is<ImageOperationException>()) << text;
+    }
+    DirectivesGroup cropped(String("?scalenearest=1000000?replace;0b1621=123456"));
+    cropped.append(Directives("?crop=50;50;52;53"));
+    auto window = cropped.apply_new_image(source);
+    ASSERT_TRUE(window) << window.error().what();
+    expect_directive_image(*window, Image::filled(Vec2U(2, 3), Vec4B(18, 52, 86, 255)));
+    EXPECT_EQ(source.get32(0, 0), Vec4B(11, 22, 33, 255));
+}
+
+TEST(ImageDirectivePipelineTest, BudgetSpansGroupsAndPreservesSuccessfulPrefix) {
+    auto image = Image::filled(Vec2U(256, 256), Vec4B(10, 20, 30, 255));
+    auto tile = Image::filled(Vec2U(1, 1), Vec4B(255, 255, 255, 255));
+    // Charge a full reference pass, but place the tiny references out of bounds
+    // so that the regression fixture needs no expensive pixel loop.
+    std::string blends = "?blendmult=tile";
+    for (unsigned i = 1; i < 2048; ++i)
+        blends += "+tile";
+    blends += ";512;512";
+    DirectivesGroup group{String(std::move(blends))};
+    group.append(Directives("?setcolor=ff0000?multiply=fff"));
+    auto applied = group.apply_existing_image(image, [&](String const&) { return std::cref(tile); });
+    ASSERT_FALSE(applied);
+    EXPECT_EQ(applied.error().diagnostic_summary()->directiveGroup, 1u);
+    EXPECT_EQ(applied.error().diagnostic_summary()->operation, "setcolor");
+    EXPECT_EQ(image.get32(0, 0), Vec4B(10, 20, 30, 255));
+    ASSERT_TRUE(DirectivesGroup(String("?setcolor=ff0000")).apply_existing_image(image));
+    EXPECT_EQ(image.get32(0, 0), Vec4B(255, 0, 0, 255));
+}
+
 TEST(ImageDirectivePipelineTest, GeneratedEquipmentCanAddressEveryPixelByItsLegacyColor) {
     // This encoding constructs a 22x22 lookup table from one pixel. The RGB
     // under alpha zero in the border is data, not padding or a visible color.

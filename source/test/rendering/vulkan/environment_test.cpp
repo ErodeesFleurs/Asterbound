@@ -6,6 +6,7 @@ import star.assets;
 import star.asset_path;
 import star.buffer;
 import star.byte_array;
+import star.directives;
 import star.file;
 import star.font;
 import star.font_texture_group;
@@ -1058,6 +1059,46 @@ TEST_F(VulkanRendererRegression, ThreadedFailedGlyphPreservesEarlierDrawsAndText
     EXPECT_EQ(green[0], 0);
     EXPECT_GT(green[1], 0);
     EXPECT_EQ(green[2], 0);
+}
+
+TEST_F(VulkanRendererRegression, GlyphGrowthStopsAtTheLastSafeBitmap) {
+    TileTestAssets fixture;
+    auto root = fixture.open_root();
+    auto library = checked(FontLibrary::create());
+    auto face =
+        checked(Font::load(library, String(STAR_BUNDLED_FONTS "/font/spacemono/spacemono.woff2")));
+    FontTextureGroup group(*root, checked(renderer->create_texture_group(TextureGroupSize::Small)));
+    FontTextureGroup::FontSet fonts;
+    checked(fonts.insert_or_assign("mono", face));
+    checked(group.replace_fonts(std::move(fonts), "mono", "", ""));
+    checked(renderer->start_frame());
+    select("internal");
+    auto glyph = [&](String const& syntax) {
+        Directives directives(syntax);
+        return checked(group.glyph_texture(U'A', 24, std::cref(directives),
+                                           GlyphDirectivePolicy::Text)).get().texture;
+    };
+    auto plain = glyph("");
+    auto doubled = glyph("?scalenearest=2");
+    ASSERT_TRUE(plain && doubled);
+    EXPECT_EQ(doubled->size(), plain->size() * 2u);
+    auto limited = glyph("?scalenearest=2?scale=16?scalenearest=0.5");
+    ASSERT_TRUE(limited);
+    EXPECT_EQ(limited->size(), doubled->size());
+    EXPECT_EQ(glyph("?scalebicubic=64;1")->size(), plain->size());
+    EXPECT_EQ(glyph("?border=9;ff0000")->size(), plain->size());
+    EXPECT_EQ(glyph("?border=1;ff0000")->size(), plain->size() + Vec2U::filled(2));
+    renderer->render(RenderQuad(doubled, Vec2F(4, 8), 1.f, Vec4B::filled(255), 0.f));
+    renderer->render(RenderQuad(limited, Vec2F(4 + WIDTH / 2, 8), 1.f, Vec4B::filled(255), 0.f));
+    auto frame = pixels();
+    bool visible = false;
+    for (unsigned y = 0; y < HEIGHT; ++y)
+        for (unsigned x = 0; x < WIDTH / 2; ++x) {
+            auto pixel = frame[y * WIDTH + x];
+            visible |= pixel[0] != 0;
+            EXPECT_EQ(pixel, frame[y * WIDTH + x + WIDTH / 2]);
+        }
+    EXPECT_TRUE(visible);
 }
 
 TEST_F(VulkanRendererRegression, GlyphCacheTracksCoverageAndSkipsEmptyBitmaps) {

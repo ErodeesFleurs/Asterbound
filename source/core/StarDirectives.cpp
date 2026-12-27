@@ -6,6 +6,7 @@ import star.json;
 import star.xx_hash;
 import star.list;
 import star.image_processing;
+import star.image_operation_budget;
 import star.data_stream;
 import star.string_view;
 import star.directives;
@@ -461,6 +462,8 @@ DirectivesGroup::apply_new_image(Image const& image, ImageReferenceCallback refC
                     // Exactly the in-place optimizer's safe reorder, seeded from the
                     // original source instead of first copying all of its pixels.
                     [[maybe_unused]] auto operationCallback = refCallback;
+                    if (!ImageOperationBudget{}.fits(Vec2U(crop.subset.size()), 4))
+                        return std::unexpected(ImageOperationBudget::error());
                     auto cropped = image.sub_image(Vec2U(min), Vec2U(crop.subset.size()));
                     if (!cropped)
                         return std::unexpected(std::move(cropped.error()));
@@ -485,8 +488,12 @@ DirectivesGroup::apply_new_image(Image const& image, ImageReferenceCallback refC
                 break;
         }
     }
-    if (!result)
+    if (!result) {
+        if (!operations.empty() &&
+            !ImageOperationBudget{}.fits(image.size(), image.bytes_per_pixel()))
+            return std::unexpected(ImageOperationBudget::error());
         result.emplace(image);
+    }
     auto applied = apply_image_sequence(owners ? *owners : directives_, operations, *result,
                                         std::move(refCallback));
     if (!applied)

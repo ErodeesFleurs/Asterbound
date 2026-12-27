@@ -16,6 +16,7 @@ import star.thread;
 import star.io_device;
 import star.list;
 import star.image_processing;
+import star.image_operation_budget;
 import star.hash;
 import star.data_stream;
 import star.string_view;
@@ -115,6 +116,9 @@ std::expected<LuaMethods<Image>, StarException> LuaUserDataMethods<Image>::make(
                 .register_method("process",
                                  [](Image& image, LuaEngine& engine, String const& directives)
                                      -> std::expected<Image, StarException> {
+                                     if (!ImageOperationBudget{}.fits(image.size(),
+                                                                      image.bytes_per_pixel()))
+                                         return std::unexpected(ImageOperationBudget::error());
                                      List<std::shared_ptr<Image const>> resolvedImages;
                                      return process_image_operations(
                                          parse_image_operations(directives), image,

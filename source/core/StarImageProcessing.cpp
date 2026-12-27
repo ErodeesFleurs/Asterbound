@@ -5,6 +5,7 @@ import star.json;
 import star.list;
 import star.rect;
 import star.image_processing;
+import star.image_operation_budget;
 import star.lexical_cast;
 import star.color;
 import star.image;
@@ -900,15 +901,70 @@ std::expected<Vec2U, StarException> bordered_image_size(Vec2U const& size, unsig
 std::expected<void, StarException> process_image_operation(ImageOperation const& operation,
                                                            Image& image,
                                                            ImageReferenceCallback refCallback) {
+    return ImageOperationBudget{}.apply(operation, image, std::move(refCallback));
+}
+
+std::expected<Vec2U, StarException>
+ImageOperationBudget::plan(ImageOperation const& operation, Vec2U size, unsigned bytesPerPixel) {
+    std::uint64_t samples = 1;
+    if (std::holds_alternative<ScaleImageOperation>(operation)) {
+        auto const& scale = std::get<ScaleImageOperation>(operation);
+        auto factor = scale.scale;
+        if (factor[0] < 0 || factor[1] < 0)
+            factor = factor.piecewise_max(Vec2F::filled(0.f));
+        auto output = scaled_image_size(size, factor, ImageScaleExtent::LegacyDirective);
+        if (!output)
+            return std::unexpected(std::move(output.error()));
+        size = *output;
+        samples = scale_samples(scale.mode);
+    } else if (std::holds_alternative<BorderImageOperation>(operation)) {
+        auto radius = std::get<BorderImageOperation>(operation).pixels;
+        auto output = bordered_image_size(size, radius);
+        if (!output)
+            return std::unexpected(std::move(output.error()));
+        if (glyph_ && radius > 8) {
+            exhausted_ = true;
+            return std::unexpected(error());
+        }
+        size = *output;
+        bytesPerPixel = 4;
+        auto diameter = 2 * std::uint64_t(radius) + 1;
+        samples = diameter * diameter;
+    } else if (std::holds_alternative<CropImageOperation>(operation)) {
+        auto const& crop = std::get<CropImageOperation>(operation).subset;
+        auto min = crop.min(), max = crop.max();
+        for (unsigned axis = 0; axis < 2; ++axis)
+            if (min[axis] < 0 || max[axis] < min[axis] || unsigned(max[axis]) > size[axis])
+                return std::unexpected(
+                    ImageException(Star::format("invalid crop window from {} to {}", min, max)));
+        size = Vec2U(max - min);
+    } else if (std::holds_alternative<AlphaMaskImageOperation>(operation)) {
+        samples = std::get<AlphaMaskImageOperation>(operation).maskImages.size();
+    } else if (std::holds_alternative<BlendImageOperation>(operation)) {
+        samples = std::get<BlendImageOperation>(operation).blendImages.size();
+    }
+    if (!charge(size, bytesPerPixel, samples))
+        return std::unexpected(error());
+    return size;
+}
+
+std::expected<void, StarException> ImageOperationBudget::apply(ImageOperation const& operation,
+                                                              Image& image,
+                                                              ImageReferenceCallback refCallback) {
     if (auto error = (std::holds_alternative<ErrorImageOperation>(operation)
                           ? std::optional{std::cref(std::get<ErrorImageOperation>(operation))}
                           : std::nullopt))
         return std::unexpected(error->get().cause);
     if (image.bytes_per_pixel() == 3) {
+        if (!fits(image.size(), 4))
+            return std::unexpected(error());
         // Convert to an image format that has alpha so certain operations function properly
         image = image.convert(image.pixel_format() == PixelFormat::BGR24 ? PixelFormat::BGRA32
                                                                          : PixelFormat::RGBA32);
     }
+    auto output = plan(operation, image.size(), image.bytes_per_pixel());
+    if (!output)
+        return std::unexpected(std::move(output.error()));
     if (auto op = (std::holds_alternative<HueShiftImageOperation>(operation)
                        ? std::optional{std::cref(std::get<HueShiftImageOperation>(operation))}
                        : std::nullopt)) {
@@ -1077,10 +1133,7 @@ std::expected<void, StarException> process_image_operation(ImageOperation const&
     } else if (auto op = (std::holds_alternative<BorderImageOperation>(operation)
                               ? std::optional{std::cref(std::get<BorderImageOperation>(operation))}
                               : std::nullopt)) {
-        auto borderSize = bordered_image_size(image.size(), op->get().pixels);
-        if (!borderSize)
-            return std::unexpected(std::move(borderSize.error()));
-        Image borderImage(*borderSize, PixelFormat::RGBA32);
+        Image borderImage(*output, PixelFormat::RGBA32);
         auto copied = borderImage.copy_into(Vec2U::filled(op->get().pixels), image);
         if (!copied)
             return std::unexpected(std::move(copied.error()));
@@ -1172,13 +1225,7 @@ std::expected<void, StarException> process_image_operation(ImageOperation const&
     } else if (auto op = (std::holds_alternative<CropImageOperation>(operation)
                               ? std::optional{std::cref(std::get<CropImageOperation>(operation))}
                               : std::nullopt)) {
-        auto min = op->get().subset.min(), max = op->get().subset.max();
-        // Check signed endpoints before subtraction; even two representable
-        // endpoints can describe an invalid span wider than INT_MAX.
-        if (min[0] < 0 || min[1] < 0 || max[0] < min[0] || max[1] < min[1])
-            return std::unexpected(
-                ImageException(Star::format("invalid crop window from {} to {}", min, max)));
-        auto cropped = image.sub_image(Vec2U(min), Vec2U(max - min));
+        auto cropped = image.sub_image(Vec2U(op->get().subset.min()), *output);
         if (!cropped)
             return std::unexpected(std::move(cropped.error()));
         image = std::move(*cropped);
@@ -1253,12 +1300,17 @@ static bool crop_shrinks(CropImageOperation const& crop, Image const& image) {
 }
 
 static std::expected<bool, StarException>
-process_scale_crop(ScaleImageOperation const& scale, CropImageOperation const& crop, Image& image) {
+process_scale_crop(ScaleImageOperation const& scale, CropImageOperation const& crop, Image& image,
+                   ImageOperationBudget& budget) {
     constexpr auto POLICY = ImageScaleExtent::LegacyDirective;
     // Leave invalid crops/scales and float formats to the sequential error path.
     if (!has_byte_pixels(image) || scale.mode == ScaleImageOperation::Bicubic ||
         !scaled_crop_fits(image, scale.scale, crop.subset, POLICY))
         return false;
+    auto samples = ImageOperationBudget::scale_samples(scale.mode);
+    if (!budget.charge(Vec2U(crop.subset.size()), 4, samples) ||
+        (image.bytes_per_pixel() == 3 && !budget.fits(image.size(), 4)))
+        return std::unexpected(ImageOperationBudget::error());
     if (image.bytes_per_pixel() == 3)
         image = image.convert(image.pixel_format() == PixelFormat::BGR24 ? PixelFormat::BGRA32
                                                                          : PixelFormat::RGBA32);
@@ -1312,18 +1364,21 @@ struct OperationFailure {
 template <image_operation_accessor OperationAt>
 static std::expected<void, OperationFailure>
 process_color_segment(std::size_t begin, std::size_t end, OperationAt& operationAt, Image& image,
-                      ImageReferenceCallback const& refCallback) {
+                      ImageReferenceCallback const& refCallback, ImageOperationBudget& budget) {
     for (auto i = begin; i < end;) {
         auto limit = i;
         while (limit < end && is_separable_color_operation(operationAt(limit)))
             ++limit;
         if (limit - i < 2 || !has_byte_pixels(image)) {
-            auto processed = process_image_operation(operationAt(i), image, refCallback);
+            auto processed = budget.apply(operationAt(i), image, refCallback);
             if (!processed)
                 return std::unexpected(OperationFailure{i, std::move(processed.error())});
             ++i;
             continue;
         }
+        // The composed table makes one image pass, regardless of the number of colors.
+        if (!budget.charge(image.size(), 4))
+            return std::unexpected(OperationFailure{i, ImageOperationBudget::error()});
         if (image.bytes_per_pixel() == 3)
             image = image.convert(image.pixel_format() == PixelFormat::BGR24 ? PixelFormat::BGRA32
                                                                              : PixelFormat::RGBA32);
@@ -1387,6 +1442,7 @@ template <image_operation_accessor OperationAt>
 static std::expected<void, OperationFailure>
 process_image_operation_sequence(std::size_t count, OperationAt operationAt, Image& image,
                                  ImageReferenceCallback const& refCallback) {
+    ImageOperationBudget budget;
     std::optional<std::reference_wrapper<ColorReplaceImageOperation const>> settled;
     PixelRect changed;
     bool sawBlend = false;
@@ -1395,6 +1451,8 @@ process_image_operation_sequence(std::size_t count, OperationAt operationAt, Ima
 
         if (std::holds_alternative<BlendImageOperation>(operation) && settled) {
             auto const& blend = std::get<BlendImageOperation>(operation);
+            if (!budget.charge(image.size(), 4, blend.blendImages.size()))
+                return std::unexpected(OperationFailure{i, ImageOperationBudget::error()});
             // Match process_image_operation's per-operation callback value semantics.
             auto operationCallback = refCallback;
             auto blended = apply_blend(blend, image, operationCallback);
@@ -1414,6 +1472,8 @@ process_image_operation_sequence(std::size_t count, OperationAt operationAt, Ima
                                      settled->get().colorReplaceMap) &&
             replace_settles(replace->get().colorReplaceMap)) {
             // Outside the consecutive blends' union there are no keys left to replace.
+            if (!budget.charge(image.size(), 4))
+                return std::unexpected(OperationFailure{i, ImageOperationBudget::error()});
             replace_colors(replace->get().colorReplaceMap, image, changed);
             settled = replace;
             changed = {};
@@ -1438,17 +1498,18 @@ process_image_operation_sequence(std::size_t count, OperationAt operationAt, Ima
                                            std::get<CropImageOperation>(operationAt(end)))}
                                      : std::nullopt);
                     crop && crop_shrinks(crop->get(), image)) {
-                    auto cropped = process_image_operation(operationAt(end), image, refCallback);
+                    auto cropped = budget.apply(operationAt(end), image, refCallback);
                     if (!cropped)
                         return std::unexpected(OperationFailure{end, std::move(cropped.error())});
-                    auto processed = process_color_segment(i, end, operationAt, image, refCallback);
+                    auto processed =
+                        process_color_segment(i, end, operationAt, image, refCallback, budget);
                     if (!processed)
                         return std::unexpected(std::move(processed.error()));
                     i = end + 1;
                     continue;
                 }
             }
-            auto processed = process_color_segment(i, end, operationAt, image, refCallback);
+            auto processed = process_color_segment(i, end, operationAt, image, refCallback, budget);
             if (!processed)
                 return std::unexpected(std::move(processed.error()));
             // Only a successfully applied final replace establishes the settled invariant.
@@ -1469,13 +1530,14 @@ process_image_operation_sequence(std::size_t count, OperationAt operationAt, Ima
             while (end < count && is_per_pixel_color_operation(operationAt(end)))
                 ++end;
             if (end > i + 1 && scale_enlarges_by_copying(scale, image)) {
-                auto processed = process_color_segment(i + 1, end, operationAt, image, refCallback);
+                auto processed =
+                    process_color_segment(i + 1, end, operationAt, image, refCallback, budget);
                 if (!processed)
                     return std::unexpected(std::move(processed.error()));
                 if (end < count) {
                     if (std::holds_alternative<CropImageOperation>(operationAt(end))) {
                         auto const& crop = std::get<CropImageOperation>(operationAt(end));
-                        auto fused = process_scale_crop(scale, crop, image);
+                        auto fused = process_scale_crop(scale, crop, image, budget);
                         if (!fused)
                             return std::unexpected(OperationFailure{i, std::move(fused.error())});
                         if (*fused) {
@@ -1484,7 +1546,7 @@ process_image_operation_sequence(std::size_t count, OperationAt operationAt, Ima
                         }
                     }
                 }
-                auto scaled = process_image_operation(operation, image, refCallback);
+                auto scaled = budget.apply(operation, image, refCallback);
                 if (!scaled)
                     return std::unexpected(OperationFailure{i, std::move(scaled.error())});
                 i = end;
@@ -1493,7 +1555,7 @@ process_image_operation_sequence(std::size_t count, OperationAt operationAt, Ima
             if (i + 1 < count) {
                 if (std::holds_alternative<CropImageOperation>(operationAt(i + 1))) {
                     auto const& crop = std::get<CropImageOperation>(operationAt(i + 1));
-                    auto fused = process_scale_crop(scale, crop, image);
+                    auto fused = process_scale_crop(scale, crop, image, budget);
                     if (!fused)
                         return std::unexpected(OperationFailure{i, std::move(fused.error())});
                     if (*fused) {
@@ -1503,7 +1565,7 @@ process_image_operation_sequence(std::size_t count, OperationAt operationAt, Ima
                 }
             }
         }
-        auto processed = process_image_operation(operation, image, refCallback);
+        auto processed = budget.apply(operation, image, refCallback);
         if (!processed)
             return std::unexpected(OperationFailure{i, std::move(processed.error())});
         ++i;

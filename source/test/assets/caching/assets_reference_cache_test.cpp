@@ -156,6 +156,45 @@ const GameTestRegistration ASSETS_CACHE_RETIRE_BATCHES(
         EXPECT_EQ(cache.cache_usage().jsonBytes, 0u);
     });
 
+const GameTestRegistration METADATA_DIRECTIVE_BUDGET(
+    "ImageMetadataTest", "BudgetMatchesLoadedPixelsWithAndWithoutPlaceholder",
+    [](GameTest& fixture) {
+        for (bool fallback : {false, true}) {
+            TestDirectory directory(fixture.root().random());
+            ASSERT_TRUE(directory);
+            ASSERT_TRUE(write_reference_cache_assets(fixture, *directory));
+            auto settings = private_root_settings(fixture.root_settings(), *directory);
+            settings.assetDirectories.clear();
+            settings.assetSources = {*directory};
+            settings.assetsSettings.missingImage = {};
+            if (fallback)
+                settings.assetsSettings.missingImage = "/ordinary.png";
+            auto root = Root::create(std::move(settings));
+            ASSERT_TRUE(root) << root.error().what();
+            auto assets = (*root)->assets();
+            ASSERT_TRUE(assets);
+            ImageMetadataDatabase metadata((*root)->content(), (*root)->presentation_random());
+            AssetPath cropped("/base.png?scale=1000000?crop=10;10;13;14");
+            EXPECT_EQ(metadata.image_size(cropped), Vec2U(3, 4));
+            AssetPath rejected("/base.png?scalenearest=128;1?scale=65;1?setcolor=112233");
+            for (int pass = 0; pass < 2; ++pass) {
+                auto size = metadata.image_size(rejected);
+                auto region = metadata.non_empty_region(rejected);
+                auto image = (*assets)->image(rejected);
+                if (fallback) {
+                    ASSERT_TRUE(image);
+                    EXPECT_EQ((*image)->get32(0, 0), Vec4B(0, 0, 255, 255));
+                    EXPECT_EQ(size, Vec2U(1, 1));
+                    EXPECT_EQ(region, RectU::with_size({0, 0}, {1, 1}));
+                } else {
+                    EXPECT_FALSE(size);
+                    EXPECT_FALSE(region);
+                    EXPECT_FALSE(image);
+                }
+            }
+        }
+    });
+
 const GameTestRegistration METADATA_DIRECTIVE_ALPHA(
     "ImageMetadataTest", "DirectiveAlphaMatchesLoadedPixels", [](GameTest& fixture) {
         TestDirectory directory(fixture.root().random());

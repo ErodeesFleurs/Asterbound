@@ -130,6 +130,7 @@ target_sources(
         StarBuffer.cppm
         StarDirectives.cppm
         StarEncode.cppm
+        StarImageOperationBudget.cppm
         StarImageProcessing.cppm
         StarLockFile.cppm
         StarPerlin.cppm

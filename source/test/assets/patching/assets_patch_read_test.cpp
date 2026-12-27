@@ -841,6 +841,28 @@ const GameTestRegistration ASSETS_REMOVED_LOOSE_IMAGE_LUA_PATCH(
         EXPECT_EQ(*right, (Vec4B{255, 0, 0, 255}));
     });
 
+const GameTestRegistration ASSETS_IMAGE_LUA_BUDGET(
+    "AssetsPatchReadTest", "ImageProcessRejectsOverBudgetAndKeepsTheSource",
+    [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        ASSERT_TRUE(write_image_patch_fixture(fixture, *directory, R"lua(
+            function patch(image)
+              local ok = pcall(function() image:process("?setcolor=00ff00?scale=9000;1") end)
+              assert(not ok)
+              return image:process("?scalenearest=1000000?crop=0;0;2;1")
+            end
+        )lua"));
+        Logger logger;
+        auto assets = patch_test_assets(fixture, *directory, logger);
+        ASSERT_TRUE(assets);
+        auto loaded = (*assets)->image("/target.png");
+        ASSERT_TRUE(loaded) << loaded.error().what();
+        ASSERT_EQ((*loaded)->size(), Vec2U(2, 1));
+        EXPECT_EQ((*loaded)->get32(0, 0), Vec4B(255, 0, 0, 255));
+        EXPECT_EQ((*loaded)->get32(1, 0), Vec4B(255, 0, 0, 255));
+    });
+
 const GameTestRegistration ASSETS_IMAGE_LUA_PATCH_ERRORS(
     "AssetsPatchReadTest", "ImageLuaSyntaxAndRuntimeErrorsRemainFailures", [](GameTest& fixture) {
         for (String const& patch :

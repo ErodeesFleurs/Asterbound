@@ -267,6 +267,9 @@ window-owned, and network/RPC membership and permission decisions remain native.
 * `team.hasInvitationPending()` is a nondestructive boolean query.
 * `team.pullInvitation()` consumes the pending flag and returns `{uuid, name}`
   for the inviter, or nil when none is pending. It does not accept or decline.
+  `name` is plain text, not a formatted player name. Asterbound servers use
+  the connected character's name. The client shows the inviter's UUID if the
+  stripped name is blank, still contains commands, or exceeds 256 UTF-8 bytes.
 * `team.acceptInvitation(inviterUuid)` submits the native acceptance RPC; it
   does not consume another pending invitation or synchronously confirm membership.
 * `team.invitePlayer(name)` submits the native invitation operation.

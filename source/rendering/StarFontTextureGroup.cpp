@@ -7,6 +7,7 @@ import star.ref_ptr;
 import star.renderer;
 import star.resource_budget;
 import star.image_processing;
+import star.image_operation_budget;
 import star.directives;
 import star.font_texture_group;
 import star.logging;
@@ -34,16 +35,17 @@ constexpr bool is_emoji_candidate(String::Char c) {
            (c >= 0x1F900 && c <= 0x1F9FF);    // Supplemental symbols and pictographs
 }
 
-std::expected<void, StarException> process_glyph_operation(ImageOperation const& operation,
+std::expected<void, StarException> process_glyph_operation(ImageOperationBudget& budget,
+                                                           ImageOperation const& operation,
                                                            Image& image,
                                                            GlyphDirectivePolicy policy) {
     if (policy == GlyphDirectivePolicy::Text &&
         std::holds_alternative<BorderImageOperation>(operation)) {
         auto border = std::get<BorderImageOperation>(operation);
         border.includeTransparent = true;
-        return process_image_operation(border, image);
+        return budget.apply(border, image);
     }
-    return process_image_operation(operation, image);
+    return budget.apply(operation, image);
 }
 }  // namespace
 
@@ -254,6 +256,7 @@ std::expected<void, StarException> FontTextureGroup::apply_glyph_directives_(Gly
                                                                              RenderedGlyph& glyph) {
     auto const& directives = key.directives;
     bool broken = false;
+    ImageOperationBudget budget(ImageOperationBudget::Target::Glyph);
     for (auto const& entry : directives.entries()) {
         auto const& operation = directives.entry_operation(entry);
         if (std::holds_alternative<ErrorImageOperation>(operation)) {
@@ -268,7 +271,9 @@ std::expected<void, StarException> FontTextureGroup::apply_glyph_directives_(Gly
             broken = true;
             continue;
         }
-        auto processed = process_glyph_operation(operation, glyph.image, key.policy);
+        auto processed = process_glyph_operation(budget, operation, glyph.image, key.policy);
+        if (budget.exhausted())
+            break;  // Keep the safe prefix; later operations assume the skipped geometry.
         if (!processed) {
             broken = true;
             auto character = String::create(key.c);
