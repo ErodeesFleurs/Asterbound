@@ -69,10 +69,13 @@ std::expected<void, StarException> ButtonWidget::Defaults::load_(GuiContext& con
     auto config = (*assets)->json("/interface.config");
     if (!config)
         return std::unexpected(std::move(config.error()));
-    static constexpr auto STYLE = json_read_schema(
-        json_fields::read_required("buttonPressedOffset", &Defaults::pressedOffset_),
-        json_fields::read_required("buttonTextStyle", &Defaults::textStyle_,
-                                   [](Json const& value) { return TextStyle::create(value); }));
+    static constexpr auto STYLE =
+        json_read_schema(json_fields::read_required("buttonPressedOffset",
+                                                    &Defaults::pressedOffset_),
+                         json_fields::read_required("buttonTextStyle", &Defaults::textStyle_,
+                                                    [](Json const& value) {
+                                                        return TextStyle::create(value);
+                                                    }));
     if (auto read = STYLE.read_into(*config, *this); !read)
         return read;
     auto sounds = std::make_shared<Sounds>();
@@ -597,8 +600,8 @@ std::expected<void, StarException> ButtonWidget::update_size_(ImageUpdate normal
     // Stage generated paths as well as bounds: a failure in either state must
     // leave the previous images and revision intact so the next draw retries.
     Vec2U bounds{};
-    for (auto state : {std::ref(normal), std::ref(selected)}) {
-        auto& change = state.get();
+    for (bool checked : {false, true}) {
+        auto& change = checked ? selected : normal;
         auto& paths = change.paths;
         if (change.automatic && (paths.disabled.empty() || revision != imageRevision_)) {
             auto generated = disabled_image(context(), paths.base, suffix);
@@ -610,8 +613,11 @@ std::expected<void, StarException> ButtonWidget::update_size_(ImageUpdate normal
             continue;
         ImageScriptScope scope(paths.script);
         auto const& disabled = change.generated.empty() ? paths.disabled : change.generated;
-        for (auto image : {std::cref(paths.base), std::cref(paths.hover), std::cref(paths.pressed),
-                           std::cref(disabled)}) {
+        // Legacy layouts use oversized placeholders for the normal disabled image.
+        // Only the checked disabled image contributes to layout and hit bounds.
+        std::array const images{std::cref(paths.base), std::cref(paths.hover),
+                                std::cref(paths.pressed), std::cref(disabled)};
+        for (auto image : std::span(images).first(checked ? 4 : 3)) {
             if (image.get().empty())
                 continue;
             auto imageSize = context().texture_size(image.get());

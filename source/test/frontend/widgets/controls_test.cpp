@@ -396,6 +396,8 @@ void exercise_radio_images(GameTest& fixture, Application const& application) {
     ASSERT_TRUE(icon("base.png", {6, 4}, {255, 255, 255, 255}));
     ASSERT_TRUE(icon("hover.png", {6, 4}, {255, 255, 0, 255}));
     ASSERT_TRUE(icon("disabled.png", {14, 8}, {255, 0, 0, 255}));
+    ASSERT_TRUE(icon("tool.png", {16, 16}, {255, 255, 255, 255}));
+    ASSERT_TRUE(icon("placeholder.png", {64, 64}, {0, 0, 0, 0}));
     ASSERT_TRUE(icon("group.png", {8, 10}, {0, 255, 0, 255}));
     ASSERT_TRUE(icon("child.png", {10, 12}, {0, 0, 255, 255}));
     auto owned =
@@ -435,8 +437,8 @@ void exercise_radio_images(GameTest& fixture, Application const& application) {
     auto second = (*group)->require_child<ButtonWidget>("5");
     ASSERT_TRUE(first && second);
     EXPECT_EQ((*first)->pressed_offset(), Vec2I(1, 3));
-    EXPECT_EQ((*first)->size(), Vec2I(14, 12));
-    EXPECT_EQ((*second)->size(), Vec2I(14, 10));
+    EXPECT_EQ((*first)->size(), Vec2I(10, 12));
+    EXPECT_EQ((*second)->size(), Vec2I(8, 10));
     auto expectImage = [&](ButtonWidget& button, String const& path, Vec2I offset) {
         SCOPED_TRACE(path.utf8());
         auto expected = textures->get().load_texture(path);
@@ -455,12 +457,12 @@ void exercise_radio_images(GameTest& fixture, Application const& application) {
         EXPECT_TRUE(button.in_member(bounds.max() - Vec2I(1, 1)));
         EXPECT_FALSE(button.in_member(bounds.max() + Vec2I(1, 1)));
     };
-    expectImage(**first, "/child.png", {2, 0});
-    expectImage(**second, "/disabled.png", {0, 1});
+    expectImage(**first, "/child.png", {});
+    expectImage(**second, "/disabled.png", {-3, 1});
     ASSERT_TRUE((*second)->check());
     EXPECT_EQ(calls, 1u);
-    expectImage(**first, "/disabled.png", {0, 2});
-    expectImage(**second, "/group.png", {3, 0});
+    expectImage(**first, "/disabled.png", {-2, 2});
+    expectImage(**second, "/group.png", {});
 
     auto transparent = ButtonWidget::create(gui);
     ASSERT_TRUE(transparent);
@@ -506,8 +508,8 @@ void exercise_radio_images(GameTest& fixture, Application const& application) {
     EXPECT_TRUE((*ordinary)->is_checked());
     EXPECT_TRUE((*ordinary)->sustain_callback_on_down_hold());
     EXPECT_EQ((*ordinary)->pressed_offset(), Vec2I(4, 2));
-    EXPECT_EQ((*ordinary)->size(), Vec2I(14, 12));
-    expectImage(**ordinary, "/child.png", {2, 0});
+    EXPECT_EQ((*ordinary)->size(), Vec2I(10, 12));
+    expectImage(**ordinary, "/child.png", {});
     auto nested = panel->require_child<Widget>("nested");
     ASSERT_TRUE(nested);
     auto action = (*nested)->require_child<ButtonWidget>("action");
@@ -524,6 +526,21 @@ void exercise_radio_images(GameTest& fixture, Application const& application) {
     EXPECT_EQ((*up)->position() - (*down)->position(), Vec2I(18, 0));
     expectImage(**down, "/base.png", {});
     expectImage(**up, "/group.png", {});
+
+    // A 16px toolbar button must not cover the next control 18px away.
+    auto tool = reader.make_single("options", JsonObject{{"type", "button"},
+                                                         {"base", "/tool.png"},
+                                                         {"disabledImage", "/placeholder.png"}});
+    ASSERT_TRUE(tool);
+    auto toolbarButton = as<ButtonWidget>(*tool);
+    ASSERT_TRUE(toolbarButton);
+    EXPECT_EQ(toolbarButton->size(), Vec2I(16, 16));
+    expectImage(*toolbarButton, "/tool.png", {});
+    EXPECT_FALSE(toolbarButton->in_member({8, 18}));
+    toolbarButton->disable();
+    expectImage(*toolbarButton, "/placeholder.png", {-24, -24});
+    toolbarButton->enable();
+    expectImage(*toolbarButton, "/tool.png", {});
     ASSERT_TRUE(renderer.flush());
 
     for (auto key :
@@ -624,7 +641,7 @@ void exercise_radio_images(GameTest& fixture, Application const& application) {
     EXPECT_EQ(enlarged->a.screenCoordinate, Vec2F(0, 0));
     ASSERT_TRUE(renderer.flush());
     ASSERT_TRUE((*second)->render((*second)->screen_bound_rect()));
-    EXPECT_EQ((*second)->size(), Vec2I(14, 10));
+    EXPECT_EQ((*second)->size(), Vec2I(8, 10));
     EXPECT_FALSE((*second)->in_member({39, 17}));
     ASSERT_EQ(draws.size(), 1u);
     auto fixed = std::get_if<RenderQuad>(&draws.front());
