@@ -371,7 +371,38 @@ std::expected<void, StarException> report(std::string_view phase, Clock::duratio
                 Star::print("micro_shifts,{},in_bounds,{},filtered,{},validated,{}\n", phase,
                             details.inBounds, details.filtered, details.validated);
             !written)
-            return std::unexpected(std::move(written.error()));
+            return written;
+        constexpr std::array OUTCOMES{"no_anchor", "bounds", "sealed", "conflict", "support",
+                                      "space", "bitmap", "collision", "rules", "placed"};
+        static_assert(OUTCOMES.size() == std::size_t(generation::MicroOutcome::Count));
+        for (auto const& [i, trial] : std::views::enumerate(details.outcomes)) {
+            if (!trial.count)
+                continue;
+            if (auto written = Star::print("micro_outcome,{},{},count,{},ms,{}\n", phase,
+                                           OUTCOMES[i], trial.count, ms(trial.elapsed));
+                !written)
+                return written;
+        }
+        if (auto written =
+                Star::print("micro_sites,{},common_rejected,{},admitted,{},rejected,{},"
+                            "survivors,{},regions,{}\n", phase, details.commonRejected,
+                            details.siteLanes, details.siteRejected, details.siteSurvivors,
+                            details.siteRegions);
+            !written)
+            return written;
+        for (auto& placement : details.microPlacements) {
+            auto& name = placement.dungeon;
+            for (auto i = name.find('"'); i != std::string::npos; i = name.find('"', i + 2))
+                name.insert(i, 1, '"');
+            if (auto written = Star::print(
+                    "micro_placement,{},dungeon,\"{}\",trial_x,{},trial_y,{},block_biome,{},"
+                    "bounds,{},modified,{},seam,{},outside_owner,{},tile_digest,{}\n",
+                    phase, name, placement.trialX, placement.trialY, placement.blockBiome,
+                    placement.bounds, placement.modified, int(placement.seam),
+                    int(placement.outsideOwner), placement.tileDigest);
+                !written)
+                return written;
+        }
         if (auto written = Star::print("decoration_candidates,{},{}\n", phase, details.decorations);
             !written)
             return std::unexpected(std::move(written.error()));

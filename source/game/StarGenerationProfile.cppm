@@ -75,6 +75,11 @@ enum class Detail {
     LuaAbsent,
     Count
 };
+// One terminal outcome per microdungeon trial, including definition lookup.
+// The durations overlap the operation breakdown and are not additional work.
+enum class MicroOutcome {
+    NoAnchor, Bounds, Sealed, Conflict, Support, Space, Bitmap, Collision, Rules, Placed, Count
+};
 struct Details {
     static constexpr std::array STAGES{Stage::Dungeons, Stage::Micro, Stage::Population};
     using Timings = std::array<Timing, std::size_t(Detail::Count)>;
@@ -89,7 +94,24 @@ struct Details {
     Clock::duration accounted{};
     std::uint64_t candidates{}, attempts{}, placed{};
     std::uint64_t inBounds{}, filtered{}, validated{}, decorations{};
+    struct Trial {
+        Clock::duration elapsed{};
+        std::uint64_t count{};
+    };
+    std::array<Trial, std::size_t(MicroOutcome::Count)> outcomes{};
+    std::uint64_t commonRejected{}, siteLanes{}, siteRejected{}, siteSurvivors{}, siteRegions{};
     std::uint64_t deferredActors{}, activatedActors{};
+
+    struct MicroPlacement {
+        std::string dungeon;
+        int trialX, trialY;
+        unsigned blockBiome;
+        std::size_t bounds, modified;
+        bool seam{}, outsideOwner{};
+        std::uint64_t tileDigest{};
+    };
+    // Keep gDetails trivially destructible: only the recording path owns TLS storage.
+    std::span<MicroPlacement> microPlacements;
 
     struct ActorTotals {
         Clock::duration create, lua;

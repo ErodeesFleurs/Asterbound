@@ -779,6 +779,17 @@ public:
     std::span<Vec2I const> modified_offsets() const {
         return modifiedOffsets_;
     }
+    struct SiteCheck {
+        Vec2I offset;
+        enum class Kind : std::uint8_t { Clear, FrontAir, FrontSolid, BackAir, BackSolid };
+        Kind kind;
+    };
+    // Necessary conditions only, for owner-sector trials after worldgen_footprint.
+    // Every origin-relative offset must be free of dungeon IDs. Clear requires
+    // nothing else; material kinds additionally constrain the indicated layer.
+    std::span<SiteCheck const> site_checks() const {
+        return {siteChecks_.data(), siteCheckCount_};
+    }
     // Also validates actual paint and occupied offsets outside the nominal rectangle.
     [[nodiscard]] std::expected<RectI, StarException> placement_bounds(Vec2I origin) const;
     // Complete tile event envelope, including off-map layers and object anchors.
@@ -815,6 +826,7 @@ private:
     [[nodiscard]] std::expected<void, StarException>
     add_connector_(Vec2I position, TileConnector const& connector);
     [[nodiscard]] std::expected<void, StarException> scan_tiles_();
+    void compile_site_checks_();
 
     struct PaintEvent {
         std::reference_wrapper<Tile const> tile;
@@ -836,6 +848,8 @@ private:
     };
     List<Vec2I> tileOffsets_;
     List<PlacementCheck> placementChecks_;
+    std::array<SiteCheck, 15> siteChecks_;
+    std::uint8_t siteCheckCount_ = 0;
     List<Vec2I> occupiedOffsets_;
     List<Vec2I> modifiedOffsets_;
     // Same order and indices as modified_offsets_. reader_ owns the tiles.
@@ -898,6 +912,10 @@ public:
                            dungeon::ConnectorCandidates& result) const;
 
     List<String> const& anchors() const;
+    // Necessary for every anchor, relative to the requested site, not the part origin.
+    std::span<dungeon::Part::SiteCheck const> common_site_checks() const {
+        return commonSiteChecks_;
+    }
     std::optional<Json> const& opt_tileset() const;
     int max_parts() const;
     int max_radius() const;
@@ -914,6 +932,7 @@ private:
     StringMap<std::shared_ptr<dungeon::Part const>> parts_;
     StringMap<dungeon::ConnectorCandidates> connectorsByValue_;
     List<String> anchors_;
+    List<dungeon::Part::SiteCheck> commonSiteChecks_;
     std::optional<Json> tileset_;
 
     int maxRadius_;

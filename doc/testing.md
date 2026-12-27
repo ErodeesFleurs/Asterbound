@@ -280,10 +280,24 @@ time. `lookup` includes cache misses (`read`), which include part construction
 registration, not later terrain sampling. `objects` and `actors` are batches,
 not entity counts. `register` includes entity initialization, `lua` measures
 Lua component initialization, and `sample` includes worker joins. `micro_trials`
-counts sorted microdungeon candidates only, actual placement attempts and successful
-draws. `micro_shifts` counts in-bounds vertical offsets, offsets rejected by the
-bitmap filter, and offsets reaching full anchor validation. A winner can leave
-later offsets untested. `decoration_candidates` counts ordinary items queued for
+counts sorted microdungeon candidates, trials entering the factory and successful
+draws. `micro_outcome` groups whole trials by their final result, including cold
+definition lookup. The reason describes the last rejection, not every offset.
+Its elapsed ms overlap `detail` and include any nested generation. `micro_sites`
+counts vertical offsets excluded by requirements shared by all anchors before
+choosing a piece, offsets admitted after bounds and neighbor checks, those rejected
+by the selected piece's sparse probes, survivors, and merged rectangles prepared
+for exact validation. `micro_shifts` counts offsets entering the exact bitmap
+filter, those rejected there, and offsets reaching full anchor validation.
+A winner can leave later offsets untested.
+
+Compare `micro_placement` records as a multiset per planet, seed, route and phase.
+Each successful draw reports its dungeon, unshifted trial position, block biome
+index, bounding box count, modified tile count, seam and owner-sector crossings,
+and an order-independent digest of unwrapped modified coordinates. The digest
+does not cover materials, objects or loot. Check `MicroDungeonPlacement.*` for
+overlap, supports, player construction, opposite activation orders and looted
+chests after reload. `decoration_candidates` counts ordinary items queued for
 sector finalization, not successful entity spawns. Compare generated sector counts
 and successful draws before comparing timings; older candidate totals also
 included ordinary decorations.

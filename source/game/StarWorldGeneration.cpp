@@ -2053,6 +2053,21 @@ void commit_base_tile(ServerTile& tile, PreparedBaseTile const& prepared) {
 // the same material, hue and liquid rules as the parallel base pass. Later
 // probes see the first committed sample, including any subsequent paint.
 std::expected<void, StarException>
+prepare_border_tile(WorldTemplate const& planet, MaterialDatabase const& materials,
+                    WorldTemplate::BlockSampler& samples, Vec2I wrapped, ServerTile& tile) {
+    auto block = samples.block_info(wrapped.x(), wrapped.y());
+    if (!block)
+        return std::unexpected(std::move(block.error()));
+    auto prepared = prepare_base_tile(planet, *block, materials, tile, wrapped);
+    if (!prepared)
+        return std::unexpected(std::move(prepared.error()));
+    commit_base_tile(tile, *prepared);
+    if (generation::gProfile)
+        ++generation::gProfile->borderTiles;
+    return {};
+}
+
+std::expected<void, StarException>
 prepare_border(WorldTemplate const& planet, MaterialDatabase const& materials,
                ServerTileSectorArray& tiles, RectI const& region) {
     WorldTemplate::BlockSampler samples(planet);
@@ -2061,17 +2076,7 @@ prepare_border(WorldTemplate const& planet, MaterialDatabase const& materials,
                                        -> std::expected<void, StarException> {
         if (tile.foreground != NULL_MATERIAL_ID && tile.background != NULL_MATERIAL_ID)
             return {};
-        auto wrapped = geometry.xwrap(pos);
-        auto block = samples.block_info(wrapped.x(), wrapped.y());
-        if (!block)
-            return std::unexpected(std::move(block.error()));
-        auto prepared = prepare_base_tile(planet, *block, materials, tile, wrapped);
-        if (!prepared)
-            return std::unexpected(std::move(prepared.error()));
-        commit_base_tile(tile, *prepared);
-        if (generation::gProfile)
-            ++generation::gProfile->borderTiles;
-        return {};
+        return prepare_border_tile(planet, materials, samples, geometry.xwrap(pos), tile);
     });
 }
 
@@ -2466,6 +2471,8 @@ std::expected<void, StarException>
 WorldGenerator::run_micro_dungeon_trials_(WorldStorage& storage, WorldTemplate const& worldTemplate,
                                           RectI const& sectorTiles, MicroDungeonProgress& progress) {
     generation::DetailScope profile(generation::Detail::Trials);
+    if (progress.trials.empty())
+        return {};
     auto const bounds = sectorTiles.padded(WORLD_SECTOR_SIZE - 1);
     // The unshifted trial belongs to one sector. Every part and its support
     // must be admitted before painting; do not activate a second owner here.
@@ -2473,8 +2480,8 @@ WorldGenerator::run_micro_dungeon_trials_(WorldStorage& storage, WorldTemplate c
     auto const size = storage.tile_array()->size();
     auto const width = static_cast<int>(size[0]);
     std::shared_ptr<MaterialDatabase const> materials;
-    DungeonGeneratorWorld::PrepareTerrain prepare = [&](RectI const& region)
-        -> std::expected<bool, StarException> {
+    DungeonPlacementMap index(worldServer_);
+    auto admit = [&](RectI const& region, bool fill) -> std::expected<bool, StarException> {
         if (sectorTiles.contains(region))
             return true;
         if (region.y_min() < 0 || region.y_max() > static_cast<int>(size[1]) ||
@@ -2488,14 +2495,18 @@ WorldGenerator::run_micro_dungeon_trials_(WorldStorage& storage, WorldTemplate c
                 region.y_min() < bounds.y_min() || region.y_max() > bounds.y_max())
                 return false;
         }
-        auto sectors = storage.sectors_for_region(region);
-        if (!sectors)
-            return std::unexpected(std::move(sectors.error()));
+        SmallList<Sector, 12> sectors;
+        if (auto result = storage.tile_array()->append_valid_sectors(region, sectors); !result)
+            return std::unexpected(std::move(result.error()));
         bool needsTerrain = false;
-        for (auto const& sector : *sectors) {
-            if (storage.sector_load_level(sector) != SectorLoadLevel::Loaded)
+        for (auto const& sector : sectors) {
+            if (storage.sector_load_level(sector) != SectorLoadLevel::Loaded) {
+                // Loading persistent entities can run scripts and change already
+                // sampled neighbors. No map entries survive that boundary.
+                index.invalidate();
                 if (auto loaded = storage.load_sector(sector); !loaded)
                     return std::unexpected(std::move(loaded.error()));
+            }
             auto level = storage.sector_generation_level(sector);
             if (level >= SectorGenerationLevel::CaveLiquid)
                 return false;
@@ -2509,11 +2520,33 @@ WorldGenerator::run_micro_dungeon_trials_(WorldStorage& storage, WorldTemplate c
                 return std::unexpected(std::move(loaded.error()));
             materials = std::move(*loaded);
         }
-        auto ready = prepare_border(worldTemplate, *materials, *storage.tile_array(), region);
-        if (!ready)
-            return std::unexpected(std::move(ready.error()));
+        if (fill) {
+            if (auto ready =
+                    prepare_border(worldTemplate, *materials, *storage.tile_array(), region);
+                !ready)
+                return std::unexpected(std::move(ready.error()));
+        }
         return true;
     };
+    DungeonGeneratorWorld::PrepareTerrain prepare = [&](RectI const& region) {
+        return admit(region, true);
+    };
+    WorldGeometry geometry(size);
+    std::optional<WorldTemplate::BlockSampler> samples;
+    MicroDungeonFactory::SiteSearch sites{
+        sectorTiles, index, prepare, [&](RectI const& region) { return admit(region, false); },
+        [&](Vec2I pos) -> std::expected<void, StarException> {
+            auto& tiles = *storage.tile_array();
+            auto& tile = tiles.modify_tile(pos)->get();
+            if (tile.foreground != NULL_MATERIAL_ID && tile.background != NULL_MATERIAL_ID)
+                return {};
+            // Never reconstruct a cleared cell in a sector past base generation.
+            if (storage.sector_generation_level(tiles.sector_for(pos)) != SectorGenerationLevel::None)
+                return {};
+            if (!samples)
+                samples.emplace(worldTemplate);
+            return prepare_border_tile(worldTemplate, *materials, *samples, geometry.xwrap(pos), tile);
+        }};
     for (; progress.nextTrial < progress.trials.size(); ++progress.nextTrial) {
         auto const& item = progress.trials[progress.nextTrial];
         auto queueOrder = item.queueOrder;
@@ -2540,7 +2573,7 @@ WorldGenerator::run_micro_dungeon_trials_(WorldStorage& storage, WorldTemplate c
             if (generation::gDetails)
                 ++generation::gDetails->attempts;
             auto drawn = microDungeonFactory_.generate(bounds, selected->get(), item.position, seed,
-                                                       *threat, worldServer_, prepare);
+                                                       *threat, worldServer_, sites);
             if (!drawn || !*drawn) {
                 if (queued)
                     queued->get().state = QueuedPlacementState::Pending;
@@ -2548,8 +2581,32 @@ WorldGenerator::run_micro_dungeon_trials_(WorldStorage& storage, WorldTemplate c
                     return std::unexpected(std::move(drawn.error()));
                 continue;
             }
-            if (generation::gDetails)
+            if (generation::gDetails) {
                 ++generation::gDetails->placed;
+                auto const& result = **drawn;
+                auto const& site = storage.tile_array()->tile(item.position);
+                static thread_local std::vector<generation::Details::MicroPlacement> records;
+                auto& placements = generation::gDetails->microPlacements;
+                if (placements.empty())
+                    records.clear();
+                auto& record = records.emplace_back(selected->get().utf8(), item.position[0],
+                                                    item.position[1], site.blockBiomeIndex,
+                                                    result.bounds.size(), result.modifiedTiles.size());
+                placements = records;
+                // Raw absolute coordinates retain the lift across the world seam.
+                // Sum independent little-endian (x,y) hashes, not set iteration order.
+                for (auto const& pos : result.modifiedTiles) {
+                    record.seam |= pos[0] < 0 || pos[0] >= width;
+                    record.outsideOwner |= pos[0] < sectorTiles.x_min() ||
+                                           pos[0] >= sectorTiles.x_max() ||
+                                           pos[1] < sectorTiles.y_min() ||
+                                           pos[1] >= sectorTiles.y_max();
+                    XXHash64 hash;
+                    hash_append(hash, pos[0]);
+                    hash_append(hash, pos[1]);
+                    record.tileDigest += hash.digest();
+                }
+            }
             progress.modifiedTiles.emplace(std::move((*drawn)->modifiedTiles));
             progress.painted = true;
         }

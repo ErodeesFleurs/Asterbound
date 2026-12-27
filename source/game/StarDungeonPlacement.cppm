@@ -13,8 +13,8 @@ class WorldTemplate;
 [[nodiscard]] std::expected<bool, StarException> dungeon_ocean_at(WorldTemplate const& world,
                                                                   Vec2I position);
 
-// One read-only anchor search. Never retain the map across a draw, a script
-// callback or a different anchor. No sector borrows escape a single probe.
+// One read-only search window. Invalidate before reusing after a draw, load
+// or script callback. No sector borrows escape a single probe.
 class DungeonPlacementMap {
     using Word = std::uint32_t;
     static_assert(WORLD_SECTOR_SIZE == std::numeric_limits<Word>::digits);
@@ -90,6 +90,10 @@ class DungeonPlacementMap {
 public:
     explicit DungeonPlacementMap(WorldServer const& world);
     DungeonPlacementMap(DungeonPlacementMap const&) = delete;
+    void invalidate() {
+        for (auto& sector : sectors_)
+            sector.columns = 0;
+    }
 
     struct Rows {
         Word foreground{}, background{}, dungeon{};
@@ -98,6 +102,14 @@ public:
     // Bit i corresponds to first + (0, i). Only requested positions need to
     // fit and only those bits of the result are meaningful.
     [[nodiscard]] Rows rows(Vec2I first, Word active) {
+        return *rows(first, active, nullptr);
+    }
+
+    // Generation may have only a partial border. Materialize each new probe
+    // before recording its bits; a warm column doesn't call back at all.
+    template <typename Prepare>
+    [[nodiscard]] std::expected<Rows, StarException>
+    rows(Vec2I first, Word active, Prepare&& prepare) {
         Rows result;
         while (active) {
             int lane = std::countr_zero(active);
@@ -107,7 +119,12 @@ public:
             Word local = (active >> lane) << row;
             for (Word missing = local & ~column.sampled; missing; missing &= missing - 1) {
                 int index = std::countr_zero(missing);
-                record_(column, Word{1} << index, position + Vec2I{0, index - row});
+                auto const probe = position + Vec2I{0, index - row};
+                if constexpr (!std::same_as<Prepare, std::nullptr_t>) {
+                    if (auto ready = prepare(probe); !ready)
+                        return std::unexpected(std::move(ready.error()));
+                }
+                record_(column, Word{1} << index, probe);
             }
             result.foreground |= (column.foreground >> row) << lane;
             result.background |= (column.background >> row) << lane;

@@ -1309,7 +1309,64 @@ std::expected<void, StarException> Part::scan_tiles_() {
             DungeonException("Dungeon part anchor is outside the coordinate range"));
 
     anchorPoint_ = {x, static_cast<int>(y)};
+    compile_site_checks_();
     return {};
+}
+
+void Part::compile_site_checks_() {
+    using enum SiteCheck::Kind;
+    // Prefer the anchor column, then the two ends of each constraint's span.
+    // At equal distance the highest support and lowest air bound the useful shifts.
+    std::array<std::array<std::optional<Vec2I>, 5>, 3> probes;
+    auto sample = [&](SiteCheck::Kind kind, Vec2I offset) {
+        bool const support = kind == FrontSolid || kind == BackSolid;
+        auto select = [&](std::size_t slot, auto distance, bool highest) {
+            auto& best = probes[slot][std::to_underlying(kind)];
+            auto rank = [&](Vec2I p) {
+                return std::pair{distance(p), highest ? -std::int64_t{p.y()} : p.y()};
+            };
+            if (!best || rank(offset) < rank(*best))
+                best = offset;
+        };
+        select(0, [&](Vec2I p) {
+            if (kind == Clear)
+                return std::abs(std::int64_t{p.x()} - size_.x() / 2) +
+                       std::abs(std::int64_t{p.y()} - size_.y() / 2);
+            return std::abs(std::int64_t{p.x()} - anchorPoint_.x());
+        }, support);
+        select(1, [](Vec2I p) { return p.x(); }, support);
+        select(2, [](Vec2I p) { return -std::int64_t{p.x()}; }, support || kind == Clear);
+    };
+
+    for (auto const& check : placementChecks_) {
+        auto const& rule = check.requirement;
+        // A later rejection must not hide an error sampling the ocean template.
+        if (rule.kind == PlacementRequirement::Kind::Liquid ||
+            rule.kind == PlacementRequirement::Kind::Dry)
+            break;
+        bool const solid = rule.kind == PlacementRequirement::Kind::Solid;
+        auto kind = rule.layer == TileLayer::Foreground ? (solid ? FrontSolid : FrontAir)
+                                                        : (solid ? BackSolid : BackAir);
+        sample(kind, tileOffsets_[check.event]);
+    }
+    // The owner checks all writes before any rules, including overdraw and overrides.
+    for (auto offset : modifiedOffsets_)
+        sample(Clear, offset);
+
+    auto emit = [&](auto const& row, SiteCheck::Kind kind) {
+        auto const& offset = row[std::to_underlying(kind)];
+        if (!offset)
+            return;
+        for (auto const& previous : site_checks())
+            if (previous.offset == *offset && (kind == Clear || previous.kind == kind))
+                return;
+        siteChecks_[siteCheckCount_++] = {*offset, kind};
+    };
+    for (auto const& row : probes)
+        for (auto kind : {FrontSolid, FrontAir, BackSolid, BackAir})
+            emit(row, kind);
+    for (auto const& row : probes)
+        emit(row, Clear);
 }
 
 Connector::Connector(Part const& part, String value, bool forwardOnly, Direction direction,
@@ -1936,6 +1993,36 @@ DungeonDefinition::create(Root& root, JsonObject const& definition, String const
                 DungeonException::format("Duplicate dungeon part name: {}", (*part)->name()));
         auto const& partName = (*part)->name();
         result->parts_.insert(partName, std::move(*part));
+    }
+    // Intersect probe plans in site space. Duplicated names retain their original
+    // sampling weight; a missing part must still fail in pick_anchor().
+    using WidePosition = Vector<std::int64_t, 2>;
+    auto& common = result->commonSiteChecks_;
+    for (auto const& name : result->anchors_) {
+        auto found = result->parts_.find(name);
+        if (found == result->parts_.end()) {
+            common.clear();
+            break;
+        }
+        auto const& anchor = *found->second;
+        auto const origin = WidePosition(anchor.anchor_point());
+        if (common.empty()) {
+            for (auto check : anchor.site_checks()) {
+                auto delta = WidePosition(check.offset) - origin;
+                if (std::in_range<int>(delta.x()) && std::in_range<int>(delta.y()))
+                    common.push_back({Vec2I(delta), check.kind});
+            }
+        } else {
+            auto removed = std::ranges::remove_if(common, [&](auto const& check) {
+                return std::ranges::none_of(anchor.site_checks(), [&](auto const& other) {
+                    return other.kind == check.kind &&
+                           WidePosition(other.offset) - origin == WidePosition(check.offset);
+                });
+            });
+            common.erase(removed.begin(), removed.end());
+        }
+        if (common.empty())
+            break;
     }
     // Iterate the completed part map, not the JSON list: bucket order is draw order.
     for (auto const& entry : result->parts_)

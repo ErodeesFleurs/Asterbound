@@ -20,13 +20,68 @@ module star.micro_dungeon;
 
 namespace Star {
 
+namespace {
+using generation::MicroOutcome;
+using WidePosition = Vector<std::int64_t, 2>;
+using SiteCheck = dungeon::Part::SiteCheck;
+
+// The common plan is relative to the requested site and can read only the
+// completed owner. For a particular anchor all surviving footprints have
+// been admitted, so a missing border tile can now be sampled on demand.
+std::expected<std::uint32_t, StarException>
+search_sites(MicroDungeonFactory::SiteSearch const& sites, std::span<SiteCheck const> checks,
+             WidePosition first, std::uint32_t lanes, bool ownerOnly, MicroOutcome& outcome) {
+    for (auto const& check : checks) {
+        auto const base = first + WidePosition(check.offset);
+        auto active = lanes;
+        if (ownerOnly) {
+            if (base.x() < sites.owner.x_min() || base.x() >= sites.owner.x_max())
+                continue;
+            auto below = [&](int y) {
+                return (1u << std::clamp<std::int64_t>(y - base.y(), 0, 7)) - 1;
+            };
+            active &= below(sites.owner.y_max()) & ~below(sites.owner.y_min());
+            if (!active)
+                continue;
+        }
+        DungeonPlacementMap::Rows rows;
+        if (ownerOnly) {
+            rows = sites.index.rows(Vec2I(base), active);
+        } else {
+            auto sampled = sites.index.rows(Vec2I(base), active, sites.probe);
+            if (!sampled)
+                return std::unexpected(std::move(sampled.error()));
+            rows = *sampled;
+        }
+        lanes &= ~(active & rows.dungeon);
+        if (!lanes) {
+            outcome = MicroOutcome::Conflict;
+            break;
+        }
+        using enum SiteCheck::Kind;
+        if (check.kind == Clear)
+            continue;
+        auto const solid = check.kind == FrontAir || check.kind == FrontSolid
+                               ? rows.foreground
+                               : rows.background;
+        bool support = check.kind == FrontSolid || check.kind == BackSolid;
+        lanes &= ~active | (support ? solid : ~solid);
+        if (!lanes) {
+            outcome = support ? MicroOutcome::Support : MicroOutcome::Space;
+            break;
+        }
+    }
+    return lanes;
+}
+}  // namespace
+
 MicroDungeonFactory::MicroDungeonFactory(Root& root) : root_(root) {}
 
 std::expected<std::optional<DungeonBuildResult>, StarException>
 MicroDungeonFactory::generate(RectI const& bounds, String const& dungeonName, Vec2I const& position,
                               std::uint64_t seed, float threatLevel,
                               DungeonGeneratorWorldFacade& facade, bool forcePlacement) {
-    return generate_(bounds, dungeonName, position, seed, threatLevel, facade, forcePlacement, {}, {});
+    return generate_(bounds, dungeonName, position, seed, threatLevel, facade, forcePlacement, {}, {}, {});
 }
 
 std::expected<std::optional<DungeonBuildResult>, StarException>
@@ -35,18 +90,30 @@ MicroDungeonFactory::generate(RectI const& bounds, String const& dungeonName, Ve
                               dungeon::PrepareFootprint const& prepare) {
     DungeonGeneratorWorld facade(world, false, DungeonGeneratorWorld::Actors::Immediate, prepare);
     return generate_(bounds, dungeonName, position, seed, threatLevel, facade, false,
-                     std::cref(world), prepare);
+                     std::cref(world), prepare, {});
+}
+
+std::expected<std::optional<DungeonBuildResult>, StarException>
+MicroDungeonFactory::generate(RectI const& bounds, String const& dungeonName, Vec2I const& position,
+                              std::uint64_t seed, float threatLevel, WorldServer& world,
+                              SiteSearch const& sites) {
+    DungeonGeneratorWorld facade(world, false, DungeonGeneratorWorld::Actors::Immediate, sites.prepare);
+    return generate_(bounds, dungeonName, position, seed, threatLevel, facade, false,
+                     std::cref(world), sites.prepare, std::cref(sites));
 }
 
 std::expected<std::optional<DungeonBuildResult>, StarException> MicroDungeonFactory::generate_(
     RectI const& bounds, String const& dungeonName, Vec2I const& position, std::uint64_t seed,
     float threatLevel, DungeonGeneratorWorldFacade& facade, bool forcePlacement,
     std::optional<std::reference_wrapper<WorldServer const>> placementWorld,
-    dungeon::PrepareFootprint const& prepare) {
+    dungeon::PrepareFootprint const& prepare, Sites sites) {
     if (generating_)
         return std::unexpected(DungeonException("Not reentrant."));
     generating_ = true;
     auto generatingGuard = make_scope_exit([&] { generating_ = false; });
+    auto const started =
+        generation::gDetails ? generation::Clock::now() : generation::Clock::time_point{};
+    auto outcome = MicroOutcome::NoAnchor;
     auto generator =
         DungeonGenerator::create(root_, dungeonName, seed, threatLevel, BIOME_MICRO_DUNGEON_ID);
     if (!generator)
@@ -54,6 +121,21 @@ std::expected<std::optional<DungeonBuildResult>, StarException> MicroDungeonFact
 
     auto generate = [&]() -> std::expected<std::optional<DungeonBuildResult>, StarException> {
         generation::DetailScope profile(generation::Detail::Anchor);
+        static constexpr std::array PLACEMENT_SHIFTS{0, 1, 2, 3, -1, -2, -3};
+        auto lane = [](int dy) { return 1u << (dy + 3); };
+        std::uint32_t suitable = 0x7f;
+        if (sites) {
+            auto common = search_sites(sites->get(), generator->definition().common_site_checks(),
+                                       WidePosition(position) - WidePosition{0, 3}, suitable, true,
+                                       outcome);
+            if (!common)
+                return std::unexpected(std::move(common.error()));
+            if (generation::gDetails)
+                generation::gDetails->commonRejected += std::popcount(suitable ^ *common);
+            if (!*common)
+                return {};
+            suitable = *common;
+        }
         auto picked = generator->pick_anchor();
         if (!picked)
             return std::unexpected(std::move(picked.error()));
@@ -67,7 +149,6 @@ std::expected<std::optional<DungeonBuildResult>, StarException> MicroDungeonFact
         }
 
         auto const& anchor = (*picked)->get();
-        using WidePosition = Vector<std::int64_t, 2>;
         auto const anchorBase = WidePosition(position) - WidePosition(anchor.anchor_point());
         dungeon::DungeonGeneratorWriter writer(root_, facade, {}, {});
         std::optional<dungeon::PlacementScope> scope;
@@ -80,14 +161,16 @@ std::expected<std::optional<DungeonBuildResult>, StarException> MicroDungeonFact
                     DungeonException("Dungeon anchor position is outside the coordinate range"));
             placement.emplace(anchorBase);
         } else {
-            static constexpr std::array PLACEMENT_SHIFTS{0, 1, 2, 3, -1, -2, -3};
             Rect<std::int64_t> const wideBounds(bounds);
             auto const anchorLastTile = anchorBase + WidePosition(anchor.size()) - WidePosition{1, 1};
-            auto lane = [](int dy) { return 1u << (dy + 3); };
             std::uint32_t candidates = 0;
-            // Loading a neighbor can change previously absent tiles. Complete all
-            // preparation before constructing or sampling the read-only bitmap.
+            std::array<RectI, PLACEMENT_SHIFTS.size()> footprints;
+            outcome = MicroOutcome::Bounds;
+            // Loading can run entity callbacks. Admit every footprint before
+            // sampling the border. Arbitrary public callbacks keep their order.
             for (int dy : PLACEMENT_SHIFTS) {
+                if (!(suitable & lane(dy)))
+                    continue;
                 WidePosition const shift{0, dy};
                 auto const shifted = anchorBase + shift;
                 if (!wideBounds.contains(shifted) || !wideBounds.contains(anchorLastTile + shift))
@@ -96,16 +179,60 @@ std::expected<std::optional<DungeonBuildResult>, StarException> MicroDungeonFact
                     auto footprint = anchor.worldgen_footprint(Vec2I(shifted), *scope, RectI::null());
                     if (!footprint)
                         continue;
-                    auto ready = prepare(*footprint);
+                    auto ready = sites ? sites->get().admit(*footprint) : prepare(*footprint);
                     if (!ready)
                         return std::unexpected(std::move(ready.error()));
-                    if (!*ready)
+                    if (!*ready) {
+                        outcome = MicroOutcome::Sealed;
                         continue;
+                    }
+                    footprints[dy + 3] = *footprint;
                 }
                 candidates |= lane(dy);
             }
             if (!candidates)
                 return {};
+            if (sites) {
+                auto viable = search_sites(sites->get(), anchor.site_checks(),
+                                           anchorBase - WidePosition{0, 3}, candidates, false,
+                                           outcome);
+                if (!viable)
+                    return std::unexpected(std::move(viable.error()));
+                if (generation::gDetails) {
+                    generation::gDetails->siteLanes += std::popcount(candidates);
+                    generation::gDetails->siteRejected += std::popcount(candidates ^ *viable);
+                    generation::gDetails->siteSurvivors += std::popcount(*viable);
+                }
+                candidates = *viable;
+                // Identical horizontal extents: coalesce only touching vertical
+                // intervals. Never fill gaps, expand into sealed sectors or
+                // discard a viable shift because a different shift was vetoed.
+                for (auto remaining = candidates; remaining;) {
+                    auto region = footprints[std::countr_zero(remaining)];
+                    auto group = remaining & -remaining;
+                    remaining &= remaining - 1;
+                    while (remaining) {
+                        auto const& next = footprints[std::countr_zero(remaining)];
+                        if (next.y_min() > region.y_max())
+                            break;
+                        region = region.combined(next);
+                        group |= remaining & -remaining;
+                        remaining &= remaining - 1;
+                    }
+                    if (generation::gDetails)
+                        ++generation::gDetails->siteRegions;
+                    auto ready = prepare(region);
+                    if (!ready)
+                        return std::unexpected(std::move(ready.error()));
+                    if (!*ready) {
+                        outcome = MicroOutcome::Sealed;
+                        candidates &= ~group;
+                    }
+                }
+                if (!candidates)
+                    return {};
+            }
+            outcome = MicroOutcome::Bitmap;
             auto search = [&](auto& reader) -> std::expected<void, StarException> {
                 if constexpr (std::same_as<decltype(reader), DungeonPlacementMap&>) {
                     auto const before = candidates;
@@ -138,8 +265,11 @@ std::expected<std::optional<DungeonBuildResult>, StarException> MicroDungeonFact
                             break;
                         }
                     }
-                    if (collision)
+                    if (collision) {
+                        outcome = MicroOutcome::Collision;
                         continue;
+                    }
+                    outcome = MicroOutcome::Rules;
                     if constexpr (std::same_as<decltype(reader), DungeonPlacementMap&>) {
                         if (generation::gDetails)
                             ++generation::gDetails->validated;
@@ -154,9 +284,10 @@ std::expected<std::optional<DungeonBuildResult>, StarException> MicroDungeonFact
                 }
                 return {};
             };
-            // Only the server's pure probes can share a view. Arbitrary facades
-            // may mutate on reads. End the view before any part can write.
-            if (placementWorld) {
+            if (sites) {
+                if (auto result = search(sites->get().index); !result)
+                    return std::unexpected(std::move(result.error()));
+            } else if (placementWorld) {
                 DungeonPlacementMap map(placementWorld->get());
                 if (auto result = search(map); !result)
                     return std::unexpected(std::move(result.error()));
@@ -166,6 +297,9 @@ std::expected<std::optional<DungeonBuildResult>, StarException> MicroDungeonFact
         }
         if (!placement)
             return {};
+        if (sites)
+            sites->get().index.invalidate();
+        outcome = MicroOutcome::Placed;
         auto built = generator->build_dungeon(anchor, *placement, writer, forcePlacement, scope);
         if (!built)
             return std::unexpected(std::move(built.error()));
@@ -177,6 +311,11 @@ std::expected<std::optional<DungeonBuildResult>, StarException> MicroDungeonFact
             DungeonException(Star::format("Error generating microdungeon named '{}'",
                                           generator->definition().name()),
                              ExceptionDiagnostic(result.error())));
+    if (generation::gDetails && sites) {
+        auto& trial = generation::gDetails->outcomes[std::size_t(outcome)];
+        ++trial.count;
+        trial.elapsed += generation::Clock::now() - started;
+    }
     return result;
 }
 

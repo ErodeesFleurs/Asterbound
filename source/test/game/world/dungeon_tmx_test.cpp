@@ -1010,20 +1010,29 @@ const GameTestRegistration MICRO_DUNGEON_MASK(
                 "metadata":{"name":"band","species":"human","anchor":["shore"]},
                 "parts":[{"name":"shore","rules":[],"def":["tmx","shore.json"]},
                          {"name":"land","rules":[],"def":["tmx","land.json"]},
+                         {"name":"wall","rules":[],"def":["tmx","wall.json"]},
                          {"name":"always","rules":[],"overrideAllowAlways":true,
                           "def":["tmx","land.json"]}]
             })"},
-                           {"tiles.json", R"({"tilecount":5,"tileproperties":{
+                           {"tiles.json", R"({"tilecount":7,"tileproperties":{
                 "0":{"worldGenMustContainLiquid":"true"},
                 "1":{"worldGenMustNotContainLiquid":"true"},
                 "2":{"worldGenMustContainSolid":"true","dungeonid":"11"},
                 "3":{"layer":"back","worldGenMustContainAir":"true"},
-                "4":{"worldGenMustContainAir":"true"}
+                "4":{"worldGenMustContainAir":"true","dungeonid":"12","allowOverdrawing":"true"},
+                "5":{"layer":"back","worldGenMustContainSolid":"true"},
+                "6":{"worldGenMustContainAir":"true"}
             }})"},
-                           {"shore.json", R"({"width":1,"height":2,"tilewidth":8,"tileheight":8,
+                           {"shore.json", R"({"width":2,"height":2,"tilewidth":8,"tileheight":8,
                 "tilesets":[{"source":"/tiles.json","firstgid":1}],
                 "layers":[{"type":"tilelayer","name":"front","width":1,
-                           "height":2,"data":[2,1]}]})"},
+                           "height":2,"data":[2,1]},
+                          {"type":"tilelayer","name":"front","x":1,"y":1,
+                           "width":1,"height":1,"data":[7]}]})"},
+                           {"wall.json", R"({"width":3,"height":1,"tilewidth":8,"tileheight":8,
+                "tilesets":[{"source":"/tiles.json","firstgid":1}],
+                "layers":[{"type":"tilelayer","name":"front","width":3,
+                           "height":1,"data":[3,6,5]}]})"},
                            {"land.json", R"({"width":3,"height":1,"tilewidth":8,"tileheight":8,
                 "tilesets":[{"source":"/tiles.json","firstgid":1}],
                 "layers":[{"type":"tilelayer","name":"front","width":3,
@@ -1032,8 +1041,9 @@ const GameTestRegistration MICRO_DUNGEON_MASK(
         auto generator = DungeonGenerator::create(**root, "band", 1, 0, {});
         ASSERT_TRUE(generator) << generator.error().what();
         auto const& parts = generator->definition().parts();
-        auto shore = parts.get("shore"), land = parts.get("land"), always = parts.get("always");
-        ASSERT_TRUE(shore && land && always);
+        auto shore = parts.get("shore"), land = parts.get("land"), wall = parts.get("wall"),
+             always = parts.get("always");
+        ASSERT_TRUE(shore && land && wall && always);
         auto storage = File::ephemeral_file(fixture.root().random());
         ASSERT_TRUE(storage);
         auto world = WorldServer::create(fixture.root(), Vec2U{128, 128}, std::move(*storage));
@@ -1072,8 +1082,25 @@ const GameTestRegistration MICRO_DUNGEON_MASK(
         }
         DungeonGeneratorWorld live(**world, false);
         DungeonGeneratorWriter writer(fixture.root(), live, {}, {});
+        auto siteMask = [&](Part const& part, Vec2I origin) {
+            DungeonPlacementMap sites(**world);
+            std::uint32_t lanes = 127;
+            for (auto const& check : part.site_checks()) {
+                auto rows = sites.rows(origin + check.offset, lanes);
+                lanes &= ~rows.dungeon;
+                using enum Part::SiteCheck::Kind;
+                switch (check.kind) {
+                    case Clear: break;
+                    case FrontAir: lanes &= ~rows.foreground; break;
+                    case FrontSolid: lanes &= rows.foreground; break;
+                    case BackAir: lanes &= ~rows.background; break;
+                    case BackSolid: lanes &= rows.background; break;
+                }
+            }
+            return lanes;
+        };
         DungeonPlacementMap map(**world);
-        for (auto const& part : {shore->get(), land->get()}) {
+        for (auto const& part : {shore->get(), land->get(), wall->get()}) {
             auto origin = part == shore->get() ? Vec2I{0, 28} : first;
             std::uint32_t valid = 0;
             for (int lane = 0; lane < 7; ++lane) {
@@ -1082,7 +1109,11 @@ const GameTestRegistration MICRO_DUNGEON_MASK(
                 if (*allowed)
                     valid |= 1u << lane;
             }
-            EXPECT_EQ(valid, part == shore->get() ? 0b0001000u : 0b1001010u);
+            EXPECT_EQ(valid, part == shore->get() ? 0b0001000u
+                                                  : part == land->get() ? 0b1001010u : 0b0000100u);
+            // The tiny dry parts fit the entire plan. Shore's late air rule would
+            // reject lane 5, but the earlier liquid query may fail on that lane.
+            EXPECT_EQ(siteMask(*part, origin), part == shore->get() ? 127u : valid);
             for (unsigned mask = 0; mask < 128; ++mask)
                 EXPECT_EQ(part->filter_shifts(origin, mask, map), valid & mask);
         }
@@ -1090,6 +1121,11 @@ const GameTestRegistration MICRO_DUNGEON_MASK(
         // Overflow in a later event must be resolved by scalar short-circuiting.
         Vec2I const edge{std::numeric_limits<int>::max(), 28};
         EXPECT_EQ(land->get()->filter_shifts(edge, 127, map), 127u);
+
+        // Overrides skip both layers' terrain rules, not collisions at the
+        // overdrawable right-hand write across the seam or the ordinary left one.
+        ASSERT_TRUE(live.set_dungeon_id_at({1, 31}, 42));
+        EXPECT_EQ(siteMask(*always->get(), first), 0b1100111u);
     });
 
 const GameTestRegistration MICRO_DUNGEON_ANCHOR(

@@ -1513,6 +1513,10 @@ const GameTestRegistration MICRO_DUNGEON_SECTOR_CROSSINGS(
         ASSERT_TRUE(periodic) << periodic.error().what();
         Biome biome;
         biome.mainBlock = *dirt;
+        // Two independent distributions select the very same footprint. The
+        // second must see the first draw on both sides of the seam, not the
+        // free cells cached while searching for the first house.
+        biome.surfacePlaceables.itemDistributions.push_back(*periodic);
         biome.surfacePlaceables.itemDistributions.push_back(std::move(*periodic));
         auto stored = biome.to_json();
         ASSERT_TRUE(stored) << stored.error().what();
