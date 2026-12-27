@@ -155,6 +155,16 @@ a round trip alone can hide coordinated changes to both. Keep binary streams,
 version dispatch and unknown-key passthrough explicit. Compare equivalent
 schemas on pre-parsed input, separating allocation counts from timed runs.
 
+Use `json_metadata::describe(schema, json_metadata::Notes{.key = "name",
+.description = "Display name", .minLength = 1})` for optional tooling metadata.
+`visit` enumerates fields in declaration order without constructing the owner.
+Inspect `input`, `emission`, `Target`, `defaultKind`, and `fallback`; never
+execute a computed default for documentation. `Target` describes the C++ side,
+not necessarily the wire type. Enum readers expose `choices`, bounded readers
+expose `low` and `high`. Notes describe constraints, converters and versions;
+they do not validate input. Unknown or duplicate annotation keys and reversed
+bounds fail during constant evaluation.
+
 ## Lua embedding
 
 `LuaConverter<T>` works through `LuaStack` and `LuaStackValue`, including on

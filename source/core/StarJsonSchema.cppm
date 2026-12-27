@@ -3,6 +3,8 @@ export module star.json_schema;
 export import star.json_fields;
 import std;
 import star.bi_map;
+import star.array;
+import star.list;
 import star.format;
 import star.json_diagnostic;
 import star.json_extra;
@@ -241,6 +243,11 @@ public:
             return Json(std::move(output));
         }
     }
+
+    constexpr void for_each_field(auto&& visit) const {
+        fields_.apply([&](auto const&... field) { (static_cast<void>(visit(field)), ...); });
+    }
+
 private:
     [[no_unique_address]] Check check_;
     FieldList<Fields...> fields_;
@@ -344,6 +351,10 @@ public:
         return read_into(source, object, context);
     }
 
+    constexpr void for_each_field(auto&& visit) const {
+        fields_.apply([&](auto const&... field) { (static_cast<void>(visit(field)), ...); });
+    }
+
 private:
     FieldList<Fields...> fields_;
 };
@@ -409,15 +420,27 @@ template <typename T, typename Check>
 }
 
 template <typename T>
-[[nodiscard]] constexpr auto bounded_value(T low, T high) {
-    return checked_value<T>([low, high](T const& value) -> std::expected<void, StarException> {
+struct BoundedValue {
+    T low;
+    T high;
+
+    std::expected<T, StarException> operator()(Json const& source) const {
+        auto decoded = json_decode<T>(source);
+        if (!decoded)
+            return decoded;
+        auto const& value = *decoded;
         if constexpr (finite_classifiable<T>)
             if (!is_finite(value))
                 return std::unexpected(JsonException("Expected a finite number"));
         if (value < low || value > high)
             return std::unexpected(JsonException::format("Expected a value in [{}, {}]", low, high));
-        return {};
-    });
+        return decoded;
+    }
+};
+
+template <typename T>
+[[nodiscard]] constexpr auto bounded_value(T low, T high) {
+    return BoundedValue<T>{low, high};
 }
 
 template <typename Read, typename Write>
@@ -426,10 +449,17 @@ template <typename Read, typename Write>
 }
 
 template <auto const& names>
-[[nodiscard]] constexpr auto enum_codec() {
-    return converted([](Json const& source) {
+struct EnumReader {
+    static constexpr auto& choices = names;
+
+    auto operator()(Json const& source) const {
         return source.string_ref().and_then([](auto text) { return enum_value<names>(text.get()); });
-    }, enum_name<names>);
+    }
+};
+
+template <auto const& names>
+[[nodiscard]] constexpr auto enum_codec() {
+    return converted(EnumReader<names>{}, enum_name<names>);
 }
 
 template <typename Owner, typename T, typename Codec = json_schema_detail::Native>
@@ -509,6 +539,158 @@ requires(std::same_as<typename First::Object, typename Rest::Object> && ...)
                                       Rest...>({}, first, rest...);
 }
 }  // namespace Star
+
+export namespace Star::json_metadata {
+using Mode = json_fields::detail::Mode;
+using Output = json_schema_detail::Output;
+
+enum class Kind { Any, Boolean, Integer, Number, String, Enum, Array, Dictionary, Object, Custom };
+enum class DefaultKind { None, ValueInitialized, Literal, Computed };
+
+template <typename T>
+struct Type {
+    using Value = T;
+    static constexpr Kind kind = [] {
+        if constexpr (std::same_as<T, Json>)
+            return Kind::Any;
+        else if constexpr (std::same_as<T, bool>)
+            return Kind::Boolean;
+        else if constexpr (std::integral<T>)
+            return Kind::Integer;
+        else if constexpr (std::floating_point<T>)
+            return Kind::Number;
+        else if constexpr (std::same_as<T, String>)
+            return Kind::String;
+        else if constexpr (std::is_enum_v<T>)
+            return Kind::Enum;
+        else if constexpr (requires { T::schema(); }) {
+            if constexpr (json_schema_detail::SCHEMA_FOR<T, decltype(T::schema())>)
+                return Kind::Object;
+        }
+        return Kind::Custom;
+    }();
+    static constexpr bool nullable = std::same_as<T, Json>;
+};
+
+template <typename T>
+struct Type<std::optional<T>> : Type<T> {
+    static constexpr bool nullable = true;
+};
+
+template <typename T>
+struct Type<List<T>> {
+    using Value = List<T>;
+    using Element = Type<T>;
+    static constexpr Kind kind = Kind::Array;
+    static constexpr bool nullable = false;
+};
+
+template <>
+struct Type<StringList> : Type<List<String>> {};
+
+template <typename T, std::size_t N>
+struct Type<Array<T, N>> : Type<List<T>> {
+    using Value = Array<T, N>;
+    static constexpr std::size_t extent = N;
+};
+
+template <typename T>
+struct Type<StringMap<T>> {
+    using Value = StringMap<T>;
+    using Element = Type<T>;
+    static constexpr Kind kind = Kind::Dictionary;
+    static constexpr bool nullable = false;
+};
+
+// Descriptive only: converter contracts are not inferred from their C++ result.
+struct Notes {
+    std::string_view key;
+    std::string_view description{};
+    std::string_view since{};
+    std::string_view deprecatedSince{};
+    std::string_view converter{};
+    std::string_view pattern{};
+    std::optional<std::size_t> minLength{};
+    std::optional<std::size_t> maxLength{};
+    std::optional<double> minimum{};
+    std::optional<double> maximum{};
+};
+
+template <typename T, Mode mode, Output output, typename Decoder, typename Default>
+struct Field {
+    using Target = Type<T>;
+    static constexpr Mode input = mode;
+    static constexpr Output emission = output;
+    static constexpr bool required = mode == Mode::Required;
+    static constexpr bool custom = !std::same_as<Decoder, json_schema_detail::Native>;
+    static constexpr DefaultKind defaultKind = [] {
+        if constexpr (mode != Mode::Defaulted && mode != Mode::MissingDefault)
+            return DefaultKind::None;
+        else if constexpr (std::same_as<Default, std::monostate>)
+            return DefaultKind::ValueInitialized;
+        else if constexpr (std::constructible_from<T, Default const&>)
+            return DefaultKind::Literal;
+        else
+            return DefaultKind::Computed;
+    }();
+    std::string_view key;
+    Decoder decoder;
+    Default fallback;
+    Notes notes;
+};
+
+template <Mode M, typename Owner, typename T, typename C, typename D, Output O>
+constexpr auto inspect(json_schema_detail::Member<M, Owner, T, C, D, O> const& member, Notes notes) {
+    using Target = typename json_schema_detail::Member<M, Owner, T, C, D, O>::Target;
+    if constexpr (std::same_as<C, json_schema_detail::Native>)
+        return Field<Target, M, O, C, D>{member.key, member.codec, member.fallback, notes};
+    else
+        return Field<Target, M, O, decltype(member.codec.decode), D>{
+            member.key, member.codec.decode, member.fallback, notes};
+}
+
+template <Mode M, typename Access, typename C, typename D>
+constexpr auto inspect(json_schema_detail::Input<M, Access, C, D> const& member, Notes notes) {
+    using T = std::remove_cvref_t<decltype(member.access.get(
+        std::declval<typename Access::Object&>()))>;
+    return Field<T, M, Output::Never, C, D>{member.key, member.decoder, member.fallback, notes};
+}
+
+// Sidecar annotations never enlarge the runtime descriptors.
+template <typename Schema, std::size_t N>
+struct Description {
+    Schema schema;
+    std::array<Notes, N> annotations;
+
+    constexpr void visit(auto&& visitor) const {
+        schema.for_each_field([&](auto const& member) {
+            Notes notes{member.key};
+            for (auto const& entry : annotations)
+                if (entry.key == member.key)
+                    notes = entry;
+            visitor(inspect(member, notes));
+        });
+    }
+};
+
+template <typename Schema, typename... Entries>
+requires (std::same_as<Entries, Notes> && ...)
+consteval auto describe(Schema schema, Entries... entries) {
+    std::array<Notes, sizeof...(entries)> annotations{entries...};
+    for (std::size_t i = 0; i < annotations.size(); ++i) {
+        auto const& entry = annotations[i];
+        bool known = false;
+        schema.for_each_field([&](auto const& member) { known |= entry.key == member.key; });
+        if (!known || (entry.minLength && entry.maxLength && *entry.minLength > *entry.maxLength) ||
+            (entry.minimum && entry.maximum && *entry.minimum > *entry.maximum))
+            std::unreachable();
+        for (std::size_t j = 0; j < i; ++j)
+            if (annotations[j].key == entry.key)
+                std::unreachable();
+    }
+    return Description<Schema, sizeof...(entries)>{schema, annotations};
+}
+}  // namespace Star::json_metadata
 
 namespace Star {
 // Only opt in the exact owner. An inherited schema must not slice a derived object.

@@ -185,6 +185,58 @@ static_assert(json_decodable<SchemaTable> && json_encodable<SchemaTable>);
 static_assert(!json_decodable<DerivedTable> && !json_encodable<DerivedTable>);
 }  // namespace
 
+namespace {
+enum class Choice { First, Second };
+constexpr std::array<std::pair<Choice, std::string_view>, 2> CHOICES{{
+    {Choice::First, "first"}, {Choice::Second, "second"}}};
+
+static_assert([] {
+    using namespace json_metadata;
+    using namespace json_fields;
+    static_assert(Type<StringMap<List<SchemaRange>>>::Element::Element::kind == Kind::Object);
+    static_assert(Type<Array<int, 3>>::extent == 3);
+    static_assert(Type<DerivedTable>::kind == Kind::Custom);
+    constexpr auto description = describe(SchemaRange::schema(),
+        Notes{.key = "label", .description = "Legacy label", .since = "1",
+              .deprecatedSince = "2", .converter = "one-based"});
+    bool valid = true;
+    std::size_t index = 0;
+    description.visit([&](auto field) {
+        using F = decltype(field);
+        if constexpr (F::required)
+            valid &= index == 0 && field.key == "min";
+        else if constexpr (F::defaultKind == DefaultKind::Literal)
+            valid &= index == 1 && field.fallback == 10;
+        else
+            valid &= index == 2 && F::custom && F::Target::nullable &&
+                     field.notes.converter == "one-based" && field.notes.deprecatedSince == "2";
+        ++index;
+    });
+    struct Config {
+        int count;
+        Choice choice;
+        String name;
+    };
+    constexpr auto input = describe(json_read_schema(
+        read_required("count", &Config::count, bounded_value(1, 8)),
+        read_required("choice", &Config::choice, enum_codec<CHOICES>().decode),
+        read_defaulted("name", &Config::name)),
+        Notes{.key = "name", .pattern = "^[a-z]+$", .minLength = 1, .maxLength = 32});
+    input.visit([&](auto field) {
+        using F = decltype(field);
+        static_assert(F::emission == Output::Never);
+        if constexpr (F::Target::kind == Kind::Enum)
+            valid &= field.decoder.choices[1].second == "second";
+        else if constexpr (F::Target::kind == Kind::Integer)
+            valid &= field.decoder.low == 1 && field.decoder.high == 8;
+        else
+            valid &= field.notes.maxLength == 32 && F::defaultKind == DefaultKind::ValueInitialized;
+        ++index;
+    });
+    return valid && index == 6;
+}());
+}  // namespace
+
 TEST(JsonSchemaTest, ReadOnlyUsesContextLazyDefaultsAndOrderedValidation) {
     struct Child {
         double scale = 1;
