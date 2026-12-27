@@ -10,6 +10,30 @@ function world.isServer() end
 ---@return boolean
 function world.isClient() end
 
+--- Called in world server scripts before remote player creation. False vetoes this creation.
+---@param clientId ConnectionId
+---@param entityId EntityId
+---@param storeBytes integer
+---@param stateBytes integer
+---@return boolean?
+function allowPlayerSync(clientId, entityId, storeBytes, stateBytes) end
+
+---@class PlayerSyncSize
+---@field clientId ConnectionId
+---@field storeBytes integer
+---@field stateBytes integer
+---@field identityBytes integer
+---@field inventoryBytes integer
+---@field armorBytes integer
+---@field toolsBytes integer
+---@field statusBytes integer
+---@field otherBytes integer
+
+--- Server only. Full uncompressed replica with inventory; not a save file.
+---@param id EntityId
+---@return PlayerSyncSize?
+function world.playerSyncSize(id) end
+
 --- Asterbound server only. Read a saved page without replicating it on entry.
 ---@param key string
 ---@param defaultValue? Json

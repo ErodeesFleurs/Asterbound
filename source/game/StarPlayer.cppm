@@ -211,6 +211,8 @@ public:
     [[nodiscard]] std::expected<Json, StarException> disk_store();
     [[nodiscard]] std::expected<ByteArray, StarException>
     net_store(NetCompatibilityRules rules = {});
+    // Uncompressed creation records, excluding packet framing. Does not publish a version.
+    [[nodiscard]] std::expected<Json, StarException> sync_size(NetCompatibilityRules rules);
 
     EntityType entity_type() const override;
     ClientEntityMode client_entity_mode() const override;
@@ -774,6 +776,8 @@ private:
     [[nodiscard]] std::expected<void, StarException>
     initialize_(std::shared_ptr<PlayerConfig const> config, Uuid uuid,
                 std::optional<std::reference_wrapper<StringMap<String> const>> scriptContexts);
+    [[nodiscard]] std::expected<void, StarException>
+    write_store_(DataStream& ds, NetCompatibilityRules rules) const;
     [[nodiscard]] std::expected<void, StarException> net_load_(ByteArray const& store,
                                                                NetCompatibilityRules rules);
     [[nodiscard]] std::expected<void, StarException> install_humanoid_();

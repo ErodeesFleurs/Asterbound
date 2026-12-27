@@ -909,6 +909,85 @@ const GameTestRegistration WORLD_PERMISSION_INTERACT(
         EXPECT_EQ(probe->received.size(), 4u);
     });
 
+const GameTestRegistration PLAYER_SYNC_ADMISSION(
+    "WorldServerJoin", "RemotePlayerSyncVetoPrecedesPublicationAndReplacement",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto created = create_scheduling_world(root);
+        ASSERT_TRUE(created);
+        auto& world = **created;
+        auto close = make_scope_exit([&] {
+            for (auto id : world.client_ids())
+                EXPECT_TRUE(world.remove_client(id));
+            EXPECT_TRUE(world.close());
+        });
+        auto script = std::make_shared<WorldServer::ScriptComponent>(root);
+        WorldServerTestAccess::install_join_script(world, script);
+        ASSERT_TRUE(script->init(world));
+        ASSERT_TRUE(script->eval(R"LUA(
+            function allowPlayerSync(clientId, id, store, state)
+              world.setProperty("sample", {clientId, id, store, state, world.entityExists(id)})
+              return store + state <= world.getProperty("limit", 0)
+            end
+            function samplePlayer(id)
+              return world.playerSyncSize(id)
+            end
+        )LUA"));
+        constexpr ConnectionId REMOTE = MIN_CLIENT_CONNECTION_ID;
+        auto player = root.content().get<PlayerFactory>().value()->create().value();
+        ASSERT_TRUE(player->finalize_creation());
+        ASSERT_TRUE(player->move_to(Vec2F{1024, 1024}));
+        auto id = connection_entity_space(REMOTE).value().first;
+        auto spawn = SpawnTargetPosition(Vec2F{1024, 1024});
+        for (auto version : {0u, 16u, 21u}) {
+            SCOPED_TRACE(version);
+            NetCompatibilityRules rules(version);
+            auto packet = std::make_shared<EntityCreatePacket>(EntityType::Player,
+                                                               player->net_store(rules).value(),
+                                                               player->write_net_state(0, rules)
+                                                                   .value()
+                                                                   .first,
+                                                               id);
+            auto store = packet->storeData.size();
+            auto state = packet->firstNetState.size();
+            ASSERT_EQ(world.add_client(REMOTE, spawn, false, false, rules), true);
+            ASSERT_TRUE(world.set_property("limit", store + state - 1));
+            ASSERT_TRUE(
+                world.handle_incoming_packets(REMOTE,
+                                              {std::make_shared<WorldStartAcknowledgePacket>(),
+                                               packet}));
+            EXPECT_FALSE(world.entity(id));
+            EXPECT_EQ(world.get_property("sample"),
+                      Json(JsonArray{REMOTE, id, store, state, false}));
+            ASSERT_TRUE(world.set_property("limit", store + state));
+            ASSERT_TRUE(world.handle_incoming_packets(REMOTE, {packet}));
+            auto admitted = world.entity(id);
+            ASSERT_TRUE(admitted);
+            auto measured = script->invoke<Json>("samplePlayer", id);
+            ASSERT_TRUE(measured && *measured);
+            EXPECT_EQ((**measured).get<unsigned>("clientId"), REMOTE);
+            EXPECT_EQ((**measured).get<std::size_t>("storeBytes"), store);
+            EXPECT_GT((**measured).get<std::size_t>("stateBytes").value(), 0u);
+            ASSERT_TRUE(world.set_property("limit", 0));
+            ASSERT_TRUE(world.handle_incoming_packets(REMOTE, {packet}));
+            EXPECT_EQ(world.entity(id), admitted);
+            EXPECT_EQ(world.get_property("sample"),
+                      Json(JsonArray{REMOTE, id, store, state, true}));
+            ASSERT_TRUE(world.remove_client(REMOTE));
+            ASSERT_TRUE(script->invoke<Json>("samplePlayer", id).value().value().is_null());
+
+            // Enter another world route with the same ID. Local play is not gated.
+            ASSERT_EQ(world.add_client(REMOTE, spawn, true, false, rules), true);
+            ASSERT_TRUE(
+                world.handle_incoming_packets(REMOTE,
+                                              {std::make_shared<WorldStartAcknowledgePacket>(),
+                                               packet}));
+            EXPECT_TRUE(world.entity(id));
+            EXPECT_TRUE(script->invoke<Json>("samplePlayer", id).value().value().is_null());
+            ASSERT_TRUE(world.remove_client(REMOTE));
+        }
+    });
+
 const GameTestRegistration WORLD_MOD_DATA(
     "WorldServerJoin", "LuaModDataStaysOutOfEntryAndLivePropertyUpdates", [](GameTest& fixture) {
         auto created = create_scheduling_world(fixture.root());

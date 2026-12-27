@@ -128,6 +128,23 @@ Subworlds have the `ConnectionId` of their client + 16383.
 
 ---
 
+#### `Maybe<bool>` allowPlayerSync(`ConnectionId` clientId, `EntityId` entityId, `unsigned` storeBytes, `unsigned` stateBytes)
+
+Asterbound server only. Called for each remote player creation after validating
+the world connection's entity ID range and before loading, replacing or publishing
+the player. This includes world changes and additional characters. Local players
+do not trigger it. `clientId` uses the same world route as `addClient`.
+
+`storeBytes` and `stateBytes` are the actual uncompressed lengths of the two
+incoming `EntityCreate` fields. They exclude framing and are **not** the size
+of the client's `.player` file. Return `false` to reject this creation only;
+`true` or `nil` allows the next context to check it. A rejected replacement
+leaves the existing entity intact. To also disconnect, queue a server-local
+universe message and handle it on the universe thread, verifying the session.
+For later checks use [`world.playerSyncSize`](world.md#player-sync-size).
+
+---
+
 #### `void` removeClient(`ConnectionId` clientId)
 
 Invoked when a client or subworld leaves the world.

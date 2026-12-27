@@ -728,6 +728,25 @@ std::shared_ptr<Player> WorldServer::client_player(ConnectionId clientId) const 
         return {};
 }
 
+std::expected<std::optional<Json>, StarException>
+WorldServer::player_sync_size(EntityId entityId) const {
+    auto player = get<Player>(entityId);
+    if (!player || !player->is_slave())
+        return {};
+    auto client = origin_client_(player->operation_origin());
+    if (!client || client->get().local || client->get().detached)
+        return {};
+
+    // Measure the full inventory, not the blank inventory sent to non-admin observers.
+    auto rules = client->get().clientState->net_compatibility_rules();
+    auto full = NetCompatibilityRules(rules.version(), true)
+                    .with_status_effect_names(rules.supports_status_effect_names());
+    auto size = player->sync_size(full);
+    if (!size)
+        return std::unexpected(std::move(size.error()));
+    return size->set("clientId", client->get().clientId);
+}
+
 ClientSubWorldId WorldServer::client_sub_world(ConnectionId clientId) const {
     auto i = replication_.clients.find(clientId);
     if (i != replication_.clients.end())
@@ -1102,6 +1121,28 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
                                                    entityCreate->entityId),
                                         entityCreate->entityType, "create", origin));
             } else {
+                // Check the original uncompressed fields before loading the
+                // replica or displacing an existing entity with the same ID.
+                if (!clientInfo->local && entityCreate->entityType == EntityType::Player) {
+                    bool denied = false;
+                    for (auto const& entry : scripts_.contexts) {
+                        auto decision = recover_lua_script_error(
+                            entry.second->invoke<Json>("allowPlayerSync", clientId,
+                                                       entityCreate->entityId,
+                                                       entityCreate->storeData.size(),
+                                                       entityCreate->firstNetState.size()));
+                        if (!decision)
+                            return std::unexpected(std::move(decision.error()));
+                        if (clientInfo->detached)
+                            return {};
+                        if (*decision && **decision == Json(false)) {
+                            denied = true;
+                            break;
+                        }
+                    }
+                    if (denied)
+                        continue;
+                }
                 if (auto acquired = acquire(entityFactory); !acquired)
                     return std::unexpected(std::move(acquired.error()));
                 auto acceptEntity = [&, &world = *this]() -> std::expected<void, StarException> {

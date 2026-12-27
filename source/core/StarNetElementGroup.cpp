@@ -51,16 +51,9 @@ void NetElementGroup::init_net_version(
 
 std::expected<void, StarException> NetElementGroup::net_store(DataStream& ds,
                                                               NetCompatibilityRules rules) const {
-    if (!check_with_rules(rules))
-        return {};
-    for (auto& p : elements_) {
-        if (p.first.get().check_with_rules(rules)) {
-            auto result = p.first.get().net_store(ds, rules);
-            if (!result)
-                return std::unexpected(std::move(result.error()));
-        }
-    }
-    return {};
+    return try_for_each_net_element(rules, [&](NetElement const& element) {
+        return element.net_store(ds, rules);
+    });
 }
 
 std::expected<void, StarException> NetElementGroup::net_load(DataStream& ds,

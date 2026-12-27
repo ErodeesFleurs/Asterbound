@@ -27,6 +27,7 @@ import star.format;
 import star.game_test;
 import star.game_types;
 import star.item;
+import star.item_database;
 import star.item_descriptor;
 import star.item_drop;
 import star.json;
@@ -42,10 +43,12 @@ import star.plant;
 import star.plant_drop;
 import star.player;
 import star.player_factory;
+import star.player_inventory;
 import star.projectile;
 import star.projectile_database;
 import star.root;
 import star.set;
+import star.status_controller;
 import star.string;
 import star.vector;
 import star.versioning_database;
@@ -281,6 +284,100 @@ const GameTestRegistration REPLICA_PLAYER_SNAPSHOT(
         }
         EXPECT_TRUE(unsynchronizedWarning);
         EXPECT_EQ(remote->disk_store(), *localDisk);
+    });
+
+const GameTestRegistration PLAYER_SYNC_SIZE(
+    "EntitySnapshot", "PlayerSyncSizeMatchesWireWithoutConsumingUpdates", [](GameTest& fixture) {
+        SnapshotWorld setup;
+        ASSERT_TRUE(setup.init(fixture.root()));
+        auto factory = fixture.root().content().get<PlayerFactory>();
+        ASSERT_TRUE(factory);
+        auto player = (*factory)->create();
+        ASSERT_TRUE(player);
+        ASSERT_TRUE((*player)->finalize_creation());
+
+        constexpr std::size_t ITEM_BYTES = 256 * 1024, NAME_BYTES = 32 * 1024;
+        auto database = fixture.root().content().get<ItemDatabase>();
+        ASSERT_TRUE(database);
+        auto descriptor = ItemDescriptor::create(
+            "dirtmaterial", 1, JsonObject{{"payload", std::string(ITEM_BYTES, 'i')}});
+        ASSERT_TRUE(descriptor);
+        auto item = (*database)->item(std::move(*descriptor));
+        ASSERT_TRUE(item && *item);
+        auto left = (*player)->inventory()->add_to_bags(std::move(*item));
+        ASSERT_TRUE(left && !*left);
+
+        NetCompatibilityRules admin(OPEN_PROTOCOL_VERSION, true);
+        auto store = (*player)->net_store(admin);
+        auto state = (*player)->write_net_state(0, admin);
+        ASSERT_TRUE(store && state);
+        auto joined = setup.world->add_client(MIN_CLIENT_CONNECTION_ID,
+                                              SpawnTargetPosition(Vec2F(1024, 1024)), true, false,
+                                              admin);
+        ASSERT_TRUE(joined && *joined);
+        auto space = connection_entity_space(MIN_CLIENT_CONNECTION_ID);
+        ASSERT_TRUE(space);
+        auto packet = std::make_shared<EntityCreatePacket>(EntityType::Player, std::move(*store),
+                                                           std::move(state->first), space->first);
+        ASSERT_TRUE(setup.world->handle_incoming_packets(
+            MIN_CLIENT_CONNECTION_ID, {std::make_shared<WorldStartAcknowledgePacket>(), packet}));
+        auto remote = as<Player>(setup.world->entity(space->first));
+        ASSERT_TRUE(remote && remote->is_slave());
+
+        auto baseline = remote->write_net_state(0, admin);
+        ASSERT_TRUE(baseline);
+        ASSERT_TRUE((*player)->read_net_state(baseline->first, 0, admin));
+        String name(std::string(NAME_BYTES, 'n'));
+        ASSERT_TRUE(remote->set_name(name));
+        remote->status_controller().set_status_property("testPayload", std::string(4096, 's'));
+        auto measured = remote->sync_size(admin);
+        ASSERT_TRUE(measured) << measured.error().what();
+        EXPECT_EQ(remote->sync_size(admin), *measured);
+        auto delta = remote->write_net_state(baseline->second, admin);
+        ASSERT_TRUE(delta) << delta.error().what();
+        EXPECT_EQ(delta->second, baseline->second + 1);
+        ASSERT_FALSE(delta->first.empty());
+        ASSERT_TRUE((*player)->read_net_state(delta->first, 0, admin));
+        EXPECT_EQ((*player)->name(), name);
+        EXPECT_EQ((*player)->status_controller().status_property("testPayload"),
+                  Json(std::string(4096, 's')));
+
+        auto version = delta->second;
+        for (auto rules :
+             {admin, NetCompatibilityRules{}, NetCompatibilityRules(LEGACY_VERSION, true)}) {
+            auto sizes = remote->sync_size(rules);
+            ASSERT_TRUE(sizes) << sizes.error().what();
+            auto actualStore = remote->net_store(rules);
+            auto actualState = remote->write_net_state(0, rules);
+            ASSERT_TRUE(actualStore && actualState);
+            EXPECT_EQ(actualState->second, ++version);
+            EXPECT_EQ(sizes->get<std::uint64_t>("storeBytes"), actualStore->size());
+            EXPECT_EQ(sizes->get<std::uint64_t>("stateBytes"), actualState->first.size());
+            if (rules == admin)
+                EXPECT_EQ(*sizes, *measured);
+
+            DataStreamBuffer field;
+            field.set_stream_compatibility_version(rules);
+            ASSERT_TRUE(remote->inventory()->net_store(field, rules));
+            EXPECT_EQ(sizes->get<std::uint64_t>("inventoryBytes"), field.size());
+            EXPECT_EQ(field.size() >= ITEM_BYTES, rules.is_admin());
+            field.clear();
+            ASSERT_TRUE(remote->status_controller().net_store(field, rules));
+            EXPECT_EQ(sizes->get<std::uint64_t>("statusBytes"), field.size());
+            auto identity = sizes->get<std::uint64_t>("identityBytes");
+            ASSERT_TRUE(identity);
+            // Modern records include both the identity field and dynamic humanoid.
+            EXPECT_EQ(*identity / NAME_BYTES, rules.is_legacy() ? 1u : 2u);
+
+            std::uint64_t sum = 0;
+            for (std::string_view key : {"inventoryBytes", "armorBytes", "toolsBytes",
+                                         "statusBytes", "identityBytes", "otherBytes"}) {
+                auto value = sizes->get<std::uint64_t>(key);
+                ASSERT_TRUE(value && *value > 0) << key;
+                sum += *value;
+            }
+            EXPECT_EQ(sum, actualState->first.size());
+        }
     });
 
 const GameTestRegistration MOTION_COLUMNS(

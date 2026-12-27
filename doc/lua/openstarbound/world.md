@@ -187,6 +187,26 @@ fails the call without returning a partial array.
 
 ---
 
+### Player sync size
+
+#### `Maybe<Json>` world.playerSyncSize(`EntityId` id)
+
+Server worlds only. Returns `nil` for missing entities, local players and
+non-players. For a remote player, `clientId` is the owning world connection,
+not necessarily the one currently controlling the camera. `storeBytes` and
+`stateBytes` measure a new full replication of the **current** replica using
+the owner's protocol and including inventory as seen by an admin. The latter
+is split into `identityBytes`, `inventoryBytes`, `armorBytes`, `toolsBytes`,
+`statusBytes` and `otherBytes`. No item data is returned.
+
+This is a synchronous measurement. Sample periodically rather than every
+tick. The sum of `storeBytes` and `stateBytes` excludes packet headers and
+compression; it can differ from the original upload, a non-admin observer's
+copy, and the character save on disk. Use `allowPlayerSync` in a world server
+script for the actual incoming lengths before the replica exists.
+
+---
+
 #### `Maybe<Json>` world.entitySnapshot(`EntityId` id)
 
 Synchronously serializes an entity currently present in this world. Returns

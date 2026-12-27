@@ -148,6 +148,9 @@ public:
 
     [[nodiscard]] std::expected<void, StarException>
     net_store(DataStream& ds, NetCompatibilityRules rules = {}) const override;
+    // Count length-prefixed children without staging their payloads in buffer_.
+    [[nodiscard]] std::expected<std::size_t, StarException>
+    net_store_size(NetCompatibilityRules rules) const;
     [[nodiscard]] std::expected<void, StarException> net_load(DataStream& ds,
                                                               NetCompatibilityRules rules) override;
 
@@ -184,6 +187,10 @@ private:
     using ElementChange = std::variant<Reset, Remove, Add>;
 
     using ElementMap = IdMap<ElementId, std::shared_ptr<Element>>;
+
+    template <typename WriteChild>
+    [[nodiscard]] std::expected<void, StarException>
+    store_elements_(DataStream& ds, NetCompatibilityRules rules, WriteChild&& writeChild) const;
 
     void add_change_data_(ElementChange change);
     [[nodiscard]] std::expected<void, StarException> load_element_(ElementId id, ByteArray&& bytes,
@@ -374,37 +381,57 @@ NetElementDynamicGroup<Element>::tick_net_interpolation(float dt) {
 template <dynamic_net_element Element>
 [[nodiscard]] std::expected<void, StarException>
 NetElementDynamicGroup<Element>::net_store(DataStream& ds, NetCompatibilityRules rules) const {
+    buffer_.set_stream_compatibility_version(rules);
+    return store_elements_(ds, rules, [&](Element const& child) {
+        struct ClearBuffer {
+            DataStreamBuffer& buffer;
+            ~ClearBuffer() {
+                buffer.clear();
+            }
+        } clear{buffer_};
+        if (auto result = child.net_store(buffer_, rules); !result)
+            return result;
+        return ds.write(buffer_.data());
+    });
+}
+
+template <dynamic_net_element Element>
+std::expected<std::size_t, StarException>
+NetElementDynamicGroup<Element>::net_store_size(NetCompatibilityRules rules) const {
+    std::size_t size = 0;
+    DataStreamFunctions counter({}, [&](std::span<char const> bytes) {
+        size += bytes.size();
+        return bytes.size();
+    });
+    counter.set_stream_compatibility_version(rules);
+    auto result = store_elements_(counter, rules, [&](Element const& child) {
+        auto start = size;
+        auto stored = child.net_store(counter, rules);
+        if (!stored)
+            return stored;
+        // A ByteArray has a VLQ length. Only the count matters, so add its
+        // prefix after the child instead of materializing it to learn its size.
+        return counter.write_vlq_u(size - start).transform([](auto) {});
+    });
+    if (!result)
+        return std::unexpected(std::move(result.error()));
+    return size;
+}
+
+template <dynamic_net_element Element>
+template <typename WriteChild>
+std::expected<void, StarException>
+NetElementDynamicGroup<Element>::store_elements_(DataStream& ds, NetCompatibilityRules rules,
+                                                WriteChild&& writeChild) const {
     if (!check_with_rules(rules))
         return {};
-    struct ClearBuffer {
-        DataStreamBuffer& buffer;
-        ~ClearBuffer() {
-            buffer.clear();
-        }
-    } clear{buffer_};
-    {
-        auto result = ds.write_vlq_u(idMap_.size());
-        if (!result)
+    if (auto result = ds.write_vlq_u(idMap_.size()); !result)
+        return std::unexpected(std::move(result.error()));
+    for (auto const& [id, child] : idMap_) {
+        if (auto result = ds.write_vlq_u(id); !result)
             return std::unexpected(std::move(result.error()));
-    }
-    buffer_.set_stream_compatibility_version(rules);
-    for (auto const& pair : idMap_) {
-        {
-            auto result = ds.write_vlq_u(pair.first);
-            if (!result)
-                return std::unexpected(std::move(result.error()));
-        }
-        {
-            auto result = pair.second->net_store(buffer_, rules);
-            if (!result)
-                return std::unexpected(std::move(result.error()));
-        }
-        {
-            auto result = ds.write(buffer_.data());
-            if (!result)
-                return std::unexpected(std::move(result.error()));
-        }
-        buffer_.clear();
+        if (auto result = writeChild(*child); !result)
+            return result;
     }
     return {};
 }

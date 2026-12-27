@@ -58,6 +58,7 @@ using ZstdDStream = ZstdDCtx;
 using ZstdCStream = ZstdCCtx;
 import star.zstd_compression;
 import star.net_compatibility;
+import star.net_element;
 import star.math_common;
 import star.worker_pool;
 
@@ -4014,6 +4015,13 @@ std::expected<Json, StarException> Player::disk_store() {
 
 std::expected<ByteArray, StarException> Player::net_store(NetCompatibilityRules rules) {
     DataStreamBuffer ds;
+    if (auto result = write_store_(ds, rules); !result)
+        return std::unexpected(std::move(result.error()));
+    return ds.take_data();
+}
+
+std::expected<void, StarException> Player::write_store_(DataStream& ds,
+                                                       NetCompatibilityRules rules) const {
     ds.set_stream_compatibility_version(rules);
     auto id = unique_id();
     if (!id)
@@ -4026,11 +4034,65 @@ std::expected<ByteArray, StarException> Player::net_store(NetCompatibilityRules 
         return std::unexpected(std::move(result.error()));
     if (auto result = ds.write(identity_); !result)
         return std::unexpected(std::move(result.error()));
-    if (rules.version() >= 10) {
-        if (auto result = ds.write(humanoidParameters_); !result)
-            return std::unexpected(std::move(result.error()));
-    }
-    return ds.take_data();
+    if (rules.version() >= 10)
+        return ds.write(humanoidParameters_);
+    return {};
+}
+
+std::expected<Json, StarException> Player::sync_size(NetCompatibilityRules rules) {
+    std::size_t bytes = 0;
+    DataStreamFunctions counter({}, [&](std::span<char const> data) {
+        bytes += data.size();
+        return data.size();
+    });
+    if (auto result = write_store_(counter, rules); !result)
+        return std::unexpected(std::move(result.error()));
+    auto store = std::exchange(bytes, 0);
+
+    // NetElementTop's full-state marker belongs to otherBytes. Refresh the
+    // callback group's fields just as for publication, without advancing its clock.
+    if (auto result = counter.write<bool>(true); !result)
+        return std::unexpected(std::move(result.error()));
+    if (auto result = set_net_states_(); !result)
+        return std::unexpected(std::move(result.error()));
+
+    std::size_t inventory = 0, armor = 0, tools = 0, status = 0, identity = 0;
+    auto measure = [&](NetElement const& field) -> std::expected<void, StarException> {
+        auto start = bytes;
+        if (&field == &netHumanoid_) {
+            auto size = netHumanoid_.net_store_size(rules);
+            if (!size)
+                return std::unexpected(std::move(size.error()));
+            bytes += *size;
+        } else if (auto result = field.net_store(counter, rules); !result) {
+            return result;
+        }
+
+        auto size = bytes - start;
+        if (&field == inventory_.get())
+            inventory += size;
+        else if (&field == armor_.get())
+            armor += size;
+        else if (&field == tools_.get())
+            tools += size;
+        else if (&field == statusController_.get())
+            status += size;
+        else if (&field == &identityNetState_ || &field == &netHumanoid_ ||
+                 &field == &refreshedHumanoidParameters_ || &field == &humanoidDanceNetState_)
+            identity += size;
+        return {};
+    };
+    if (auto result = netGroup_.try_for_each_net_element(rules, measure); !result)
+        return std::unexpected(std::move(result.error()));
+
+    return JsonObject{{"storeBytes", store},
+                      {"stateBytes", bytes},
+                      {"inventoryBytes", inventory},
+                      {"armorBytes", armor},
+                      {"toolsBytes", tools},
+                      {"statusBytes", status},
+                      {"identityBytes", identity},
+                      {"otherBytes", bytes - inventory - armor - tools - status - identity}};
 }
 
 std::expected<void, StarException> Player::finalize_creation() {

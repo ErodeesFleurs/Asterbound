@@ -1360,15 +1360,21 @@ make_world_callbacks(World& world, LuaCallbacks callbacks,
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto server = as_ref<WorldServer>(world)) {
-        if (auto result = callbacks.register_callback_with_signature<Json, String, Json>(
-                "getModData", [&host = server->get()](String const& key, Json const& def) {
-                    return host.mod_data(key, def);
-                }); !result)
+        if (auto result = callbacks.register_callback_with_signature<
+                          Json, String, Json>("getModData",
+                                              [&host = server->get()](String const& key,
+                                                                      Json const& def) {
+                                                  return host.mod_data(key, def);
+                                              });
+            !result)
             return std::unexpected(std::move(result.error()));
-        if (auto result = callbacks.register_callback_with_signature<bool, String, Json>(
-                "setModData", [&host = server->get()](String const& key, Json const& value) {
-                    return host.set_mod_data(key, value);
-                }); !result)
+        if (auto result = callbacks.register_callback_with_signature<
+                          bool, String, Json>("setModData",
+                                              [&host = server->get()](String const& key,
+                                                                      Json const& value) {
+                                                  return host.set_mod_data(key, value);
+                                              });
+            !result)
             return std::unexpected(std::move(result.error()));
     }
     if (auto result = callbacks.register_callback_with_signature<
@@ -1964,6 +1970,15 @@ make_world_callbacks(World& world, LuaCallbacks callbacks,
                                                               set_player_start(serverWorld->get(),
                                                                                position, respawn);
                                                       });
+            !result)
+            return std::unexpected(std::move(result.error()));
+        if (auto result =
+                callbacks.register_callback_with_signature<
+                    std::optional<Json>, EntityId>("playerSyncSize",
+                                                   [serverWorld](EntityId id) {
+                                                       return serverWorld->get().player_sync_size(
+                                                           id);
+                                                   });
             !result)
             return std::unexpected(std::move(result.error()));
         if (auto result =

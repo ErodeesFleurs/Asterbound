@@ -200,6 +200,8 @@ public:
     // May return null if a Player is not available or if the client id is not
     // valid.
     std::shared_ptr<Player> client_player(ConnectionId clientId) const;
+    [[nodiscard]] std::expected<std::optional<Json>, StarException>
+    player_sync_size(EntityId entityId) const;
 
     ClientSubWorldId client_sub_world(ConnectionId clientId) const;
 

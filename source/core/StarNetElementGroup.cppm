@@ -40,6 +40,25 @@ public:
     // Removes all previously added elements
     void clear_net_elements();
 
+    // Visit the immediate children of a full record in wire order. The caller
+    // must synchronize working state first and must not edit group membership.
+    template <typename Visitor>
+    requires std::same_as<std::invoke_result_t<Visitor&, NetElement const&>,
+                          std::expected<void, StarException>>
+    [[nodiscard]] std::expected<void, StarException>
+    try_for_each_net_element(NetCompatibilityRules rules, Visitor&& visit) const {
+        if (!check_with_rules(rules))
+            return {};
+        for (auto const& entry : elements_) {
+            auto const& element = entry.first.get();
+            if (element.check_with_rules(rules)) {
+                if (auto result = std::invoke(visit, element); !result)
+                    return result;
+            }
+        }
+        return {};
+    }
+
     void init_net_version(std::optional<std::reference_wrapper<NetElementVersion const>> version =
                               std::nullopt) override;
 
