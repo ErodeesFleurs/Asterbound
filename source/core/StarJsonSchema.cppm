@@ -41,19 +41,23 @@ struct Member {
     [[no_unique_address]] Codec codec;
     [[no_unique_address]] Default fallback;
 
-    // Reuse the runtime field reader for null policy, pinning and first-error order.
-    auto bind(Owner& object) const {
-        auto bindWith = [&]<typename Decoder>(Decoder&& decoder) {
-            using Binding = json_fields::detail::Field<mode, T, Decoder, std::string_view>;
-            if constexpr (!std::same_as<Default, std::monostate>)
-                return Binding{key, object.*member, std::forward<Decoder>(decoder), T(fallback)};
+    auto read(Json const& source, Owner& object) const {
+        auto decoder = [&]() -> decltype(auto) {
+            if constexpr (std::same_as<Codec, Native>)
+                return json_fields::detail::UseCodec{};
             else
-                return Binding{key, object.*member, std::forward<Decoder>(decoder), {}};
+                return (codec.decode);
         };
-        if constexpr (std::same_as<Codec, Native>)
-            return bindWith(json_fields::detail::UseCodec{});
-        else
-            return bindWith(codec.decode);
+        using Decoder = decltype(decoder());
+        if constexpr (!std::same_as<Default, std::monostate>) {
+            auto make = [&] { return T(fallback); };
+            using Binding = json_fields::detail::Field<mode, T, Decoder, std::string_view,
+                                                        decltype(make)>;
+            return Binding{key, object.*member, decoder(), make}.read(source);
+        } else {
+            using Binding = json_fields::detail::Field<mode, T, Decoder, std::string_view>;
+            return Binding{key, object.*member, decoder(), {}}.read(source);
+        }
     }
 
     bool included(Owner const& object) const {
@@ -119,6 +123,28 @@ constexpr void check_keys(Fields const&... fields) {
                 std::unreachable();  // Duplicate JSON schema key.
 }
 
+// Index repeated descriptor types without instantiating tuple constructors and
+// std::apply's invocation machinery for every schema and operation.
+template <std::size_t I, typename Field>
+struct Slot {
+    Field field;
+};
+
+template <typename Indices, typename... Fields>
+struct Descriptors;
+
+template <std::size_t... I, typename... Fields>
+struct Descriptors<std::index_sequence<I...>, Fields...> : Slot<I, Fields>... {
+    constexpr explicit Descriptors(Fields... fields) : Slot<I, Fields>{fields}... {}
+
+    constexpr decltype(auto) apply(auto function) const {
+        return function(Slot<I, Fields>::field...);
+    }
+};
+
+template <typename... Fields>
+using FieldList = Descriptors<std::index_sequence_for<Fields...>, Fields...>;
+
 template <typename T, typename Check, typename... Fields>
 class Schema {
 public:
@@ -133,14 +159,10 @@ public:
     requires std::same_as<Check, std::monostate> && std::derived_from<typename First::Object, T> &&
              (std::same_as<typename First::Object, typename Rest::Object> && ...)
     [[nodiscard]] consteval auto extend(First first, Rest... rest) const {
-        return std::apply(
-            [&](auto const&... base) {
-                return Schema<typename First::Object, Check, Fields..., First, Rest...>(check_,
-                                                                                        base...,
-                                                                                        first,
-                                                                                        rest...);
-            },
-            fields_);
+        return fields_.apply([&](auto const&... base) {
+            return Schema<typename First::Object, Check, Fields..., First, Rest...>(
+                check_, base..., first, rest...);
+        });
     }
 
     template <typename Validator>
@@ -149,22 +171,22 @@ public:
                  { std::invoke(check, value) } -> std::same_as<std::expected<void, StarException>>;
              }
     [[nodiscard]] consteval auto validate_on_read(Validator check) const {
-        return std::apply(
-            [&](auto const&... fields) {
-                return Schema<T, Validator, Fields...>(check, fields...);
-            },
-            fields_);
+        return fields_.apply([&](auto const&... fields) {
+            return Schema<T, Validator, Fields...>(check, fields...);
+        });
     }
 
     // In-place reads intentionally commit the successful prefix. Json::as<T>()
     // instead builds a new object and publishes it only after validation.
     [[nodiscard]] std::expected<void, StarException> read_into(Json const& source,
                                                                T& object) const {
-        auto result = std::apply(
-            [&](auto const&... fields) {
-                return json_fields::read_fields(source, fields.bind(object)...);
-            },
-            fields_);
+        std::expected<void, StarException> result;
+        {
+            Json snapshot = source;
+            fields_.apply([&](auto const&... field) {
+                (void)((result = field.read(snapshot, object)) && ...);
+            });
+        }
         if constexpr (!std::same_as<Check, std::monostate>) {
             if (result)
                 return std::invoke(check_, std::as_const(object));
@@ -181,7 +203,7 @@ public:
             if (field.included(object))
                 output.try_emplace(String(field.key), field.encode_infallible(object));
         };
-        std::apply([&](auto const&... fields) { (write(fields), ...); }, fields_);
+        fields_.apply([&](auto const&... fields) { (write(fields), ...); });
         return Json(std::move(output));
     }
 
@@ -202,21 +224,26 @@ public:
             }
             return true;
         };
-        std::apply([&](auto const&... fields) { (void)(write(fields) && ...); }, fields_);
+        fields_.apply([&](auto const&... fields) { (void)(write(fields) && ...); });
         return result;
     }
 
     [[nodiscard]] std::expected<Json, StarException> encode(T const& object) const {
-        JsonObject output;
-        output.reserve(sizeof...(Fields));
-        auto result = encode_into(output, object);
-        if (!result)
-            return std::unexpected(std::move(result.error()));
-        return Json(std::move(output));
+        if constexpr ((Fields::INFALLIBLE && ...)) {
+            // Fresh object, unique keys checked at construction.
+            return encode_infallible(object);
+        } else {
+            JsonObject output;
+            output.reserve(sizeof...(Fields));
+            auto result = encode_into(output, object);
+            if (!result)
+                return std::unexpected(std::move(result.error()));
+            return Json(std::move(output));
+        }
     }
 private:
     [[no_unique_address]] Check check_;
-    std::tuple<Fields...> fields_;
+    FieldList<Fields...> fields_;
 };
 
 template <typename T, typename S>
@@ -306,9 +333,9 @@ public:
                                                                Context& context) const {
         Json snapshot = source;
         std::expected<void, StarException> result;
-        std::apply([&](auto const&... field) {
+        fields_.apply([&](auto const&... field) {
             (void)((result = field.read(snapshot, object, context)) && ...);
-        }, fields_);
+        });
         return result;
     }
 
@@ -318,7 +345,7 @@ public:
     }
 
 private:
-    std::tuple<Fields...> fields_;
+    FieldList<Fields...> fields_;
 };
 }  // namespace Star::json_schema_detail
 
