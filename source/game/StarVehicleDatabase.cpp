@@ -4,6 +4,7 @@ import star.data_stream;
 import star.data_stream_devices;
 import star.format;
 import star.json;
+import star.json_schema;
 import star.net_compatibility;
 import star.string;
 
@@ -104,13 +105,17 @@ VehicleDatabase::disk_load(Json const& diskStore) const {
 
 std::expected<std::shared_ptr<Vehicle>, StarException>
 VehicleDatabase::load_disk_candidate_(Json const& store) const {
-    auto name = json_detail::string_field(store, "name");
-    if (!name)
-        return std::unexpected(std::move(name.error()));
-    auto config = json_detail::require_field(store, "dynamicConfig");
-    if (!config)
-        return std::unexpected(std::move(config.error()));
-    auto candidate = create(name->get(), config->get());
+    struct Header {
+        String name;
+        Json dynamicConfig;
+    };
+    constexpr auto header = json_read_schema(
+        json_fields::read_required("name", &Header::name),
+        json_fields::read_required("dynamicConfig", &Header::dynamicConfig));
+    Header saved;
+    if (auto read = header.read_into(store, saved); !read)
+        return std::unexpected(std::move(read.error()));
+    auto candidate = create(saved.name, std::move(saved.dynamicConfig));
     if (!candidate)
         return candidate;
     auto state = json_detail::require_field(store, "state");

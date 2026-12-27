@@ -41,6 +41,7 @@ public:
     bool has_collectable(String const& collection, String const& id) const;
     bool add_collectable(String const& collection, String const& collectable);
 private:
+    static auto save_fields_();
     std::int64_t deathCount_ = 0;
     double playTime_ = 0;
     bool introComplete_ = false;

@@ -44,6 +44,7 @@ public:
     HashMap<TechType, String> const& equipped_techs() const&;
     HashMap<TechType, String> const& equipped_techs() const&& = delete;
 private:
+    static auto save_fields_();
     StringSet availableTechs_;
     StringSet enabledTechs_;
     HashMap<TechType, String> equippedTechs_;

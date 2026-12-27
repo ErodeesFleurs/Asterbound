@@ -926,12 +926,16 @@ ObjectDatabase::construct_object_(std::shared_ptr<ObjectConfig const> const& con
 
 std::expected<std::shared_ptr<Object>, StarException>
 ObjectDatabase::disk_load_object(Json const& diskStore) const {
-    auto originalName = diskStore.get<String>("name");
-    if (!originalName)
-        return std::unexpected(std::move(originalName.error()));
-    auto originalParams = diskStore.get("parameters");
-    if (!originalParams)
-        return std::unexpected(std::move(originalParams.error()));
+    struct Header {
+        String name;
+        Json parameters;
+    };
+    constexpr auto header = json_read_schema(
+        json_fields::read_required("name", &Header::name),
+        json_fields::read_required("parameters", &Header::parameters));
+    Header original;
+    if (auto read = header.read_into(diskStore, original); !read)
+        return std::unexpected(std::move(read.error()));
     Json newStore = diskStore;
     std::shared_ptr<Object> object;
     auto restore = [&](Json const& store, String const& name,
@@ -947,17 +951,14 @@ ObjectDatabase::disk_load_object(Json const& diskStore) const {
         return {};
     };
     auto attempt = [&](Json const& store) -> std::expected<void, StarException> {
-        auto name = store.get<String>("name");
-        if (!name)
-            return std::unexpected(std::move(name.error()));
-        auto parameters = store.get("parameters");
-        if (!parameters)
-            return std::unexpected(std::move(parameters.error()));
-        return restore(store, *name, *parameters);
+        Header candidate;
+        if (auto read = header.read_into(store, candidate); !read)
+            return read;
+        return restore(store, candidate.name, candidate.parameters);
     };
     auto loaded = [&]() -> std::expected<void, StarException> {
-        if (*originalName == "perfectlygenericitem") {
-            auto stored = originalParams->find("genericItemStorage");
+        if (original.name == "perfectlygenericitem") {
+            auto stored = original.parameters.find("genericItemStorage");
             if (!stored)
                 // Keep the non-object diagnostic seen by recovery handlers.
                 return std::unexpected(JsonException("contains() called on improper json type"));
@@ -966,7 +967,7 @@ ObjectDatabase::disk_load_object(Json const& diskStore) const {
                 return attempt(newStore);
             }
         }
-        return restore(newStore, *originalName, *originalParams);
+        return restore(newStore, original.name, original.parameters);
     }();
     if (loaded)
         return object;
@@ -983,24 +984,24 @@ ObjectDatabase::disk_load_object(Json const& diskStore) const {
         if (auto details = root_.logger().debug("Object disk store: {}", *storedText); !details)
             return std::unexpected(std::move(details.error()));
     }
-    if (*originalName == "perfectlygenericitem") {
+    if (original.name == "perfectlygenericitem") {
         if (auto logged =
                 root_.logger().error_exception(Star::format("Could not re-instantiate object '{}'",
-                                                            *originalName),
+                                                            original.name),
                                                ExceptionDiagnostic(originalError));
             !logged)
             return std::unexpected(std::move(logged.error()));
-        return create_object(*originalName, *originalParams);
+        return create_object(original.name, original.parameters);
     }
     if (auto logged =
             root_.logger().error_exception(Star::format("Could not instantiate object '{}'",
-                                                        *originalName),
+                                                        original.name),
                                            ExceptionDiagnostic(originalError));
         !logged)
         return std::unexpected(std::move(logged.error()));
     return create_object("perfectlygenericitem",
                          JsonObject{{"genericItemStorage", diskStore},
-                                    {"shortdescription", *originalName},
+                                    {"shortdescription", original.name},
                                     {"description",
                                      "Reinstall the parent mod to return this item to normal"}});
 }

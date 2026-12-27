@@ -2,7 +2,7 @@ import std;
 import star.memory;
 import star.format;
 import star.json;
-import star.json_fields;
+import star.json_schema;
 import star.color;
 import star.json_extra;
 import star.string;
@@ -35,35 +35,44 @@ std::expected<void, StarException> TextStyle::load_json(Json const& config) {
     if (!config)
         return {};
     using namespace json_fields;
-    float spacing;
-    std::optional<Color> nextColor, nextShadow;
-    std::uint64_t size;
-    if (auto style = read_fields(config, defaulted("lineSpacing", spacing, lineSpacing),
-                                 optional("color", nextColor), optional("shadow", nextShadow),
-                                 defaulted("fontSize", size, fontSize));
-        !style)
-        return style;
-    if (!std::in_range<unsigned>(size))
-        return std::unexpected(StarException("fontSize out of range"));
-
-    std::optional<String> nextFont, nextDirectives, nextBackDirectives;
-    if (auto text =
-            read_fields(config, optional("font", nextFont), optional("directives", nextDirectives),
-                        optional("backDirectives", nextBackDirectives));
-        !text)
-        return text;
-    lineSpacing = spacing;
-    fontSize = static_cast<unsigned>(size);
-    if (nextColor)
-        color = nextColor->to_rgba();
-    if (nextShadow)
-        shadow = nextShadow->to_rgba();
-    if (nextFont)
-        font = std::move(*nextFont);
-    if (nextDirectives)
-        directives = std::move(*nextDirectives);
-    if (nextBackDirectives)
-        backDirectives = std::move(*nextBackDirectives);
+    struct Patch {
+        std::optional<float> spacing;
+        std::optional<Color> color, shadow;
+        std::optional<unsigned> size;
+        std::optional<String> font, directives, backDirectives;
+    } patch;
+    constexpr auto schema = json_read_schema(
+        read_optional("lineSpacing", &Patch::spacing),
+        read_optional("color", &Patch::color),
+        read_optional("shadow", &Patch::shadow),
+        read_optional("fontSize", &Patch::size,
+                      [](Json const& input) -> std::expected<unsigned, StarException> {
+                          auto size = input.as<std::uint64_t>();
+                          if (!size)
+                              return std::unexpected(std::move(size.error()));
+                          if (!std::in_range<unsigned>(*size))
+                              return std::unexpected(StarException("fontSize out of range"));
+                          return static_cast<unsigned>(*size);
+                      }),
+        read_optional("font", &Patch::font),
+        read_optional("directives", &Patch::directives),
+        read_optional("backDirectives", &Patch::backDirectives));
+    if (auto read = schema.read_into(config, patch); !read)
+        return read;
+    if (patch.spacing)
+        lineSpacing = *patch.spacing;
+    if (patch.size)
+        fontSize = *patch.size;
+    if (patch.color)
+        color = patch.color->to_rgba();
+    if (patch.shadow)
+        shadow = patch.shadow->to_rgba();
+    if (patch.font)
+        font = std::move(*patch.font);
+    if (patch.directives)
+        directives = std::move(*patch.directives);
+    if (patch.backDirectives)
+        backDirectives = std::move(*patch.backDirectives);
     return {};
 }
 

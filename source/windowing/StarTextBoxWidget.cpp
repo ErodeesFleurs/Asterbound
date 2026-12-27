@@ -1,6 +1,7 @@
 import std;
 import star.format;
 import star.json;
+import star.json_schema;
 import star.json_codec;
 import star.json_extra;
 import star.vector;
@@ -101,31 +102,35 @@ std::expected<void, StarException> TextBoxWidget::initialize_() {
     auto config = (*assets)->json("/interface.config");
     if (!config)
         return std::unexpected(std::move(config.error()));
-    auto widthJson = config->get("textBoxDefaultWidth");
-    if (!widthJson)
-        return std::unexpected(std::move(widthJson.error()));
-    auto width = widthJson->exact_int();
-    if (!width || *width < -1 || *width > std::numeric_limits<int>::max() - 6)
-        return std::unexpected(GuiException("Invalid text box width"));
-    maxWidth_ = *width;
-    auto styleJson = config->get("textBoxTextStyle");
-    if (!styleJson)
-        return std::unexpected(std::move(styleJson.error()));
-    auto style = TextStyle::create(*styleJson);
-    if (!style)
-        return std::unexpected(std::move(style.error()));
-    if (!style->fontSize || style->fontSize > MAX_FONT_SIZE)
-        return std::unexpected(GuiException("Invalid text box font size"));
-    textStyle_ = std::move(*style);
+    using json_fields::read_required;
+    static constexpr auto STYLE = json_read_schema(
+        read_required("textBoxDefaultWidth", &TextBoxWidget::maxWidth_,
+                      [](Json const& value) -> std::expected<int, StarException> {
+                          auto width = value.exact_int();
+                          if (!width || *width < -1 || *width > std::numeric_limits<int>::max() - 6)
+                              return std::unexpected(GuiException("Invalid text box width"));
+                          return static_cast<int>(*width);
+                      }),
+        read_required("textBoxTextStyle", &TextBoxWidget::textStyle_,
+                      [](Json const& value) -> std::expected<TextStyle, StarException> {
+                          auto style = TextStyle::create(value);
+                          if (style && (!style->fontSize || style->fontSize > MAX_FONT_SIZE))
+                              return std::unexpected(GuiException("Invalid text box font size"));
+                          return style;
+                      }));
+    if (auto read = STYLE.read_into(*config, *this); !read)
+        return read;
     set_size({maxWidth_ + 6, textStyle_.fontSize + 2});
-    auto horizontal = config->get<Vec2I>("textboxCursorHorizontal");
-    if (!horizontal)
-        return std::unexpected(std::move(horizontal.error()));
-    auto vertical = config->get<Vec2I>("textboxCursorVertical");
-    if (!vertical)
-        return std::unexpected(std::move(vertical.error()));
-    cursorHoriz_ = *horizontal;
-    cursorVert_ = *vertical;
+    struct Cursor {
+        Vec2I horizontal, vertical;
+    } cursor;
+    static constexpr auto CURSOR = json_read_schema(
+        read_required("textboxCursorHorizontal", &Cursor::horizontal),
+        read_required("textboxCursorVertical", &Cursor::vertical));
+    if (auto read = CURSOR.read_into(*config, cursor); !read)
+        return read;
+    cursorHoriz_ = cursor.horizontal;
+    cursorVert_ = cursor.vertical;
     return {};
 }
 

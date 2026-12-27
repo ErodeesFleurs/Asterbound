@@ -114,6 +114,13 @@ std::expected<Json, StarException> checked_object(Json const& value) {
     return value;
 }
 
+constexpr auto MONSTER_DISK_VARIANT = json_schema(
+    json_fields::required("type", &MonsterVariant::type),
+    json_fields::required("seed", &MonsterVariant::seed),
+    json_fields::required("uniqueParameters", &MonsterVariant::uniqueParameters,
+                          json_fields::converted(checked_object,
+                                                 [](Json const& value) { return value; })));
+
 template <std::unsigned_integral T>
 requires(std::numeric_limits<T>::digits <= std::numeric_limits<double>::digits)
 std::expected<T, StarException> read_unsigned_field(Json const& value, std::string_view key) {
@@ -460,24 +467,15 @@ MonsterDatabase::read_monster_variant(ByteArray const& data, NetCompatibilityRul
 
 std::expected<Json, StarException>
 MonsterDatabase::write_monster_variant_to_json(MonsterVariant const& variant) const {
-    return JsonObject{
-        {"type", variant.type},
-        {"seed", variant.seed},
-        {"uniqueParameters", variant.uniqueParameters},
-    };
+    return MONSTER_DISK_VARIANT.encode_infallible(variant);
 }
 
 std::expected<MonsterVariant, StarException>
 MonsterDatabase::read_monster_variant_from_json(Json const& variant) const {
-    using namespace json_fields;
-    String type;
-    std::uint64_t seed;
-    Json uniqueParameters;
-    if (auto fields = read_fields(variant, required("type", type), required("seed", seed),
-                                  required("uniqueParameters", uniqueParameters, checked_object));
-        !fields)
+    MonsterVariant saved;
+    if (auto fields = MONSTER_DISK_VARIANT.read_into(variant, saved); !fields)
         return std::unexpected(std::move(fields.error()));
-    return monster_variant(type, seed, uniqueParameters);
+    return monster_variant(saved.type, saved.seed, saved.uniqueParameters);
 }
 
 std::expected<std::shared_ptr<Monster>, StarException>

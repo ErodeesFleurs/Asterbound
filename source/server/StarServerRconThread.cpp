@@ -7,6 +7,7 @@ import star.data_stream;
 import star.data_stream_devices;
 import star.format;
 import star.json;
+import star.json_schema;
 import star.game_types;
 import star.message_types;
 import star.host_address;
@@ -316,19 +317,27 @@ ServerRconThread::create(UniverseServer& universe, HostAddressWithPort const& ad
     auto configuration = universe.root().configuration();
     if (!configuration)
         return std::unexpected(std::move(configuration.error()));
-    auto setting = (*configuration)->get("rconServerTimeout");
-    if (!setting)
-        return std::unexpected(std::move(setting.error()));
-    auto timeout = setting->exact_int();
-    if (!timeout || !std::in_range<unsigned>(*timeout))
-        return std::unexpected(
-            StarException::
-                format("rconServerTimeout must be a whole number of milliseconds between 0 and {}",
-                       std::numeric_limits<unsigned>::max()));
-    auto text = (*configuration)->get("rconServerPassword").and_then(&Json::as<String>);
-    if (!text)
-        return std::unexpected(std::move(text.error()));
-    if (text->empty()) {
+    struct ListenerSettings {
+        std::chrono::milliseconds timeout;
+        bool passwordEmpty;
+    } settings;
+    using json_fields::read_required;
+    static constexpr auto spec = json_read_schema(
+        read_required("rconServerTimeout", &ListenerSettings::timeout,
+                      [](Json const& value) -> std::expected<std::chrono::milliseconds, StarException> {
+                          auto timeout = value.exact_int();
+                          if (!timeout || !std::in_range<unsigned>(*timeout))
+                              return std::unexpected(StarException::format(
+                                  "rconServerTimeout must be a whole number of milliseconds between 0 and {}",
+                                  std::numeric_limits<unsigned>::max()));
+                          return std::chrono::milliseconds(*timeout);
+                      }),
+        read_required("rconServerPassword", &ListenerSettings::passwordEmpty, [](Json const& value) {
+            return value.string_ref().transform([](auto text) { return text.get().empty(); });
+        }));
+    if (auto read = spec.read_into((*configuration)->current_configuration(), settings); !read)
+        return std::unexpected(std::move(read.error()));
+    if (settings.passwordEmpty) {
         if (auto logged = universe.root().logger().warn(
                 "rconServerPassword is not configured requests will NOT be processed");
             !logged)
@@ -338,7 +347,7 @@ ServerRconThread::create(UniverseServer& universe, HostAddressWithPort const& ad
     if (!server)
         return std::unexpected(std::move(server.error()));
     return std::make_unique<ServerRconThread>(ConstructionKey{}, universe, std::move(*server),
-                                              std::chrono::milliseconds(*timeout));
+                                              settings.timeout);
 }
 
 ServerRconThread::ServerRconThread(ConstructionKey, UniverseServer& universe,

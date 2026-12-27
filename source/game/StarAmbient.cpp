@@ -1,6 +1,7 @@
 import star.format;
 import star.json;
 import star.json_extra;
+import star.json_schema;
 import star.thread;
 import star.audio;
 import star.list;
@@ -71,29 +72,15 @@ AmbientNoisesDescription::AmbientNoisesDescription(AmbientTrackGroup day, Ambien
 std::expected<AmbientNoisesDescription, StarException>
 AmbientNoisesDescription::create(Json const& config, String const& directory) {
     AmbientNoisesDescription result;
-    auto day = config.opt("day");
-    if (!day)
-        return std::unexpected(std::move(day.error()));
-    if (*day) {
-        auto sounds = AmbientTrackGroup::create(**day, directory);
-        if (!sounds)
-            return std::unexpected(std::move(sounds.error()));
-        result.daySounds = std::move(*sounds);
-    }
-    auto night = config.opt("night");
-    if (!night)
-        return std::unexpected(std::move(night.error()));
-    if (*night) {
-        auto sounds = AmbientTrackGroup::create(**night, directory);
-        if (!sounds)
-            return std::unexpected(std::move(sounds.error()));
-        result.nightSounds = std::move(*sounds);
-    }
-    auto loops = config.opt<std::int64_t>("loops");
-    if (!loops)
-        return std::unexpected(std::move(loops.error()));
-    if (*loops)
-        result.trackLoops = **loops;
+    using namespace json_fields;
+    constexpr auto schema = json_read_schema(
+        read_defaulted("day", &AmbientNoisesDescription::daySounds, {}, AmbientTrackGroup::create),
+        read_defaulted("night", &AmbientNoisesDescription::nightSounds, {}, AmbientTrackGroup::create),
+        read_defaulted("loops", &AmbientNoisesDescription::trackLoops, -1, [](Json const& value) {
+            return value.as<std::int64_t>().transform([](auto n) { return static_cast<int>(n); });
+        }));
+    if (auto read = schema.read_into(config, result, directory); !read)
+        return std::unexpected(std::move(read.error()));
     return result;
 }
 

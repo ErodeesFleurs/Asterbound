@@ -1,6 +1,7 @@
 import star.json_extra;
 import star.json;
 import star.json_codec;
+import star.json_schema;
 import star.data_stream_extra;
 import star.id_map;
 import star.list;
@@ -467,6 +468,16 @@ std::expected<void, StarException> Plant::initialize_(TreeVariant const& config,
     return setup_net_states_();
 }
 
+constexpr auto Plant::disk_properties_() {
+    using namespace json_fields;
+    return json_schema(required("ceiling", &Plant::ceiling_),
+                       required("stemDropConfig", &Plant::stemDropConfig_),
+                       required("foliageDropConfig", &Plant::foliageDropConfig_),
+                       required("saplingDropConfig", &Plant::saplingDropConfig_),
+                       required("descriptions", &Plant::descriptions_),
+                       required("ephemeral", &Plant::ephemeral_));
+}
+
 std::expected<Json, StarException> Plant::disk_store() const {
     auto damage = tileDamageParameters_.to_json();
     if (!damage)
@@ -474,18 +485,15 @@ std::expected<Json, StarException> Plant::disk_store() const {
     auto pieces = write_pieces_to_json_();
     if (!pieces)
         return pieces;
-    return JsonObject{
-        {"tilePosition", json_from_vec2i(tilePosition_)},
-        {"ceiling", ceiling_},
-        {"stemDropConfig", stemDropConfig_},
-        {"foliageDropConfig", foliageDropConfig_},
-        {"saplingDropConfig", saplingDropConfig_},
-        {"descriptions", descriptions_},
-        {"ephemeral", ephemeral_},
-        {"tileDamageParameters", std::move(*damage)},
-        {"fallsWhenDead", fallsWhenDead_},
-        {"pieces", std::move(*pieces)},
-    };
+    JsonObject store;
+    store.reserve(10);
+    store.set("tilePosition", json_from_vec2i(tilePosition_));
+    if (auto properties = disk_properties_().encode_into(store, *this); !properties)
+        return std::unexpected(std::move(properties.error()));
+    store.set("tileDamageParameters", std::move(*damage));
+    store.set("fallsWhenDead", fallsWhenDead_);
+    store.set("pieces", std::move(*pieces));
+    return store;
 }
 
 std::expected<ByteArray, StarException> Plant::net_store(NetCompatibilityRules rules) const {
@@ -633,30 +641,8 @@ std::expected<void, StarException> Plant::initialize_(Json const& diskStore) {
     if (!tilePosition)
         return std::unexpected(std::move(tilePosition.error()));
     tilePosition_ = *tilePosition;
-    auto ceiling = diskStore.get<bool>("ceiling");
-    if (!ceiling)
-        return std::unexpected(std::move(ceiling.error()));
-    ceiling_ = *ceiling;
-    auto stemDrop = diskStore.get("stemDropConfig");
-    if (!stemDrop)
-        return std::unexpected(std::move(stemDrop.error()));
-    stemDropConfig_ = std::move(*stemDrop);
-    auto foliageDrop = diskStore.get("foliageDropConfig");
-    if (!foliageDrop)
-        return std::unexpected(std::move(foliageDrop.error()));
-    foliageDropConfig_ = std::move(*foliageDrop);
-    auto saplingDrop = diskStore.get("saplingDropConfig");
-    if (!saplingDrop)
-        return std::unexpected(std::move(saplingDrop.error()));
-    saplingDropConfig_ = std::move(*saplingDrop);
-    auto descriptions = diskStore.get("descriptions");
-    if (!descriptions)
-        return std::unexpected(std::move(descriptions.error()));
-    descriptions_ = std::move(*descriptions);
-    auto ephemeral = diskStore.get<bool>("ephemeral");
-    if (!ephemeral)
-        return std::unexpected(std::move(ephemeral.error()));
-    ephemeral_ = *ephemeral;
+    if (auto properties = disk_properties_().read_into(diskStore, *this); !properties)
+        return properties;
     auto assets = root().assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));

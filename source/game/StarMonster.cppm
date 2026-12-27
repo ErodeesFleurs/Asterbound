@@ -267,6 +267,7 @@ public:
 private:
     friend class ActorSystem;
     [[nodiscard]] std::expected<void, StarException> initialize_(std::optional<float> level);
+    static constexpr auto disk_traits_();
     [[nodiscard]] std::expected<void, StarException> load_state_(Json const& diskStore);
 
     [[nodiscard]] Vec2F absolute_position_(Vec2F relativePosition) const;

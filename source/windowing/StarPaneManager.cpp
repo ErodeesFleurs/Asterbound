@@ -3,6 +3,7 @@ import star.format;
 import star.logging;
 import star.root;
 import star.json;
+import star.json_schema;
 import star.json_codec;
 import star.json_extra;
 import star.math_common;
@@ -42,27 +43,27 @@ std::expected<void, StarException> PaneManager::initialize_pane_manager() {
     auto config = (*assets)->json("/panes.config");
     if (!config)
         return std::unexpected(std::move(config.error()));
-    auto field = [&](String const& key) { return json_detail::require_field(*config, key); };
-    auto number = [](auto value) { return value.get().template as<float>(); };
-    auto radius = field("tooltipMouseoverRadius").and_then(number);
-    if (!radius)
-        return std::unexpected(std::move(radius.error()));
-    auto offset = field("tooltipMouseoverOffset").and_then([](auto value) {
-        return json_decode<Vec2I>(value.get());
-    });
-    if (!offset)
-        return std::unexpected(std::move(offset.error()));
-    auto time = field("tooltipMouseoverTime").and_then(number);
-    if (!time)
-        return std::unexpected(std::move(time.error()));
+    struct Tooltip {
+        float radius;
+        Vec2I offset;
+        float time;
+    } tooltip;
+    using json_fields::read_required;
+    static constexpr auto TOOLTIP = json_read_schema(
+        read_required("tooltipMouseoverRadius", &Tooltip::radius),
+        read_required("tooltipMouseoverOffset", &Tooltip::offset),
+        read_required("tooltipMouseoverTime", &Tooltip::time));
+    if (auto read = TOOLTIP.read_into(*config, tooltip); !read)
+        return read;
 
     // Keep distances whose float sqrt rounds down to the radius (e.g. sqrt(2)).
     // Negative radii historically force refresh even for a stationary pointer.
+    auto const radius = tooltip.radius;
     auto const cutoff =
-        std::midpoint<double>(*radius, std::nextafter(*radius, std::numeric_limits<float>::max()));
-    tooltipRadiusSquared_ = *radius < 0 ? -1.0 : cutoff * cutoff;
-    tooltipMouseOffset_ = *offset;
-    tooltipShowTimer_ = GameTimer(*time);
+        std::midpoint<double>(radius, std::nextafter(radius, std::numeric_limits<float>::max()));
+    tooltipRadiusSquared_ = radius < 0 ? -1.0 : cutoff * cutoff;
+    tooltipMouseOffset_ = tooltip.offset;
+    tooltipShowTimer_ = GameTimer(tooltip.time);
     return {};
 }
 

@@ -1,6 +1,7 @@
 import star.json;
 import star.json_codec;
 import star.json_extra;
+import star.json_schema;
 import star.bi_map;
 import star.format;
 import star.logging;
@@ -14,17 +15,16 @@ import star.player_tech;
 
 namespace Star {
 
-std::expected<PlayerTech, StarException> PlayerTech::create(Root& root, Json const& json) {
-    auto available = json.get<StringSet>("availableTechs");
-    if (!available)
-        return std::unexpected(std::move(available.error()));
-    auto enabled = json.get<StringSet>("enabledTechs");
-    if (!enabled)
-        return std::unexpected(std::move(enabled.error()));
+auto PlayerTech::save_fields_() {
+    using namespace json_fields;
+    return json_schema(required("availableTechs", &PlayerTech::availableTechs_),
+                       required("enabledTechs", &PlayerTech::enabledTechs_));
+}
 
+std::expected<PlayerTech, StarException> PlayerTech::create(Root& root, Json const& json) {
     PlayerTech result;
-    result.availableTechs_ = std::move(*available);
-    result.enabledTechs_ = std::move(*enabled);
+    if (auto read = save_fields_().read_into(json, result); !read)
+        return std::unexpected(std::move(read.error()));
     auto equipped =
         json.get("equippedTechs").and_then([](Json const& value) { return value.object_ptr(); });
     if (equipped && (*equipped)->empty())
@@ -62,9 +62,11 @@ std::expected<Json, StarException> PlayerTech::to_json() const {
             return std::unexpected(std::move(slot.error()));
         equipped[String(*slot)] = name;
     }
-    return JsonObject{{"availableTechs", json_from_string_set(availableTechs_)},
-                      {"enabledTechs", json_from_string_set(enabledTechs_)},
-                      {"equippedTechs", std::move(equipped)}};
+    JsonObject output;
+    if (auto written = save_fields_().encode_into(output, *this); !written)
+        return std::unexpected(std::move(written.error()));
+    output.emplace("equippedTechs", std::move(equipped));
+    return Json(std::move(output));
 }
 
 void PlayerTech::make_available(String const& techName) {

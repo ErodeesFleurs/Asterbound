@@ -2,6 +2,7 @@ import std;
 import star.algorithm;
 import star.json_extra;
 import star.json;
+import star.json_schema;
 import star.json_codec;
 import star.bi_map;
 import star.vector;
@@ -86,34 +87,28 @@ std::expected<void, StarException> Pane::initialize_pane() {
     auto config = (*assets)->json("/interface.config");
     if (!config)
         return std::unexpected(std::move(config.error()));
-    auto field = [&](String const& key) { return json_detail::require_field(*config, key); };
-    auto offset = [](auto value) { return json_decode<Vec2I>(value.get()); };
-    auto color = [](auto value) { return json_decode<Color>(value.get()); };
-    auto style =
-        field("paneTextStyle").and_then([](auto value) { return TextStyle::create(value.get()); });
-    if (!style)
-        return std::unexpected(std::move(style.error()));
-    auto icon = field("paneIconOffset").and_then(offset);
-    if (!icon)
-        return std::unexpected(std::move(icon.error()));
-    auto title = field("paneTitleOffset").and_then(offset);
-    if (!title)
-        return std::unexpected(std::move(title.error()));
-    auto subtitle = field("paneSubTitleOffset").and_then(offset);
-    if (!subtitle)
-        return std::unexpected(std::move(subtitle.error()));
-    auto parsedTitleColor = field("paneTitleColor").and_then(color);
-    if (!parsedTitleColor)
-        return std::unexpected(std::move(parsedTitleColor.error()));
-    auto subtitleColor = field("paneSubTitleColor").and_then(color);
-    if (!subtitleColor)
-        return std::unexpected(std::move(subtitleColor.error()));
-    textStyle = std::move(*style);
-    iconOffset = *icon;
-    titleOffset = *title;
-    subTitleOffset = *subtitle;
-    titleColor = *parsedTitleColor;
-    subTitleColor = *subtitleColor;
+    struct Appearance {
+        TextStyle style;
+        Vec2I icon, title, subtitle;
+        Color titleColor, subtitleColor;
+    } appearance;
+    using json_fields::read_required;
+    static constexpr auto APPEARANCE = json_read_schema(
+        read_required("paneTextStyle", &Appearance::style,
+                      [](Json const& value) { return TextStyle::create(value); }),
+        read_required("paneIconOffset", &Appearance::icon),
+        read_required("paneTitleOffset", &Appearance::title),
+        read_required("paneSubTitleOffset", &Appearance::subtitle),
+        read_required("paneTitleColor", &Appearance::titleColor),
+        read_required("paneSubTitleColor", &Appearance::subtitleColor));
+    if (auto read = APPEARANCE.read_into(*config, appearance); !read)
+        return read;
+    textStyle = std::move(appearance.style);
+    iconOffset = appearance.icon;
+    titleOffset = appearance.title;
+    subTitleOffset = appearance.subtitle;
+    titleColor = appearance.titleColor;
+    subTitleColor = appearance.subtitleColor;
     return {};
 }
 Pane::~Pane() {

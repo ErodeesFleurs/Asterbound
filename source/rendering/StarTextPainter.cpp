@@ -6,6 +6,7 @@ import star.optional;
 import star.memory;
 import star.json;
 import star.json_codec;
+import star.json_schema;
 import star.json_extra;
 import star.color;
 import star.font;
@@ -32,6 +33,22 @@ import star.text_painter;
 import star.math_common;
 namespace Star {
 namespace {
+using namespace json_fields;
+
+constexpr auto TEXT_LIMIT = converted(
+    [](Json const& value) {
+        return value.as<std::uint64_t>().transform([](auto n) { return static_cast<unsigned>(n); });
+    },
+    [](unsigned n) { return Json(n); });
+constexpr auto POSITIONING = json_schema(
+    defaulted("position", &TextPositioning::pos),
+    defaulted("horizontalAnchor", &TextPositioning::hAnchor, HorizontalAnchor::LeftAnchor,
+              enum_codec<HORIZONTAL_ANCHOR_NAMES>()),
+    defaulted("verticalAnchor", &TextPositioning::vAnchor, VerticalAnchor::TopAnchor,
+              enum_codec<VERTICAL_ANCHOR_NAMES>()),
+    optional("wrapWidth", &TextPositioning::wrapWidth, TEXT_LIMIT),
+    optional_omit("charLimit", &TextPositioning::charLimit, TEXT_LIMIT));
+
 std::string_view next_command(std::string_view& remaining) {
     auto const comma = remaining.find(',');
     auto const command = remaining.substr(0, comma);
@@ -72,47 +89,13 @@ TextPositioning::TextPositioning(Vec2F pos, HorizontalAnchor hAnchor, VerticalAn
 
 std::expected<TextPositioning, StarException> TextPositioning::create(Json const& v) {
     TextPositioning result;
-    auto pos = v.opt("position");
-    if (!pos)
-        return std::unexpected(std::move(pos.error()));
-    if (*pos) {
-        auto parsed = json_decode<Vec2F>(**pos);
-        if (!parsed)
-            return std::unexpected(std::move(parsed.error()));
-        result.pos = *parsed;
-    }
-    auto anchors = text_anchors(v, "horizontalAnchor", HorizontalAnchor::LeftAnchor,
-                                "verticalAnchor", VerticalAnchor::TopAnchor);
-    if (!anchors)
-        return std::unexpected(std::move(anchors.error()));
-    std::tie(result.hAnchor, result.vAnchor) = *anchors;
-    auto wrap = v.opt<std::uint64_t>("wrapWidth");
-    if (!wrap)
-        return std::unexpected(std::move(wrap.error()));
-    result.wrapWidth = *wrap;
-    auto limit = v.opt<std::uint64_t>("charLimit");
-    if (!limit)
-        return std::unexpected(std::move(limit.error()));
-    result.charLimit = *limit;
+    if (auto read = POSITIONING.read_into(v, result); !read)
+        return std::unexpected(std::move(read.error()));
     return result;
 }
 
 std::expected<Json, StarException> TextPositioning::to_json() const {
-    auto horizontal = enum_name<HORIZONTAL_ANCHOR_NAMES>(hAnchor);
-    if (!horizontal)
-        return std::unexpected(std::move(horizontal.error()));
-    auto vertical = enum_name<VERTICAL_ANCHOR_NAMES>(vAnchor);
-    if (!vertical)
-        return std::unexpected(std::move(vertical.error()));
-    JsonObject result;
-    result.reserve(charLimit ? 5 : 4);
-    result.set("position", json_from_vec2f(pos));
-    result.set("horizontalAnchor", *horizontal);
-    result.set("verticalAnchor", *vertical);
-    result.set("wrapWidth", json_from_optional(wrapWidth));
-    if (charLimit)
-        result.set("charLimit", *charLimit);
-    return Json(std::move(result));
+    return POSITIONING.encode(*this);
 }
 
 TextPositioning TextPositioning::translated(Vec2F translation) const {
@@ -556,18 +539,18 @@ std::expected<void, StarException> TextPainter::reload_fonts() {
         return std::unexpected(std::move(assetsResult.error()));
     auto& assets = **assetsResult;
     FontTextureGroup::FontSet fonts;
-    auto config = assets.json("/interface.config:font");
+    struct FontNames {
+        String primary, fallback, emoji;
+    } names;
+    constexpr auto schema = json_read_schema(
+        read_required("defaultFont", &FontNames::primary),
+        read_required("fallbackFont", &FontNames::fallback),
+        read_required("emojiFont", &FontNames::emoji));
+    auto config = assets.read_json("/interface.config:font", [&](Json const& source) {
+        return schema.read_into(source, names).transform([&] { return source; });
+    });
     if (!config)
         return std::unexpected(std::move(config.error()));
-    auto defaultName = config->get<String>("defaultFont");
-    if (!defaultName)
-        return std::unexpected(std::move(defaultName.error()));
-    auto fallbackName = config->get<String>("fallbackFont");
-    if (!fallbackName)
-        return std::unexpected(std::move(fallbackName.error()));
-    auto emojiName = config->get<String>("emojiFont");
-    if (!emojiName)
-        return std::unexpected(std::move(emojiName.error()));
     for (auto extension : std::array<std::string_view, 2>{"ttf", "woff2"}) {
         auto paths = assets.scan_extension(extension);
         if (!paths)
@@ -603,7 +586,7 @@ std::expected<void, StarException> TextPainter::reload_fonts() {
         }
     }
     auto replaced =
-        fontTextureGroup_.replace_fonts(std::move(fonts), *defaultName, *fallbackName, *emojiName);
+        fontTextureGroup_.replace_fonts(std::move(fonts), names.primary, names.fallback, names.emoji);
     if (replaced) {
         static std::atomic<std::uint64_t> gNextFontRevision{1};
         fontRevision_ = gNextFontRevision.fetch_add(1, std::memory_order_relaxed);

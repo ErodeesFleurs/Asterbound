@@ -2,6 +2,7 @@ import std;
 import star.format;
 import star.string;
 import star.json;
+import star.json_schema;
 import star.rect;
 import star.image;
 import star.color;
@@ -102,62 +103,60 @@ Vec2F lightmap_position(Vec2F const& world, Vec2I const& origin) {
             static_cast<float>(double(world[1]) - origin[1])};
 }
 
-std::expected<float, StarException> light_float(Json const& config, String const& key) {
-    auto value = config.get<double>(key);
-    if (!value)
-        return std::unexpected(std::move(value.error()));
-    if (!is_finite(*value) || *value < 0 || *value > std::numeric_limits<float>::max())
-        return std::unexpected(
-            LightmapException::format("{} must be a representable nonnegative lighting value",
-                                      key));
-    return static_cast<float>(*value);
+constexpr auto light_float(std::string_view key) {
+    return [key](Json const& input) -> std::expected<float, StarException> {
+        auto value = input.as<double>();
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        if (!is_finite(*value) || *value < 0 || *value > std::numeric_limits<float>::max())
+            return std::unexpected(
+                LightmapException::format("{} must be a representable nonnegative lighting value",
+                                          key));
+        return static_cast<float>(*value);
+    };
 }
 
-std::expected<std::optional<float>, StarException> optional_light_float(Json const& config,
-                                                                        String const& key) {
-    auto present = config.contains(key);
-    if (!present)
-        return std::unexpected(std::move(present.error()));
-    if (!*present)
-        return std::nullopt;
-    return light_float(config, key);
+struct LightConfig {
+    double passes;
+    float spreadAir, spreadObstacle, pointAir, pointObstacle, boost;
+    bool additive;
+    std::optional<float> pointMaxValue, spreadMaxValue, brightnessLimit;
+};
+
+constexpr auto light_field(std::string_view key, auto member) {
+    if constexpr (std::same_as<decltype(member), float LightConfig::*>)
+        return json_fields::read_required(key, member, light_float(key));
+    else
+        return json_fields::read_if_present(key, member, light_float(key));
 }
 
 std::expected<LightParameters, StarException> parse_light_parameters(Json const& config) {
-    auto passes = config.get<double>("spreadPasses");
-    if (!passes)
-        return std::unexpected(std::move(passes.error()));
-    if (!is_finite(*passes) || *passes < 0 || *passes > std::numeric_limits<unsigned>::max() ||
-        std::trunc(*passes) != *passes)
-        return std::unexpected(
-            LightmapException("spreadPasses must be a nonnegative integer in range"));
-    auto spreadAir = light_float(config, "spreadMaxAir");
-    if (!spreadAir)
-        return std::unexpected(std::move(spreadAir.error()));
-    auto spreadObstacle = light_float(config, "spreadMaxObstacle");
-    if (!spreadObstacle)
-        return std::unexpected(std::move(spreadObstacle.error()));
-    auto pointAir = light_float(config, "pointMaxAir");
-    if (!pointAir)
-        return std::unexpected(std::move(pointAir.error()));
-    auto pointObstacle = light_float(config, "pointMaxObstacle");
-    if (!pointObstacle)
-        return std::unexpected(std::move(pointObstacle.error()));
-    auto boost = light_float(config, "pointObstacleBoost");
-    if (!boost)
-        return std::unexpected(std::move(boost.error()));
-    auto additive = config.get<bool>("pointAdditive", false);
-    if (!additive)
-        return std::unexpected(std::move(additive.error()));
-    auto pointMaxValue = optional_light_float(config, "pointMaxValue");
-    if (!pointMaxValue)
-        return std::unexpected(std::move(pointMaxValue.error()));
-    auto spreadMaxValue = optional_light_float(config, "spreadMaxValue");
-    if (!spreadMaxValue)
-        return std::unexpected(std::move(spreadMaxValue.error()));
-    return LightParameters::create(static_cast<std::int64_t>(*passes), *spreadAir, *spreadObstacle,
-                                   *pointAir, *pointObstacle, *boost, *additive, *pointMaxValue,
-                                   *spreadMaxValue);
+    using namespace json_fields;
+    constexpr auto passCount = checked_value<double>(
+        [](double const& passes) -> std::expected<void, StarException> {
+            if (!is_finite(passes) || passes < 0 || passes > std::numeric_limits<unsigned>::max() ||
+                std::trunc(passes) != passes)
+                return std::unexpected(
+                    LightmapException("spreadPasses must be a nonnegative integer in range"));
+            return {};
+        });
+    constexpr auto schema = json_read_schema(
+        read_required("spreadPasses", &LightConfig::passes, passCount),
+        light_field("spreadMaxAir", &LightConfig::spreadAir),
+        light_field("spreadMaxObstacle", &LightConfig::spreadObstacle),
+        light_field("pointMaxAir", &LightConfig::pointAir),
+        light_field("pointMaxObstacle", &LightConfig::pointObstacle),
+        light_field("pointObstacleBoost", &LightConfig::boost),
+        read_defaulted("pointAdditive", &LightConfig::additive, false),
+        light_field("pointMaxValue", &LightConfig::pointMaxValue),
+        light_field("spreadMaxValue", &LightConfig::spreadMaxValue));
+    LightConfig values{};
+    if (auto read = schema.read_into(config, values); !read)
+        return std::unexpected(std::move(read.error()));
+    return LightParameters::create(static_cast<std::int64_t>(values.passes), values.spreadAir,
+                                   values.spreadObstacle, values.pointAir, values.pointObstacle,
+                                   values.boost, values.additive, values.pointMaxValue,
+                                   values.spreadMaxValue);
 }
 
 std::expected<RectI, StarException> begin_region(lighting_array auto& array, RectI const& query) {
@@ -210,11 +209,12 @@ std::expected<void, StarException> CellularLightingCalculator::set_parameters(Js
     auto parameters = parse_light_parameters(config);
     if (!parameters)
         return std::unexpected(std::move(parameters.error()));
-    auto limit = optional_light_float(config, "brightnessLimit");
-    if (!limit)
-        return std::unexpected(std::move(limit.error()));
+    constexpr auto limit = json_read_schema(light_field("brightnessLimit", &LightConfig::brightnessLimit));
+    LightConfig values{};
+    if (auto read = limit.read_into(config, values); !read)
+        return read;
     std::visit([&](lighting_array auto& array) { array.set_parameters(*parameters); }, lightArray_);
-    brightnessLimit_ = *limit;
+    brightnessLimit_ = values.brightnessLimit;
     configuration_.reset();
     return {};
 }

@@ -15,6 +15,7 @@ import star.gui_reader;
 import star.image_stretch_widget;
 import star.image_widget;
 import star.json;
+import star.json_schema;
 import star.label_widget;
 import star.list;
 import star.list_widget;
@@ -122,14 +123,15 @@ std::expected<void, StarException> AiInterface::initialize_() {
     for (auto const& stack : {std::ref(mainStack_), std::ref(missionStack_), std::ref(crewStack_)})
         if (stack.get())
             stack.get()->set_pause_hidden_pages(true);
-    auto leftPadding = config->get<std::int64_t>("breadcrumbLeftPadding");
-    if (!leftPadding)
-        return std::unexpected(std::move(leftPadding.error()));
-    breadcrumbLeftPadding_ = *leftPadding;
-    auto rightPadding = config->get<std::int64_t>("breadcrumbRightPadding");
-    if (!rightPadding)
-        return std::unexpected(std::move(rightPadding.error()));
-    breadcrumbRightPadding_ = *rightPadding;
+    using json_fields::read_required;
+    constexpr auto padding = [](Json const& value) {
+        return value.as<std::int64_t>().transform([](auto n) { return static_cast<int>(n); });
+    };
+    static constexpr auto PADDING = json_read_schema(
+        read_required("breadcrumbLeftPadding", &AiInterface::breadcrumbLeftPadding_, padding),
+        read_required("breadcrumbRightPadding", &AiInterface::breadcrumbRightPadding_, padding));
+    if (auto read = PADDING.read_into(*config, *this); !read)
+        return read;
     auto homeBg = fetch_child<ImageStretchWidget>("homeBreadcrumbBg");
     if (!homeBg)
         return std::unexpected(std::move(homeBg.error()));
@@ -201,27 +203,13 @@ std::expected<void, StarException> AiInterface::initialize_() {
     if (!dismissRecruit)
         return std::unexpected(std::move(dismissRecruit.error()));
     species_ = client_->main_player()->ship_species();
-    auto missionBreadcrumb = config->get<String>("missionBreadcrumbText");
-    if (!missionBreadcrumb)
-        return std::unexpected(std::move(missionBreadcrumb.error()));
-    missionBreadcrumbText_ = std::move(*missionBreadcrumb);
-    auto missionDeploy = config->get<String>("missionDeployText");
-    if (!missionDeploy)
-        return std::unexpected(std::move(missionDeploy.error()));
-    missionDeployText_ = std::move(*missionDeploy);
-    auto crewBreadcrumb = config->get<String>("crewBreadcrumbText");
-    if (!crewBreadcrumb)
-        return std::unexpected(std::move(crewBreadcrumb.error()));
-    crewBreadcrumbText_ = std::move(*crewBreadcrumb);
-    auto recruitNameText = config->get<String>("defaultRecruitName");
-    if (!recruitNameText)
-        return std::unexpected(std::move(recruitNameText.error()));
-    defaultRecruitName_ = std::move(*recruitNameText);
-    auto description = config->get<String>("defaultRecruitDescription");
-    if (!description)
-        return std::unexpected(std::move(description.error()));
-    defaultRecruitDescription_ = std::move(*description);
-    return {};
+    static constexpr auto LABELS = json_read_schema(
+        read_required("missionBreadcrumbText", &AiInterface::missionBreadcrumbText_),
+        read_required("missionDeployText", &AiInterface::missionDeployText_),
+        read_required("crewBreadcrumbText", &AiInterface::crewBreadcrumbText_),
+        read_required("defaultRecruitName", &AiInterface::defaultRecruitName_),
+        read_required("defaultRecruitDescription", &AiInterface::defaultRecruitDescription_));
+    return LABELS.read_into(*config, *this);
 }
 
 std::expected<void, StarException> AiInterface::refresh_assets_(ContentSnapshot const& content) {

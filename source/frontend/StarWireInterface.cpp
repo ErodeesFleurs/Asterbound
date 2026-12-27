@@ -2,6 +2,7 @@ import std;
 import star.format;
 import star.xx_hash;
 import star.json;
+import star.json_schema;
 import star.id_map;
 import star.vector;
 import star.casting;
@@ -240,60 +241,24 @@ std::expected<void, StarException> WirePane::initialize_() {
     auto config = (*assets)->json("/player.config:wireConfig");
     if (!config)
         return std::unexpected(std::move(config.error()));
-    {
-        auto value = config->get<float>("minWireWidth");
-        if (!value)
-            return std::unexpected(std::move(value.error()));
-        minBeamWidth_ = *value;
-    }
-    {
-        auto value = config->get<float>("maxWireWidth");
-        if (!value)
-            return std::unexpected(std::move(value.error()));
-        maxBeamWidth_ = *value;
-    }
-    {
-        auto value = config->get<float>("wireWidthDev", (maxBeamWidth_ - minBeamWidth_) / 3);
-        if (!value)
-            return std::unexpected(std::move(value.error()));
-        beamWidthDev_ = *value;
-    }
-    {
-        auto value = config->get<float>("minWireTrans");
-        if (!value)
-            return std::unexpected(std::move(value.error()));
-        minBeamTrans_ = *value;
-    }
-    {
-        auto value = config->get<float>("maxWireTrans");
-        if (!value)
-            return std::unexpected(std::move(value.error()));
-        maxBeamTrans_ = *value;
-    }
-    {
-        auto value = config->get<float>("wireTransDev", (maxBeamTrans_ - minBeamTrans_) / 3);
-        if (!value)
-            return std::unexpected(std::move(value.error()));
-        beamTransDev_ = *value;
-    }
-    {
-        auto value = config->get<float>("innerBrightnessScale");
-        if (!value)
-            return std::unexpected(std::move(value.error()));
-        innerBrightnessScale_ = *value;
-    }
-    {
-        auto value = config->get<float>("firstStripeThickness");
-        if (!value)
-            return std::unexpected(std::move(value.error()));
-        firstStripeThickness_ = *value;
-    }
-    {
-        auto value = config->get<float>("secondStripeThickness");
-        if (!value)
-            return std::unexpected(std::move(value.error()));
-        secondStripeThickness_ = *value;
-    }
+    using json_fields::read_defaulted;
+    using json_fields::read_required;
+    static constexpr auto WIRE = json_read_schema(
+        read_required("minWireWidth", &WirePane::minBeamWidth_),
+        read_required("maxWireWidth", &WirePane::maxBeamWidth_),
+        read_defaulted("wireWidthDev", &WirePane::beamWidthDev_, [](WirePane const& pane) {
+            return (pane.maxBeamWidth_ - pane.minBeamWidth_) / 3;
+        }),
+        read_required("minWireTrans", &WirePane::minBeamTrans_),
+        read_required("maxWireTrans", &WirePane::maxBeamTrans_),
+        read_defaulted("wireTransDev", &WirePane::beamTransDev_, [](WirePane const& pane) {
+            return (pane.maxBeamTrans_ - pane.minBeamTrans_) / 3;
+        }),
+        read_required("innerBrightnessScale", &WirePane::innerBrightnessScale_),
+        read_required("firstStripeThickness", &WirePane::firstStripeThickness_),
+        read_required("secondStripeThickness", &WirePane::secondStripeThickness_));
+    if (auto read = WIRE.read_into(*config, *this); !read)
+        return read;
     if (auto titled = set_title({}, "", "Wire you looking at me like that?"); !titled)
         return titled;
     disable_scissoring();

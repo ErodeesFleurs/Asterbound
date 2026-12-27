@@ -1,6 +1,7 @@
 import star.json;
-import star.json_codec;
+import star.json_schema;
 import star.json_extra;
+import star.map;
 import star.data_stream_extra;
 import star.interpolation;
 import star.ordered_map;
@@ -59,37 +60,30 @@ import star.static_random;
 import star.math_common;
 namespace Star {
 
+namespace {
+constexpr auto ORBIT_SCHEMA = json_schema(
+    json_fields::required("target", &CelestialOrbit::target,
+                          json_fields::converted(CelestialCoordinate::create,
+                                                 &CelestialCoordinate::to_json)),
+    json_fields::required("direction", &CelestialOrbit::direction,
+                          json_fields::converted([](Json const& value) {
+                              return value.as<std::int64_t>().transform(
+                                  [](auto direction) { return static_cast<int>(direction); });
+                          }, [](int direction) { return Json(direction); })),
+    json_fields::required("enterTime", &CelestialOrbit::enterTime),
+    json_fields::required("enterPosition", &CelestialOrbit::enterPosition,
+                          json_fields::converted(&Json::as<Vec2F>, json_from_vec2f)));
+}  // namespace
+
 std::expected<CelestialOrbit, StarException> CelestialOrbit::from_json(Json const& json) {
-    auto targetData = json.get("target");
-    if (!targetData)
-        return std::unexpected(std::move(targetData.error()));
-
-    auto target = CelestialCoordinate::create(*targetData);
-    if (!target)
-        return std::unexpected(std::move(target.error()));
-
-    auto direction = json.get<std::int64_t>("direction");
-    if (!direction)
-        return std::unexpected(std::move(direction.error()));
-
-    auto time = json.get<double>("enterTime");
-    if (!time)
-        return std::unexpected(std::move(time.error()));
-
-    auto position = json.get("enterPosition").and_then(&Json::as<Vec2F>);
-    if (!position)
-        return std::unexpected(std::move(position.error()));
-
-    return CelestialOrbit{std::move(*target), static_cast<int>(*direction), *time, *position};
+    CelestialOrbit result;
+    if (auto read = ORBIT_SCHEMA.read_into(json, result); !read)
+        return std::unexpected(std::move(read.error()));
+    return result;
 }
 
 Json CelestialOrbit::to_json() const {
-    JsonObject json;
-    json.set("target", target.to_json());
-    json.set("direction", direction);
-    json.set("enterTime", enterTime);
-    json.set("enterPosition", json_from_vec2f(enterPosition));
-    return json;
+    return ORBIT_SCHEMA.encode_infallible(*this);
 }
 
 std::expected<void, StarException> CelestialOrbit::write(DataStream& ds) const {
@@ -192,92 +186,46 @@ Json json_from_system_location(SystemLocation const& location) {
 }
 
 std::expected<SystemWorldConfig, StarException> SystemWorldConfig::from_json(Json const& json) {
+    using C = SystemWorldConfig;
+    using json_fields::read_required;
+    constexpr auto sizes = [](Json const& value) -> std::expected<Map<unsigned, float>, StarException> {
+        auto entries = value.array_ref();
+        if (!entries)
+            return std::unexpected(std::move(entries.error()));
+        Map<unsigned, float> result;
+        for (auto const& entry : entries->get()) {
+            auto width = entry.get<std::uint64_t>(0);
+            if (!width)
+                return std::unexpected(std::move(width.error()));
+            auto radius = entry.get<float>(1);
+            if (!radius)
+                return std::unexpected(std::move(radius.error()));
+            result.set(static_cast<unsigned>(*width), *radius);
+        }
+        return result;
+    };
+    constexpr auto schema = json_read_schema(
+        read_required("starGravitationalConstant", &C::starGravitationalConstant),
+        read_required("planetGravitationalConstant", &C::planetGravitationalConstant),
+        read_required("planetSizes", &C::planetSizes, sizes),
+        read_required("emptyOrbitSize", &C::emptyOrbitSize),
+        read_required("unvisitablePlanetSize", &C::unvisitablePlanetSize),
+        read_required("floatingDungeonWorldSizes", &C::floatingDungeonWorldSizes),
+        read_required("starSize", &C::starSize),
+        read_required("planetaryOrbitPadding", &C::planetaryOrbitPadding),
+        read_required("satelliteOrbitPadding", &C::satelliteOrbitPadding),
+        read_required("arrivalRange", &C::arrivalRange),
+        read_required("objectSpawnPadding", &C::objectSpawnPadding),
+        read_required("clientObjectSpawnPadding", &C::clientObjectSpawnPadding),
+        read_required("objectSpawnInterval", &C::objectSpawnInterval),
+        read_required("objectSpawnCycle", &C::objectSpawnCycle),
+        read_required("minObjectOrbitTime", &C::minObjectOrbitTime),
+        read_required("asteroidBeamDistance", &C::asteroidBeamDistance),
+        read_required("emptySkyParameters", &C::emptySkyParameters,
+                      [](Json const& value) { return SkyParameters::create(value); }));
     SystemWorldConfig config;
-    auto starGravitationalConstant = json.get<float>("starGravitationalConstant");
-    if (!starGravitationalConstant)
-        return std::unexpected(std::move(starGravitationalConstant.error()));
-    config.starGravitationalConstant = *starGravitationalConstant;
-    auto planetGravitationalConstant = json.get<float>("planetGravitationalConstant");
-    if (!planetGravitationalConstant)
-        return std::unexpected(std::move(planetGravitationalConstant.error()));
-    config.planetGravitationalConstant = *planetGravitationalConstant;
-    auto sizes = json.get<JsonArray>("planetSizes");
-    if (!sizes)
-        return std::unexpected(std::move(sizes.error()));
-    for (auto const& size : *sizes) {
-        auto width = size.get<std::uint64_t>(0);
-        if (!width)
-            return std::unexpected(std::move(width.error()));
-        auto radius = size.get<float>(1);
-        if (!radius)
-            return std::unexpected(std::move(radius.error()));
-        config.planetSizes.set(*width, *radius);
-    }
-    auto emptyOrbitSize = json.get<float>("emptyOrbitSize");
-    if (!emptyOrbitSize)
-        return std::unexpected(std::move(emptyOrbitSize.error()));
-    config.emptyOrbitSize = *emptyOrbitSize;
-    auto unvisitablePlanetSize = json.get<float>("unvisitablePlanetSize");
-    if (!unvisitablePlanetSize)
-        return std::unexpected(std::move(unvisitablePlanetSize.error()));
-    config.unvisitablePlanetSize = *unvisitablePlanetSize;
-    auto dungeonSizes = json.get<JsonObject>("floatingDungeonWorldSizes");
-    if (!dungeonSizes)
-        return std::unexpected(std::move(dungeonSizes.error()));
-    for (auto const& entry : *dungeonSizes) {
-        auto size = entry.second.as<float>();
-        if (!size)
-            return std::unexpected(std::move(size.error()));
-        config.floatingDungeonWorldSizes.set(entry.first, *size);
-    }
-    auto starSize = json.get<float>("starSize");
-    if (!starSize)
-        return std::unexpected(std::move(starSize.error()));
-    config.starSize = *starSize;
-    auto planetaryOrbitPadding = json.get<Vec2F>("planetaryOrbitPadding");
-    if (!planetaryOrbitPadding)
-        return std::unexpected(std::move(planetaryOrbitPadding.error()));
-    config.planetaryOrbitPadding = std::move(*planetaryOrbitPadding);
-    auto satelliteOrbitPadding = json.get<Vec2F>("satelliteOrbitPadding");
-    if (!satelliteOrbitPadding)
-        return std::unexpected(std::move(satelliteOrbitPadding.error()));
-    config.satelliteOrbitPadding = std::move(*satelliteOrbitPadding);
-    auto arrivalRange = json.get<Vec2F>("arrivalRange");
-    if (!arrivalRange)
-        return std::unexpected(std::move(arrivalRange.error()));
-    config.arrivalRange = std::move(*arrivalRange);
-    auto objectSpawnPadding = json.get<float>("objectSpawnPadding");
-    if (!objectSpawnPadding)
-        return std::unexpected(std::move(objectSpawnPadding.error()));
-    config.objectSpawnPadding = *objectSpawnPadding;
-    auto clientObjectSpawnPadding = json.get<float>("clientObjectSpawnPadding");
-    if (!clientObjectSpawnPadding)
-        return std::unexpected(std::move(clientObjectSpawnPadding.error()));
-    config.clientObjectSpawnPadding = *clientObjectSpawnPadding;
-    auto objectSpawnInterval = json.get<Vec2F>("objectSpawnInterval");
-    if (!objectSpawnInterval)
-        return std::unexpected(std::move(objectSpawnInterval.error()));
-    config.objectSpawnInterval = std::move(*objectSpawnInterval);
-    auto objectSpawnCycle = json.get<double>("objectSpawnCycle");
-    if (!objectSpawnCycle)
-        return std::unexpected(std::move(objectSpawnCycle.error()));
-    config.objectSpawnCycle = *objectSpawnCycle;
-    auto minObjectOrbitTime = json.get<float>("minObjectOrbitTime");
-    if (!minObjectOrbitTime)
-        return std::unexpected(std::move(minObjectOrbitTime.error()));
-    config.minObjectOrbitTime = *minObjectOrbitTime;
-    auto asteroidBeamDistance = json.get<float>("asteroidBeamDistance");
-    if (!asteroidBeamDistance)
-        return std::unexpected(std::move(asteroidBeamDistance.error()));
-    config.asteroidBeamDistance = *asteroidBeamDistance;
-    auto emptySkyParametersData = json.get("emptySkyParameters");
-    if (!emptySkyParametersData)
-        return std::unexpected(std::move(emptySkyParametersData.error()));
-
-    auto emptySkyParameters = SkyParameters::create(*emptySkyParametersData);
-    if (!emptySkyParameters)
-        return std::unexpected(std::move(emptySkyParameters.error()));
-    config.emptySkyParameters = std::move(*emptySkyParameters);
+    if (auto read = schema.read_into(json, config); !read)
+        return std::unexpected(std::move(read.error()));
     return config;
 }
 
@@ -516,75 +464,42 @@ SystemWorld::system_object_config(String const& name, Uuid const&) const {
     auto config = system_object_type_config(root(), name);
     if (!config)
         return std::unexpected(std::move(config.error()));
-    auto orbitData = config->get("orbitRange");
-    if (!orbitData)
-        return std::unexpected(std::move(orbitData.error()));
-    auto orbitRange = orbitData->as<Vec2F>();
-    if (!orbitRange)
-        return std::unexpected(std::move(orbitRange.error()));
-    auto lifetimeRange = config->get<Vec2F>("lifeTime");
-    if (!lifetimeRange)
-        return std::unexpected(std::move(lifetimeRange.error()));
+    struct Ranges {
+        Vec2F orbit;
+        Vec2F lifetime;
+    } ranges;
+    using C = SystemObjectConfig;
+    using json_fields::read_required;
+    constexpr auto rangeSchema = json_read_schema(read_required("orbitRange", &Ranges::orbit),
+                                                  read_required("lifeTime", &Ranges::lifetime));
+    if (auto read = rangeSchema.read_into(*config, ranges); !read)
+        return std::unexpected(std::move(read.error()));
     SystemObjectConfig object;
     object.name = name;
-    auto moving = config->get<bool>("moving");
-    if (!moving)
-        return std::unexpected(std::move(moving.error()));
-    object.moving = *moving;
-    auto speed = config->get<float>("speed");
-    if (!speed)
-        return std::unexpected(std::move(speed.error()));
-    object.speed = *speed;
-    auto orbitDistance = root().random().uniform_float((*orbitRange)[0], (*orbitRange)[1]);
+    constexpr auto motion = json_read_schema(read_required("moving", &C::moving),
+                                             read_required("speed", &C::speed));
+    if (auto read = motion.read_into(*config, object); !read)
+        return std::unexpected(std::move(read.error()));
+    auto orbitDistance = root().random().uniform_float(ranges.orbit[0], ranges.orbit[1]);
     if (!orbitDistance)
         return std::unexpected(std::move(orbitDistance.error()));
     object.orbitDistance = *orbitDistance;
-    auto lifeTime = root().random().uniform_float((*lifetimeRange)[0], (*lifetimeRange)[1]);
+    auto lifeTime = root().random().uniform_float(ranges.lifetime[0], ranges.lifetime[1]);
     if (!lifeTime)
         return std::unexpected(std::move(lifeTime.error()));
     object.lifeTime = *lifeTime;
-    auto permanent = config->get<bool>("permanent", false);
-    if (!permanent)
-        return std::unexpected(std::move(permanent.error()));
-    object.permanent = *permanent;
-    auto warpText = config->get<String>("warpAction");
-    if (!warpText)
-        return std::unexpected(std::move(warpText.error()));
-
-    auto warp = parse_warp_action(*warpText);
-    if (!warp)
-        return std::unexpected(std::move(warp.error()));
-    object.warpAction = std::move(*warp);
-    auto threat = config->opt<float>("threatLevel");
-    if (!threat)
-        return std::unexpected(std::move(threat.error()));
-    object.threatLevel = *threat;
-    auto skyData = config->get("skyParameters");
-    if (!skyData)
-        return std::unexpected(std::move(skyData.error()));
-
-    auto sky = SkyParameters::create(*skyData);
-    if (!sky)
-        return std::unexpected(std::move(sky.error()));
-    object.skyParameters = std::move(*sky);
-    auto parameters = config->get<JsonObject>("parameters");
-    if (!parameters)
-        return std::unexpected(std::move(parameters.error()));
-    object.parameters = std::move(*parameters);
-    auto generated = config->contains("generatedParameters");
-    if (!generated)
-        return std::unexpected(std::move(generated.error()));
-    if (*generated) {
-        auto values = config->get<JsonObject>("generatedParameters");
-        if (!values)
-            return std::unexpected(std::move(values.error()));
-        for (auto const& entry : *values) {
-            auto value = entry.second.as<String>();
-            if (!value)
-                return std::unexpected(std::move(value.error()));
-            object.generatedParameters[entry.first] = std::move(*value);
-        }
-    }
+    constexpr auto details = json_read_schema(
+        json_fields::read_defaulted("permanent", &C::permanent, false),
+        read_required("warpAction", &C::warpAction, [](Json const& value) {
+            return value.string_ref().and_then([](auto text) { return parse_warp_action(text.get()); });
+        }),
+        json_fields::read_optional("threatLevel", &C::threatLevel),
+        read_required("skyParameters", &C::skyParameters,
+                      [](Json const& value) { return SkyParameters::create(value); }),
+        read_required("parameters", &C::parameters),
+        json_fields::read_if_present("generatedParameters", &C::generatedParameters));
+    if (auto read = details.read_into(*config, object); !read)
+        return std::unexpected(std::move(read.error()));
     return object;
 }
 
@@ -702,42 +617,44 @@ SystemObject::create(Root& root, SystemWorld& system, Json const& diskStore) {
     // Preserve the old disk-load constructor's random identity draw order.
     auto object = std::make_shared<SystemObject>(ConstructionKey{}, root, SystemObjectConfig{},
                                                  Uuid(root.random()), Vec2F{}, 0.0, JsonObject{});
-    auto uuidText = diskStore.get<String>("uuid");
-    if (!uuidText)
-        return std::unexpected(std::move(uuidText.error()));
-    auto uuid = Uuid::from_hex((*uuidText).utf8());
-    if (!uuid)
-        return std::unexpected(std::move(uuid.error()));
-    object->uuid_ = std::move(*uuid);
-    auto name = diskStore.get<String>("name");
-    if (!name)
-        return std::unexpected(std::move(name.error()));
-    auto config = system.system_object_config(*name, object->uuid_);
+    struct Identity {
+        Uuid uuid = Uuid::nil();
+        String name;
+    } identity;
+    constexpr auto header = json_read_schema(
+        json_fields::read_required("uuid", &Identity::uuid, [](Json const& value) {
+            return value.string_ref().and_then([](auto text) {
+                return Uuid::from_hex(text.get().utf8());
+            });
+        }),
+        json_fields::read_required("name", &Identity::name));
+    if (auto read = header.read_into(diskStore, identity); !read)
+        return std::unexpected(std::move(read.error()));
+    object->uuid_ = std::move(identity.uuid);
+    auto config = system.system_object_config(identity.name, object->uuid_);
     if (!config)
         return std::unexpected(std::move(config.error()));
     object->config_ = std::move(*config);
-    auto parameters = diskStore.get<JsonObject>("parameters", {});
-    if (!parameters)
-        return std::unexpected(std::move(parameters.error()));
-    object->parameters_ = std::move(*parameters);
-    auto orbitData = diskStore.get("orbit");
-    if (!orbitData)
-        return std::unexpected(std::move(orbitData.error()));
-    auto orbit = json_to_optional<CelestialOrbit>(*orbitData, CelestialOrbit::from_json);
-    if (!orbit)
-        return std::unexpected(std::move(orbit.error()));
-    object->orbit_.set(std::move(*orbit));
-    auto spawnTime = diskStore.get<double>("spawnTime");
-    if (!spawnTime)
-        return std::unexpected(std::move(spawnTime.error()));
-    object->spawnTime_ = *spawnTime;
-    auto positionData = diskStore.get("position");
-    if (!positionData)
-        return std::unexpected(std::move(positionData.error()));
-    auto position = positionData->as<Vec2F>();
-    if (!position)
-        return std::unexpected(std::move(position.error()));
-    object->set_position_(*position);
+
+    struct State {
+        JsonObject parameters;
+        std::optional<CelestialOrbit> orbit;
+        double spawnTime;
+        Vec2F position;
+    } state;
+    constexpr auto body = json_read_schema(
+        json_fields::read_defaulted("parameters", &State::parameters),
+        json_fields::read_required("orbit", &State::orbit, [](Json const& value) {
+            return json_to_optional<CelestialOrbit>(value, CelestialOrbit::from_json);
+        }),
+        json_fields::read_required("spawnTime", &State::spawnTime),
+        json_fields::read_required("position", &State::position));
+    if (auto read = body.read_into(diskStore, state); !read)
+        return std::unexpected(std::move(read.error()));
+    object->parameters_ = std::move(state.parameters);
+    object->orbit_.set(std::move(state.orbit));
+    object->spawnTime_ = state.spawnTime;
+    object->set_position_(state.position);
     if (auto initialized = object->init_(); !initialized)
         return std::unexpected(std::move(initialized.error()));
     return object;
@@ -941,19 +858,14 @@ std::expected<void, StarException> SystemClientShip::initialize_(SystemWorld& sy
     auto assets = system.root().assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    auto config = (*assets)->json("/systemworld.config:clientShip");
-    if (!config)
-        return std::unexpected(std::move(config.error()));
-    auto orbitDistance = config->get<float>("orbitDistance");
-    if (!orbitDistance)
-        return std::unexpected(std::move(orbitDistance.error()));
-    auto departTime = config->get<float>("departTime");
-    if (!departTime)
-        return std::unexpected(std::move(departTime.error()));
-    auto spaceDepartTime = config->get<float>("spaceDepartTime");
-    if (!spaceDepartTime)
-        return std::unexpected(std::move(spaceDepartTime.error()));
-    config_ = ClientShipConfig{*orbitDistance, *departTime, *spaceDepartTime};
+    constexpr auto ship = json_read_schema(
+        json_fields::read_required("orbitDistance", &ClientShipConfig::orbitDistance),
+        json_fields::read_required("departTime", &ClientShipConfig::departTime),
+        json_fields::read_required("spaceDepartTime", &ClientShipConfig::spaceDepartTime));
+    if (auto read = (*assets)->read_json("/systemworld.config:clientShip",
+                                         [&](Json const& input) { return ship.read_into(input, config_); });
+        !read)
+        return read;
     speed_ = speed;
     // Do not interpolate locations: stale identities can refer to removed objects.
     if (auto locationAdded = netGroup_.add_net_element(systemLocation_, false); !locationAdded)

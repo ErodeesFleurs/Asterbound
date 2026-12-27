@@ -175,6 +175,7 @@ public:
     bool hide_cross_server() const;
 private:
     friend class QuestManager;
+    struct DiskFields;
     friend std::expected<std::shared_ptr<Quest>, StarException>
     create_preview_quest(Root& root, String const& templateId, String const& position,
                          String const& questGiverSpecies, Player& player);

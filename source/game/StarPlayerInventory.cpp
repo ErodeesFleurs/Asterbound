@@ -1,4 +1,5 @@
 import star.json;
+import star.json_schema;
 import star.json_extra;
 import star.data_stream_extra;
 import star.id_map;
@@ -1358,16 +1359,18 @@ void PlayerInventory::set_equipment_visibility(EquipmentSlot slot, bool visible)
     auto database = root_.content().get<ItemDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
+    auto decodeItem = [&](Json const& json) {
+        auto loaded = (*database)->disk_load(json);
+        if (loaded)
+            normalize_item_(*loaded);
+        return loaded;
+    };
     auto loadItem = [&](String const& key, std::shared_ptr<Item>& item,
                         bool optional = false) -> std::expected<void, StarException> {
-        auto json = optional ? store.get(key, Json()) : store.get(key);
-        if (!json)
-            return std::unexpected(std::move(json.error()));
-        auto loaded = (*database)->disk_load(*json);
+        auto loaded = (optional ? store.get(key, Json()) : store.get(key)).and_then(decodeItem);
         if (!loaded)
             return std::unexpected(std::move(loaded.error()));
         item = std::move(*loaded);
-        normalize_item_(item);
         return {};
     };
     Map<EquipmentSlot, std::shared_ptr<Item>> equipment;
@@ -1397,23 +1400,31 @@ void PlayerInventory::set_equipment_visibility(EquipmentSlot slot, bool visible)
             overflow.append_range(std::move(loaded->items()));
         }
     }
-    std::shared_ptr<Item> swapItem, trashItem;
-    auto swap = loadItem("swapSlot", swapItem);
-    if (!swap)
-        return swap;
-    if (auto trash = loadItem("trashSlot", trashItem); !trash)
-        return trash;
-    auto currencies =
-        store.get("currencies").and_then([](Json const& value) { return value.iterate_object(); });
-    if (!currencies)
-        return std::unexpected(std::move(currencies.error()));
-    StringMap<std::uint64_t> balances;
-    for (auto const& [name, value] : *currencies) {
-        auto count = value.as<std::uint64_t>();
-        if (!count)
-            return std::unexpected(std::move(count.error()));
-        balances[name] = *count;
-    }
+    struct SavedSlots {
+        std::shared_ptr<Item> swap;
+        std::shared_ptr<Item> trash;
+        StringMap<std::uint64_t> balances;
+    } slots;
+    constexpr auto slotItem = [](Json const& value, auto& decode) { return decode(value); };
+    static constexpr auto FIELDS = json_read_schema(
+        json_fields::read_required("swapSlot", &SavedSlots::swap, slotItem),
+        json_fields::read_required("trashSlot", &SavedSlots::trash, slotItem),
+        json_fields::read_required("currencies", &SavedSlots::balances,
+            [](Json const& value) -> std::expected<StringMap<std::uint64_t>, StarException> {
+                auto currencies = value.iterate_object();
+                if (!currencies)
+                    return std::unexpected(std::move(currencies.error()));
+                StringMap<std::uint64_t> balances;
+                for (auto const& [name, amount] : *currencies) {
+                    auto count = amount.as<std::uint64_t>();
+                    if (!count)
+                        return std::unexpected(std::move(count.error()));
+                    balances[name] = *count;
+                }
+                return balances;
+            }));
+    if (auto read = FIELDS.read_into(store, slots, decodeItem); !read)
+        return read;
     auto group = bounded_integer(store, "customBarGroup", 0, SLOT_CAPACITY - 1);
     if (!group)
         return std::unexpected(std::move(group.error()));
@@ -1470,10 +1481,10 @@ void PlayerInventory::set_equipment_visibility(EquipmentSlot slot, bool visible)
     for (auto& [live, loaded] : replacements)
         std::swap(live.get(), loaded);
     std::swap(equipment_, equipment);
-    swapSlot_.swap(swapItem);
-    trashSlot_.swap(trashItem);
+    swapSlot_.swap(slots.swap);
+    trashSlot_.swap(slots.trash);
     std::swap(essential_, essential);
-    currencies_ = std::move(balances);
+    currencies_ = std::move(slots.balances);
     customBarGroup_ = barGroup;
     customBar_ = std::move(customBar);
     selectedActionBar_ = selection;

@@ -237,6 +237,16 @@ std::expected<std::shared_ptr<Monster>, StarException> Monster::create(Root& roo
     return creature;
 }
 
+constexpr auto Monster::disk_traits_() {
+    using namespace json_fields;
+    return json_schema(required("damageOnTouch", &Monster::damageOnTouch_),
+                       required("aggressive", &Monster::aggressive_),
+                       required("deathParticleBurst", &Monster::deathParticleBurst_),
+                       required("deathSound", &Monster::deathSound_),
+                       required("activeSkillName", &Monster::activeSkillName_),
+                       required("dropPool", &Monster::dropPool_));
+}
+
 std::expected<void, StarException> Monster::load_state_(Json const& diskStore) {
     using namespace json_fields;
     Json movement;
@@ -253,17 +263,12 @@ std::expected<void, StarException> Monster::load_state_(Json const& diskStore) {
     if (auto loaded = statusController_->disk_load(std::move(*status)); !loaded)
         return loaded;
 
-    Json emitter;
-    if (auto state =
-            read_fields(diskStore, required("damageOnTouch", damageOnTouch_),
-                        required("aggressive", aggressive_),
-                        required("deathParticleBurst", deathParticleBurst_),
-                        required("deathSound", deathSound_),
-                        required("activeSkillName", activeSkillName_),
-                        required("dropPool", dropPool_), required("effectEmitter", emitter));
-        !state)
+    if (auto state = disk_traits_().read_into(diskStore, *this); !state)
         return state;
-    if (auto loaded = effectEmitter_->from_json(std::move(emitter)); !loaded)
+    auto emitter = diskStore.get("effectEmitter");
+    if (!emitter)
+        return std::unexpected(std::move(emitter.error()));
+    if (auto loaded = effectEmitter_->from_json(std::move(*emitter)); !loaded)
         return loaded;
 
     auto storage = diskStore.get<JsonObject>("scriptStorage");
@@ -310,20 +315,19 @@ std::expected<Json, StarException> Monster::disk_store() const {
     auto team = get_team().to_json();
     if (!team)
         return team;
-    return JsonObject{{"monsterLevel", json_from_optional(monsterLevel_)},
-                      {"movementState", std::move(*movementState)},
-                      {"statusController", std::move(*status)},
-                      {"damageOnTouch", damageOnTouch_},
-                      {"aggressive", aggressive()},
-                      {"deathParticleBurst", deathParticleBurst_},
-                      {"deathSound", deathSound_},
-                      {"activeSkillName", activeSkillName_},
-                      {"dropPool", dropPool_},
-                      {"effectEmitter", std::move(*effects)},
-                      {"monsterVariant", std::move(*variant)},
-                      {"scriptStorage", std::move(*scriptStorage)},
-                      {"uniqueId", json_from_optional(unique_id())},
-                      {"team", std::move(*team)}};
+    JsonObject store;
+    store.reserve(14);
+    store.set("monsterLevel", json_from_optional(monsterLevel_));
+    store.set("movementState", std::move(*movementState));
+    store.set("statusController", std::move(*status));
+    if (auto traits = disk_traits_().encode_into(store, *this); !traits)
+        return std::unexpected(std::move(traits.error()));
+    store.set("effectEmitter", std::move(*effects));
+    store.set("monsterVariant", std::move(*variant));
+    store.set("scriptStorage", std::move(*scriptStorage));
+    store.set("uniqueId", json_from_optional(unique_id()));
+    store.set("team", std::move(*team));
+    return store;
 }
 
 std::expected<ByteArray, StarException> Monster::net_store(NetCompatibilityRules rules) {

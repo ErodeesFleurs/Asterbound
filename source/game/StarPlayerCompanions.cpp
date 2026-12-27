@@ -5,6 +5,7 @@ import star.drawable;
 import star.entity_lua_bindings;
 import star.format;
 import star.json;
+import star.json_schema;
 import star.json_codec;
 import star.json_extra;
 import star.list;
@@ -30,16 +31,6 @@ namespace {
 std::shared_ptr<CompanionGroup const> const& empty_companion_group() {
     static auto const empty = std::make_shared<CompanionGroup const>();
     return empty;
-}
-
-std::expected<std::shared_ptr<JsonObject const>, StarException>
-find_optional_object(Json const& owner, String const& key) {
-    auto value = owner.find(key);
-    if (!value)
-        return std::unexpected(std::move(value.error()));
-    if (!*value || (*value)->get().is_null())
-        return std::shared_ptr<JsonObject const>();
-    return (*value)->get().object_ptr();
 }
 
 // Ordinary Json equality intentionally treats numeric representations as interchangeable.
@@ -224,17 +215,21 @@ PlayerCompanions::PlayerCompanions(Root& root, Json const& config)
       scriptComponent_(root) {}
 
 std::expected<void, StarException> PlayerCompanions::disk_load(Json const& store) {
-    auto storage = find_optional_object(store, "scriptStorage");
-    if (!storage)
-        return std::unexpected(std::move(storage.error()));
-    auto categories = find_optional_object(store, "companions");
-    if (!categories)
-        return std::unexpected(std::move(categories.error()));
+    struct Saved {
+        std::shared_ptr<JsonObject const> storage;
+        std::shared_ptr<JsonObject const> categories;
+    } saved;
+    constexpr auto object = [](Json const& value) { return value.object_ptr(); };
+    static constexpr auto FIELDS = json_read_schema(
+        json_fields::read_defaulted("scriptStorage", &Saved::storage, std::monostate{}, object),
+        json_fields::read_defaulted("companions", &Saved::categories, std::monostate{}, object));
+    if (auto read = FIELDS.read_into(store, saved); !read)
+        return read;
 
     StringMap<std::shared_ptr<CompanionGroup const>> loaded;
-    if (*categories) {
-        loaded.reserve((*categories)->size());
-        for (auto const& [category, value] : **categories) {
+    if (saved.categories) {
+        loaded.reserve(saved.categories->size());
+        for (auto const& [category, value] : *saved.categories) {
             auto entries = value.array_ptr();
             if (!entries)
                 return std::unexpected(std::move(entries.error()));
@@ -247,7 +242,8 @@ std::expected<void, StarException> PlayerCompanions::disk_load(Json const& store
 
     // No companion state is published unless the complete input decoded and
     // setting storage (including in an active Lua context) also succeeded.
-    if (auto stored = scriptComponent_.set_script_storage(*storage ? **storage : JsonObject());
+    if (auto stored =
+            scriptComponent_.set_script_storage(saved.storage ? *saved.storage : JsonObject());
         !stored)
         return stored;
     companions_.swap(loaded);

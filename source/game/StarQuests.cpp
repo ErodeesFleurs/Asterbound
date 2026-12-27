@@ -19,6 +19,7 @@ import star.item_drop;
 import star.json;
 import star.json_codec;
 import star.json_extra;
+import star.json_schema;
 import star.list;
 import star.lua;
 import star.lua_actor_movement_component;
@@ -68,6 +69,91 @@ std::expected<Json, StarException> full_portrait_json(PortraitEntity const& enti
     return json_from_list(*drawables, [](Drawable const& drawable) { return drawable.to_json(); });
 }
 }  // namespace
+
+struct Quest::DiskFields {
+    using Location = std::pair<Vec3I, SystemLocation>;
+    using Timestamp = decltype(Quest::lastUpdatedOn_);
+
+    static constexpr auto LOCATION = json_schema(
+        json_fields::required("system", &Location::first),
+        json_fields::required("location", &Location::second,
+            json_fields::converted(json_to_system_location, json_from_system_location)));
+
+    static constexpr auto DESTINATION = json_schema(
+        json_fields::optional("worldId", &Quest::worldId_, json_fields::converted(
+            [](Json const& value) { return value.as<String>().and_then(parse_world_id); },
+            print_world_id)),
+        json_fields::optional("location", &Quest::location_, json_fields::converted(
+            [](Json const& value) -> std::expected<Location, StarException> {
+                Location location;
+                if (auto read = LOCATION.read_into(value, location); !read)
+                    return std::unexpected(std::move(read.error()));
+                return location;
+            },
+            [](Location const& location) { return LOCATION.encode(location); })),
+        json_fields::optional("serverUuid", &Quest::serverUuid_, json_fields::converted(
+            [](Json const& value) {
+                return value.as<String>().and_then([](String const& text) {
+                    return Uuid::from_hex(text.utf8());
+                });
+            },
+            [](Uuid const& uuid) -> Json { return uuid.hex(); })));
+
+    static constexpr auto STATUS = json_schema(
+        json_fields::required("lastUpdatedOn", &Quest::lastUpdatedOn_, json_fields::converted(
+            [](Json const& value) {
+                return value.as<std::int64_t>().transform([](std::int64_t count) {
+                    return Timestamp(std::chrono::milliseconds(count));
+                });
+            },
+            [](Timestamp value) -> Json { return value.time_since_epoch().count(); })),
+        json_fields::defaulted("unread", &Quest::unread_, true),
+        json_fields::defaulted("canTurnIn", &Quest::canTurnIn_, false),
+        json_fields::if_present("indicators", &Quest::indicators_));
+
+    static constexpr auto PORTRAITS = json_read_schema(
+        json_fields::read_if_present("portraits", &Quest::portraits_, [](Json const& value, Root& root) {
+            return json_to_map_v<StringMap<List<Drawable>>>(value, [&root](Json const& portrait)
+                -> std::expected<List<Drawable>, StarException> {
+                auto metadata = root.content().get<ImageMetadataDatabase>();
+                if (!metadata)
+                    return std::unexpected(std::move(metadata.error()));
+                auto array = portrait.iterate_array();
+                if (!array)
+                    return std::unexpected(std::move(array.error()));
+                List<Drawable> result;
+                for (auto const& entry : *array) {
+                    auto drawable = Drawable::create(**metadata, entry);
+                    if (!drawable)
+                        return std::unexpected(std::move(drawable.error()));
+                    result.push_back(std::move(*drawable));
+                }
+                return result;
+            });
+        }),
+        json_fields::read_if_present("portraitTitles", &Quest::portraitTitles_, [](Json const& value) {
+            return json_to_map_v<StringMap<String>>(value, [](Json const& title) {
+                return title.as<String>();
+            });
+        }),
+        json_fields::read_defaulted("showDialog", &Quest::showDialog_, false));
+
+    // Validate the full-width cursors before narrowing or migrating a spilled item.
+    struct Progress {
+        std::uint64_t followupIndex;
+        std::uint64_t nextReward;
+        bool moneyDelivered;
+        std::optional<Json> spill;
+        std::optional<String> blocked;
+    };
+
+    static constexpr auto PROGRESS = json_schema(
+        json_fields::required("followupIndex", &Progress::followupIndex),
+        json_fields::required("nextReward", &Progress::nextReward),
+        json_fields::required("moneyDelivered", &Progress::moneyDelivered),
+        json_fields::optional_omit("spill", &Progress::spill),
+        json_fields::optional_omit("blocked", &Progress::blocked));
+};
 
 Quest::Quest(ConstructionKey, Root& root)
     : root_(root),
@@ -307,42 +393,8 @@ Quest::disk_load_(Root& root, Json const& record,
     if (!parameters)
         return std::unexpected(std::move(parameters.error()));
     quest->parameters_ = std::move(*parameters);
-    auto worldName = store->opt<String>("worldId");
-    if (!worldName)
-        return std::unexpected(std::move(worldName.error()));
-    if (*worldName) {
-        auto world = parse_world_id(**worldName);
-        if (!world)
-            return std::unexpected(std::move(world.error()));
-        quest->worldId_ = std::move(*world);
-    }
-    auto locationJson = store->opt("location");
-    if (!locationJson)
-        return std::unexpected(std::move(locationJson.error()));
-    if (*locationJson) {
-        auto systemJson = (**locationJson).get("system");
-        if (!systemJson)
-            return std::unexpected(std::move(systemJson.error()));
-        auto system = systemJson->as<Vec3I>();
-        if (!system)
-            return std::unexpected(std::move(system.error()));
-        auto value = (**locationJson).get("location");
-        if (!value)
-            return std::unexpected(std::move(value.error()));
-        auto location = json_to_system_location(*value);
-        if (!location)
-            return std::unexpected(std::move(location.error()));
-        quest->location_ = std::make_pair(*system, std::move(*location));
-    }
-    auto uuidString = store->opt<String>("serverUuid");
-    if (!uuidString)
-        return std::unexpected(std::move(uuidString.error()));
-    if (*uuidString) {
-        auto uuid = Uuid::from_hex((**uuidString).utf8());
-        if (!uuid)
-            return std::unexpected(std::move(uuid.error()));
-        quest->serverUuid_ = std::move(*uuid);
-    }
+    if (auto read = DiskFields::DESTINATION.read_into(*store, *quest); !read)
+        return std::unexpected(std::move(read.error()));
     auto money = store->get<std::uint64_t>("money");
     if (!money)
         return std::unexpected(std::move(money.error()));
@@ -370,27 +422,8 @@ Quest::disk_load_(Root& root, Json const& record,
                                       quest->quest_id(), index));
         quest->rewards_.push_back(std::move(*item));
     }
-    auto updated = store->get<std::int64_t>("lastUpdatedOn");
-    if (!updated)
-        return std::unexpected(std::move(updated.error()));
-    quest->lastUpdatedOn_ =
-        std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds>(
-            std::chrono::milliseconds(*updated));
-    auto unread = store->get<bool>("unread", true);
-    if (!unread)
-        return std::unexpected(std::move(unread.error()));
-    quest->unread_ = *unread;
-    auto turnIn = store->get<bool>("canTurnIn", false);
-    if (!turnIn)
-        return std::unexpected(std::move(turnIn.error()));
-    quest->canTurnIn_ = *turnIn;
-    auto indicatorsJson = store->get("indicators", JsonArray{});
-    if (!indicatorsJson)
-        return std::unexpected(std::move(indicatorsJson.error()));
-    auto indicators = indicatorsJson->as<StringSet>();
-    if (!indicators)
-        return std::unexpected(std::move(indicators.error()));
-    quest->indicators_ = std::move(*indicators);
+    if (auto read = DiskFields::STATUS.read_into(*store, *quest); !read)
+        return std::unexpected(std::move(read.error()));
     auto storage = store->get<JsonObject>("scriptStorage", {});
     if (!storage)
         return std::unexpected(std::move(storage.error()));
@@ -402,97 +435,45 @@ Quest::disk_load_(Root& root, Json const& record,
         return std::unexpected(std::move(config.error()));
     auto const& qt = **config;
     quest->displayParameters_ = DisplayParameters::from_template(qt);
-    auto title = store->get<String>("title", qt.title);
-    if (!title)
-        return std::unexpected(std::move(title.error()));
-    quest->title_ = std::move(*title);
-    auto text = store->get<String>("text", qt.text);
-    if (!text)
-        return std::unexpected(std::move(text.error()));
-    quest->text_ = std::move(*text);
-    auto completionText = store->get<String>("completionText", qt.completionText);
-    if (!completionText)
-        return std::unexpected(std::move(completionText.error()));
-    quest->completionText_ = std::move(*completionText);
-    auto failure = store->get<String>("failureText", qt.failureText);
-    if (!failure)
-        return std::unexpected(std::move(failure.error()));
-    quest->failureText_ = std::move(*failure);
-    auto portraitsJson = store->get("portraits", JsonObject{});
-    if (!portraitsJson)
-        return std::unexpected(std::move(portraitsJson.error()));
-    auto portraits = json_to_map_v<
-        StringMap<List<Drawable>>>(*portraitsJson,
-                                   [&root](Json const& portrait)
-                                       -> std::expected<List<Drawable>, StarException> {
-                                       auto metadata = root.content().get<ImageMetadataDatabase>();
-                                       if (!metadata)
-                                           return std::unexpected(std::move(metadata.error()));
-                                       auto array = portrait.as<JsonArray>();
-                                       if (!array)
-                                           return std::unexpected(std::move(array.error()));
-                                       List<Drawable> result;
-                                       for (auto const& value : *array) {
-                                           auto drawable = Drawable::create(**metadata, value);
-                                           if (!drawable)
-                                               return std::unexpected(std::move(drawable.error()));
-                                           result.push_back(std::move(*drawable));
-                                       }
-                                       return result;
-                                   });
-    if (!portraits)
-        return std::unexpected(std::move(portraits.error()));
-    quest->portraits_ = std::move(*portraits);
-    auto titlesJson = store->get("portraitTitles", JsonObject{});
-    if (!titlesJson)
-        return std::unexpected(std::move(titlesJson.error()));
-    auto titles = json_to_map_v<StringMap<String>>(*titlesJson, [](Json const& json) {
-        return json.as<String>();
-    });
-    if (!titles)
-        return std::unexpected(std::move(titles.error()));
-    quest->portraitTitles_ = std::move(*titles);
-    auto show = store->get<bool>("showDialog", false);
-    if (!show)
-        return std::unexpected(std::move(show.error()));
-    quest->showDialog_ = *show;
+    static constexpr auto TEXT = json_read_schema(
+        json_fields::read_defaulted("title", &Quest::title_,
+            [](Quest const&, QuestTemplate const& value) { return value.title; }),
+        json_fields::read_defaulted("text", &Quest::text_,
+            [](Quest const&, QuestTemplate const& value) { return value.text; }),
+        json_fields::read_defaulted("completionText", &Quest::completionText_,
+            [](Quest const&, QuestTemplate const& value) { return value.completionText; }),
+        json_fields::read_defaulted("failureText", &Quest::failureText_,
+            [](Quest const&, QuestTemplate const& value) { return value.failureText; }));
+    if (auto read = TEXT.read_into(*store, *quest, qt); !read)
+        return std::unexpected(std::move(read.error()));
+    if (auto read = DiskFields::PORTRAITS.read_into(*store, *quest, root); !read)
+        return std::unexpected(std::move(read.error()));
     auto completion = store->opt("completionProgress");
     if (!completion)
         return std::unexpected(std::move(completion.error()));
     if (*completion) {
-        auto const& progress = **completion;
-        auto followupIndex = progress.get<std::uint64_t>("followupIndex");
-        if (!followupIndex)
-            return std::unexpected(std::move(followupIndex.error()));
-        auto nextReward = progress.get<std::uint64_t>("nextReward");
-        if (!nextReward)
-            return std::unexpected(std::move(nextReward.error()));
-        auto moneyDelivered = progress.get<bool>("moneyDelivered");
-        if (!moneyDelivered)
-            return std::unexpected(std::move(moneyDelivered.error()));
-        auto spill = progress.opt("spill");
-        if (!spill)
-            return std::unexpected(std::move(spill.error()));
-        auto blocked = progress.opt<String>("blocked");
-        if (!blocked)
-            return std::unexpected(std::move(blocked.error()));
-        if (quest->state_ != QuestState::Complete || *followupIndex > quest->arc_->quests.size() ||
-            rewards->size() != quest->rewards_.size() || *nextReward > quest->rewards_.size() ||
-            (*moneyDelivered && *nextReward != quest->rewards_.size()) ||
-            (*spill && *nextReward == quest->rewards_.size())) {
+        DiskFields::Progress progress{};
+        if (auto read = DiskFields::PROGRESS.read_into(**completion, progress); !read)
+            return std::unexpected(std::move(read.error()));
+        if (quest->state_ != QuestState::Complete ||
+            progress.followupIndex > quest->arc_->quests.size() ||
+            rewards->size() != quest->rewards_.size() ||
+            progress.nextReward > quest->rewards_.size() ||
+            (progress.moneyDelivered && progress.nextReward != quest->rewards_.size()) ||
+            (progress.spill && progress.nextReward == quest->rewards_.size())) {
             return std::unexpected(
                 StarException::format("Invalid completion progress for quest '{}'",
                                       quest->quest_id()));
         }
         auto& journal = quest->completion_.emplace();
-        journal.followupIndex = static_cast<std::size_t>(*followupIndex);
-        journal.nextReward = static_cast<std::size_t>(*nextReward);
-        journal.moneyDelivered = *moneyDelivered;
-        if (*spill) {
+        journal.followupIndex = static_cast<std::size_t>(progress.followupIndex);
+        journal.nextReward = static_cast<std::size_t>(progress.nextReward);
+        journal.moneyDelivered = progress.moneyDelivered;
+        if (progress.spill) {
             auto versions = root.content().get<VersioningDatabase>();
             if (!versions)
                 return std::unexpected(std::move(versions.error()));
-            auto descriptor = ItemDescriptor::load_store(**versions, **spill);
+            auto descriptor = ItemDescriptor::load_store(**versions, *progress.spill);
             if (!descriptor)
                 return std::unexpected(std::move(descriptor.error()));
             if (descriptor->is_null())
@@ -501,7 +482,7 @@ Quest::disk_load_(Root& root, Json const& record,
                                           quest->quest_id()));
             journal.spill = std::move(*descriptor);
         }
-        journal.blocked = std::move(*blocked);
+        journal.blocked = std::move(progress.blocked);
     }
     return quest;
 }
@@ -527,19 +508,8 @@ std::expected<Json, StarException> Quest::disk_store() const {
                       {"arcPos", arcPos_},
                       {"parameters", *parameters},
                       {"money", money_}};
-    auto world = json_from_optional(worldId_, Star::print_world_id);
-    if (!world)
-        return world;
-    result["worldId"] = std::move(*world);
-    auto location =
-        json_from_optional(location_, [](std::pair<Vec3I, SystemLocation> const& location) -> Json {
-            return JsonObject{{"system", json_from_vec3i(location.first)},
-                              {"location", json_from_system_location(location.second)}};
-        });
-    if (!location)
-        return location;
-    result["location"] = std::move(*location);
-    result["serverUuid"] = json_from_optional(serverUuid_.transform(std::mem_fn(&Uuid::hex)));
+    if (auto write = DiskFields::DESTINATION.encode_into(result, *this); !write)
+        return std::unexpected(std::move(write.error()));
     auto items = root_.content().get<ItemDatabase>();
     if (!items)
         return std::unexpected(std::move(items.error()));
@@ -549,10 +519,8 @@ std::expected<Json, StarException> Quest::disk_store() const {
     if (!rewards)
         return rewards;
     result["rewards"] = std::move(*rewards);
-    result["lastUpdatedOn"] = lastUpdatedOn_.time_since_epoch().count();
-    result["unread"] = unread_;
-    result["canTurnIn"] = canTurnIn_;
-    result["indicators"] = json_from_string_set(indicators_);
+    if (auto write = DiskFields::STATUS.encode_into(result, *this); !write)
+        return std::unexpected(std::move(write.error()));
     auto storage = scriptComponent_.get_script_storage();
     if (!storage)
         return std::unexpected(std::move(storage.error()));
@@ -574,18 +542,15 @@ std::expected<Json, StarException> Quest::disk_store() const {
     result["portraitTitles"] = std::move(*titles);
     result["showDialog"] = showDialog_;
     if (completion_) {
-        JsonObject progress{{"followupIndex", completion_->followupIndex},
-                            {"nextReward", completion_->nextReward},
-                            {"moneyDelivered", completion_->moneyDelivered}};
+        DiskFields::Progress progress{completion_->followupIndex, completion_->nextReward,
+                                      completion_->moneyDelivered, {}, completion_->blocked};
         if (completion_->spill) {
             auto spill = completion_->spill->disk_store(**versions);
             if (!spill)
                 return spill;
-            progress["spill"] = std::move(*spill);
+            progress.spill = std::move(*spill);
         }
-        if (completion_->blocked)
-            progress["blocked"] = *completion_->blocked;
-        result["completionProgress"] = std::move(progress);
+        result["completionProgress"] = DiskFields::PROGRESS.encode_infallible(progress);
     }
     auto versioned = (*versions)->make_current_versioned_json("Quest", result);
     if (!versioned)

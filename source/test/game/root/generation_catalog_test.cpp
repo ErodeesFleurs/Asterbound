@@ -612,6 +612,15 @@ const GameTestRegistration NPC_INHERITANCE_AND_LEGACY_VARIANT(
         ASSERT_TRUE(disk) << disk.error().what();
         EXPECT_FALSE(disk->description);
         EXPECT_TRUE(disk->humanoidParameters.empty());
+        auto legacy = oldStore->set_all({{"damageTeam", 257},
+                                         {"initialScriptDelta", -1},
+                                         {"humanoidParameters", Json()}});
+        ASSERT_TRUE(legacy) << legacy.error().what();
+        auto narrowed = catalog.read_npc_variant_from_json(*legacy);
+        ASSERT_TRUE(narrowed) << narrowed.error().what();
+        EXPECT_EQ(narrowed->damageTeam, 1);
+        EXPECT_EQ(narrowed->initialScriptDelta, std::numeric_limits<unsigned>::max());
+        EXPECT_TRUE(narrowed->humanoidParameters.empty());
         auto npc = catalog.create_npc(std::move(*disk));
         ASSERT_TRUE(npc) << npc.error().what();
         ExceptionSummary::EntityDetail detail{};

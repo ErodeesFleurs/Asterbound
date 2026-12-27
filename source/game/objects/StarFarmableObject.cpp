@@ -1,6 +1,7 @@
 import star.output_proxy;
 import star.json;
 import star.json_codec;
+import star.json_schema;
 import star.xx_hash;
 import star.json_extra;
 import star.list;
@@ -514,26 +515,20 @@ std::expected<void, StarException> FarmableObject::enter_stage_(int newStage) {
     return {};
 }
 
+constexpr auto FarmableObject::disk_growth_() {
+    using namespace json_fields;
+    constexpr auto stage = converted(json_decode<std::int64_t>, [](int value) { return Json(value); });
+    return json_schema(required("stage", &FarmableObject::stage_, stage),
+                       required("stageAlt", &FarmableObject::stageAlt_, stage),
+                       required("stageEnterTime", &FarmableObject::stageEnterTime_),
+                       required("nextStageTime", &FarmableObject::nextStageTime_));
+}
+
 std::expected<void, StarException> FarmableObject::read_stored_data(Json const& diskStore) {
     if (auto read = Object::read_stored_data(diskStore); !read)
         return read;
-    auto stageResult = diskStore.get<std::int64_t>("stage");
-    if (!stageResult)
-        return std::unexpected(std::move(stageResult.error()));
-    auto stage = std::move(*stageResult);
-    stage_ = stage;
-    auto stageAltResult = diskStore.get<std::int64_t>("stageAlt");
-    if (!stageAltResult)
-        return std::unexpected(std::move(stageAltResult.error()));
-    stageAlt_ = *stageAltResult;
-    auto stageEnterTimeResult = diskStore.get<double>("stageEnterTime");
-    if (!stageEnterTimeResult)
-        return std::unexpected(std::move(stageEnterTimeResult.error()));
-    stageEnterTime_ = *stageEnterTimeResult;
-    auto nextStageTimeResult = diskStore.get<double>("nextStageTime");
-    if (!nextStageTimeResult)
-        return std::unexpected(std::move(nextStageTimeResult.error()));
-    nextStageTime_ = *nextStageTimeResult;
+    if (auto growth = disk_growth_().read_into(diskStore, *this); !growth)
+        return growth;
     finalStage_ = (stage_ == static_cast<int>(stages_.size()) - 1);
     set_image_key("stage", Star::to_string(stage_));
     set_image_key("alt", Star::to_string(stageAlt_));
@@ -544,10 +539,11 @@ std::expected<Json, StarException> FarmableObject::write_stored_data() const {
     auto storedResult = Object::write_stored_data();
     if (!storedResult)
         return storedResult;
-    return storedResult->set_all({{"stage", stage_},
-                                  {"stageAlt", stageAlt_},
-                                  {"stageEnterTime", stageEnterTime_},
-                                  {"nextStageTime", nextStageTime_}});
+    JsonObject growth;
+    growth.reserve(4);
+    if (auto written = disk_growth_().encode_into(growth, *this); !written)
+        return std::unexpected(std::move(written.error()));
+    return storedResult->set_all(std::move(growth));
 }
 
 }  // namespace Star

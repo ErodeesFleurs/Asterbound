@@ -187,6 +187,7 @@ private:
     tick_(float dt, std::optional<std::reference_wrapper<EntityMap const>> native);
     [[nodiscard]] std::expected<bool, StarException> try_merge_(World& world, ItemDrop& source);
     [[nodiscard]] std::expected<void, StarException> advance_lifetime_(float dt, double epoch);
+    static constexpr auto disk_timers_();
     bool expired_() const;
     enum class Mode { Intangible, Available, Taken, Dead };
     inline static constexpr auto MODE_NAMES =

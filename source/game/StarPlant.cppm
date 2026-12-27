@@ -254,6 +254,7 @@ private:
     [[nodiscard]] std::expected<void, StarException> read_pieces_from_json_(Json const& pieces);
     [[nodiscard]] std::expected<Json, StarException> write_pieces_to_json_() const;
 
+    static constexpr auto disk_properties_();
     [[nodiscard]] std::expected<void, StarException> setup_net_states_();
     [[nodiscard]] std::expected<void, StarException> load_net_states_();
     [[nodiscard]] std::expected<void, StarException> store_net_states_();

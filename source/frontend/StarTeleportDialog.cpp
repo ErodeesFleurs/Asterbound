@@ -2,6 +2,7 @@ import std;
 import star.memory;
 import star.xx_hash;
 import star.json;
+import star.json_schema;
 import star.ordered_map;
 import star.game_types;
 import star.color;
@@ -255,23 +256,18 @@ std::expected<TeleportDialog::Request, StarException>
 TeleportDialog::Request::parse(Json const& config) {
     if (!config.is_type(Json::Type::Object))
         return std::unexpected(JsonException("Teleport dialog request must be an object"));
-    auto canBookmark = config.get<bool>("canBookmark", false);
-    if (!canBookmark)
-        return std::unexpected(std::move(canBookmark.error()));
-    auto canTeleport = config.get<bool>("canTeleport", true);
-    if (!canTeleport)
-        return std::unexpected(std::move(canTeleport.error()));
-    auto bookmarkName = config.get<String>("bookmarkName", "");
-    if (!bookmarkName)
-        return std::unexpected(std::move(bookmarkName.error()));
-    auto includeParty = config.get<bool>("includePartyMembers", false);
-    if (!includeParty)
-        return std::unexpected(std::move(includeParty.error()));
-    auto includeBookmarks = config.get<bool>("includePlayerBookmarks", false);
-    if (!includeBookmarks)
-        return std::unexpected(std::move(includeBookmarks.error()));
-    Request result{*canBookmark,  *canTeleport,      std::move(*bookmarkName),
-                   *includeParty, *includeBookmarks, {}};
+    using json_fields::read_defaulted;
+    using json_fields::read_optional;
+    using json_fields::read_required;
+    static constexpr auto REQUEST = json_read_schema(
+        read_defaulted("canBookmark", &Request::canBookmark),
+        read_defaulted("canTeleport", &Request::canTeleport, true),
+        read_defaulted("bookmarkName", &Request::bookmarkName),
+        read_defaulted("includePartyMembers", &Request::includeParty),
+        read_defaulted("includePlayerBookmarks", &Request::includeBookmarks));
+    Request result{};
+    if (auto read = REQUEST.read_into(config, result); !read)
+        return std::unexpected(std::move(read.error()));
     auto list = config.get("destinations", Json{});
     if (!list)
         return std::unexpected(std::move(list.error()));
@@ -281,35 +277,23 @@ TeleportDialog::Request::parse(Json const& config) {
     if (!destinations)
         return std::unexpected(std::move(destinations.error()));
     result.destinations.reserve((*destinations)->size());
+    static constexpr auto DESTINATION = json_read_schema(
+        read_optional("prerequisiteQuest", &Destination::prerequisite),
+        read_required("warpAction", &Destination::warp, [](Json const& value) {
+            return value.as<String>().and_then([](auto const& text) { return parse_warp_action(text); });
+        }),
+        read_defaulted("deploy", &Destination::deploy),
+        read_defaulted("mission", &Destination::mission),
+        read_required("name", &Destination::name),
+        read_defaulted("planetName", &Destination::planet),
+        read_optional("icon", &Destination::icon));
     for (auto const& dest : **destinations) {
-        auto prerequisite = dest.opt<String>("prerequisiteQuest");
-        if (!prerequisite)
-            return std::unexpected(std::move(prerequisite.error()));
-        auto warpText = dest.get<String>("warpAction");
-        if (!warpText)
-            return std::unexpected(std::move(warpText.error()));
-        auto warp = parse_warp_action(*warpText);
-        if (!warp)
-            return std::unexpected(std::move(warp.error()));
-        auto deploy = dest.get<bool>("deploy", false);
-        if (!deploy)
-            return std::unexpected(std::move(deploy.error()));
-        auto mission = dest.get<bool>("mission", false);
-        if (!mission)
-            return std::unexpected(std::move(mission.error()));
-        auto name = dest.get<String>("name");
-        if (!name)
-            return std::unexpected(std::move(name.error()));
-        auto planet = dest.get<String>("planetName", "");
-        if (!planet)
-            return std::unexpected(std::move(planet.error()));
-        auto icon = dest.opt<String>("icon");
-        if (!icon)
-            return std::unexpected(std::move(icon.error()));
-        if (*icon)
-            **icon = Star::format("/interface/bookmarks/icons/{}.png", **icon);
-        result.destinations.push_back({std::move(*warp), std::move(*prerequisite), std::move(*name),
-                                       std::move(*planet), std::move(*icon), *deploy, *mission});
+        Destination entry{};
+        if (auto read = DESTINATION.read_into(dest, entry); !read)
+            return std::unexpected(std::move(read.error()));
+        if (entry.icon)
+            *entry.icon = Star::format("/interface/bookmarks/icons/{}.png", *entry.icon);
+        result.destinations.push_back(std::move(entry));
     }
     return result;
 }

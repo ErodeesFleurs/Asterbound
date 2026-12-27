@@ -103,6 +103,7 @@ const GameTestRegistration
 
         if (!check_result(File::write_file(String(R"({
     "storageDirectory": "third-storage",
+    "assetsSettings": {"budget": {"rawBytes": null, "retirePerFrame": null}},
     "logFileBackups": null,
     "logFileSizeLimit": null
   })"),
@@ -115,6 +116,10 @@ const GameTestRegistration
         fixture.check(nullLogs->first.logFileBackups == 10 &&
                           nullLogs->first.logFileSizeLimit == 32u * 1024u * 1024u,
                       "use the numeric boot log defaults for explicit null");
+        auto const& budget = nullLogs->first.assetsSettings.budget;
+        fixture.check(budget.rawBytes == ResourceBudget{}.rawBytes &&
+                          budget.retirePerFrame == ResourceBudget{}.retirePerFrame,
+                      "null budget counters inherit their individual resource limits");
     });
 
 const GameTestRegistration BOOT_INVALID_VALUES(
@@ -142,6 +147,7 @@ const GameTestRegistration BOOT_INVALID_VALUES(
             {"budget", R"({"retirePerFrame":0})", true},
             {"budget", R"({"textureBytes":-1})", true},
             {"budget", "[]", true},
+            {"budget", "null", true},
             {"autoReload", "1", true},
             {"workerPoolSize", "-1", true},
             {"workerPoolSize", aboveUnsigned, true},
@@ -213,7 +219,8 @@ const GameTestRegistration BOOT_DEFAULTS_LAYERING(
             return;
         if (!check_result(File::write_file(String(R"({
     "storageDirectory": "storage",
-    "assetsSettings": {"workerPoolSize": 7, "pathIgnore": ["boot-path"], "digestIgnore": null},
+    "assetsSettings": {"workerPoolSize": 7, "referenceImagePixelBudget": null,
+                       "pathIgnore": ["boot-path"], "digestIgnore": null},
     "defaultConfiguration": {"safe": {"luaHttp": {"trustedSites": ["boot-site"]}}}
   })"),
                                            boot),

@@ -1,5 +1,6 @@
 #include <assert.h>
 import star.json;
+import star.json_schema;
 import star.xx_hash;
 import star.json_extra;
 import star.data_stream_extra;
@@ -563,21 +564,16 @@ std::expected<void, StarException> Player::disk_load(Json const& diskStore) {
         return std::unexpected(std::move(modeResult.error()));
     if (auto result = set_mode_type(*modeResult); !result)
         return result;
-    auto shipResult = diskStore.get("shipUpgrades");
-    if (!shipResult)
-        return std::unexpected(std::move(shipResult.error()));
-    auto ship = std::move(*shipResult);
-    auto shipUpgradesResult = ShipUpgrades::create(ship);
-    if (!shipUpgradesResult)
-        return std::unexpected(std::move(shipUpgradesResult.error()));
-    shipUpgrades_ = std::move(*shipUpgradesResult);
-    auto blueprintsJson = diskStore.get("blueprints");
-    if (!blueprintsJson)
-        return std::unexpected(std::move(blueprintsJson.error()));
-    auto blueprints = PlayerBlueprints::create(*blueprintsJson);
-    if (!blueprints)
-        return std::unexpected(std::move(blueprints.error()));
-    blueprints_ = std::make_shared<PlayerBlueprints>(std::move(*blueprints));
+    using json_fields::read_required;
+    static constexpr auto PROGRESSION = json_read_schema(
+        read_required("shipUpgrades", &Player::shipUpgrades_, ShipUpgrades::create),
+        read_required("blueprints", &Player::blueprints_, [](Json const& value) {
+            return PlayerBlueprints::create(value).transform([](PlayerBlueprints&& book) {
+                return std::make_shared<PlayerBlueprints>(std::move(book));
+            });
+        }));
+    if (auto loaded = PROGRESSION.read_into(diskStore, *this); !loaded)
+        return loaded;
     auto universeMap = diskStore.get("universeMap").and_then(PlayerUniverseMap::create);
     if (!universeMap)
         return std::unexpected(std::move(universeMap.error()));
@@ -591,19 +587,15 @@ std::expected<void, StarException> Player::disk_load(Json const& diskStore) {
     auto codexes = PlayerCodexes::create(root(), *codexesJson);
     if (!codexes)
         return std::unexpected(std::move(codexes.error()));
-    auto loadedTechs = diskStore.get("techs").and_then(
-        [&](Json const& value) { return PlayerTech::create(root(), value); });
-    if (!loadedTechs)
-        return std::unexpected(std::move(loadedTechs.error()));
-    techs_ = std::move(*loadedTechs);
-    auto identityJsonResult = diskStore.get("identity");
-    if (!identityJsonResult)
-        return std::unexpected(std::move(identityJsonResult.error()));
-    auto identityJson = std::move(*identityJsonResult);
-    auto identityResult = HumanoidIdentity::create(identityJson);
-    if (!identityResult)
-        return std::unexpected(std::move(identityResult.error()));
-    identity_ = std::move(*identityResult);
+    static constexpr auto CHARACTER = json_read_schema(
+        read_required("techs", &Player::techs_, [](Json const& value, Root& root) {
+            return PlayerTech::create(root, value);
+        }),
+        read_required("identity", &Player::identity_, [](Json const& value) {
+            return HumanoidIdentity::create(value);
+        }));
+    if (auto loaded = CHARACTER.read_into(diskStore, *this, root()); !loaded)
+        return loaded;
     identityUpdated_ = true;
     auto teamJsonResult = diskStore.get("team");
     if (!teamJsonResult)

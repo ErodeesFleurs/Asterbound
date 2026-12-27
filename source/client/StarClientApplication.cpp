@@ -18,6 +18,7 @@ import star.xx_hash;
 import star.json;
 import star.json_codec;
 import star.json_extra;
+import star.json_schema;
 import star.time;
 import star.file;
 import star.string;
@@ -500,39 +501,37 @@ std::expected<void, StarException> ClientApplication::application_init() {
         return std::unexpected(std::move(configResult.error()));
     auto const& configuration = *configResult;
     auto settings = configuration->current_configuration();
-    auto windowedSize = settings.get("windowedResolution", {}).and_then(json_decode<Vec2U>);
-    if (!windowedSize)
-        return std::unexpected(std::move(windowedSize.error()));
-    auto fullscreenSize = settings.get("fullscreenResolution", {}).and_then(json_decode<Vec2U>);
-    if (!fullscreenSize)
-        return std::unexpected(std::move(fullscreenSize.error()));
-    auto fullscreen = settings.get("fullscreen", {}).and_then(&Json::as<bool>);
-    if (!fullscreen)
-        return std::unexpected(std::move(fullscreen.error()));
-    auto borderless = settings.get("borderless", {}).and_then(&Json::as<bool>);
-    if (!borderless)
-        return std::unexpected(std::move(borderless.error()));
-    auto maximized = settings.get("maximized", {}).and_then(&Json::as<bool>);
-    if (!maximized)
-        return std::unexpected(std::move(maximized.error()));
-    auto controller = settings.get("controllerInput", {}).and_then([](Json const& value) {
-        return value.opt<bool>();
-    });
-    if (!controller)
-        return std::unexpected(std::move(controller.error()));
-    controllerInput_ = controller->value_or(false);
+    struct Startup {
+        Vec2U windowedSize;
+        Vec2U fullscreenSize;
+        bool fullscreen;
+        bool borderless;
+        bool maximized;
+        bool controllerInput;
+    } startup;
+    using namespace json_fields;
+    static constexpr auto spec = json_read_schema(
+        read_required("windowedResolution", &Startup::windowedSize),
+        read_required("fullscreenResolution", &Startup::fullscreenSize),
+        read_required("fullscreen", &Startup::fullscreen),
+        read_required("borderless", &Startup::borderless),
+        read_required("maximized", &Startup::maximized),
+        read_defaulted("controllerInput", &Startup::controllerInput, false));
+    if (auto read = spec.read_into(settings, startup); !read)
+        return read;
+    controllerInput_ = startup.controllerInput;
 #ifdef STAR_SYSTEM_WINDOWS
     auto workaround = settings.get("borderlessWorkaround", true).and_then(&Json::as<bool>);
     if (!workaround)
         return std::unexpected(std::move(workaround.error()));
     appController->set_borderless_workaround(*workaround);
 #endif
-    auto mode = *fullscreen ? WindowMode::Fullscreen
-                : *borderless ? WindowMode::Borderless
-                : *maximized  ? WindowMode::Maximized
-                              : WindowMode::Normal;
-    if (auto changed = appController->set_window_mode(mode, *fullscreen ? *fullscreenSize : *windowedSize,
-                                                       WindowTransition::Startup);
+    auto mode = startup.fullscreen ? WindowMode::Fullscreen
+                : startup.borderless ? WindowMode::Borderless
+                : startup.maximized  ? WindowMode::Maximized
+                                     : WindowMode::Normal;
+    auto const& size = startup.fullscreen ? startup.fullscreenSize : startup.windowedSize;
+    if (auto changed = appController->set_window_mode(mode, size, WindowTransition::Startup);
         !changed)
         return changed;
     float updateRate = 1.0f / root_->timing().time_step();
@@ -1280,30 +1279,32 @@ constexpr char POST_PROCESS_GROUPS_ROOT[] = "postProcessGroups";
 
 std::expected<ClientApplication::SurfaceEffects, StarException>
 ClientApplication::surface_effects_(Json const& settings) {
-    auto water = settings.get<bool>("waterEffects", false);
-    if (!water)
-        return std::unexpected(std::move(water.error()));
-    auto enhanced = settings.get<bool>("enhancedLighting", false);
-    if (!enhanced)
-        return std::unexpected(std::move(enhanced.error()));
-    auto shadows = settings.get<bool>("terrainShadows", true);
-    if (!shadows)
-        return std::unexpected(std::move(shadows.error()));
-    auto bounce = settings.get<bool>("terrainBounce", true);
-    if (!bounce)
-        return std::unexpected(std::move(bounce.error()));
+    struct Toggles {
+        bool water;
+        bool enhanced;
+        bool shadows;
+        bool bounce;
+    } toggles;
+    using json_fields::read_defaulted;
+    static constexpr auto spec = json_read_schema(
+        read_defaulted("waterEffects", &Toggles::water, false),
+        read_defaulted("enhancedLighting", &Toggles::enhanced, false),
+        read_defaulted("terrainShadows", &Toggles::shadows, true),
+        read_defaulted("terrainBounce", &Toggles::bounce, true));
+    if (auto read = spec.read_into(settings, toggles); !read)
+        return std::unexpected(std::move(read.error()));
     // Only the active target participates in reload decisions.
     unsigned shadowDivisor = 0;
-    if (*enhanced && *shadows) {
+    if (toggles.enhanced && toggles.shadows) {
         auto quality = settings.get<std::int64_t>("terrainShadowQuality", 1);
         if (!quality)
             return std::unexpected(std::move(quality.error()));
         shadowDivisor = 4u >> std::clamp<std::int64_t>(*quality, 0, 2);
     }
-    return SurfaceEffects{.water = *water,
-                          .spriteMask = *water || shadowDivisor != 0,
+    return SurfaceEffects{.water = toggles.water,
+                          .spriteMask = toggles.water || shadowDivisor != 0,
                           .shadowDivisor = shadowDivisor,
-                          .bounce = *enhanced && *bounce};
+                          .bounce = toggles.enhanced && toggles.bounce};
 }
 
 std::expected<void, StarException>
@@ -3025,31 +3026,21 @@ ClientApplication::camera_smoothing_settings_() {
         !cameraSmoothingCache_->document.expired())
         return cameraSmoothingCache_->settings;
 
+    using json_fields::read_required;
+    static constexpr auto spec = json_read_schema(
+        read_required("cameraSmoothRadius", &CameraSmoothingSettings::radius),
+        read_required("cameraSmoothFactor", &CameraSmoothingSettings::factor),
+        read_required("cameraSmoothDeadzone", &CameraSmoothingSettings::deadzone));
+    CameraSmoothingSettings settings;
     static String const path = "/interface.config";
-    auto config = assets->json(path);
-    if (!config)
-        return std::unexpected(std::move(config.error()));
-    auto readSetting = [&](String const& key) -> std::expected<float, StarException> {
-        auto value = config->get<float>(key);
-        if (!value)
-            return std::unexpected(assets->with_asset_context(std::move(value.error()), path,
-                                                              Star::format("Reading '{}'", key)));
-        return value;
-    };
-    auto radius = readSetting("cameraSmoothRadius");
-    if (!radius)
-        return std::unexpected(std::move(radius.error()));
-    auto factor = readSetting("cameraSmoothFactor");
-    if (!factor)
-        return std::unexpected(std::move(factor.error()));
-    auto deadzone = readSetting("cameraSmoothDeadzone");
-    if (!deadzone)
-        return std::unexpected(std::move(deadzone.error()));
-    auto document = config->object_ptr();
+    auto document = assets->read_json(path, [&](Json const& config)
+        -> std::expected<std::shared_ptr<JsonObject const>, StarException> {
+        if (auto read = spec.read_into(config, settings); !read)
+            return std::unexpected(std::move(read.error()));
+        return config.object_ptr();
+    });
     if (!document)
         return std::unexpected(std::move(document.error()));
-
-    CameraSmoothingSettings settings{*radius, *factor, *deadzone};
     cameraSmoothingCache_.emplace(assets, *document, epoch, settings);
     return settings;
 }

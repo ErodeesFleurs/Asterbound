@@ -1,6 +1,7 @@
 import star.format;
 import star.json;
 import star.json_codec;
+import star.json_schema;
 import star.json_extra;
 import star.interpolation;
 import star.ordered_map;
@@ -862,15 +863,17 @@ Sky::prepare_flight_path_(SkyRenderDefinition const& definition, NumericSettings
                              ? (space ? String("spaceDisembarkPath") : String("disembarkPath"))
                              : (space ? String("spaceArrivalPath") : String("arrivalPath"));
     auto parsePose = [](Json const& value) -> std::expected<PathPose, StarException> {
-        auto offset = value.get<Vec2F>("offset");
-        if (!offset)
-            return std::unexpected(std::move(offset.error()));
-        auto rotation = value.get<float>("rotation");
-        if (!rotation)
-            return std::unexpected(std::move(rotation.error()));
-        if (classify_finite((*offset)[0], (*offset)[1], *rotation) != std::array{true, true, true})
+        constexpr auto schema = json_read_schema(
+            json_fields::read_required("offset", &PathPose::offset),
+            json_fields::read_required("rotation", &PathPose::rotation));
+        PathPose pose;
+        if (auto read = schema.read_into(value, pose); !read)
+            return std::unexpected(std::move(read.error()));
+        if (classify_finite(pose.offset[0], pose.offset[1], pose.rotation) !=
+            std::array{true, true, true})
             return std::unexpected(SkyException("Non-finite sky flight pose"));
-        return PathPose{*offset, static_cast<float>(*rotation * constants::DEGREES_TO_RADIANS)};
+        pose.rotation = static_cast<float>(pose.rotation * constants::DEGREES_TO_RADIANS);
+        return pose;
     };
 
     auto origin = settings.get(originKey).and_then(parsePose);
@@ -1003,30 +1006,28 @@ std::expected<Sky::PreparedSky, StarException> Sky::prepare_sky_(SkyParameters p
             : json_merge(*config, parameters.settings);
 
     NumericSettings numeric{};
-    struct NumericField {
-        std::string_view name;
-        std::reference_wrapper<float> location;
+    constexpr auto number = [](std::string_view key, float NumericSettings::* member) {
+        return json_fields::read_required(key, member, json_fields::checked_value<float>(
+            [key](float const& value) -> std::expected<void, StarException> {
+                if (!is_finite(value))
+                    return std::unexpected(SkyException::format("Sky setting '{}' must be finite", key));
+                return {};
+            }));
     };
-    std::array fields{NumericField{"flyMaxVelocity", numeric.flyMaxVelocity},
-                      NumericField{"starVelocityFactor", numeric.starVelocityFactor},
-                      NumericField{"correctionPower", numeric.correctionPower},
-                      NumericField{"flyingTimer", numeric.flyingTimer},
-                      NumericField{"dayTransitionTime", numeric.dayTransitionTime},
-                      NumericField{"skyLevelExponent", numeric.skyLevelExponent},
-                      NumericField{"flashTimer", numeric.flashTimer},
-                      NumericField{"hyperspaceSpeedupTime", numeric.hyperspaceSpeedupTime},
-                      NumericField{"speedupTime", numeric.speedupTime},
-                      NumericField{"hyperspaceSlowdownTime", numeric.hyperspaceSlowdownTime},
-                      NumericField{"slowdownTime", numeric.slowdownTime}};
-    for (auto const& field : fields) {
-        auto value = settings.get<float>(String(field.name));
-        if (!value)
-            return std::unexpected(std::move(value.error()));
-        if (!is_finite(*value))
-            return std::unexpected(
-                SkyException::format("Sky setting '{}' must be finite", field.name));
-        field.location.get() = *value;
-    }
+    constexpr auto schema = json_read_schema(
+        number("flyMaxVelocity", &NumericSettings::flyMaxVelocity),
+        number("starVelocityFactor", &NumericSettings::starVelocityFactor),
+        number("correctionPower", &NumericSettings::correctionPower),
+        number("flyingTimer", &NumericSettings::flyingTimer),
+        number("dayTransitionTime", &NumericSettings::dayTransitionTime),
+        number("skyLevelExponent", &NumericSettings::skyLevelExponent),
+        number("flashTimer", &NumericSettings::flashTimer),
+        number("hyperspaceSpeedupTime", &NumericSettings::hyperspaceSpeedupTime),
+        number("speedupTime", &NumericSettings::speedupTime),
+        number("hyperspaceSlowdownTime", &NumericSettings::hyperspaceSlowdownTime),
+        number("slowdownTime", &NumericSettings::slowdownTime));
+    if (auto read = schema.read_into(settings, numeric); !read)
+        return std::unexpected(std::move(read.error()));
     if (numeric.flyingTimer < 0 || numeric.flashTimer < 0 || numeric.dayTransitionTime < 0 ||
         numeric.skyLevelExponent < 0)
         return std::unexpected(

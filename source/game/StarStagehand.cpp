@@ -12,6 +12,7 @@ import star.format;
 import star.game_types;
 import star.json;
 import star.json_codec;
+import star.json_schema;
 import star.json_extra;
 import star.logging;
 import star.lua;
@@ -342,25 +343,22 @@ std::expected<void, StarException> Stagehand::read_config_() {
     }
 
     if (scripted_) {
-        if (!(**scriptsJson).get().is_null()) {
-            auto scripts = json_decode<StringList>((**scriptsJson).get());
-            if (!scripts)
-                return std::unexpected(std::move(scripts.error()));
-            scripts_ = std::move(*scripts);
-        }
-
-        auto scriptDelta = config_.get<std::int64_t>("scriptDelta", 5);
-        if (!scriptDelta)
-            return std::unexpected(std::move(scriptDelta.error()));
-        if (!std::in_range<unsigned>(*scriptDelta))
-            return std::unexpected(JsonException::format("scriptDelta must be between 0 and {}",
-                                                         std::numeric_limits<unsigned>::max()));
-        scriptDelta_ = static_cast<unsigned>(*scriptDelta);
-
-        auto scriptStorage = config_.opt<JsonObject>("scriptStorage");
-        if (!scriptStorage)
-            return std::unexpected(std::move(scriptStorage.error()));
-        scriptStorage_ = std::move(*scriptStorage);
+        using namespace json_fields;
+        constexpr auto delta = [](Json const& value) -> std::expected<unsigned, StarException> {
+            auto ticks = value.as<std::int64_t>();
+            if (!ticks)
+                return std::unexpected(std::move(ticks.error()));
+            if (!std::in_range<unsigned>(*ticks))
+                return std::unexpected(JsonException::format("scriptDelta must be between 0 and {}",
+                                                             std::numeric_limits<unsigned>::max()));
+            return static_cast<unsigned>(*ticks);
+        };
+        constexpr auto script = json_read_schema(
+            read_defaulted("scripts", &Stagehand::scripts_),
+            read_defaulted("scriptDelta", &Stagehand::scriptDelta_, 5u, delta),
+            read_optional("scriptStorage", &Stagehand::scriptStorage_));
+        if (auto read = script.read_into(config_, *this); !read)
+            return read;
     }
     auto keepAlive = config_.get<bool>("keepAlive", false);
     if (!keepAlive)

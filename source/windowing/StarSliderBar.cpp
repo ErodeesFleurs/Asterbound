@@ -1,6 +1,7 @@
 import std;
 import star.format;
 import star.json;
+import star.json_schema;
 import star.vector;
 import star.input_event;
 import star.string;
@@ -89,33 +90,31 @@ SliderBarWidget::create(GuiContext& context, String const& grid, bool showSpinne
         return std::unexpected(std::move(set.error()));
     slider->jog_->set_pressed_offset({0, 0});
     if (showSpinner) {
-        auto left = config.get<String>("leftBase");
-        if (!left)
-            return std::unexpected(std::move(left.error()));
-        auto leftHover = config.get<String>("leftHover");
-        if (!leftHover)
-            return std::unexpected(std::move(leftHover.error()));
-        auto right = config.get<String>("rightBase");
-        if (!right)
-            return std::unexpected(std::move(right.error()));
-        auto rightHover = config.get<String>("rightHover");
-        if (!rightHover)
-            return std::unexpected(std::move(rightHover.error()));
-        auto padding = config.get<std::int64_t>("defaultPadding");
-        if (!padding)
-            return std::unexpected(std::move(padding.error()));
+        struct Arrows {
+            String left, leftHover, right, rightHover;
+            std::int64_t padding;
+        } style;
+        using json_fields::read_required;
+        static constexpr auto ARROWS = json_read_schema(
+            read_required("leftBase", &Arrows::left),
+            read_required("leftHover", &Arrows::leftHover),
+            read_required("rightBase", &Arrows::right),
+            read_required("rightHover", &Arrows::rightHover),
+            read_required("defaultPadding", &Arrows::padding));
+        if (auto read = ARROWS.read_into(config, style); !read)
+            return std::unexpected(std::move(read.error()));
         auto metadata = content.get<ImageMetadataDatabase>();
         if (!metadata)
             return std::unexpected(std::move(metadata.error()));
-        auto size = (*metadata)->image_size(*left);
+        auto size = (*metadata)->image_size(style.left);
         if (!size)
             return std::unexpected(std::move(size.error()));
-        if (!std::in_range<int>(*padding))
+        if (!std::in_range<int>(style.padding))
             return std::unexpected(GuiException("Slider padding out of range"));
-        auto const origin = std::int64_t{(*size)[0]} + *padding;
+        auto const origin = std::int64_t{(*size)[0]} + style.padding;
         auto const end = origin + slider->grid_->size()[0];
         if (!std::in_range<int>(origin) || !std::in_range<int>(end) ||
-            !std::in_range<int>(end + *padding))
+            !std::in_range<int>(end + style.padding))
             return std::unexpected(GuiException("Slider extent out of range"));
         slider->grid_->set_position({static_cast<int>(origin), 0});
         auto step = [owner = std::weak_ptr(slider)](int direction) {
@@ -129,10 +128,10 @@ SliderBarWidget::create(GuiContext& context, String const& grid, bool showSpinne
             };
         };
         auto spinner = std::make_shared<Widget>(context);
-        auto arrows = SpinnerButtons::attach(*spinner, defaults, static_cast<int>(end + *padding),
-                                             {std::move(*left), std::move(*leftHover), {}, {}},
-                                             {std::move(*right), std::move(*rightHover), {}, {}},
-                                             step(-1), step(1));
+        auto arrows = SpinnerButtons::attach(
+            *spinner, defaults, static_cast<int>(end + style.padding),
+            {std::move(style.left), std::move(style.leftHover), {}, {}},
+            {std::move(style.right), std::move(style.rightHover), {}, {}}, step(-1), step(1));
         if (!arrows)
             return std::unexpected(std::move(arrows.error()));
         slider->arrows_ = std::move(*arrows);

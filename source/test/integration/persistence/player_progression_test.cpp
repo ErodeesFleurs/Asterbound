@@ -50,6 +50,27 @@ TEST(PlayerLog, ExactLegacyDeathCountsRoundTripAndSaturate) {
     }
 }
 
+TEST(PlayerLog, LegacySetsStayIndependentAndKeepEmptyCollections) {
+    Json save = JsonObject{{"deathCount", 0}, {"playTime", 1.5}, {"introComplete", false},
+                           {"scannedObjects", JsonArray{}}, {"radioMessages", JsonArray{"id", "id"}},
+                           {"cinematics", JsonArray{"other"}},
+                           {"collections", JsonObject{{"empty", JsonArray{}},
+                                                      {"museum", JsonArray{"id", "id"}}}}};
+    auto log = PlayerLog::create(save);
+    ASSERT_TRUE(log);
+    auto stored = log->to_json();
+    auto entries = stored.get("collections");
+    ASSERT_TRUE(entries);
+    EXPECT_EQ(*entries, Json(JsonObject{{"empty", JsonArray{}}, {"museum", JsonArray{"id"}}}));
+    auto restored = PlayerLog::create(stored);
+    ASSERT_TRUE(restored);
+    EXPECT_TRUE(restored->has_radio_message("id"));
+    EXPECT_FALSE(restored->has_cinematic("id"));
+    EXPECT_TRUE(restored->has_cinematic("other"));
+    EXPECT_TRUE(restored->has_collectable("museum", "id"));
+    EXPECT_FALSE(save.set("collections", JsonObject{{"museum", Json()}}).and_then(PlayerLog::create));
+}
+
 TEST(PlayerBlueprintsTest, LegacyEntriesRoundTripWithoutChangingLookupIdentity) {
     auto legacy = ItemDescriptor::create("part", 3, JsonObject{{"tier", 1}});
     auto known = ItemDescriptor::create("part", 1, JsonObject{{"tier", 2}});

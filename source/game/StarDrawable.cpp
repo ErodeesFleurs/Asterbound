@@ -1,6 +1,7 @@
 import star.format;
 import star.json;
 import star.json_codec;
+import star.json_schema;
 import star.json_extra;
 import star.list;
 import star.rect;
@@ -245,6 +246,22 @@ Drawable::bound_box_all(ImageMetadataDatabase const& imageMetadata,
 
 Drawable::Drawable() : color(Color::PALETTE_WHITE), fullbright(false) {}
 
+namespace {
+using namespace json_fields;
+constexpr auto LINE_STYLE = json_schema(
+    required("width", &Drawable::LinePart::width),
+    optional_omit("endColor", &Drawable::LinePart::endColor));
+constexpr auto DRAWABLE_STYLE = json_schema(
+    defaulted("position", &Drawable::position),
+    if_present("color", &Drawable::color,
+               converted([](Json const& value) -> std::expected<Color, StarException> {
+                   if (value.is_null())
+                       return Color::PALETTE_WHITE;
+                   return value.as<Color>();
+               }, json_from_color)),
+    defaulted("fullbright", &Drawable::fullbright, false));
+}  // namespace
+
 std::expected<Drawable, StarException> Drawable::create(ImageMetadataDatabase const& imageMetadata,
                                                         Json const& json) {
     Drawable drawable;
@@ -255,19 +272,9 @@ std::expected<Drawable, StarException> Drawable::create(ImageMetadataDatabase co
         auto geometry = json_decode<Line2F>(**line);
         if (!geometry)
             return std::unexpected(std::move(geometry.error()));
-        auto width = json.get<float>("width");
-        if (!width)
-            return std::unexpected(std::move(width.error()));
-        LinePart part{*geometry, *width, {}};
-        auto endColor = json.opt("endColor");
-        if (!endColor)
-            return std::unexpected(std::move(endColor.error()));
-        if (*endColor) {
-            auto value = json_decode<Color>(**endColor);
-            if (!value)
-                return std::unexpected(std::move(value.error()));
-            part.endColor = *value;
-        }
+        LinePart part{*geometry, {}, {}};
+        if (auto read = LINE_STYLE.read_into(json, part); !read)
+            return std::unexpected(std::move(read.error()));
         drawable.part = std::move(part);
     } else {
         auto poly = json.opt("poly");
@@ -328,28 +335,8 @@ std::expected<Drawable, StarException> Drawable::create(ImageMetadataDatabase co
             }
         }
     }
-    auto position = json.opt("position");
-    if (!position)
-        return std::unexpected(std::move(position.error()));
-    if (*position) {
-        auto value = json_decode<Vec2F>(**position);
-        if (!value)
-            return std::unexpected(std::move(value.error()));
-        drawable.position = *value;
-    }
-    auto color = json.opt("color");
-    if (!color)
-        return std::unexpected(std::move(color.error()));
-    if (*color) {
-        auto value = json_decode<Color>(**color);
-        if (!value)
-            return std::unexpected(std::move(value.error()));
-        drawable.color = *value;
-    }
-    auto fullbright = json.get<bool>("fullbright", false);
-    if (!fullbright)
-        return std::unexpected(std::move(fullbright.error()));
-    drawable.fullbright = *fullbright;
+    if (auto read = DRAWABLE_STYLE.read_into(json, drawable); !read)
+        return std::unexpected(std::move(read.error()));
     return drawable;
 }
 
@@ -358,9 +345,8 @@ std::expected<Json, StarException> Drawable::to_json() const {
     if (std::holds_alternative<LinePart>(part)) {
         auto const& line = std::get<LinePart>(part);
         json.set("line", json_from_line2f(line.line));
-        json.set("width", line.width);
-        if (line.endColor)
-            json.set("endColor", json_from_color(*line.endColor));
+        if (auto written = LINE_STYLE.encode_into(json, line); !written)
+            return std::unexpected(std::move(written.error()));
     } else if (std::holds_alternative<PolyPart>(part)) {
         json.set("poly", json_from_polyf(std::get<PolyPart>(part).poly));
     } else if (std::holds_alternative<ImagePart>(part)) {
@@ -368,9 +354,8 @@ std::expected<Json, StarException> Drawable::to_json() const {
         json.set("image", AssetPath::join(image.image));
         json.set("transformation", json_from_mat3f(image.transformation));
     }
-    json.set("position", json_from_vec2f(position));
-    json.set("color", json_from_color(color));
-    json.set("fullbright", fullbright);
+    if (auto written = DRAWABLE_STYLE.encode_into(json, *this); !written)
+        return std::unexpected(std::move(written.error()));
     return json;
 }
 

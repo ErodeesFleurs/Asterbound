@@ -1,6 +1,7 @@
 import std;
 import star.format;
 import star.json;
+import star.json_schema;
 import star.json_codec;
 import star.json_extra;
 import star.string;
@@ -132,25 +133,22 @@ std::expected<void, StarException> PortraitWidget::Images::load(Assets const& as
     auto config = assets.json("/interface.config");
     if (!config)
         return std::unexpected(std::move(config.error()));
-    auto fullImage = config->get<String>("portraitNullPlayerImageFull");
-    if (!fullImage)
-        return std::unexpected(std::move(fullImage.error()));
-    auto partImage = config->get<String>("portraitNullPlayerImagePart");
-    if (!partImage)
-        return std::unexpected(std::move(partImage.error()));
-    auto iconImage = config->get<String>("portraitIconImage");
-    if (!iconImage)
-        return std::unexpected(std::move(iconImage.error()));
-    auto offset =
-        json_detail::require_field(*config, "portraitIconOffset").and_then([](auto field) {
-            return json_decode<Vec2I>(field.get());
-        });
-    if (!offset)
-        return std::unexpected(std::move(offset.error()));
-    full = AssetPath(*fullImage);
-    part = AssetPath(*partImage);
-    icon = AssetPath(*iconImage);
-    iconOffset = *offset;
+    struct Paths {
+        String full, part, icon;
+        Vec2I offset;
+    } paths;
+    using json_fields::read_required;
+    static constexpr auto IMAGES = json_read_schema(
+        read_required("portraitNullPlayerImageFull", &Paths::full),
+        read_required("portraitNullPlayerImagePart", &Paths::part),
+        read_required("portraitIconImage", &Paths::icon),
+        read_required("portraitIconOffset", &Paths::offset));
+    if (auto read = IMAGES.read_into(*config, paths); !read)
+        return read;
+    full = AssetPath(paths.full);
+    part = AssetPath(paths.part);
+    icon = AssetPath(paths.icon);
+    iconOffset = paths.offset;
     return {};
 }
 

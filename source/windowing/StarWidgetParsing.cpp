@@ -3,7 +3,7 @@ import star.math_common;
 import star.algorithm;
 import star.format;
 import star.json;
-import star.json_fields;
+import star.json_schema;
 import star.json_extra;
 import star.list;
 import star.map;
@@ -54,9 +54,8 @@ import star.tab_set;
 namespace Star {
 
 namespace {
-using json_fields::defaulted;
-using json_fields::read_fields;
-using json_fields::required;
+using json_fields::read_defaulted;
+using json_fields::read_required;
 
 std::expected<unsigned, StarException> widget_font_size(Json const& value, std::string_view widget,
                                                         unsigned minimum, unsigned maximum) {
@@ -775,6 +774,7 @@ WidgetParser::spinner_handler(String const& name, Json const& config) {
         return std::unexpected(
             WidgetParserException::format("Failed to find spinner callback named: '{}.up'",
                                           *callback));
+    using Spinner = Defaults::Spinner;
     auto& cache = batch_->get().shared().spinner;
     if (!cache) {
         auto view = batch_->get().binding.snapshot().snapshot<ImageMetadataDatabase>();
@@ -783,12 +783,13 @@ WidgetParser::spinner_handler(String const& name, Json const& config) {
         auto spinner = view->assets().json("/interface.config:spinner");
         if (!spinner)
             return std::unexpected(std::move(spinner.error()));
-        Defaults::Spinner images;
-        if (auto result = read_fields(*spinner, required("leftBase", images.leftBase),
-                                      required("leftHover", images.leftHover),
-                                      required("rightBase", images.rightBase),
-                                      required("rightHover", images.rightHover));
-            !result)
+        Spinner images;
+        static constexpr auto IMAGES = json_read_schema(
+            read_required("leftBase", &Spinner::leftBase),
+            read_required("leftHover", &Spinner::leftHover),
+            read_required("rightBase", &Spinner::rightBase),
+            read_required("rightHover", &Spinner::rightHover));
+        if (auto result = IMAGES.read_into(*spinner, images); !result)
             return std::unexpected(std::move(result.error()));
         auto imageSize = view->get<ImageMetadataDatabase>().get().image_size(images.leftBase);
         if (!imageSize)
@@ -799,13 +800,17 @@ WidgetParser::spinner_handler(String const& name, Json const& config) {
         images.offset = static_cast<float>((*imageSize)[0]) + *padding;
         cache.emplace(std::move(images));
     }
-    Defaults::Spinner images;
-    if (auto result = read_fields(config, defaulted("upOffset", images.offset, cache->offset),
-                                  defaulted("leftBase", images.leftBase, cache->leftBase),
-                                  defaulted("leftHover", images.leftHover, cache->leftHover),
-                                  defaulted("rightBase", images.rightBase, cache->rightBase),
-                                  defaulted("rightHover", images.rightHover, cache->rightHover));
-        !result)
+    Spinner images;
+    constexpr auto inherit = [](auto member) {
+        return [member](Spinner const&, Spinner const& defaults) { return defaults.*member; };
+    };
+    static constexpr auto OVERRIDES = json_read_schema(
+        read_defaulted("upOffset", &Spinner::offset, inherit(&Spinner::offset)),
+        read_defaulted("leftBase", &Spinner::leftBase, inherit(&Spinner::leftBase)),
+        read_defaulted("leftHover", &Spinner::leftHover, inherit(&Spinner::leftHover)),
+        read_defaulted("rightBase", &Spinner::rightBase, inherit(&Spinner::rightBase)),
+        read_defaulted("rightHover", &Spinner::rightHover, inherit(&Spinner::rightHover)));
+    if (auto result = OVERRIDES.read_into(config, images, *cache); !result)
         return std::unexpected(std::move(result.error()));
     auto& defaults = batch_->get().defaults();
     if (!is_finite(images.offset) || images.offset < std::numeric_limits<int>::min() ||
@@ -826,12 +831,16 @@ std::expected<std::shared_ptr<ButtonWidget>, StarException>
 create_radio_button(GuiContext& context, std::shared_ptr<ButtonGroupWidget> const& group,
                     Json const& config, ButtonImages const& images,
                     ButtonWidget::Defaults& defaults) {
-    String overlay;
-    std::int64_t id;
-    if (auto result = read_fields(config, defaulted("image", overlay, {}),
-                                  defaulted("id", id, ButtonGroup::NO_BUTTON));
-        !result)
+    struct Radio {
+        String overlay;
+        std::int64_t id;
+    } radio;
+    static constexpr auto RADIO = json_read_schema(
+        read_defaulted("image", &Radio::overlay),
+        read_defaulted("id", &Radio::id, ButtonGroup::NO_BUTTON));
+    if (auto result = RADIO.read_into(config, radio); !result)
         return std::unexpected(std::move(result.error()));
+    auto& [overlay, id] = radio;
     if (!std::in_range<int>(id))
         return std::unexpected(
             WidgetParserException::format("Radio button id {} out of range", id));
@@ -951,13 +960,15 @@ WidgetParser::textbox_handler(String const& name, Json const& config) {
     auto callbackFunc = require_callback(callbacks, config, name);
     if (!callbackFunc)
         return std::unexpected(std::move(callbackFunc.error()));
-    String initialText, hintText;
-    if (auto result = read_fields(config, defaulted("value", initialText, {}),
-                                  defaulted("hint", hintText, {}));
-        !result)
+    struct Text {
+        String value, hint;
+    } text;
+    static constexpr auto TEXT = json_read_schema(
+        read_defaulted("value", &Text::value), read_defaulted("hint", &Text::hint));
+    if (auto result = TEXT.read_into(config, text); !result)
         return std::unexpected(std::move(result.error()));
     auto textboxResult =
-        TextBoxWidget::create(context, std::move(initialText), std::move(hintText),
+        TextBoxWidget::create(context, std::move(text.value), std::move(text.hint),
                               callbackFunc->get(), std::ref(batch_->get().shared().textBoxes));
     if (!textboxResult)
         return std::unexpected(std::move(textboxResult.error()));
@@ -1121,12 +1132,15 @@ WidgetParser::label_handler(String const& name, Json const& config) {
 
 namespace {
 std::expected<void, StarException> apply_item_display(auto& widget, Json const& config) {
-    bool showFull, showEmpty;
-    if (auto result = read_fields(config, defaulted("showBackingImageWhenFull", showFull, false),
-                                  defaulted("showBackingImageWhenEmpty", showEmpty, true));
-        !result)
+    struct Backing {
+        bool full, empty;
+    } backing;
+    static constexpr auto BACKING = json_read_schema(
+        read_defaulted("showBackingImageWhenFull", &Backing::full),
+        read_defaulted("showBackingImageWhenEmpty", &Backing::empty, true));
+    if (auto result = BACKING.read_into(config, backing); !result)
         return result;
-    widget.set_backing_image_affinity(showFull, showEmpty);
+    widget.set_backing_image_affinity(backing.full, backing.empty);
     auto showDurability = config.get<bool>("showDurability", false);
     if (!showDurability)
         return std::unexpected(std::move(showDurability.error()));
@@ -1322,11 +1336,14 @@ std::expected<WidgetConstructResult, StarException> WidgetParser::list_handler(S
 
 std::expected<WidgetConstructResult, StarException>
 WidgetParser::slider_handler(String const& name, Json const& config) {
-    String grid;
-    bool showSpinner;
-    if (auto result = read_fields(config, required("gridImage", grid),
-                                  defaulted("showSpinner", showSpinner, true));
-        !result)
+    struct Slider {
+        String grid;
+        bool showSpinner;
+    } style;
+    static constexpr auto SLIDER = json_read_schema(
+        read_required("gridImage", &Slider::grid),
+        read_defaulted("showSpinner", &Slider::showSpinner, true));
+    if (auto result = SLIDER.read_into(config, style); !result)
         return std::unexpected(std::move(result.error()));
     auto object = config.object_ref();
     if (!object)
@@ -1347,16 +1364,17 @@ WidgetParser::slider_handler(String const& name, Json const& config) {
     }
     std::optional<ButtonWidget::Images> images;
     if (auto jog = fields.find_ref("jogImages")) {
-        auto& paths = images.emplace();
-        if (auto result = read_fields(jog->get(), required("baseImage", paths.base),
-                                      defaulted("hoverImage", paths.hover, {}),
-                                      defaulted("pressedImage", paths.pressed, {}),
-                                      defaulted("disabledImage", paths.disabled, {}));
-            !result)
+        using Images = ButtonWidget::Images;
+        static constexpr auto JOG = json_read_schema(
+            read_required("baseImage", &Images::base),
+            read_defaulted("hoverImage", &Images::hover),
+            read_defaulted("pressedImage", &Images::pressed),
+            read_defaulted("disabledImage", &Images::disabled));
+        if (auto result = JOG.read_into(jog->get(), images.emplace()); !result)
             return std::unexpected(std::move(result.error()));
     }
-    auto result = SliderBarWidget::create(context, grid, showSpinner, batch_->get().defaults(),
-                                          std::move(images));
+    auto result = SliderBarWidget::create(context, style.grid, style.showSpinner,
+                                          batch_->get().defaults(), std::move(images));
     if (!result)
         return std::unexpected(std::move(result.error()));
     auto slider = std::move(*result);
@@ -1395,16 +1413,11 @@ WidgetParser::large_char_plate_handler(String const& name, Json const& config) {
 std::expected<WidgetConstructResult, StarException>
 WidgetParser::tab_set_handler(String const& name, Json const& config) {
     TabSetConfig style;
-    auto image = [&](std::string_view key, String& target,
-                     std::optional<std::reference_wrapper<String const>> fallback = {})
+    auto image = [&](std::string_view key, String& target)
         -> std::expected<void, StarException> {
         auto value = config.find(key);
         if (!value)
             return std::unexpected(std::move(value.error()));
-        if (fallback && (!*value || (*value)->get().is_null())) {
-            target = fallback->get();
-            return {};
-        }
         if (!*value)
             return std::unexpected(GuiException::format("Missing tab image: {}", key));
         auto path = (*value)->get().string_ref();
@@ -1414,36 +1427,31 @@ WidgetParser::tab_set_handler(String const& name, Json const& config) {
         return {};
     };
     auto& normal = style.normal;
-    auto& selected = style.selected;
     if (auto r = image("tabButtonBaseImage", normal.base); !r)
         return std::unexpected(std::move(r.error()));
     if (auto r = image("tabButtonHoverImage", normal.hover); !r)
         return std::unexpected(std::move(r.error()));
-    if (auto r = image("tabButtonPressedImage", normal.pressed, std::cref(normal.hover)); !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = image("tabButtonBaseImageSelected", selected.base, std::cref(normal.base)); !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = image("tabButtonHoverImageSelected", selected.hover, std::cref(normal.hover)); !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r =
-            image("tabButtonPressedImageSelected", selected.pressed, std::cref(selected.hover));
-        !r)
-        return std::unexpected(std::move(r.error()));
-    auto pressed = config.find("tabButtonPressedOffset");
-    if (!pressed)
-        return std::unexpected(std::move(pressed.error()));
-    if (*pressed) {
-        auto offset = gui_pair((*pressed)->get());
-        if (!offset)
-            return std::unexpected(std::move(offset.error()));
-        style.pressedOffset = *offset;
-    }
-    if (auto result =
-            read_fields(config,
-                        defaulted("tabButtonTextOffset", style.textOffset, style.textOffset,
-                                  gui_pair),
-                        defaulted("tabButtonSpacing", style.spacing, style.spacing, gui_pair));
-        !result)
+    using Images = ButtonWidget::Images;
+    using json_fields::member_path;
+    static constexpr auto STYLE = json_read_schema(
+        read_defaulted("tabButtonPressedImage", member_path(&TabSetConfig::normal, &Images::pressed),
+                       [](TabSetConfig const& tabs) { return tabs.normal.hover; }),
+        read_defaulted("tabButtonBaseImageSelected", member_path(&TabSetConfig::selected, &Images::base),
+                       [](TabSetConfig const& tabs) { return tabs.normal.base; }),
+        read_defaulted("tabButtonHoverImageSelected", member_path(&TabSetConfig::selected, &Images::hover),
+                       [](TabSetConfig const& tabs) { return tabs.normal.hover; }),
+        read_defaulted("tabButtonPressedImageSelected",
+                       member_path(&TabSetConfig::selected, &Images::pressed),
+                       [](TabSetConfig const& tabs) { return tabs.selected.hover; }),
+        json_fields::read_if_present("tabButtonPressedOffset", &TabSetConfig::pressedOffset,
+                                     [](Json const& value) {
+                                         return gui_pair(value).transform([](Vec2I offset) {
+                                             return std::optional{offset};
+                                         });
+                                     }),
+        read_defaulted("tabButtonTextOffset", &TabSetConfig::textOffset, {}, gui_pair),
+        read_defaulted("tabButtonSpacing", &TabSetConfig::spacing, {}, gui_pair));
+    if (auto result = STYLE.read_into(config, style); !result)
         return std::unexpected(std::move(result.error()));
     auto tabSetResult = TabSetWidget::create(context, std::move(style));
     if (!tabSetResult)
@@ -1575,13 +1583,16 @@ WidgetParser::canvas_handler(String const& name, Json const& config) {
     if (!canvasResult)
         return std::unexpected(std::move(canvasResult.error()));
     auto canvas = std::move(*canvasResult);
-    bool keyboard, mouse;
-    if (auto result = read_fields(config, defaulted("captureKeyboardEvents", keyboard, false),
-                                  defaulted("captureMouseEvents", mouse, false));
-        !result)
+    struct Capture {
+        bool keyboard, mouse;
+    } capture;
+    static constexpr auto CAPTURE = json_read_schema(
+        read_defaulted("captureKeyboardEvents", &Capture::keyboard),
+        read_defaulted("captureMouseEvents", &Capture::mouse));
+    if (auto result = CAPTURE.read_into(config, capture); !result)
         return std::unexpected(std::move(result.error()));
-    canvas->set_capture_keyboard_events(keyboard);
-    canvas->set_capture_mouse_events(mouse);
+    canvas->set_capture_keyboard_events(capture.keyboard);
+    canvas->set_capture_mouse_events(capture.mouse);
     auto ignoreInterfaceScale = config.get<bool>("ignoreInterfaceScale", false);
     if (!ignoreInterfaceScale)
         return std::unexpected(std::move(ignoreInterfaceScale.error()));

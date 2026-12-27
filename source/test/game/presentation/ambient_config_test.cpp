@@ -27,6 +27,12 @@ TEST(AmbientConfigTest, TrackConfiguration) {
     auto defaults = AmbientNoisesDescription::create(JsonObject{});
     ASSERT_TRUE(defaults);
     EXPECT_EQ(defaults->trackLoops, -1);
+    auto empty = AmbientNoisesDescription::create(
+        JsonObject{{"day", Json{}}, {"night", Json{}}, {"loops", Json{}}});
+    ASSERT_TRUE(empty);
+    EXPECT_EQ(empty->to_json(), defaults->to_json());
+    EXPECT_FALSE(AmbientNoisesDescription::create(
+        JsonObject{{"night", JsonObject{{"tracks", Json{}}}}}));
     EXPECT_FALSE(AmbientTrackGroup::create(JsonObject{{"tracks", Json{}}}));
     EXPECT_FALSE(AmbientTrackGroup::create(JsonObject{{"tracks", JsonArray{"valid", 42}}}));
 }

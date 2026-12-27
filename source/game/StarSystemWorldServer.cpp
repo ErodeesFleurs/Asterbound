@@ -1,4 +1,5 @@
 import star.json;
+import star.json_schema;
 import star.json_codec;
 import star.xx_hash;
 import star.json_extra;
@@ -156,24 +157,21 @@ SystemWorldServer::create(Root& root, Json const& diskStore,
     if (!location)
         return std::unexpected(std::move(location.error()));
     server->systemLocation = *location;
-    auto objects = diskStore.get<JsonArray>("objects");
+    auto objects = diskStore.get("objects").and_then(&Json::array_ptr);
     if (!objects)
         return std::unexpected(std::move(objects.error()));
-    for (auto const& store : *objects) {
+    for (auto const& store : **objects) {
         auto object = SystemObject::create(root, *server, store);
         if (!object)
             return std::unexpected(std::move(object.error()));
         auto uuid = (*object)->uuid();
         server->objects_.set(uuid, std::move(*object));
     }
-    auto lastSpawn = diskStore.get<double>("lastSpawn");
-    if (!lastSpawn)
-        return std::unexpected(std::move(lastSpawn.error()));
-    server->lastSpawn_ = *lastSpawn;
-    auto interval = diskStore.get<double>("objectSpawnTime");
-    if (!interval)
-        return std::unexpected(std::move(interval.error()));
-    server->objectSpawnTime_ = *interval;
+    constexpr auto timing = json_read_schema(
+        json_fields::read_required("lastSpawn", &SystemWorldServer::lastSpawn_),
+        json_fields::read_required("objectSpawnTime", &SystemWorldServer::objectSpawnTime_));
+    if (auto read = timing.read_into(diskStore, *server); !read)
+        return std::unexpected(std::move(read.error()));
     if (auto spawned = server->spawn_objects_(binding.snapshot()); !spawned)
         return std::unexpected(std::move(spawned.error()));
     return server;

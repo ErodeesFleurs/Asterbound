@@ -4,6 +4,7 @@ import star.memory;
 import star.casting;
 import star.type_identity;
 import star.json;
+import star.json_schema;
 import star.vector;
 import star.rect;
 import star.input_event;
@@ -226,16 +227,18 @@ std::expected<void, StarException> ListWidget::set_schema(Json const& schema) {
     if (!valid_geometry(*size, *spacing, columns_, 0))
         return std::unexpected(GuiException("List geometry out of range"));
 
-    String selectedBg, unselectedBg, hoverBg, disabledBg;
-    for (auto entry : {std::pair{std::string_view("selectedBG"), std::ref(selectedBg)},
-                       std::pair{std::string_view("unselectedBG"), std::ref(unselectedBg)},
-                       std::pair{std::string_view("hoverBG"), std::ref(hoverBg)},
-                       std::pair{std::string_view("disabledBG"), std::ref(disabledBg)}}) {
-        auto value = schema.get<String>(entry.first, "");
-        if (!value)
-            return schemaError(std::move(value.error()));
-        entry.second.get() = std::move(*value);
-    }
+    struct Backgrounds {
+        String selected, unselected, hover, disabled;
+    } backgrounds;
+    using json_fields::read_defaulted;
+    static constexpr auto BACKGROUNDS = json_read_schema(
+        read_defaulted("selectedBG", &Backgrounds::selected),
+        read_defaulted("unselectedBG", &Backgrounds::unselected),
+        read_defaulted("hoverBG", &Backgrounds::hover),
+        read_defaulted("disabledBG", &Backgrounds::disabled));
+    if (auto read = BACKGROUNDS.read_into(schema, backgrounds); !read)
+        return schemaError(std::move(read.error()));
+    auto& [selectedBg, unselectedBg, hoverBg, disabledBg] = backgrounds;
     if (disabledBg.empty() && !unselectedBg.empty()) {
         auto assets = context().root().assets();
         if (!assets)

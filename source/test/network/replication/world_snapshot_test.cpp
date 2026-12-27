@@ -1535,6 +1535,36 @@ JsonObject rolling_surface() {
             {"source", JsonObject{{"type", "flatSurface"}, {"adjustment", 0.5}}}};
 }
 
+const GameTestRegistration CUSTOM_TERRAIN_SAVE(
+    "WorldTemplate", "LegacyOptionalFieldsPreserveCustomTerrainOrder", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto world = WorldTemplate::create(root, Vec2U{128, 128});
+        ASSERT_TRUE(world) << world.error().what();
+        (*world)->add_custom_terrain_region(PolyF(RectF(20, 30, 40, 50)));
+        (*world)->add_custom_space_region(PolyF(RectF(24, 34, 36, 46)));
+        auto saved = (*world)->store();
+        ASSERT_TRUE(saved) << saved.error().what();
+        auto legacy = *saved;
+        String const optionalKeys[]{"celestialParameters", "worldParameters", "regionData"};
+        for (auto const& key : optionalKeys) {
+            auto omitted = legacy.erase(key);
+            ASSERT_TRUE(omitted);
+            legacy = std::move(*omitted);
+        }
+        auto loaded = WorldTemplate::create(root, legacy);
+        ASSERT_TRUE(loaded) << loaded.error().what();
+        auto stored = (*loaded)->store();
+        ASSERT_TRUE(stored) << stored.error().what();
+        auto regions = stored->get<JsonArray>("customTerrainRegions");
+        ASSERT_TRUE(regions);
+        ASSERT_EQ(regions->size(), 2u);
+        EXPECT_EQ((*regions)[0].get<bool>("solid"), true);
+        EXPECT_EQ((*regions)[1].get<bool>("solid"), false);
+        EXPECT_EQ(saved->get("customTerrainRegions"), Json(std::move(*regions)));
+        for (auto const& key : optionalKeys)
+            EXPECT_EQ(stored->get(key), Json());
+    });
+
 const GameTestRegistration ADAPTIVE_TERRAIN_SAMPLING(
     "WorldTemplate", "AdaptiveTerrainPreservesSamplingVersionAndSurface", [](GameTest& fixture) {
         auto& root = fixture.root();
@@ -1557,7 +1587,7 @@ const GameTestRegistration ADAPTIVE_TERRAIN_SAMPLING(
         auto saved = (*fresh)->store();
         ASSERT_TRUE(saved) << saved.error().what();
         EXPECT_EQ(saved->get<int>("terrainSamplingVersion"), 2);
-        for (auto version : {Json(3), Json(-1), Json(0.5)}) {
+        for (auto version : {Json(), Json(3), Json(-1), Json(0.5)}) {
             auto unsupported = saved->set("terrainSamplingVersion", version);
             ASSERT_TRUE(unsupported);
             EXPECT_FALSE(WorldTemplate::create(root, *unsupported));

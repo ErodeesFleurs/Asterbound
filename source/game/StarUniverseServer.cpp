@@ -2,6 +2,7 @@ import star.json;
 import star.json_codec;
 import star.xx_hash;
 import star.json_extra;
+import star.json_schema;
 import star.ordered_map;
 import star.either;
 import star.vector;
@@ -1067,18 +1068,21 @@ std::expected<void, StarException> UniverseServer::run_loop_(std::stop_token sto
                 auto configuration = root_.configuration();
                 if (!configuration)
                     return std::unexpected(std::move(configuration.error()));
-                auto bind = (*configuration)->get("gameServerBind").and_then(&Json::as<String>);
-                if (!bind)
-                    return std::unexpected(std::move(bind.error()));
-                auto port =
-                    (*configuration)->get("gameServerPort").and_then(&Json::as<std::uint64_t>);
-                if (!port)
-                    return std::unexpected(std::move(port.error()));
-                if (!std::in_range<std::uint16_t>(*port))
+                struct Listener {
+                    String bind;
+                    std::uint64_t port;
+                } listener;
+                static constexpr auto spec = json_read_schema(
+                    json_fields::read_required("gameServerBind", &Listener::bind),
+                    json_fields::read_required("gameServerPort", &Listener::port));
+                if (auto read = spec.read_into((*configuration)->current_configuration(), listener);
+                    !read)
+                    return read;
+                if (!std::in_range<std::uint16_t>(listener.port))
                     return std::unexpected(
                         NetworkException("gameServerPort must be a port between 0 and 65535"));
-                auto address =
-                    HostAddressWithPort::lookup(*bind, static_cast<std::uint16_t>(*port));
+                auto address = HostAddressWithPort::lookup(
+                    listener.bind, static_cast<std::uint16_t>(listener.port));
                 if (!address)
                     return std::unexpected(std::move(address.error()));
                 auto assets = binding.snapshot().get<Assets>();
@@ -2606,31 +2610,29 @@ std::expected<bool, StarException> apply_chat_edit(Json const& edit, String& mes
     auto discard = edit.get<bool>("discard", false);
     if (!discard || *discard)
         return discard;
-    auto replacement = edit.opt<String>("message");
-    if (!replacement)
-        return std::unexpected(std::move(replacement.error()));
-    if (*replacement) {
-        if (auto valid = (*replacement)->size(); !valid)
-            return std::unexpected(std::move(valid.error()));
-    }
-    auto channel = edit.opt<String>("sendMode");
-    if (!channel)
-        return std::unexpected(std::move(channel.error()));
-    auto nextMode = mode;
-    if (*channel) {
-        auto parsed = enum_value<CHAT_SEND_MODE_NAMES>(**channel);
-        if (!parsed)
-            return std::unexpected(std::move(parsed.error()));
-        nextMode = *parsed;
-    }
-    auto metadata = edit.opt<JsonObject>("data");
-    if (!metadata)
-        return std::unexpected(std::move(metadata.error()));
-    if (*replacement)
-        message = std::move(**replacement);
-    mode = nextMode;
-    if (*metadata)
-        data = std::move(**metadata);
+    struct ChatEdit {
+        std::optional<String> message;
+        std::optional<ChatSendMode> mode;
+        std::optional<JsonObject> data;
+    } changes;
+    using namespace json_fields;
+    static constexpr auto spec = json_read_schema(
+        read_optional("message", &ChatEdit::message,
+                      checked_value<String>([](String const& text) -> std::expected<void, StarException> {
+                          if (auto size = text.size(); !size)
+                              return std::unexpected(std::move(size.error()));
+                          return {};
+                      })),
+        read_optional("sendMode", &ChatEdit::mode, enum_codec<CHAT_SEND_MODE_NAMES>().decode),
+        read_optional("data", &ChatEdit::data));
+    if (auto read = spec.read_into(edit, changes); !read)
+        return std::unexpected(std::move(read.error()));
+    if (changes.message)
+        message = std::move(*changes.message);
+    if (changes.mode)
+        mode = *changes.mode;
+    if (changes.data)
+        data = std::move(*changes.data);
     return false;
 }
 
@@ -3565,18 +3567,25 @@ UniverseServer::next_starter_world_() {
                     }
                     return true;
                 };
-                auto config = assets->json("/universe_server.config:findStarterWorldParameters");
+                struct Search {
+                    std::uint64_t tries;
+                    std::uint64_t range;
+                } search;
+                static constexpr auto spec = json_read_schema(
+                    json_fields::read_required("tries", &Search::tries),
+                    json_fields::read_required("range", &Search::range));
+                auto config = assets->read_json(
+                    "/universe_server.config:findStarterWorldParameters",
+                    [&](Json const& value) -> std::expected<Json, StarException> {
+                        if (auto read = spec.read_into(value, search); !read)
+                            return std::unexpected(std::move(read.error()));
+                        return value;
+                    });
                 if (!config)
                     return std::unexpected(std::move(config.error()));
-                auto tries = config->get<std::uint64_t>("tries");
-                if (!tries)
-                    return std::unexpected(std::move(tries.error()));
-                auto range = config->get<std::uint64_t>("range");
-                if (!range)
-                    return std::unexpected(std::move(range.error()));
                 auto random =
                     database
-                        ->find_random_world(*tries, *range,
+                        ->find_random_world(search.tries, search.range,
                                             [&](CelestialCoordinate const& coordinate)
                                                 -> std::expected<bool, StarException> {
                                                 // End the search on this candidate; the caller
@@ -4574,16 +4583,18 @@ UniverseServer::accept_connection_(ContentSnapshot const& content, UniverseConne
                     return std::unexpected(std::move(account.error()));
                 bool success = false;
                 if (*account) {
-                    auto admin = account->get<bool>("admin", false);
-                    if (!admin)
-                        return std::unexpected(std::move(admin.error()));
-                    administrator = *admin;
-                    auto password = account->get<String>("password");
-                    if (!password)
-                        return std::unexpected(std::move(password.error()));
-                    success =
-                        HandshakeResponsePacket::password_digest(*password, connect->account,
-                                                                 *salt) == handshake->passHash;
+                    struct Account {
+                        bool admin;
+                        String password;
+                    } credentials;
+                    static constexpr auto spec = json_read_schema(
+                        json_fields::read_defaulted("admin", &Account::admin, false),
+                        json_fields::read_required("password", &Account::password));
+                    if (auto read = spec.read_into(*account, credentials); !read)
+                        return read;
+                    administrator = credentials.admin;
+                    success = HandshakeResponsePacket::password_digest(
+                                  credentials.password, connect->account, *salt) == handshake->passHash;
                 }
                 if (!success)
                     return fail(Star::format("No such account '{}' or incorrect password",
@@ -5681,13 +5692,16 @@ UniverseServer::instance_world_promise_(InstanceWorldId const& id) {
         if (!terrestrial)
             return std::unexpected(std::move(terrestrial.error()));
         if (*terrestrial) {
-            auto planetType = config->get<String>("planetType");
-            if (!planetType)
-                return std::unexpected(std::move(planetType.error()));
-            auto size = config->get<String>("planetSize");
-            if (!size)
-                return std::unexpected(std::move(size.error()));
-            auto generated = generate_terrestrial_world_parameters(mRoot, *planetType, *size, seed);
+            struct Planet {
+                String type;
+                String size;
+            } planet;
+            static constexpr auto spec = json_read_schema(
+                json_fields::read_required("planetType", &Planet::type),
+                json_fields::read_required("planetSize", &Planet::size));
+            if (auto read = spec.read_into(*config, planet); !read)
+                return std::unexpected(std::move(read.error()));
+            auto generated = generate_terrestrial_world_parameters(mRoot, planet.type, planet.size, seed);
             if (!generated)
                 return std::unexpected(std::move(generated.error()));
             parameters = std::move(*generated);
@@ -5718,22 +5732,13 @@ UniverseServer::instance_world_promise_(InstanceWorldId const& id) {
         }
         if (id.level)
             parameters->threatLevel = *id.level;
-        auto hasBeam = config->contains("beamUpRule");
-        if (!hasBeam)
-            return std::unexpected(std::move(hasBeam.error()));
-        if (*hasBeam) {
-            auto beam = config->get<String>("beamUpRule");
-            if (!beam)
-                return std::unexpected(std::move(beam.error()));
-            auto rule = enum_value<BEAM_UP_RULE_NAMES>(*beam);
-            if (!rule)
-                return std::unexpected(std::move(rule.error()));
-            parameters->beamUpRule = *rule;
-        }
-        auto deathDrops = config->get<bool>("disableDeathDrops", false);
-        if (!deathDrops)
-            return std::unexpected(std::move(deathDrops.error()));
-        parameters->disableDeathDrops = *deathDrops;
+        using namespace json_fields;
+        static constexpr auto rules = json_read_schema(
+            read_if_present("beamUpRule", &VisitableWorldParameters::beamUpRule,
+                            enum_codec<BEAM_UP_RULE_NAMES>().decode),
+            read_defaulted("disableDeathDrops", &VisitableWorldParameters::disableDeathDrops, false));
+        if (auto read = rules.read_into(*config, *parameters); !read)
+            return std::unexpected(std::move(read.error()));
         auto skyJson = config->get("skyParameters", Json());
         if (!skyJson)
             return std::unexpected(std::move(skyJson.error()));
@@ -5743,22 +5748,23 @@ UniverseServer::instance_world_promise_(InstanceWorldId const& id) {
         auto worldTemplate = WorldTemplate::create(mRoot, parameters, *sky, seed);
         if (!worldTemplate)
             return std::unexpected(std::move(worldTemplate.error()));
-        auto properties = config->get<JsonObject>("worldProperties", {});
-        if (!properties)
-            return std::unexpected(std::move(properties.error()));
-        auto spawning = config->get<bool>("spawningEnabled", true);
-        if (!spawning)
-            return std::unexpected(std::move(spawning.error()));
-        auto persistent = config->get<bool>("persistent", false);
-        if (!persistent)
-            return std::unexpected(std::move(persistent.error()));
-        auto useClock = config->get<bool>("useUniverseClock", false);
-        if (!useClock)
-            return std::unexpected(std::move(useClock.error()));
+        struct InstanceSettings {
+            JsonObject properties;
+            bool spawning;
+            bool persistent;
+            bool useClock;
+        } settings;
+        static constexpr auto spec = json_read_schema(
+            read_defaulted("worldProperties", &InstanceSettings::properties),
+            read_defaulted("spawningEnabled", &InstanceSettings::spawning, true),
+            read_defaulted("persistent", &InstanceSettings::persistent, false),
+            read_defaulted("useUniverseClock", &InstanceSettings::useClock, false));
+        if (auto read = spec.read_into(*config, settings); !read)
+            return std::unexpected(std::move(read.error()));
 
         std::shared_ptr<WorldServer> world;
         bool existed = false;
-        if (*persistent) {
+        if (settings.persistent) {
             String identifier = id.instance;
             if (id.uuid)
                 identifier = Star::format("{}-{}", identifier, id.uuid->hex());
@@ -5889,14 +5895,14 @@ UniverseServer::instance_world_promise_(InstanceWorldId const& id) {
             }
         }
         world->set_universe_settings(mUniverseSettings);
-        for (auto const& property : *properties) {
+        for (auto const& property : settings.properties) {
             if (auto set = world->set_property(property.first, property.second); !set)
                 return std::unexpected(std::move(set.error()));
         }
-        if (auto set = world->set_property("ephemeral", !*persistent); !set)
+        if (auto set = world->set_property("ephemeral", !settings.persistent); !set)
             return std::unexpected(std::move(set.error()));
-        world->set_spawning_enabled(*spawning);
-        if (*useClock)
+        world->set_spawning_enabled(settings.spawning);
+        if (settings.useClock)
             world->set_reference_clock(clock);
         if (!existed) {
             for (auto const& action :
@@ -6350,13 +6356,16 @@ UniverseServer::start_lua_scripts_(ContentSnapshot const& content) {
     if (!root)
         return std::unexpected(std::move(root.error()));
     luaRoot_ = std::move(*root);
-    auto pause = config->get<float>("luaGcPause");
-    if (!pause)
-        return std::unexpected(std::move(pause.error()));
-    auto multiplier = config->get<float>("luaGcStepMultiplier");
-    if (!multiplier)
-        return std::unexpected(std::move(multiplier.error()));
-    luaRoot_->tune_auto_garbage_collection(*pause, *multiplier);
+    struct GarbageCollection {
+        float pause;
+        float multiplier;
+    } gc;
+    static constexpr auto spec = json_read_schema(
+        json_fields::read_required("luaGcPause", &GarbageCollection::pause),
+        json_fields::read_required("luaGcStepMultiplier", &GarbageCollection::multiplier));
+    if (auto read = spec.read_into(*config, gc); !read)
+        return read;
+    luaRoot_->tune_auto_garbage_collection(gc.pause, gc.multiplier);
     auto contexts = config->get<JsonObject>("scriptContexts");
     if (!contexts)
         return std::unexpected(std::move(contexts.error()));

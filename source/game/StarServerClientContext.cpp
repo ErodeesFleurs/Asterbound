@@ -15,6 +15,7 @@ import star.item;
 import star.item_database;
 import star.item_descriptor;
 import star.json;
+import star.json_schema;
 import star.json_rpc;
 import star.list;
 import star.logging;
@@ -826,48 +827,32 @@ std::expected<void, StarException> ServerClientContext::clean_inactive_custom_wo
 }
 
 std::expected<void, StarException> ServerClientContext::load_server_data(Json const& store) {
-    auto coordinateData = store.get("shipCoordinate");
-    if (!coordinateData)
-        return std::unexpected(std::move(coordinateData.error()));
-    auto coordinate = CelestialCoordinate::create(*coordinateData);
-    if (!coordinate)
-        return std::unexpected(std::move(coordinate.error()));
-    auto locationData = store.get("systemLocation");
-    if (!locationData)
-        return std::unexpected(std::move(locationData.error()));
-    auto location = json_to_system_location(*locationData);
-    if (!location)
-        return std::unexpected(std::move(location.error()));
-    auto admin = store.get<bool>("isAdmin");
-    if (!admin)
-        return std::unexpected(std::move(admin.error()));
-    auto teamData = store.get("team");
-    if (!teamData)
-        return std::unexpected(std::move(teamData.error()));
-    auto team = EntityDamageTeam::create(*teamData);
-    if (!team)
-        return std::unexpected(std::move(team.error()));
-    auto reviveData = store.get("reviveWarp");
-    if (!reviveData)
-        return std::unexpected(std::move(reviveData.error()));
-    auto revive = WarpToWorld::create(*reviveData);
-    if (!revive)
-        return std::unexpected(std::move(revive.error()));
-    auto returnData = store.get("returnWarp");
-    if (!returnData)
-        return std::unexpected(std::move(returnData.error()));
-    auto returnWarp = WarpToWorld::create(*returnData);
-    if (!returnWarp)
-        return std::unexpected(std::move(returnWarp.error()));
+    struct Saved {
+        CelestialCoordinate coordinate;
+        SystemLocation location;
+        bool admin;
+        EntityDamageTeam team;
+        WarpToWorld revive;
+        WarpToWorld returnWarp;
+    } saved;
+    constexpr auto schema = json_read_schema(
+        json_fields::read_required("shipCoordinate", &Saved::coordinate, CelestialCoordinate::create),
+        json_fields::read_required("systemLocation", &Saved::location, json_to_system_location),
+        json_fields::read_required("isAdmin", &Saved::admin),
+        json_fields::read_required("team", &Saved::team, EntityDamageTeam::create),
+        json_fields::read_required("reviveWarp", &Saved::revive, WarpToWorld::create),
+        json_fields::read_required("returnWarp", &Saved::returnWarp, WarpToWorld::create));
+    if (auto read = schema.read_into(store, saved); !read)
+        return read;
 
     std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
-    netState_.shipCoordinate.set(*coordinate);
-    shipSystemLocation_ = std::move(*location);
-    netState_.isAdmin.set(*admin);
-    netState_.team.set(*team);
-    reviveWarp_ = std::move(*revive);
-    returnWarp_ = std::move(*returnWarp);
+    netState_.shipCoordinate.set(saved.coordinate);
+    shipSystemLocation_ = std::move(saved.location);
+    netState_.isAdmin.set(saved.admin);
+    netState_.team.set(saved.team);
+    reviveWarp_ = std::move(saved.revive);
+    returnWarp_ = std::move(saved.returnWarp);
     return {};
 }
 

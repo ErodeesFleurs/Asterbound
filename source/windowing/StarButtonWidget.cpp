@@ -1,6 +1,7 @@
 import std;
 import star.format;
 import star.json;
+import star.json_schema;
 import star.json_codec;
 import star.json_extra;
 import star.vector;
@@ -68,17 +69,12 @@ std::expected<void, StarException> ButtonWidget::Defaults::load_(GuiContext& con
     auto config = (*assets)->json("/interface.config");
     if (!config)
         return std::unexpected(std::move(config.error()));
-    auto offset = config->get<Vec2I>("buttonPressedOffset");
-    if (!offset)
-        return std::unexpected(std::move(offset.error()));
-    pressedOffset_ = *offset;
-    auto styleJson = config->get("buttonTextStyle");
-    if (!styleJson)
-        return std::unexpected(std::move(styleJson.error()));
-    auto style = TextStyle::create(*styleJson);
-    if (!style)
-        return std::unexpected(std::move(style.error()));
-    textStyle_ = std::move(*style);
+    static constexpr auto STYLE = json_read_schema(
+        json_fields::read_required("buttonPressedOffset", &Defaults::pressedOffset_),
+        json_fields::read_required("buttonTextStyle", &Defaults::textStyle_,
+                                   [](Json const& value) { return TextStyle::create(value); }));
+    if (auto read = STYLE.read_into(*config, *this); !read)
+        return read;
     auto sounds = std::make_shared<Sounds>();
     for (auto [key, target] : {std::pair{"buttonClickSound", &Sounds::click},
                                std::pair{"buttonReleaseSound", &Sounds::release},

@@ -366,15 +366,13 @@ std::expected<void, StarException> OptionsMenu::init_config_() {
     auto configuration = context().root().configuration();
     if (!configuration)
         return std::unexpected(std::move(configuration.error()));
+    auto settings = (*configuration)->current_configuration();
     for (auto const& key : CONFIG_KEYS) {
-        auto original = (*configuration)->get(key);
-        if (!original)
-            return std::unexpected(std::move(original.error()));
-        origConfig_[key] = std::move(*original);
-        auto local = (*configuration)->get(key);
-        if (!local)
-            return std::unexpected(std::move(local.error()));
-        localChanges_[key] = std::move(*local);
+        auto value = settings.get(key, {});
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        origConfig_[key] = *value;
+        localChanges_[key] = std::move(*value);
     }
     return {};
 }

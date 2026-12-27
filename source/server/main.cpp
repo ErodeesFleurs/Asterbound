@@ -9,6 +9,7 @@ import star.format;
 import star.game_types;
 import star.host_address;
 import star.json;
+import star.json_fields;
 import star.logging;
 import star.native_runtime;
 import star.root;
@@ -118,17 +119,18 @@ static std::expected<void, StarException> run_server(std::span<String const> arg
             auto session = [&]() -> std::expected<void, StarException> {
                 auto bindAddress = [&configuration](String const& bindKey, String const& portKey)
                     -> std::expected<HostAddressWithPort, StarException> {
-                    auto host = (*configuration)->get(bindKey).and_then(&Json::as<String>);
-                    if (!host)
-                        return std::unexpected(std::move(host.error()));
-                    auto number = (*configuration)->get(portKey).and_then(&Json::as<std::int64_t>);
-                    if (!number)
-                        return std::unexpected(std::move(number.error()));
-                    if (!std::in_range<std::uint16_t>(*number))
+                    String host;
+                    std::int64_t number;
+                    using json_fields::required;
+                    if (auto read = json_fields::read_fields((*configuration)->current_configuration(),
+                                                             required(bindKey, host),
+                                                             required(portKey, number)); !read)
+                        return std::unexpected(std::move(read.error()));
+                    if (!std::in_range<std::uint16_t>(number))
                         return std::unexpected(
                             NetworkException::format("{} must be a port between 0 and 65535",
                                                      portKey));
-                    return HostAddressWithPort::lookup(*host, static_cast<std::uint16_t>(*number));
+                    return HostAddressWithPort::lookup(host, static_cast<std::uint16_t>(number));
                 };
 
                 auto startService =

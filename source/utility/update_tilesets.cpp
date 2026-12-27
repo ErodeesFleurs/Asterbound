@@ -3,7 +3,7 @@ import star.tileset_database;
 import star.native_runtime;
 import star.json_extra;
 import star.json;
-import star.json_codec;
+import star.json_schema;
 import star.list;
 import star.bi_map;
 import star.data_stream;
@@ -180,23 +180,25 @@ std::expected<StringSet, StarException> categorize_object(Root& root, String con
     auto config = (*objects)->get_config(objectName);
     if (!config)
         return std::unexpected(std::move(config.error()));
+    struct Defaults {
+        String category;
+        String type;
+        String race;
+    } values;
+    using namespace json_fields;
+    constexpr auto schema = json_read_schema(read_required("category", &Defaults::category),
+                                             read_required("objectType", &Defaults::type),
+                                             read_required("race", &Defaults::race));
+    if (auto read = schema.read_into(*defaults, values); !read)
+        return std::unexpected(std::move(read.error()));
     StringSet categories;
-    auto category = defaults->get<String>("category");
-    if (!category)
-        return std::unexpected(std::move(category.error()));
-    if ((*config)->category != *category)
+    if ((*config)->category != values.category)
         categories.insert("objects-by-category/" + (*config)->category);
     for (auto const& tag : (*config)->colonyTags)
         categories.insert("objects-by-colonytag/" + tag);
-    auto type = defaults->get<String>("objectType");
-    if (!type)
-        return std::unexpected(std::move(type.error()));
-    if ((*config)->type != *type)
+    if ((*config)->type != values.type)
         categories.insert("objects-by-type/" + (*config)->type);
-    auto race = defaults->get<String>("race");
-    if (!race)
-        return std::unexpected(std::move(race.error()));
-    if ((*config)->race != *race)
+    if ((*config)->race != values.race)
         categories.insert("objects-by-race/" + (*config)->race);
     if (categories.empty())
         categories.insert("objects-uncategorized");

@@ -1,7 +1,7 @@
 import std;
 import star.math_common;
 import star.json;
-import star.json_fields;
+import star.json_schema;
 import star.xx_hash;
 import star.json_extra;
 import star.vector;
@@ -172,6 +172,15 @@ import star.shaders_menu;
 namespace Star {
 
 namespace {
+struct DisplayMode {
+    bool fullscreen;
+    bool borderless;
+};
+
+constexpr auto DISPLAY_MODE = json_read_schema(
+    json_fields::read_required("fullscreen", &DisplayMode::fullscreen),
+    json_fields::read_required("borderless", &DisplayMode::borderless));
+
 struct SurfaceToggle {
     std::string_view checkbox;
     std::string_view key;
@@ -414,28 +423,33 @@ std::expected<void, StarException> GraphicsMenu::init_(std::shared_ptr<UniverseC
     auto assets = context().root().assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    using json_fields::required;
-    Json layout, renderFpsJson;
+    struct Presets {
+        Json layout;
+        List<float> scales;
+        List<float> zoom;
+        List<float> speeds;
+        Json fps;
+    } presets;
+    using json_fields::read_required;
+    static constexpr auto spec = json_read_schema(
+        read_required("paneLayout", &Presets::layout),
+        read_required("interfaceScaleList", &Presets::scales),
+        read_required("zoomList", &Presets::zoom),
+        read_required("cameraSpeedList", &Presets::speeds),
+        read_required("renderFpsList", &Presets::fps));
     auto config =
         (*assets)->read_json("/interface/windowconfig/graphicsmenu.config",
                              [&](Json const& document) -> std::expected<Json, StarException> {
-                                 if (auto fields =
-                                         json_fields::read_fields(document,
-                                                                  required("paneLayout", layout),
-                                                                  required("interfaceScaleList",
-                                                                           interfaceScaleList_),
-                                                                  required("zoomList", zoomList_),
-                                                                  required("cameraSpeedList",
-                                                                           cameraSpeedList_),
-                                                                  required("renderFpsList",
-                                                                           renderFpsJson));
-                                     !fields)
-                                     return std::unexpected(std::move(fields.error()));
+                                 if (auto read = spec.read_into(document, presets); !read)
+                                     return std::unexpected(std::move(read.error()));
                                  return document;
                              });
     if (!config)
         return std::unexpected(std::move(config.error()));
-    auto renderFps = renderFpsJson.array_ref();
+    interfaceScaleList_ = std::move(presets.scales);
+    zoomList_ = std::move(presets.zoom);
+    cameraSpeedList_ = std::move(presets.speeds);
+    auto renderFps = presets.fps.array_ref();
     if (!renderFps)
         return std::unexpected(std::move(renderFps.error()));
     for (auto const& value : renderFps->get()) {
@@ -450,7 +464,7 @@ std::expected<void, StarException> GraphicsMenu::init_(std::shared_ptr<UniverseC
             "Graphics menu render FPS presets must be sorted and begin with unlimited (0)"));
     if (interfaceScaleList_.empty() || zoomList_.empty() || cameraSpeedList_.empty())
         return std::unexpected(GuiException("Graphics menu slider value lists must not be empty"));
-    if (auto result = reader.construct(layout, *this); !result)
+    if (auto result = reader.construct(presets.layout, *this); !result)
         return result;
     for (auto const& [name, count] :
          {std::pair{std::string_view("interfaceScaleSlider"), interfaceScaleList_.size()},
@@ -500,13 +514,10 @@ std::expected<void, StarException> GraphicsMenu::toggle_fullscreen() {
     auto settings = (*config)->current_configuration();
     if (auto refreshed = refresh_window_settings_(settings); !refreshed)
         return refreshed;
-    auto fullscreen = settings.get<bool>("fullscreen");
-    auto borderless = settings.get<bool>("borderless");
-    if (!fullscreen)
-        return std::unexpected(std::move(fullscreen.error()));
-    if (!borderless)
-        return std::unexpected(std::move(borderless.error()));
-    localChanges_.set("fullscreen", !*fullscreen && !*borderless);
+    DisplayMode active;
+    if (auto read = DISPLAY_MODE.read_into(settings, active); !read)
+        return read;
+    localChanges_.set("fullscreen", !active.fullscreen && !active.borderless);
     localChanges_.set("borderless", false);
     return apply_window_settings_();
 }
@@ -913,23 +924,21 @@ std::expected<void, StarException> GraphicsMenu::apply_window_settings_() {
         return std::unexpected(std::move(configuration.error()));
     auto settings = (*configuration)->current_configuration();
     Json staged(localChanges_);
-    auto fullscreen = staged.get<bool>("fullscreen");
-    auto borderless = staged.get<bool>("borderless");
+    DisplayMode selected;
+    if (auto read = DISPLAY_MODE.read_into(staged, selected); !read)
+        return read;
     auto maximized = settings.get<bool>("maximized", false);
-    if (!fullscreen)
-        return std::unexpected(std::move(fullscreen.error()));
-    if (!borderless)
-        return std::unexpected(std::move(borderless.error()));
     if (!maximized)
         return std::unexpected(std::move(maximized.error()));
-    auto mode = *fullscreen ? WindowMode::Fullscreen
-                : *borderless ? WindowMode::Borderless
+    auto mode = selected.fullscreen ? WindowMode::Fullscreen
+                : selected.borderless ? WindowMode::Borderless
                 : *maximized  ? WindowMode::Maximized
                               : WindowMode::Normal;
     Vec2U size{};
     if (mode == WindowMode::Fullscreen || mode == WindowMode::Normal) {
-        auto resolution = (*fullscreen ? staged.get("fullscreenResolution", {})
-                                       : settings.get("windowedResolution", {})).and_then(json_decode<Vec2U>);
+        auto resolution = (selected.fullscreen ? staged.get("fullscreenResolution", {})
+                                               : settings.get("windowedResolution", {}))
+                              .and_then(json_decode<Vec2U>);
         if (!resolution)
             return std::unexpected(std::move(resolution.error()));
         size = *resolution;
@@ -939,7 +948,7 @@ std::expected<void, StarException> GraphicsMenu::apply_window_settings_() {
         return changed;
     // window_changed owns the active mode. A windowed user may also explicitly
     // select a resolution for the next fullscreen transition.
-    if (changed && !*fullscreen && resolutionEdited_) {
+    if (changed && !selected.fullscreen && resolutionEdited_) {
         auto value = staged.get("fullscreenResolution", {});
         if (!value)
             return std::unexpected(std::move(value.error()));

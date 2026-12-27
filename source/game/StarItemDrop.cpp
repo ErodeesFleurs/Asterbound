@@ -164,6 +164,15 @@ ItemDrop::create(Root& rootContext, std::shared_ptr<Item> item) {
     return drop;
 }
 
+constexpr auto ItemDrop::disk_timers_() {
+    using namespace json_fields;
+    constexpr auto timer = converted(EpochTimer::from_json,
+                                     [](EpochTimer const& value) { return value.to_json(); });
+    return json_schema(required("eternal", &ItemDrop::eternal_),
+                       required("dropAge", &ItemDrop::dropAge_, timer),
+                       required("ageItemsTimer", &ItemDrop::ageItemsTimer_, timer));
+}
+
 std::expected<std::shared_ptr<ItemDrop>, StarException> ItemDrop::create(Root& rootContext,
                                                                          Json const& store) {
     auto drop = std::make_shared<ItemDrop>(ConstructionKey{}, rootContext);
@@ -192,18 +201,8 @@ std::expected<std::shared_ptr<ItemDrop>, StarException> ItemDrop::create(Root& r
     if (!mode)
         return std::unexpected(std::move(mode.error()));
     drop->mode_.set(*mode);
-    auto eternal = store.get<bool>("eternal");
-    if (!eternal)
-        return std::unexpected(std::move(eternal.error()));
-    drop->eternal_ = *eternal;
-    auto age = store.get("dropAge").and_then(EpochTimer::from_json);
-    if (!age)
-        return std::unexpected(std::move(age.error()));
-    drop->dropAge_ = *age;
-    auto aging = store.get("ageItemsTimer").and_then(EpochTimer::from_json);
-    if (!aging)
-        return std::unexpected(std::move(aging.error()));
-    drop->ageItemsTimer_ = *aging;
+    if (auto timers = disk_timers_().read_into(store, *drop); !timers)
+        return std::unexpected(std::move(timers.error()));
     drop->owningEntity_.set(NULL_ENTITY_ID);
     return drop;
 }
@@ -248,12 +247,14 @@ std::expected<Json, StarException> ItemDrop::disk_store() const {
     auto mode = enum_name<MODE_NAMES>(mode_.get());
     if (!mode)
         return std::unexpected(std::move(mode.error()));
-    return Json(JsonObject{{"item", std::move(*stored)},
-                           {"position", json_from_vec2f(movementController_->position())},
-                           {"mode", *mode},
-                           {"eternal", eternal_},
-                           {"dropAge", dropAge_.to_json()},
-                           {"ageItemsTimer", ageItemsTimer_.to_json()}});
+    JsonObject store;
+    store.reserve(6);
+    store.set("item", std::move(*stored));
+    store.set("position", json_from_vec2f(movementController_->position()));
+    store.set("mode", *mode);
+    if (auto timers = disk_timers_().encode_into(store, *this); !timers)
+        return std::unexpected(std::move(timers.error()));
+    return Json(std::move(store));
 }
 
 std::expected<ByteArray, StarException> ItemDrop::net_store(NetCompatibilityRules rules) const {

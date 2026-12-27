@@ -1,4 +1,5 @@
 import star.json;
+import star.json_schema;
 import star.json_extra;
 import star.game_types;
 import star.color;
@@ -124,46 +125,29 @@ std::expected<CelestialParameters, StarException> CelestialParameters::create(By
     return result;
 }
 
+constexpr auto CelestialParameters::disk_schema_() {
+    using P = CelestialParameters;
+    return json_schema(
+        json_fields::required("coordinate", &P::coordinate_,
+                              json_fields::converted(CelestialCoordinate::create,
+                                                     &CelestialCoordinate::to_json)),
+        json_fields::required("seed", &P::seed_),
+        json_fields::required("name", &P::name_),
+        json_fields::required("parameters", &P::parameters_),
+        json_fields::required("visitableParameters", &P::visitableParameters_,
+                              json_fields::converted(disk_load_visitable_world_parameters,
+                                                     disk_store_visitable_world_parameters)));
+}
+
 std::expected<CelestialParameters, StarException> CelestialParameters::create(Json const& variant) {
     CelestialParameters result;
-    auto coordinateJson = variant.get("coordinate");
-    if (!coordinateJson)
-        return std::unexpected(std::move(coordinateJson.error()));
-    auto coordinate = CelestialCoordinate::create(*coordinateJson);
-    if (!coordinate)
-        return std::unexpected(std::move(coordinate.error()));
-    auto seed = variant.get<std::uint64_t>("seed");
-    if (!seed)
-        return std::unexpected(std::move(seed.error()));
-    auto name = variant.get<String>("name");
-    if (!name)
-        return std::unexpected(std::move(name.error()));
-    auto parameters = variant.get("parameters");
-    if (!parameters)
-        return std::unexpected(std::move(parameters.error()));
-    auto visitableJson = variant.get("visitableParameters");
-    if (!visitableJson)
-        return std::unexpected(std::move(visitableJson.error()));
-    auto visitable = disk_load_visitable_world_parameters(*visitableJson);
-    if (!visitable)
-        return std::unexpected(std::move(visitable.error()));
-    result.coordinate_ = std::move(*coordinate);
-    result.seed_ = *seed;
-    result.name_ = std::move(*name);
-    result.parameters_ = std::move(*parameters);
-    result.visitableParameters_ = std::move(*visitable);
+    if (auto read = disk_schema_().read_into(variant, result); !read)
+        return std::unexpected(std::move(read.error()));
     return result;
 }
 
 std::expected<Json, StarException> CelestialParameters::disk_store() const {
-    auto visitable = disk_store_visitable_world_parameters(visitableParameters_);
-    if (!visitable)
-        return visitable;
-    return JsonObject{{"coordinate", coordinate_.to_json()},
-                      {"seed", seed_},
-                      {"name", name_},
-                      {"parameters", parameters_},
-                      {"visitableParameters", std::move(*visitable)}};
+    return disk_schema_().encode(*this);
 }
 
 std::expected<ByteArray, StarException> CelestialParameters::net_store() const {

@@ -122,6 +122,19 @@ import star.net_compatibility;
 namespace Star {
 
 namespace {
+constexpr auto NPC_DISK_HEADER = json_schema(
+    json_fields::required("species", &NpcVariant::species),
+    json_fields::required("typeName", &NpcVariant::typeName),
+    json_fields::required("level", &NpcVariant::level),
+    json_fields::required("seed", &NpcVariant::seed),
+    json_fields::required("overrides", &NpcVariant::overrides));
+
+constexpr auto NPC_DISK_FLAGS = json_schema(
+    json_fields::required("persistent", &NpcVariant::persistent),
+    json_fields::required("keepAlive", &NpcVariant::keepAlive),
+    json_fields::required("damageTeam", &NpcVariant::damageTeam,
+                          json_fields::converted(json_decode<std::uint64_t>,
+                                                 [](std::uint8_t team) { return Json(team); })));
 
 std::expected<void, StarException> read_script_config(NpcVariant& variant, Json const& config,
                                                       bool generating = false) {
@@ -711,19 +724,17 @@ NpcDatabase::write_npc_variant_to_json(NpcVariant const& variant) const {
     auto damageTeamName = enum_name<TEAM_TYPE_NAMES>(variant.damageTeamType);
     if (!damageTeamName)
         return std::unexpected(std::move(damageTeamName.error()));
-    JsonObject store{{"species", variant.species},
-                     {"typeName", variant.typeName},
-                     {"level", variant.level},
-                     {"seed", variant.seed},
-                     {"overrides", variant.overrides},
-                     {"initialScriptDelta", variant.initialScriptDelta},
-                     {"humanoidIdentity", std::move(*identityData)},
-                     {"items", std::move(*itemData)},
-                     {"persistent", variant.persistent},
-                     {"keepAlive", variant.keepAlive},
-                     {"damageTeam", variant.damageTeam},
-                     {"damageTeamType", String(*damageTeamName)},
-                     {"humanoidParameters", variant.humanoidParameters}};
+    JsonObject store;
+    store.reserve(14);
+    if (auto header = NPC_DISK_HEADER.encode_into(store, variant); !header)
+        return std::unexpected(std::move(header.error()));
+    store.set("initialScriptDelta", variant.initialScriptDelta);
+    store.set("humanoidIdentity", std::move(*identityData));
+    store.set("items", std::move(*itemData));
+    if (auto flags = NPC_DISK_FLAGS.encode_into(store, variant); !flags)
+        return std::unexpected(std::move(flags.error()));
+    store.set("damageTeamType", String(*damageTeamName));
+    store.set("humanoidParameters", variant.humanoidParameters);
     if (variant.description.has_value())
         store.set("description", variant.description.value_or(String{}));
     return store;
@@ -734,11 +745,7 @@ NpcDatabase::read_npc_variant_from_json(Json const& data) const {
     NpcVariant variant;
 
     using namespace json_fields;
-    if (auto header =
-            read_fields(data, required("species", variant.species),
-                        required("typeName", variant.typeName), required("level", variant.level),
-                        required("seed", variant.seed), required("overrides", variant.overrides));
-        !header)
+    if (auto header = NPC_DISK_HEADER.read_into(data, variant); !header)
         return std::unexpected(std::move(header.error()));
 
     auto configResult = build_config_(variant.typeName, variant.overrides, variant);
@@ -754,14 +761,13 @@ NpcDatabase::read_npc_variant_from_json(Json const& data) const {
     if (auto scripts = read_script_config(variant, config); !scripts)
         return std::unexpected(std::move(scripts.error()));
 
-    if (auto identity =
-            read_fields(data,
-                        required("initialScriptDelta", variant.initialScriptDelta,
-                                 json_decode<std::int64_t>),
-                        required("humanoidIdentity", variant.humanoidIdentity,
-                                 [](Json const& value) { return HumanoidIdentity::create(value); }),
-                        defaulted("humanoidParameters", variant.humanoidParameters, {}));
-        !identity)
+    constexpr auto identityFields = json_read_schema(
+        read_required("initialScriptDelta", &NpcVariant::initialScriptDelta,
+                      json_decode<std::int64_t>),
+        read_required("humanoidIdentity", &NpcVariant::humanoidIdentity,
+                      [](Json const& value) { return HumanoidIdentity::create(value); }),
+        read_defaulted("humanoidParameters", &NpcVariant::humanoidParameters));
+    if (auto identity = identityFields.read_into(data, variant); !identity)
         return std::unexpected(std::move(identity.error()));
 
     auto binding = root_.content().pin();
@@ -793,15 +799,12 @@ NpcDatabase::read_npc_variant_from_json(Json const& data) const {
     if (auto appearance = read_appearance(variant, config); !appearance)
         return std::unexpected(std::move(appearance.error()));
 
-    String teamName;
-    if (auto team =
-            read_fields(data, required("persistent", variant.persistent),
-                        required("keepAlive", variant.keepAlive),
-                        required("damageTeam", variant.damageTeam, json_decode<std::uint64_t>),
-                        required("damageTeamType", teamName));
-        !team)
+    if (auto team = NPC_DISK_FLAGS.read_into(data, variant); !team)
         return std::unexpected(std::move(team.error()));
-    auto damageTeamType = enum_value<TEAM_TYPE_NAMES>(teamName);
+    auto teamName = data.get<String>("damageTeamType");
+    if (!teamName)
+        return std::unexpected(std::move(teamName.error()));
+    auto damageTeamType = enum_value<TEAM_TYPE_NAMES>(*teamName);
     if (!damageTeamType)
         return std::unexpected(std::move(damageTeamType.error()));
     variant.damageTeamType = *damageTeamType;

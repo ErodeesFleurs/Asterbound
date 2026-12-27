@@ -4,6 +4,7 @@ import star.casting;
 import star.format;
 import star.game_types;
 import star.json;
+import star.json_codec;
 import star.json_diagnostic;
 import star.json_schema;
 import star.json_extra;
@@ -100,6 +101,27 @@ WorldServer::WorldPersistence::read_chunks(WorldServer const& world,
 }
 
 namespace {
+template <typename State>
+constexpr auto SPAWN_SCHEMA = json_schema(
+    json_fields::required("playerStart", &State::playerStart),
+    json_fields::required("respawnInWorld", &State::respawnInWorld),
+    json_fields::required("adjustPlayerStart", &State::adjustPlayerStart));
+
+template <typename State>
+constexpr auto STRUCTURE_SCHEMA = json_schema(
+    json_fields::required("centralStructure", &State::centralStructure,
+                          json_fields::converted(
+                              [](Json const& value) { return WorldStructure::create(value); },
+                              &WorldStructure::store)),
+    json_fields::required("protectedDungeonIds", &State::protectedDungeonIds,
+                          json_fields::converted(
+                              [](Json const& value) {
+                                  return json_to_set<StableHashSet<DungeonId>>(
+                                      value, json_decode<std::uint64_t>);
+                              },
+                              [](auto const& ids) { return json_from_set(ids); })),
+    json_fields::required("worldProperties", &State::worldProperties));
+
 template <typename Actor>
 constexpr auto DUNGEON_ACTOR_SCHEMA = json_schema(
     json_fields::required("position", &Actor::position,
@@ -134,28 +156,20 @@ std::expected<void, StarException> WorldServer::WorldPersistence::read_metadata(
         return std::unexpected(std::move(metadata.error()));
 
     using namespace json_fields;
-    bool spawningEnabled;
-    if (auto fields =
-            read_fields(*metadata, required("playerStart", state.playerStart),
-                        required("respawnInWorld", state.respawnInWorld),
-                        required("adjustPlayerStart", state.adjustPlayerStart),
-                        required("worldTemplate", loadedTemplate,
-                                 [&](Json const& value) {
-                                     return WorldTemplate::create(root, value);
-                                 }),
-                        required("centralStructure", state.centralStructure,
-                                 [](Json const& value) { return WorldStructure::create(value); }),
-                        required("protectedDungeonIds", state.protectedDungeonIds,
-                                 [](Json const& value) {
-                                     return json_to_set<
-                                         StableHashSet<DungeonId>>(value,
-                                                                   json_decode<std::uint64_t>);
-                                 }),
-                        required("worldProperties", state.worldProperties),
-                        required("spawningEnabled", spawningEnabled));
-        !fields)
+    if (auto fields = SPAWN_SCHEMA<Metadata>.read_into(*metadata, state); !fields)
         return fields;
-    spawner.set_active(spawningEnabled);
+    if (auto loaded = read_fields(*metadata, required("worldTemplate", loadedTemplate,
+                                                      [&](Json const& value) {
+                                                          return WorldTemplate::create(root, value);
+                                                      }));
+        !loaded)
+        return loaded;
+    if (auto fields = STRUCTURE_SCHEMA<Metadata>.read_into(*metadata, state); !fields)
+        return fields;
+    auto spawningEnabled = metadata->get<bool>("spawningEnabled");
+    if (!spawningEnabled)
+        return std::unexpected(std::move(spawningEnabled.error()));
+    spawner.set_active(*spawningEnabled);
 
     // Old worlds already spawned their inhabitants. Never reconstruct a plan
     // from the template: an absent record may also mean the actor was killed.
@@ -219,36 +233,23 @@ WorldServer::WorldPersistence::write_metadata(ContentSnapshot const& content, Me
     auto templateData = worldTemplate.store();
     if (!templateData)
         return std::unexpected(std::move(templateData.error()));
-    auto structureData = state.centralStructure.store();
-    if (!structureData)
-        return std::unexpected(std::move(structureData.error()));
-    auto protectedIds = json_from_set(state.protectedDungeonIds);
-    if (!protectedIds)
-        return std::unexpected(std::move(protectedIds.error()));
-    JsonObject metadata{{"playerStart", json_from_vec2f(state.playerStart)},
-                        {"respawnInWorld", state.respawnInWorld},
-                        {"adjustPlayerStart", state.adjustPlayerStart},
-                        {"worldTemplate", std::move(*templateData)},
-                        {"centralStructure", std::move(*structureData)},
-                        {"protectedDungeonIds", std::move(*protectedIds)},
-                        {"worldProperties", state.worldProperties},
-                        {"spawningEnabled", spawner.active()},
-                        {"dungeonIdGravity",
-                         [&gravityByDungeon = state.dungeonIdGravity]() {
-                             JsonArray gravity;
-                             gravity.reserve(gravityByDungeon.size());
-                             for (auto const& p : gravityByDungeon)
-                                 gravity.push_back(JsonArray{p.first, p.second});
-                             return gravity;
-                         }()},
-                        {"dungeonIdBreathable",
-                         [&breathableByDungeon = state.dungeonIdBreathable]() {
-                             JsonArray breathable;
-                             breathable.reserve(breathableByDungeon.size());
-                             for (auto const& p : breathableByDungeon)
-                                 breathable.push_back(JsonArray{p.first, p.second});
-                             return breathable;
-                         }()}};
+    JsonObject metadata;
+    metadata.reserve(state.dungeonActors.empty() ? 10 : 11);
+    if (auto fields = SPAWN_SCHEMA<Metadata>.encode_into(metadata, state); !fields)
+        return fields;
+    metadata.set("worldTemplate", std::move(*templateData));
+    if (auto fields = STRUCTURE_SCHEMA<Metadata>.encode_into(metadata, state); !fields)
+        return fields;
+    metadata.set("spawningEnabled", spawner.active());
+    auto dungeonPairs = [](auto const& values) {
+        JsonArray pairs;
+        pairs.reserve(values.size());
+        for (auto const& [id, value] : values)
+            pairs.emplace_back(JsonArray{id, value});
+        return pairs;
+    };
+    metadata.set("dungeonIdGravity", dungeonPairs(state.dungeonIdGravity));
+    metadata.set("dungeonIdBreathable", dungeonPairs(state.dungeonIdBreathable));
 
     if (!state.dungeonActors.empty())
         metadata.set("dungeonActors", state.stored_actors());

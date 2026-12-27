@@ -53,6 +53,7 @@ public:
     void set_visitable_parameters(
         std::shared_ptr<VisitableWorldParameters> const& newVisitableParameters);
 private:
+    static constexpr auto disk_schema_();
     CelestialCoordinate coordinate_;
     std::uint64_t seed_;
     String name_;

@@ -3,6 +3,7 @@ import std;
 import star.string;
 import star.json;
 import star.json_codec;
+import star.json_schema;
 import star.json_extra;
 import star.ordered_map;
 import star.either;
@@ -139,6 +140,24 @@ SkyParameters::SkyParameters(SkyParameters const& oldSkyParameters,
 
 namespace {
 
+using namespace json_fields;
+using SkyLayer = std::pair<String, float>;
+using Horizon = std::pair<String, String>;
+constexpr auto LAYER_SCHEMA = json_schema(required("image", &SkyLayer::first),
+                                          required("scale", &SkyLayer::second));
+constexpr auto HORIZON_SCHEMA = json_schema(required("left", &Horizon::first),
+                                            required("right", &Horizon::second));
+constexpr auto SKY_TIME = json_schema(required("seed", &SkyParameters::seed),
+                                      optional("dayLength", &SkyParameters::dayLength));
+constexpr auto SKY_TYPE = json_schema(
+    defaulted("horizonClouds", &SkyParameters::horizonClouds, true),
+    defaulted("skyType", &SkyParameters::skyType, SkyType::Barren, enum_codec<SKY_TYPE_NAMES>()));
+constexpr auto SKY_ENVIRONMENT = json_schema(
+    optional("spaceLevel", &SkyParameters::spaceLevel),
+    optional("surfaceLevel", &SkyParameters::surfaceLevel),
+    defaulted("sunType", &SkyParameters::sunType),
+    if_present("settings", &SkyParameters::settings));
+
 std::expected<std::shared_ptr<JsonArray const>, StarException>
 optional_json_array(Json const& config, String const& key) {
     auto field = config.find(key);
@@ -178,13 +197,8 @@ std::expected<SkyBody, StarException> read_sky_body(Json const& config, std::uin
     List<std::pair<String, float>> layers;
     layers.reserve((*layersJson)->size());
     for (auto const& layer : **layersJson) {
-        auto image = layer.get<String>("image");
-        if (!image)
-            return std::unexpected(std::move(image.error()));
-        auto scale = layer.get<float>("scale");
-        if (!scale)
-            return std::unexpected(std::move(scale.error()));
-        layers.push_back({std::move(*image), *scale});
+        if (auto read = LAYER_SCHEMA.read_into(layer, layers.emplace_back()); !read)
+            return std::unexpected(std::move(read.error()));
     }
     return SkyBody{std::move(layers), position};
 }
@@ -195,14 +209,8 @@ std::expected<SkyParameters, StarException> SkyParameters::create(Json const& co
     SkyParameters sky;
     if (config.is_null())
         return sky;
-    auto seed = config.get<std::uint64_t>("seed");
-    if (!seed)
-        return std::unexpected(std::move(seed.error()));
-    sky.seed = *seed;
-    auto dayLength = config.opt<float>("dayLength");
-    if (!dayLength)
-        return std::unexpected(std::move(dayLength.error()));
-    sky.dayLength = *dayLength;
+    if (auto read = SKY_TIME.read_into(config, sky); !read)
+        return std::unexpected(std::move(read.error()));
     auto planet = config.find("planet");
     if (!planet)
         return std::unexpected(std::move(planet.error()));
@@ -230,26 +238,12 @@ std::expected<SkyParameters, StarException> SkyParameters::create(Json const& co
     if (*horizons) {
         sky.horizonImages.reserve((*horizons)->size());
         for (auto const& horizon : **horizons) {
-            auto left = horizon.get<String>("left");
-            if (!left)
-                return std::unexpected(std::move(left.error()));
-            auto right = horizon.get<String>("right");
-            if (!right)
-                return std::unexpected(std::move(right.error()));
-            sky.horizonImages.push_back({std::move(*left), std::move(*right)});
+            if (auto read = HORIZON_SCHEMA.read_into(horizon, sky.horizonImages.emplace_back()); !read)
+                return std::unexpected(std::move(read.error()));
         }
     }
-    auto clouds = config.get<bool>("horizonClouds", true);
-    if (!clouds)
-        return std::unexpected(std::move(clouds.error()));
-    sky.horizonClouds = *clouds;
-    auto typeName = config.get<String>("skyType", "barren");
-    if (!typeName)
-        return std::unexpected(std::move(typeName.error()));
-    auto type = enum_value<SKY_TYPE_NAMES>(*typeName);
-    if (!type)
-        return std::unexpected(std::move(type.error()));
-    sky.skyType = *type;
+    if (auto read = SKY_TYPE.read_into(config, sky); !read)
+        return std::unexpected(std::move(read.error()));
     auto colors = config.opt("skyColoring");
     if (!colors)
         return std::unexpected(std::move(colors.error()));
@@ -269,34 +263,21 @@ std::expected<SkyParameters, StarException> SkyParameters::create(Json const& co
             sky.skyColoring.set_right(*color);
         }
     }
-    auto space = config.opt<float>("spaceLevel");
-    if (!space)
-        return std::unexpected(std::move(space.error()));
-    sky.spaceLevel = *space;
-    auto surface = config.opt<float>("surfaceLevel");
-    if (!surface)
-        return std::unexpected(std::move(surface.error()));
-    sky.surfaceLevel = *surface;
-    auto sun = config.get<String>("sunType", "");
-    if (!sun)
-        return std::unexpected(std::move(sun.error()));
-    sky.sunType = std::move(*sun);
-    auto settings = config.get("settings", JsonObject());
-    if (!settings)
-        return std::unexpected(std::move(settings.error()));
-    sky.settings = std::move(*settings);
+    if (auto read = SKY_ENVIRONMENT.read_into(config, sky); !read)
+        return std::unexpected(std::move(read.error()));
     return sky;
 }
 
 std::expected<Json, StarException> SkyParameters::to_json() const {
-    auto typeName = enum_name<SKY_TYPE_NAMES>(skyType);
-    if (!typeName)
-        return std::unexpected(std::move(typeName.error()));
+    JsonObject result;
+    result.reserve(13);
+    if (auto written = SKY_TIME.encode_into(result, *this); !written)
+        return std::unexpected(std::move(written.error()));
     auto bodyJson = [](SkyBody const& body) -> Json {
         JsonArray layers;
         layers.reserve(body.layers.size());
-        for (auto const& [image, scale] : body.layers)
-            layers.push_back(JsonObject{{"image", image}, {"scale", scale}});
+        for (auto const& layer : body.layers)
+            layers.push_back(LAYER_SCHEMA.encode_infallible(layer));
         return JsonObject{{"layers", std::move(layers)}, {"pos", json_from_vec2f(body.position)}};
     };
     Json planet;
@@ -309,26 +290,23 @@ std::expected<Json, StarException> SkyParameters::to_json() const {
     JsonArray horizons;
     horizons.reserve(horizonImages.size());
     for (auto const& horizon : horizonImages)
-        horizons.push_back(JsonObject{{"left", horizon.first}, {"right", horizon.second}});
+        horizons.push_back(HORIZON_SCHEMA.encode_infallible(horizon));
+    result.set("planet", std::move(planet));
+    result.set("satellites", std::move(satellites));
+    result.set("horizonImages", std::move(horizons));
+    if (auto written = SKY_TYPE.encode_into(result, *this); !written)
+        return std::unexpected(std::move(written.error()));
     Json coloring;
     Json light;
     if (auto value = skyColoring.maybe_left_ref())
         coloring = value->get().to_json();
     else
         light = json_from_color(skyColoring.right_ref());
-    return JsonObject{{"seed", seed},
-                      {"dayLength", json_from_optional<float>(dayLength)},
-                      {"planet", std::move(planet)},
-                      {"satellites", std::move(satellites)},
-                      {"horizonImages", std::move(horizons)},
-                      {"horizonClouds", horizonClouds},
-                      {"skyType", *typeName},
-                      {"skyColoring", std::move(coloring)},
-                      {"ambientLightLevel", std::move(light)},
-                      {"spaceLevel", json_from_optional<float>(spaceLevel)},
-                      {"surfaceLevel", json_from_optional<float>(surfaceLevel)},
-                      {"sunType", sunType},
-                      {"settings", settings}};
+    result.set("skyColoring", std::move(coloring));
+    result.set("ambientLightLevel", std::move(light));
+    if (auto written = SKY_ENVIRONMENT.encode_into(result, *this); !written)
+        return std::unexpected(std::move(written.error()));
+    return Json(std::move(result));
 }
 
 // Retain the former pair's layout: layers first, then position.

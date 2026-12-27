@@ -1,5 +1,6 @@
 import std;
 import star.json;
+import star.json_schema;
 import star.json_codec;
 import star.json_extra;
 import star.list;
@@ -81,35 +82,23 @@ ItemSlotWidget::create(GuiContext& context, std::shared_ptr<Item> const& item,
 }
 
 std::expected<void, StarException> ItemSlotWidget::Batch::load_defaults_(Json const& config) {
-    auto countJson = json_detail::require_field(config, "itemCountRightAnchor");
-    if (!countJson)
-        return std::unexpected(std::move(countJson.error()));
-    auto count = json_decode<Vec2F>(countJson->get());
-    if (!count)
-        return std::unexpected(std::move(count.error()));
-    countPosition_ = TextPositioning(*count, HorizontalAnchor::RightAnchor);
-    auto styleJson = json_detail::require_field(config, "itemSlotTextStyle");
-    if (!styleJson)
-        return std::unexpected(std::move(styleJson.error()));
-    auto style = TextStyle::create(styleJson->get());
-    if (!style)
-        return std::unexpected(std::move(style.error()));
-    textStyle_ = std::move(*style);
-    textStyle_.shadow = font_mode_to_color(FontMode::Normal).to_rgba();
-    auto areaJson = json_detail::require_field(config, "itemDraggableArea");
-    if (!areaJson)
-        return std::unexpected(std::move(areaJson.error()));
-    auto area = json_decode<RectI>(areaJson->get());
-    if (!area)
-        return std::unexpected(std::move(area.error()));
-    itemDraggableArea_ = *area;
-    auto offsetJson = json_detail::require_field(config, "itemIconDurabilityOffset");
-    if (!offsetJson)
-        return std::unexpected(std::move(offsetJson.error()));
-    auto offset = json_decode<Vec2I>(offsetJson->get());
-    if (!offset)
-        return std::unexpected(std::move(offset.error()));
-    durabilityOffset_ = *offset;
+    using json_fields::read_required;
+    static constexpr auto STYLE = json_read_schema(
+        read_required("itemCountRightAnchor", &Batch::countPosition_, [](Json const& value) {
+            return json_decode<Vec2F>(value).transform([](Vec2F pos) {
+                return TextPositioning(pos, HorizontalAnchor::RightAnchor);
+            });
+        }),
+        read_required("itemSlotTextStyle", &Batch::textStyle_, [](Json const& value) {
+            return TextStyle::create(value).transform([](TextStyle style) {
+                style.shadow = font_mode_to_color(FontMode::Normal).to_rgba();
+                return style;
+            });
+        }),
+        read_required("itemDraggableArea", &Batch::itemDraggableArea_),
+        read_required("itemIconDurabilityOffset", &Batch::durabilityOffset_));
+    if (auto read = STYLE.read_into(config, *this); !read)
+        return read;
     Vec2I backingSize;
     if (!backingImage_.empty()) {
         auto metadata = context_.content().get<ImageMetadataDatabase>();
@@ -121,7 +110,7 @@ std::expected<void, StarException> ItemSlotWidget::Batch::load_defaults_(Json co
         backingSize = Vec2I(*size);
         backingPath_ = std::make_shared<AssetPath const>(backingImage_);
     }
-    size_ = area->max().piecewise_max(backingSize);
+    size_ = itemDraggableArea_.max().piecewise_max(backingSize);
     return {};
 }
 

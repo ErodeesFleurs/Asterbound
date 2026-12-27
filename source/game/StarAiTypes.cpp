@@ -2,46 +2,41 @@ import std;
 import star.ai_types;
 import star.format;
 import star.json;
-import star.json_diagnostic;
 import star.json_extra;
+import star.json_schema;
 import star.json_value_codec;
 import star.ordered_set;
 import star.string;
 
 namespace Star {
 
-std::expected<AiState, StarException> AiState::create(Json const& config) {
-    auto readMissions =
-        [&](String const& key) -> std::expected<OrderedHashSet<String>, StarException> {
-        auto field = config.find(key);
-        if (!field)
-            return std::unexpected(std::move(field.error()));
-        if (!*field)
-            return OrderedHashSet<String>{};
-        auto missions = json_to_set<OrderedHashSet<String>>((*field)->get(), json_decode<String>);
-        if (!missions)
-            return std::unexpected(json_diagnostic::at(std::move(missions.error()), key.utf8()));
-        return missions;
-    };
-    auto available = readMissions("availableMissions");
-    if (!available)
-        return std::unexpected(std::move(available.error()));
-    auto completed = readMissions("completedMissions");
-    if (!completed)
-        return std::unexpected(std::move(completed.error()));
-    return AiState{std::move(*available), std::move(*completed)};
-}
-
-Json AiState::to_json() const {
-    auto encode = [](OrderedHashSet<String> const& missions) {
+namespace {
+constexpr auto MISSIONS = json_fields::converted(
+    [](Json const& value) {
+        return json_to_set<OrderedHashSet<String>>(value, json_decode<String>);
+    },
+    [](OrderedHashSet<String> const& missions) -> Json {
         JsonArray result;
         result.reserve(missions.size());
         for (auto const& mission : missions)
             result.emplace_back(mission);
         return result;
-    };
-    return JsonObject{{"availableMissions", encode(availableMissions)},
-                      {"completedMissions", encode(completedMissions)}};
+    });
+
+constexpr auto AI_STATE = json_schema(
+    json_fields::if_present("availableMissions", &AiState::availableMissions, MISSIONS),
+    json_fields::if_present("completedMissions", &AiState::completedMissions, MISSIONS));
+}  // namespace
+
+std::expected<AiState, StarException> AiState::create(Json const& config) {
+    AiState state;
+    if (auto read = AI_STATE.read_into(config, state); !read)
+        return std::unexpected(std::move(read.error()));
+    return state;
+}
+
+Json AiState::to_json() const {
+    return AI_STATE.encode_infallible(*this);
 }
 
 }  // namespace Star

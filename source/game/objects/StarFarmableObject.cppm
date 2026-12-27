@@ -99,6 +99,7 @@ protected:
     read_stored_data(Json const& diskStore) override;
     [[nodiscard]] std::expected<Json, StarException> write_stored_data() const override;
 private:
+    static constexpr auto disk_growth_();
     [[nodiscard]] std::expected<void, StarException> enter_stage_(int newStage);
 
     int stage_;

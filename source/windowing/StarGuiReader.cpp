@@ -1,5 +1,6 @@
 import std;
 import star.json;
+import star.json_schema;
 import star.json_codec;
 import star.json_extra;
 import star.format;
@@ -52,32 +53,33 @@ std::expected<WidgetConstructResult, StarException> GuiReader::title_handler(Str
     auto pane = ownerPane.lock();
     if (!pane)
         return std::unexpected(WidgetParserException("Only Pane controls support the 'title' command"));
-    auto title = config.get<String>("title", "");
-    if (!title)
-        return std::unexpected(std::move(title.error()));
-    auto subtitle = config.get<String>("subtitle", "");
-    if (!subtitle)
-        return std::unexpected(std::move(subtitle.error()));
-    auto iconConfig = config.get("icon", Json());
-    if (!iconConfig)
-        return std::unexpected(std::move(iconConfig.error()));
-    if (iconConfig->is_null()) {
-        pane->set_title_string(*title, *subtitle);
+    struct Title {
+        String title, subtitle;
+        Json icon;
+    } text;
+    static constexpr auto TITLE = json_read_schema(
+        json_fields::read_defaulted("title", &Title::title),
+        json_fields::read_defaulted("subtitle", &Title::subtitle),
+        json_fields::read_if_present("icon", &Title::icon));
+    if (auto read = TITLE.read_into(config, text); !read)
+        return std::unexpected(std::move(read.error()));
+    if (text.icon.is_null()) {
+        pane->set_title_string(text.title, text.subtitle);
     } else {
-        auto type = iconConfig->get<String>("type");
+        auto type = text.icon.get<String>("type");
         if (!type)
             return std::unexpected(std::move(type.error()));
         // Pane commands mutate the owner without producing an icon.
         if (*type == "background" || *type == "panefeature" || *type == "title")
             return std::unexpected(
                 WidgetParserException("Title specified an incompatible icon type"));
-        auto icon = dispatch(*type, "icon", *iconConfig);
+        auto icon = dispatch(*type, "icon", text.icon);
         if (!icon)
             return icon;
         if (!icon->obj)
             return std::unexpected(
                 WidgetParserException("Title specified an incompatible icon type"));
-        if (auto result = pane->set_title(icon->obj, *title, *subtitle); !result)
+        if (auto result = pane->set_title(icon->obj, text.title, text.subtitle); !result)
             return std::unexpected(std::move(result.error()));
     }
     return WidgetConstructResult{};
@@ -122,16 +124,17 @@ GuiReader::background_handler(String const&, Json const& config) {
     if (!pane)
         return std::unexpected(
             WidgetParserException("Only Pane controls support the 'background' command"));
-    auto header = config.get<String>("fileHeader", "");
-    if (!header)
-        return std::unexpected(std::move(header.error()));
-    auto body = config.get<String>("fileBody", "");
-    if (!body)
-        return std::unexpected(std::move(body.error()));
-    auto footer = config.get<String>("fileFooter", "");
-    if (!footer)
-        return std::unexpected(std::move(footer.error()));
-    if (auto result = pane->set_bg(*header, *body, *footer); !result)
+    struct Background {
+        String header, body, footer;
+    } background;
+    using json_fields::read_defaulted;
+    static constexpr auto BACKGROUND = json_read_schema(
+        read_defaulted("fileHeader", &Background::header),
+        read_defaulted("fileBody", &Background::body),
+        read_defaulted("fileFooter", &Background::footer));
+    if (auto read = BACKGROUND.read_into(config, background); !read)
+        return std::unexpected(std::move(read.error()));
+    if (auto result = pane->set_bg(background.header, background.body, background.footer); !result)
         return std::unexpected(std::move(result.error()));
     return WidgetConstructResult{};
 }

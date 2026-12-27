@@ -1,6 +1,7 @@
 import star.json;
 import star.json_codec;
 import star.json_extra;
+import star.json_schema;
 import star.ordered_map;
 import star.lru_cache;
 import star.color;
@@ -169,6 +170,14 @@ std::expected<void, StarException> WorldTemplate::finish_generation_() {
     return set_world_parameters(std::move(worldParameters_));
 }
 
+namespace {
+template <typename Region>
+constexpr auto CUSTOM_TERRAIN_SCHEMA = json_schema(
+    json_fields::required("region", &Region::region,
+                          json_fields::converted(json_decode<PolyF>, json_from_polyf)),
+    json_fields::required("solid", &Region::solid));
+}  // namespace
+
 std::expected<std::shared_ptr<WorldTemplate>, StarException>
 WorldTemplate::create(Root& root, Json const& store) {
     auto result = std::shared_ptr<WorldTemplate>(new WorldTemplate(root));
@@ -181,57 +190,31 @@ WorldTemplate::create(Root& root, Json const& store) {
     if (!version->is_type(Json::Type::Int) || (*version != 0 && *version != 1 && *version != 2))
         return std::unexpected(StarException("Unknown terrain sampling version"));
     result->terrainSamplingVersion_ = *version == 2 ? 2 : *version == 1 ? 1 : 0;
-    auto celestial = store.get("celestialParameters", {});
-    if (!celestial)
-        return std::unexpected(std::move(celestial.error()));
-    if (!celestial->is_null()) {
-        auto parameters = CelestialParameters::create(*celestial);
-        if (!parameters)
-            return std::unexpected(std::move(parameters.error()));
-        result->celestialParameters_ = std::move(*parameters);
-    }
-    auto parametersJson = store.get("worldParameters", {});
-    if (!parametersJson)
-        return std::unexpected(std::move(parametersJson.error()));
-    auto parameters = disk_load_visitable_world_parameters(*parametersJson);
-    if (!parameters)
-        return std::unexpected(std::move(parameters.error()));
-    result->worldParameters_ = std::move(*parameters);
-    auto skyJson = store.get("skyParameters");
-    if (!skyJson)
-        return std::unexpected(std::move(skyJson.error()));
-    auto sky = SkyParameters::create(*skyJson);
-    if (!sky)
-        return std::unexpected(std::move(sky.error()));
-    result->skyParameters_ = std::move(*sky);
-    auto seed = store.get<std::uint64_t>("seed");
-    if (!seed)
-        return std::unexpected(std::move(seed.error()));
-    result->seed_ = *seed;
-    auto size = store.get<Vec2U>("size");
-    if (!size)
-        return std::unexpected(std::move(size.error()));
-    result->geometry_ = WorldGeometry(*size);
-    auto regionData = store.opt("regionData");
-    if (!regionData)
-        return std::unexpected(std::move(regionData.error()));
-    if (*regionData) {
-        auto layout = WorldLayout::create(root, **regionData);
-        if (!layout)
-            return std::unexpected(std::move(layout.error()));
-        result->layout_ = std::move(*layout);
-    }
+    using namespace json_fields;
+    constexpr auto fields = json_read_schema(
+        read_optional("celestialParameters", &WorldTemplate::celestialParameters_,
+                      [](Json const& value) { return CelestialParameters::create(value); }),
+        read_defaulted("worldParameters", &WorldTemplate::worldParameters_, {},
+                       disk_load_visitable_world_parameters),
+        read_required("skyParameters", &WorldTemplate::skyParameters_,
+                      [](Json const& value) { return SkyParameters::create(value); }),
+        read_required("seed", &WorldTemplate::seed_),
+        read_required("size", &WorldTemplate::geometry_, json_decode<Vec2U>),
+        read_defaulted("regionData", &WorldTemplate::layout_, {},
+                       [](Json const& value, Root& context) {
+                           return WorldLayout::create(context, value);
+                       }));
+    if (auto read = fields.read_into(store, *result, root); !read)
+        return std::unexpected(std::move(read.error()));
+
     auto customRegions = store.get<JsonArray>("customTerrainRegions", JsonArray());
     if (!customRegions)
         return std::unexpected(std::move(customRegions.error()));
     for (auto const& config : *customRegions) {
-        auto region = config.get<PolyF>("region");
-        if (!region)
-            return std::unexpected(std::move(region.error()));
-        auto solid = config.get<bool>("solid");
-        if (!solid)
-            return std::unexpected(std::move(solid.error()));
-        result->append_custom_terrain_region_(std::move(*region), *solid);
+        CustomTerrainRegion region;
+        if (auto read = CUSTOM_TERRAIN_SCHEMA<CustomTerrainRegion>.read_into(config, region); !read)
+            return std::unexpected(std::move(read.error()));
+        result->append_custom_terrain_region_(std::move(region.region), region.solid);
     }
     if (auto name = result->determine_world_name_(); !name)
         return std::unexpected(std::move(name.error()));
@@ -271,9 +254,8 @@ std::expected<Json, StarException> WorldTemplate::store() const {
                       {"customTerrainRegions",
                        transform<JsonArray>(customTerrainRegions_,
                                             [](CustomTerrainRegion const& region) {
-                                                return JsonObject{{"region",
-                                                                   json_from_polyf(region.region)},
-                                                                  {"solid", region.solid}};
+                                                return CUSTOM_TERRAIN_SCHEMA<CustomTerrainRegion>
+                                                    .encode_infallible(region);
                                             })}};
 }
 

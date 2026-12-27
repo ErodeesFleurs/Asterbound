@@ -1,5 +1,6 @@
 import std;
 import star.json;
+import star.json_schema;
 import star.json_codec;
 import star.json_extra;
 import star.vector;
@@ -57,20 +58,15 @@ LargeCharPlateWidget::create(GuiContext& context, WidgetCallbackFunc mainCallbac
         return std::unexpected(std::move(config.error()));
     widget->config_ = *config;
     widget->set_callback(std::move(mainCallback));
-    for (auto [key, target] :
-         {std::pair{"backingImage", &LargeCharPlateWidget::playerPlate_},
-          std::pair{"playerHover", &LargeCharPlateWidget::playerPlateHover_},
-          std::pair{"noPlayer", &LargeCharPlateWidget::noPlayerPlate_},
-          std::pair{"noPlayerHover", &LargeCharPlateWidget::noPlayerPlateHover_}}) {
-        auto image = config->get<String>(String(std::string_view(key)));
-        if (!image)
-            return std::unexpected(std::move(image.error()));
-        (*widget).*target = std::move(*image);
-    }
-    auto portraitOffset = offset_field(*config, "portraitOffset");
-    if (!portraitOffset)
-        return std::unexpected(std::move(portraitOffset.error()));
-    widget->portraitOffset_ = *portraitOffset;
+    using json_fields::read_required;
+    static constexpr auto PLATES = json_read_schema(
+        read_required("backingImage", &LargeCharPlateWidget::playerPlate_),
+        read_required("playerHover", &LargeCharPlateWidget::playerPlateHover_),
+        read_required("noPlayer", &LargeCharPlateWidget::noPlayerPlate_),
+        read_required("noPlayerHover", &LargeCharPlateWidget::noPlayerPlateHover_),
+        read_required("portraitOffset", &LargeCharPlateWidget::portraitOffset_));
+    if (auto read = PLATES.read_into(*config, *widget); !read)
+        return std::unexpected(std::move(read.error()));
     auto scale = config->get<float>("portraitScale");
     if (!scale)
         return std::unexpected(std::move(scale.error()));
@@ -78,24 +74,20 @@ LargeCharPlateWidget::create(GuiContext& context, WidgetCallbackFunc mainCallbac
     if (!portrait)
         return std::unexpected(std::move(portrait.error()));
     widget->portrait_ = std::move(*portrait);
-    widget->portrait_->set_position(*portraitOffset);
+    widget->portrait_->set_position(widget->portraitOffset_);
     if (auto portraitChild = widget->add_child("portrait", widget->portrait_); !portraitChild)
         return std::unexpected(std::move(portraitChild.error()));
 
-    auto createText = config->get<String>("noPlayerText");
-    if (!createText)
-        return std::unexpected(std::move(createText.error()));
-    widget->createCharText_ = std::move(*createText);
-    for (auto [key, target] :
-         {std::pair{"textColor", &LargeCharPlateWidget::regularTextColor_},
-          std::pair{"textColorDisabled", &LargeCharPlateWidget::disabledTextColor_},
-          std::pair{"noPlayerTextColor", &LargeCharPlateWidget::createCharTextColor_}}) {
-        auto color = json_detail::require_field(*config, String(std::string_view(key)))
-                         .and_then([](auto field) { return json_decode<Vec3B>(field.get()); });
-        if (!color)
-            return std::unexpected(std::move(color.error()));
-        (*widget).*target = Color::rgb(*color);
-    }
+    constexpr auto rgb = [](Json const& value) {
+        return json_decode<Vec3B>(value).transform([](Vec3B color) { return Color::rgb(color); });
+    };
+    static constexpr auto LABELS = json_read_schema(
+        read_required("noPlayerText", &LargeCharPlateWidget::createCharText_),
+        read_required("textColor", &LargeCharPlateWidget::regularTextColor_, rgb),
+        read_required("textColorDisabled", &LargeCharPlateWidget::disabledTextColor_, rgb),
+        read_required("noPlayerTextColor", &LargeCharPlateWidget::createCharTextColor_, rgb));
+    if (auto read = LABELS.read_into(*config, *widget); !read)
+        return std::unexpected(std::move(read.error()));
 
     auto makeLabel =
         [&](String const& childName, String text, String const& offsetKey, String const& hKey,

@@ -7,6 +7,7 @@ import star.data_stream;
 import star.data_stream_devices;
 import star.format;
 import star.json;
+import star.json_schema;
 import star.host_address;
 import star.list;
 import star.logging;
@@ -40,15 +41,19 @@ ServerQueryThread::create(UniverseServer& universe, HostAddressWithPort const& b
     auto configuration = universe.root().configuration();
     if (!configuration)
         return std::unexpected(std::move(configuration.error()));
-    auto count = (*configuration)->get("maxPlayers").and_then(&Json::as<std::uint64_t>);
-    if (!count)
-        return std::unexpected(std::move(count.error()));
-    auto text = (*configuration)->get("serverName").and_then(&Json::as<String>);
-    if (!text)
-        return std::unexpected(std::move(text.error()));
+    struct QuerySettings {
+        std::uint64_t maxPlayers;
+        String serverName;
+    } settings;
+    static constexpr auto spec = json_read_schema(
+        json_fields::read_required("maxPlayers", &QuerySettings::maxPlayers),
+        json_fields::read_required("serverName", &QuerySettings::serverName));
+    if (auto read = spec.read_into((*configuration)->current_configuration(), settings); !read)
+        return std::unexpected(std::move(read.error()));
     return std::unique_ptr<ServerQueryThread>(
-        new ServerQueryThread(universe, std::move(*server), server_query::player_count(*count),
-                              std::move(*text)));
+        new ServerQueryThread(universe, std::move(*server),
+                              server_query::player_count(settings.maxPlayers),
+                              std::move(settings.serverName)));
 }
 
 ServerQueryThread::ServerQueryThread(UniverseServer& universe, std::unique_ptr<UdpServer> server,

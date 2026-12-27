@@ -4,6 +4,7 @@ import star.text_formatter;
 import star.string;
 import star.format;
 import star.json;
+import star.json_schema;
 import star.vector;
 import star.celestial_coordinate;
 import star.ordered_map;
@@ -82,6 +83,15 @@ std::expected<CelestialCoordinate, StarException> parse_coordinate(String const&
 
 }  // namespace
 
+constexpr auto CelestialCoordinate::disk_schema_() {
+    constexpr auto orbit = json_fields::converted(celestial_integer<>, [](int n) { return Json(n); });
+    return json_schema(
+        json_fields::required("location", &CelestialCoordinate::location_,
+                              json_fields::converted(celestial_integer_vector<3>, json_from_vec3i)),
+        json_fields::defaulted("planet", &CelestialCoordinate::planetaryOrbitNumber_, 0, orbit),
+        json_fields::defaulted("satellite", &CelestialCoordinate::satelliteOrbitNumber_, 0, orbit));
+}
+
 std::expected<CelestialCoordinate, StarException> CelestialCoordinate::create(Json const& value) {
     if (value.is_null())
         return CelestialCoordinate();
@@ -101,26 +111,12 @@ std::expected<CelestialCoordinate, StarException> CelestialCoordinate::create(Js
         return std::unexpected(CelestialException(
             Star::format("Improper celestial coordinate type {}", value.type_name())));
 
-    auto position = value.get("location").and_then(celestial_integer_vector<3>);
-    if (!position)
-        return std::unexpected(std::move(position.error()));
-    auto orbit = [&](String const& key) -> std::expected<int, StarException> {
-        auto field = value.find(key);
-        if (!field)
-            return std::unexpected(std::move(field.error()));
-        if (!*field || (*field)->get().is_null())
-            return 0;
-        return celestial_integer((*field)->get());
-    };
-    auto planet = orbit("planet");
-    if (!planet)
-        return std::unexpected(std::move(planet.error()));
-    auto satellite = orbit("satellite");
-    if (!satellite)
-        return std::unexpected(std::move(satellite.error()));
-    if (!valid_orbits(*planet, *satellite))
+    CelestialCoordinate result;
+    if (auto read = disk_schema_().read_into(value, result); !read)
+        return std::unexpected(std::move(read.error()));
+    if (!valid_orbits(result.planetaryOrbitNumber_, result.satelliteOrbitNumber_))
         return std::unexpected(CelestialException("Invalid celestial coordinate hierarchy"));
-    return CelestialCoordinate(*position, *planet, *satellite);
+    return result;
 }
 
 bool CelestialCoordinate::is_null() const {
@@ -192,13 +188,7 @@ CelestialCoordinate::child(int orbitNumber) const {
 }
 
 Json CelestialCoordinate::to_json() const {
-    if (is_null()) {
-        return Json();
-    } else {
-        return JsonObject{{"location", json_from_vec3i(location_)},
-                          {"planet", planetaryOrbitNumber_},
-                          {"satellite", satelliteOrbitNumber_}};
-    }
+    return is_null() ? Json() : disk_schema_().encode_infallible(*this);
 }
 
 String CelestialCoordinate::id() const {

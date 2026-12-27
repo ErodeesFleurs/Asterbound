@@ -1,6 +1,7 @@
 #include <cstdio>
 import std;
 import star.json;
+import star.json_schema;
 import star.native_runtime;
 import star.file;
 import star.logging;
@@ -56,13 +57,16 @@ repair_tileset(Json tileset, String const& mapPath, String const& tilesetPath) {
         return std::unexpected(std::move(external.error()));
     if (*external)
         return std::optional<Json>{};
-    auto firstGid = tileset.get<std::uint64_t>("firstgid");
-    if (!firstGid)
-        return std::unexpected(std::move(firstGid.error()));
-    auto tilesetName = tileset.get<String>("name");
-    if (!tilesetName)
-        return std::unexpected(std::move(tilesetName.error()));
-    String filename = File::relative_to(tilesetPath, *tilesetName + ".json");
+    struct Embedded {
+        std::uint64_t firstGid;
+        String name;
+    } record;
+    using namespace json_fields;
+    constexpr auto schema = json_read_schema(read_required("firstgid", &Embedded::firstGid),
+                                             read_required("name", &Embedded::name));
+    if (auto read = schema.read_into(tileset, record); !read)
+        return std::unexpected(std::move(read.error()));
+    String filename = File::relative_to(tilesetPath, record.name + ".json");
     auto exists = File::exists(filename);
     if (!exists)
         return std::unexpected(std::move(exists.error()));
@@ -73,7 +77,7 @@ repair_tileset(Json tileset, String const& mapPath, String const& tilesetPath) {
     if (!relativePath)
         return std::unexpected(std::move(relativePath.error()));
     return std::optional<Json>{
-        JsonObject{{"firstgid", *firstGid}, {"source", std::move(*relativePath)}}};
+        JsonObject{{"firstgid", record.firstGid}, {"source", std::move(*relativePath)}}};
 }
 
 [[nodiscard]]

@@ -5,63 +5,62 @@ import star.set;
 import star.json;
 import star.json_codec;
 import star.json_extra;
+import star.json_schema;
 
 import star.player_log;
 
 namespace Star {
 
+auto PlayerLog::save_fields_() {
+    using namespace json_fields;
+    constexpr auto deaths = converted(
+        [](Json const& value) -> std::expected<std::int64_t, StarException> {
+            auto count = value.exact_int();
+            if (!count || *count < 0)
+                return std::unexpected(
+                    JsonException("deathCount must be a nonnegative signed 64-bit integer"));
+            return *count;
+        },
+        [](std::int64_t count) { return Json(count); });
+    constexpr auto strings = converted(json_decode<StringSet>, json_from_string_set);
+    constexpr auto collections = converted(
+        [](Json const& value) -> std::expected<StringMap<StringSet>, StarException> {
+            auto entries = value.iterate_object();
+            if (!entries)
+                return std::unexpected(std::move(entries.error()));
+            StringMap<StringSet> result;
+            for (auto const& [name, items] : *entries) {
+                auto ids = json_decode<StringSet>(items);
+                if (!ids)
+                    return std::unexpected(std::move(ids.error()));
+                result.try_emplace(name, std::move(*ids));
+            }
+            return result;
+        },
+        [](StringMap<StringSet> const& values) {
+            JsonObject result;
+            for (auto const& [name, entries] : values)
+                result.emplace(name, json_from_string_set(entries));
+            return Json(std::move(result));
+        });
+    return json_schema(required("deathCount", &PlayerLog::deathCount_, deaths),
+                       required("playTime", &PlayerLog::playTime_),
+                       required("introComplete", &PlayerLog::introComplete_),
+                       required("scannedObjects", &PlayerLog::scannedObjects_, strings),
+                       required("radioMessages", &PlayerLog::radioMessages_, strings),
+                       required("cinematics", &PlayerLog::cinematics_, strings),
+                       required("collections", &PlayerLog::collections_, collections));
+}
+
 std::expected<PlayerLog, StarException> PlayerLog::create(Json const& json) {
     PlayerLog log;
-    auto count = json.get("deathCount");
-    if (!count)
-        return std::unexpected(std::move(count.error()));
-    auto deaths = count->exact_int();
-    if (!deaths || *deaths < 0)
-        return std::unexpected(
-            JsonException("deathCount must be a nonnegative signed 64-bit integer"));
-    log.deathCount_ = *deaths;
-    auto playTime = json.get<double>("playTime");
-    if (!playTime)
-        return std::unexpected(std::move(playTime.error()));
-    log.playTime_ = *playTime;
-    auto introComplete = json.get<bool>("introComplete");
-    if (!introComplete)
-        return std::unexpected(std::move(introComplete.error()));
-    log.introComplete_ = *introComplete;
-    for (auto const& field :
-         {std::pair{std::string_view{"scannedObjects"}, std::ref(log.scannedObjects_)},
-          std::pair{std::string_view{"radioMessages"}, std::ref(log.radioMessages_)},
-          std::pair{std::string_view{"cinematics"}, std::ref(log.cinematics_)}}) {
-        auto strings = json.get(field.first).and_then(&Json::as<StringSet>);
-        if (!strings)
-            return std::unexpected(std::move(strings.error()));
-        field.second.get() = std::move(*strings);
-    }
-    auto collections =
-        json.get("collections").and_then([](Json const& value) { return value.iterate_object(); });
-    if (!collections)
-        return std::unexpected(std::move(collections.error()));
-    for (auto const& entry : *collections) {
-        auto strings = json_decode<StringSet>(entry.second);
-        if (!strings)
-            return std::unexpected(std::move(strings.error()));
-        log.collections_.try_emplace(entry.first, std::move(*strings));
-    }
+    if (auto read = save_fields_().read_into(json, log); !read)
+        return std::unexpected(std::move(read.error()));
     return log;
 }
 
 Json PlayerLog::to_json() const {
-    JsonObject collections;
-    for (auto const& [name, entries] : collections_)
-        collections.emplace(name, json_from_string_set(entries));
-
-    return JsonObject{{"deathCount", deathCount_},
-                      {"playTime", playTime_},
-                      {"introComplete", introComplete_},
-                      {"scannedObjects", json_from_string_set(scannedObjects_)},
-                      {"radioMessages", json_from_string_set(radioMessages_)},
-                      {"cinematics", json_from_string_set(cinematics_)},
-                      {"collections", std::move(collections)}};
+    return save_fields_().encode_infallible(*this);
 }
 
 std::int64_t PlayerLog::death_count() const {

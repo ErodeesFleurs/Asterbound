@@ -36,6 +36,41 @@ import star.versioning_database;
 using namespace Star;
 
 namespace {
+const GameTestRegistration CHUNK_KEYS(
+    "CelestialDatabase", "DiskLocationsReplaceButOrbitCollisionsFail", [](GameTest&) {
+        Json const location = JsonArray{1, 2, 3};
+        Json const parameters = JsonObject{{"coordinate", Json()},
+                                           {"seed", 37},
+                                           {"name", "station"},
+                                           {"parameters", Json()},
+                                           {"visitableParameters", Json()}};
+        Json const moon = JsonArray{2, parameters};
+        auto planet = [&](JsonArray satellites) {
+            return Json(JsonArray{1, JsonObject{{"parameters", parameters},
+                                                {"satellites", std::move(satellites)}}});
+        };
+        auto chunk = [&](JsonArray systems) {
+            return Json(JsonObject{{"chunkIndex", JsonArray{-1, 2}},
+                                   {"constellations", JsonArray{}},
+                                   {"systemParameters", JsonArray{}},
+                                   {"systemObjects", std::move(systems)}});
+        };
+        Json const empty = JsonArray{location, JsonArray{}};
+        Json const occupied = JsonArray{location, JsonArray{planet({moon})}};
+        auto loaded = CelestialChunk::create(chunk({empty, occupied}));
+        ASSERT_TRUE(loaded) << loaded.error().what();
+        EXPECT_TRUE(loaded->persistent);
+        auto stored = loaded->to_json();
+        ASSERT_TRUE(stored) << stored.error().what();
+        EXPECT_EQ(*stored, chunk({occupied}));
+        EXPECT_FALSE(CelestialChunk::create(
+            chunk({JsonArray{location, JsonArray{planet({}), planet({moon})}}})));
+        EXPECT_FALSE(CelestialChunk::create(
+            chunk({JsonArray{location, JsonArray{planet({moon, moon})}}})));
+        EXPECT_FALSE(CelestialChunk::create(
+            chunk({JsonArray{location, JsonArray{planet({JsonArray{2.5, parameters}})}}})));
+    });
+
 const GameTestRegistration
     PERSISTENCE("CelestialDatabase", "PublishesPersistenceOnlyWithBackingStorage",
                 [](GameTest& fixture) {

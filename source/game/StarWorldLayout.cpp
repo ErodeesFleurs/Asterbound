@@ -96,7 +96,7 @@ auto layout_array(Json const& store, String const& field) {
 
 template <std::integral Integer>
 std::expected<Integer, StarException>
-layout_integer(Json const& value, String const& field,
+layout_integer(Json const& value, std::string_view field,
                Integer minimum = std::numeric_limits<Integer>::min(),
                Integer maximum = std::numeric_limits<Integer>::max()) {
     auto number = value.exact_int();
@@ -109,81 +109,53 @@ layout_integer(Json const& value, String const& field,
 
 std::expected<WorldRegion, StarException> read_world_region(Json const& store, BiomeIndex maxBiome,
                                                             TerrainSelectorIndex maxSelector) {
-    WorldRegion result;
-    auto readInteger = [&]<std::integral Integer>(String const& name, Integer& field,
-                                                  Integer maximum =
-                                                      std::numeric_limits<Integer>::max())
-        -> std::expected<void, StarException> {
-        auto value = json_detail::require_field(store, name).and_then([&](auto encoded) {
-            return layout_integer<Integer>(encoded.get(), name, std::numeric_limits<Integer>::min(),
-                                           maximum);
+    using namespace json_fields;
+    struct Catalog {
+        BiomeIndex biome;
+        TerrainSelectorIndex selector;
+    } limits{maxBiome, maxSelector};
+
+    constexpr auto catalogIndex = []<typename Index>(std::string_view key, Index WorldRegion::* field,
+                                                     Index Catalog::* limit) {
+        return read_required(key, field, [key, limit](Json const& value, Catalog const& catalog) {
+            return layout_integer<Index>(value, key, std::numeric_limits<Index>::min(),
+                                         catalog.*limit);
         });
-        if (!value)
-            return std::unexpected(std::move(value.error()));
-        field = *value;
-        return {};
     };
-    if (auto read = readInteger("terrainSelectorIndex", result.terrainSelectorIndex, maxSelector);
-        !read)
-        return std::unexpected(std::move(read.error()));
-    if (auto read = readInteger("foregroundCaveSelectorIndex", result.foregroundCaveSelectorIndex,
-                                maxSelector);
-        !read)
-        return std::unexpected(std::move(read.error()));
-    if (auto read = readInteger("backgroundCaveSelectorIndex", result.backgroundCaveSelectorIndex,
-                                maxSelector);
-        !read)
-        return std::unexpected(std::move(read.error()));
-    if (auto read = readInteger("blockBiomeIndex", result.blockBiomeIndex, maxBiome); !read)
-        return std::unexpected(std::move(read.error()));
-    if (auto read = readInteger("environmentBiomeIndex", result.environmentBiomeIndex, maxBiome);
-        !read)
-        return std::unexpected(std::move(read.error()));
-
-    auto& liquids = result.regionLiquids;
-    if (auto read = readInteger("caveLiquid", liquids.caveLiquid); !read)
-        return std::unexpected(std::move(read.error()));
-    auto caveDensity = store.get<float>("caveLiquidSeedDensity");
-    if (!caveDensity)
-        return std::unexpected(std::move(caveDensity.error()));
-    liquids.caveLiquidSeedDensity = *caveDensity;
-    if (auto read = readInteger("oceanLiquid", liquids.oceanLiquid); !read)
-        return std::unexpected(std::move(read.error()));
-    if (auto read = readInteger("oceanLiquidLevel", liquids.oceanLiquidLevel); !read)
-        return std::unexpected(std::move(read.error()));
-    auto encloseLiquids = store.get<bool>("encloseLiquids");
-    if (!encloseLiquids)
-        return std::unexpected(std::move(encloseLiquids.error()));
-    liquids.encloseLiquids = *encloseLiquids;
-    auto fillMicrodungeons = store.get<bool>("fillMicrodungeons");
-    if (!fillMicrodungeons)
-        return std::unexpected(std::move(fillMicrodungeons.error()));
-    liquids.fillMicrodungeons = *fillMicrodungeons;
-
-    auto readSelectors =
-        [&](String const& field,
-            List<TerrainSelectorIndex>& selectors) -> std::expected<void, StarException> {
-        auto entries = layout_array(store, field);
-        if (!entries)
-            return std::unexpected(std::move(entries.error()));
-        selectors.reserve(entries->get().size());
-        for (auto const& entry : entries->get()) {
-            auto index = layout_integer(entry, field, NULL_TERRAIN_SELECTOR_INDEX, maxSelector);
-            if (!index)
-                return std::unexpected(std::move(index.error()));
-            selectors.push_back(*index);
-        }
-        return {};
+    constexpr auto liquidInteger = []<typename Integer>(std::string_view key,
+                                                        Integer WorldRegionLiquids::* field) consteval {
+        return read_required(key, member_path(&WorldRegion::regionLiquids, field),
+                             [key](Json const& value) { return layout_integer<Integer>(value, key); });
     };
-    if (auto read = readSelectors("subBlockSelectorIndexes", result.subBlockSelectorIndexes); !read)
-        return std::unexpected(std::move(read.error()));
-    if (auto read =
-            readSelectors("foregroundOreSelectorIndexes", result.foregroundOreSelectorIndexes);
-        !read)
-        return std::unexpected(std::move(read.error()));
-    if (auto read =
-            readSelectors("backgroundOreSelectorIndexes", result.backgroundOreSelectorIndexes);
-        !read)
+    constexpr auto selectors = [](std::string_view key, List<TerrainSelectorIndex> WorldRegion::* field) {
+        return read_required(key, field, [key](Json const& value, Catalog const& catalog) {
+            return json_to_list<TerrainSelectorIndex>(value, [&](Json const& entry) {
+                return layout_integer(entry, key, NULL_TERRAIN_SELECTOR_INDEX, catalog.selector);
+            });
+        });
+    };
+    constexpr auto fields = json_read_schema(
+        catalogIndex("terrainSelectorIndex", &WorldRegion::terrainSelectorIndex, &Catalog::selector),
+        catalogIndex("foregroundCaveSelectorIndex", &WorldRegion::foregroundCaveSelectorIndex,
+                     &Catalog::selector),
+        catalogIndex("backgroundCaveSelectorIndex", &WorldRegion::backgroundCaveSelectorIndex,
+                     &Catalog::selector),
+        catalogIndex("blockBiomeIndex", &WorldRegion::blockBiomeIndex, &Catalog::biome),
+        catalogIndex("environmentBiomeIndex", &WorldRegion::environmentBiomeIndex, &Catalog::biome),
+        liquidInteger("caveLiquid", &WorldRegionLiquids::caveLiquid),
+        read_required("caveLiquidSeedDensity", member_path(&WorldRegion::regionLiquids,
+                                                          &WorldRegionLiquids::caveLiquidSeedDensity)),
+        liquidInteger("oceanLiquid", &WorldRegionLiquids::oceanLiquid),
+        liquidInteger("oceanLiquidLevel", &WorldRegionLiquids::oceanLiquidLevel),
+        read_required("encloseLiquids",
+                      member_path(&WorldRegion::regionLiquids, &WorldRegionLiquids::encloseLiquids)),
+        read_required("fillMicrodungeons",
+                      member_path(&WorldRegion::regionLiquids, &WorldRegionLiquids::fillMicrodungeons)),
+        selectors("subBlockSelectorIndexes", &WorldRegion::subBlockSelectorIndexes),
+        selectors("foregroundOreSelectorIndexes", &WorldRegion::foregroundOreSelectorIndexes),
+        selectors("backgroundOreSelectorIndexes", &WorldRegion::backgroundOreSelectorIndexes));
+    WorldRegion result;
+    if (auto read = fields.read_into(store, result, limits); !read)
         return std::unexpected(std::move(read.error()));
     return result;
 }
@@ -630,38 +602,13 @@ std::expected<std::shared_ptr<WorldLayout>, StarException> WorldLayout::create(R
             layer.cells.push_back(layer.cells[0]);
         result->layers_.push_back(std::move(layer));
     }
-    auto storedRegionBlending = store.get<float>("regionBlending");
-    if (!storedRegionBlending)
-        return std::unexpected(std::move(storedRegionBlending.error()));
-    result->regionBlending_ = std::move((*storedRegionBlending));
-    auto resultmBlockNoiseJson = store.opt("blockNoise");
-    if (!resultmBlockNoiseJson)
-        return std::unexpected(std::move(resultmBlockNoiseJson.error()));
-    if (*resultmBlockNoiseJson) {
-        auto value = BlockNoise::create(**resultmBlockNoiseJson);
-        if (!value)
-            return std::unexpected(std::move(value.error()));
-        result->blockNoise_ = std::move(*value);
-    }
-    auto resultmBlendNoiseJson = store.opt("blendNoise");
-    if (!resultmBlendNoiseJson)
-        return std::unexpected(std::move(resultmBlendNoiseJson.error()));
-    if (*resultmBlendNoiseJson) {
-        auto value = PerlinF::create(**resultmBlendNoiseJson);
-        if (!value)
-            return std::unexpected(std::move(value.error()));
-        result->blendNoise_ = std::move(*value);
-    }
-    auto searchRegions = layout_array(store, "playerStartSearchRegions");
-    if (!searchRegions)
-        return std::unexpected(std::move(searchRegions.error()));
-    result->playerStartSearchRegions_.reserve(searchRegions->get().size());
-    for (auto const& region : searchRegions->get()) {
-        auto rect = region.as<RectI>();
-        if (!rect)
-            return std::unexpected(std::move(rect.error()));
-        result->playerStartSearchRegions_.push_back(*rect);
-    }
+    constexpr auto fields = json_read_schema(
+        json_fields::read_required("regionBlending", &WorldLayout::regionBlending_),
+        json_fields::read_optional("blockNoise", &WorldLayout::blockNoise_, BlockNoise::create),
+        json_fields::read_optional("blendNoise", &WorldLayout::blendNoise_, PERLIN_CODEC.decode),
+        json_fields::read_required("playerStartSearchRegions", &WorldLayout::playerStartSearchRegions_));
+    if (auto read = fields.read_into(store, *result); !read)
+        return std::unexpected(std::move(read.error()));
     return result;
 }
 

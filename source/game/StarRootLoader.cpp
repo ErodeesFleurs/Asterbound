@@ -4,8 +4,8 @@ import star.bi_map;
 import star.file;
 import star.format;
 import star.json;
-import star.json_codec;
 import star.json_extra;
+import star.json_schema;
 import star.logging;
 import star.math_common;
 import star.option_parser;
@@ -99,135 +99,74 @@ concept boot_count =
     std::unsigned_integral<T> && !std::same_as<T, bool> && std::numeric_limits<T>::digits <= 64;
 
 template <boot_count T>
-std::expected<T, StarException> read_count(Json const& object, String const& key,
-                                           std::optional<T> fallback = {}) {
-    auto field = object.find(key);
-    if (!field)
-        return std::unexpected(std::move(field.error()).with_context(key.utf8()));
-    if (*field && !(*field)->get().is_null()) {
-        auto const& value = (*field)->get();
-        if (value.type() == Json::Type::Int) {
-            auto integer = *value.as<std::int64_t>();
-            if (std::in_range<T>(integer))
-                return static_cast<T>(integer);
-        } else if (value.type() == Json::Type::Float) {
-            auto number = *value.as<double>();
-            // An exclusive power of two stays exact even when max(T) rounds up as a double.
-            if (is_finite(number) && number >= 0 &&
-                number < std::ldexp(1.0, std::numeric_limits<T>::digits) &&
-                number == std::trunc(number))
-                return static_cast<T>(number);
-        }
-    } else if (fallback) {
-        return *fallback;
+std::expected<T, StarException> read_count(Json const& value) {
+    if (value.type() == Json::Type::Int) {
+        auto integer = *value.as<std::int64_t>();
+        if (std::in_range<T>(integer))
+            return static_cast<T>(integer);
+    } else if (value.type() == Json::Type::Float) {
+        auto number = *value.as<double>();
+        // An exclusive power of two stays exact even when max(T) rounds up as a double.
+        if (is_finite(number) && number >= 0 &&
+            number < std::ldexp(1.0, std::numeric_limits<T>::digits) &&
+            number == std::trunc(number))
+            return static_cast<T>(number);
     }
-    return std::unexpected(JsonException::format("{} must be a whole number between 0 and {}", key,
+    return std::unexpected(JsonException::format("Expected a whole number between 0 and {}",
                                                  std::numeric_limits<T>::max()));
 }
 
-std::expected<float, StarException> read_seconds(Json const& object, String const& key) {
-    auto number = object.get<double>(key);
+std::expected<float, StarException> read_seconds(Json const& value) {
+    auto number = value.as<double>();
     if (!number)
-        return std::unexpected(std::move(number.error()).with_context(key.utf8()));
+        return std::unexpected(std::move(number.error()));
     if (!is_finite(*number) || std::abs(*number) > std::numeric_limits<float>::max())
-        return std::unexpected(JsonException::format("{} exceeds the finite float range", key));
+        return std::unexpected(JsonException("Value exceeds the finite float range"));
     return static_cast<float>(*number);
 }
 
-std::expected<StringList, StarException> read_string_list(Json const& object, String const& key,
-                                                          bool required) {
-    auto field = object.find(key);
-    if (!field)
-        return std::unexpected(std::move(field.error()).with_context(key.utf8()));
-    if (!*field) {
-        if (required)
-            return std::unexpected(JsonException::format("Missing {}", key));
-        return StringList{};
-    }
-    auto list = json_decode<StringList>((*field)->get());
-    if (!list)
-        return std::unexpected(std::move(list.error()).with_context(key.utf8()));
-    return list;
-}
-
-std::expected<ResourceBudget, StarException> decode_budget(Json const& settings) {
-    auto limits = settings.get("budget", JsonObject{});
-    if (!limits)
-        return std::unexpected(std::move(limits.error()));
-    if (!limits->is_type(Json::Type::Object))
+std::expected<ResourceBudget, StarException> decode_budget(Json const& limits) {
+    if (!limits.is_type(Json::Type::Object))
         return std::unexpected(JsonException("budget must be an object"));
+    using B = ResourceBudget;
+    constexpr auto limit = []<typename T>(std::string_view key, T B::* member) {
+        return json_fields::read_defaulted(key, member, B{}.*member, read_count<T>);
+    };
+    static constexpr auto spec = json_read_schema(
+        limit("rawBytes", &B::rawBytes), limit("jsonBytes", &B::jsonBytes),
+        limit("imageBytes", &B::imageBytes), limit("audioBytes", &B::audioBytes),
+        limit("fontBytes", &B::fontBytes), limit("textureBytes", &B::textureBytes),
+        limit("glyphBytes", &B::glyphBytes), limit("atlasBytes", &B::atlasBytes),
+        limit("retirePerFrame", &B::retirePerFrame));
     ResourceBudget result;
-    for (auto const& [key, field] : {std::pair{String("rawBytes"), std::ref(result.rawBytes)},
-                                     {"jsonBytes", std::ref(result.jsonBytes)},
-                                     {"imageBytes", std::ref(result.imageBytes)},
-                                     {"audioBytes", std::ref(result.audioBytes)},
-                                     {"fontBytes", std::ref(result.fontBytes)},
-                                     {"textureBytes", std::ref(result.textureBytes)},
-                                     {"glyphBytes", std::ref(result.glyphBytes)},
-                                     {"atlasBytes", std::ref(result.atlasBytes)}}) {
-        auto value = read_count<std::uint64_t>(*limits, key, field.get());
-        if (!value)
-            return std::unexpected(std::move(value.error()));
-        field.get() = *value;
-    }
-    auto retire = read_count<std::size_t>(*limits, "retirePerFrame", result.retirePerFrame);
-    if (!retire)
-        return std::unexpected(std::move(retire.error()));
-    if (!*retire)
+    if (auto read = spec.read_into(limits, result); !read)
+        return std::unexpected(std::move(read.error()));
+    if (!result.retirePerFrame)
         return std::unexpected(JsonException("retirePerFrame must be positive"));
-    result.retirePerFrame = *retire;
     return result;
 }
 
 std::expected<Assets::Settings, StarException> decode_assets_settings(Json const& settings) {
-    auto ttl = read_seconds(settings, "assetTimeToLive");
-    if (!ttl)
-        return std::unexpected(std::move(ttl.error()));
-    auto referenceTtl = read_seconds(settings, "referenceImageTimeToLive");
-    if (!referenceTtl)
-        return std::unexpected(std::move(referenceTtl.error()));
-    auto budget = read_count<std::uint64_t>(settings, "referenceImagePixelBudget");
-    if (!budget)
-        return std::unexpected(std::move(budget.error()));
-    auto decompress = read_seconds(settings, "audioDecompressLimit");
-    if (!decompress)
-        return std::unexpected(std::move(decompress.error()));
-    auto workers = read_count<unsigned>(settings, "workerPoolSize");
-    if (!workers)
-        return std::unexpected(std::move(workers.error()));
-    auto image = settings.opt<String>("missingImage");
-    if (!image)
-        return std::unexpected(std::move(image.error()).with_context("missingImage"));
-    auto audio = settings.opt<String>("missingAudio");
-    if (!audio)
-        return std::unexpected(std::move(audio.error()).with_context("missingAudio"));
-    auto paths = read_string_list(settings, "pathIgnore", true);
-    if (!paths)
-        return std::unexpected(std::move(paths.error()));
-    auto digests = read_string_list(settings, "digestIgnore", true);
-    if (!digests)
-        return std::unexpected(std::move(digests.error()));
-    auto limits = decode_budget(settings);
-    if (!limits)
-        return std::unexpected(std::move(limits.error()).with_context("budget"));
-    auto incremental = settings.get<bool>("incrementalDiscovery", true);
-    if (!incremental)
-        return std::unexpected(std::move(incremental.error()).with_context("incrementalDiscovery"));
-    auto automatic = settings.get<bool>("autoReload", false);
-    if (!automatic)
-        return std::unexpected(std::move(automatic.error()).with_context("autoReload"));
-    return Assets::Settings{.assetTimeToLive = *ttl,
-                            .audioDecompressLimit = *decompress,
-                            .workerPoolSize = *workers,
-                            .missingImage = std::move(*image),
-                            .missingAudio = std::move(*audio),
-                            .pathIgnore = std::move(*paths),
-                            .digestIgnore = std::move(*digests),
-                            .referenceImageTimeToLive = *referenceTtl,
-                            .referenceImagePixelBudget = *budget,
-                            .budget = *limits,
-                            .incrementalDiscovery = *incremental,
-                            .autoReload = *automatic};
+    using namespace json_fields;
+    using S = Assets::Settings;
+    static constexpr auto spec = json_read_schema(
+        read_required("assetTimeToLive", &S::assetTimeToLive, read_seconds),
+        read_required("referenceImageTimeToLive", &S::referenceImageTimeToLive, read_seconds),
+        read_required("referenceImagePixelBudget", &S::referenceImagePixelBudget,
+                      read_count<std::uint64_t>),
+        read_required("audioDecompressLimit", &S::audioDecompressLimit, read_seconds),
+        read_required("workerPoolSize", &S::workerPoolSize, read_count<unsigned>),
+        read_optional("missingImage", &S::missingImage),
+        read_optional("missingAudio", &S::missingAudio),
+        read_required("pathIgnore", &S::pathIgnore),
+        read_required("digestIgnore", &S::digestIgnore),
+        read_if_present("budget", &S::budget, decode_budget),
+        read_defaulted("incrementalDiscovery", &S::incrementalDiscovery, true),
+        read_defaulted("autoReload", &S::autoReload, false));
+    S result;
+    if (auto read = spec.read_into(settings, result); !read)
+        return std::unexpected(std::move(read.error()));
+    return result;
 }
 
 std::expected<Root::Settings, StarException>
@@ -240,43 +179,26 @@ decode_boot_settings(Json const& boot, RootLoader::Defaults const& defaults,
         json_merge(base_assets_settings(), defaults.additionalAssetsSettings, *extraAssets));
     if (!assets)
         return std::unexpected(std::move(assets.error()).with_context("assetsSettings"));
-    auto directories = read_string_list(boot, "assetDirectories", false);
-    if (!directories)
-        return std::unexpected(std::move(directories.error()));
-    auto sources = read_string_list(boot, "assetSources", false);
-    if (!sources)
-        return std::unexpected(std::move(sources.error()));
-    auto extraDefaults = boot.get("defaultConfiguration", {});
-    if (!extraDefaults)
-        return std::unexpected(
-            std::move(extraDefaults.error()).with_context("defaultConfiguration"));
-    auto storage = boot.get<String>("storageDirectory");
-    if (!storage)
-        return std::unexpected(std::move(storage.error()).with_context("storageDirectory"));
-    auto logDirectory = boot.opt<String>("logDirectory");
-    if (!logDirectory)
-        return std::unexpected(std::move(logDirectory.error()).with_context("logDirectory"));
-    Root::Settings result;
-    auto backups = read_count<unsigned>(boot, "logFileBackups", 10);
-    if (!backups)
-        return std::unexpected(std::move(backups.error()));
-    auto limit = read_count<std::uint64_t>(boot, "logFileSizeLimit", result.logFileSizeLimit);
-    if (!limit)
-        return std::unexpected(std::move(limit.error()));
-    auto ugc = boot.get<bool>("includeUGC", true);
-    if (!ugc)
-        return std::unexpected(std::move(ugc.error()).with_context("includeUGC"));
+    using namespace json_fields;
+    using S = Root::Settings;
+    static constexpr auto spec = json_read_schema(
+        read_if_present("assetDirectories", &S::assetDirectories),
+        read_if_present("assetSources", &S::assetSources),
+        read_if_present("defaultConfiguration", &S::defaultConfiguration),
+        read_required("storageDirectory", &S::storageDirectory),
+        read_optional("logDirectory", &S::logDirectory),
+        read_defaulted("logFileBackups", &S::logFileBackups, 10u, read_count<unsigned>),
+        read_defaulted("logFileSizeLimit", &S::logFileSizeLimit,
+                       [](S const& settings) { return settings.logFileSizeLimit; },
+                       read_count<std::uint64_t>),
+        read_defaulted("includeUGC", &S::includeUGC, true));
+    S result;
     result.assetsSettings = std::move(*assets);
-    result.assetDirectories = std::move(*directories);
-    result.assetSources = std::move(*sources);
+    if (auto read = spec.read_into(boot, result); !read)
+        return std::unexpected(std::move(read.error()));
     result.defaultConfiguration =
         json_merge(base_default_configuration(), defaults.additionalDefaultConfiguration,
-                   *extraDefaults);
-    result.storageDirectory = std::move(*storage);
-    result.logDirectory = std::move(*logDirectory);
-    result.logFileBackups = *backups;
-    result.logFileSizeLimit = *limit;
-    result.includeUGC = *ugc;
+                   result.defaultConfiguration);
     auto logfile = options.first_parameter("logfile");
     result.logFile = logfile ? logfile->get() : defaults.logFile;
     result.logLevel = defaults.logLevel;

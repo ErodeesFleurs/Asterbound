@@ -1,5 +1,5 @@
 import star.json;
-import star.json_codec;
+import star.json_schema;
 import star.vector;
 import star.json_extra;
 import star.thread;
@@ -39,16 +39,14 @@ std::expected<PlaceDungeonFlagAction, StarException> parse_flag_action(Json cons
     if (*actionType != "placeDungeon")
         return std::unexpected(
             StarException::format("Unsupported universe flag action type {}", *actionType));
-    auto dungeon = json.get<String>("dungeonId");
-    if (!dungeon)
-        return std::unexpected(std::move(dungeon.error()));
-    auto instance = json.get<String>("targetInstance");
-    if (!instance)
-        return std::unexpected(std::move(instance.error()));
-    auto position = json.get<Vec2I>("targetPosition");
-    if (!position)
-        return std::unexpected(std::move(position.error()));
-    return PlaceDungeonFlagAction{std::move(*dungeon), std::move(*instance), *position};
+    constexpr auto action = json_read_schema(
+        json_fields::read_required("dungeonId", &PlaceDungeonFlagAction::dungeonId),
+        json_fields::read_required("targetInstance", &PlaceDungeonFlagAction::targetInstance),
+        json_fields::read_required("targetPosition", &PlaceDungeonFlagAction::targetPosition));
+    PlaceDungeonFlagAction result;
+    if (auto read = action.read_into(json, result); !read)
+        return std::unexpected(std::move(read.error()));
+    return result;
 }
 
 constexpr char FLAG_CATALOG_PATH[] = "/universeflags.config";
@@ -97,16 +95,17 @@ UniverseSettings::create(Root& root) {
 }
 
 std::expected<UniverseSettings::Stored, StarException> UniverseSettings::decode(Json const& json) {
-    auto uuidText = json.get<String>("uuid");
-    if (!uuidText)
-        return std::unexpected(std::move(uuidText.error()));
-    auto uuid = Uuid::from_hex((*uuidText).utf8());
-    if (!uuid)
-        return std::unexpected(std::move(uuid.error()));
-    auto flags = json.get<StringSet>("flags");
-    if (!flags)
-        return std::unexpected(std::move(flags.error()));
-    return Stored{std::move(*uuid), std::move(*flags)};
+    constexpr auto settings = json_read_schema(
+        json_fields::read_required("uuid", &Stored::uuid, [](Json const& value) {
+            return value.string_ref().and_then([](auto text) {
+                return Uuid::from_hex(text.get().utf8());
+            });
+        }),
+        json_fields::read_required("flags", &Stored::flags));
+    Stored result{Uuid::nil(), {}};
+    if (auto read = settings.read_into(json, result); !read)
+        return std::unexpected(std::move(read.error()));
+    return result;
 }
 
 std::expected<std::shared_ptr<UniverseSettings>, StarException>

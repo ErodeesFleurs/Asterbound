@@ -4,6 +4,7 @@ import star.game_types;
 import star.bi_map;
 import star.json;
 import star.json_codec;
+import star.json_schema;
 import star.rect;
 import star.json_extra;
 import star.data_stream;
@@ -115,6 +116,47 @@ std::expected<Json, StarException> write_record(QuestCodec& codec, std::string_v
     return versioned->to_json();
 }
 
+constexpr auto ENTITY = json_schema(
+    json_fields::optional("uniqueId", &QuestEntity::uniqueId),
+    json_fields::optional("species", &QuestEntity::species),
+    json_fields::optional("gender", &QuestEntity::gender, json_fields::enum_codec<GENDER_NAMES>()));
+constexpr auto LOCATION = json_schema(
+    json_fields::optional("uniqueId", &QuestLocation::uniqueId),
+    json_fields::required("region", &QuestLocation::region));
+constexpr auto MONSTER_TYPE = json_schema(
+    json_fields::required("typeName", &QuestMonsterType::typeName),
+    json_fields::defaulted("parameters", &QuestMonsterType::parameters));
+constexpr auto NPC_TYPE = json_schema(
+    json_fields::required("species", &QuestNpcType::species),
+    json_fields::required("typeName", &QuestNpcType::typeName),
+    json_fields::defaulted("parameters", &QuestNpcType::parameters),
+    json_fields::optional("seed", &QuestNpcType::seed));
+constexpr auto PARAM = json_schema(
+    json_fields::optional("name", &QuestParam::name),
+    json_fields::optional("portrait", &QuestParam::portrait),
+    json_fields::optional("indicator", &QuestParam::indicator));
+constexpr auto QUEST_IDS = json_schema(
+    json_fields::required("questId", &QuestDescriptor::questId),
+    json_fields::required("templateId", &QuestDescriptor::templateId));
+constexpr auto ARC = json_schema(
+    json_fields::optional("stagehandUniqueId", &QuestArcDescriptor::stagehandUniqueId));
+
+template <typename T>
+std::expected<QuestParamDetail, StarException> read_detail(Json const& json, auto const& schema) {
+    QuestParamDetail detail(std::in_place_type<T>);
+    if (auto read = schema.read_into(json, std::get<T>(detail)); !read)
+        return std::unexpected(std::move(read.error()));
+    return detail;
+}
+
+std::expected<JsonObject, StarException> write_detail(String const& type, auto const& value,
+                                                       auto const& schema) {
+    JsonObject fields{{"type", type}};
+    if (auto write = schema.encode_into(fields, value); !write)
+        return std::unexpected(std::move(write.error()));
+    return fields;
+}
+
 std::expected<QuestParamDetail, StarException> read_param_detail(Json const& json,
                                                                  QuestCodec& codec) {
     auto type = json.get<String>("type");
@@ -154,54 +196,13 @@ std::expected<QuestParamDetail, StarException> read_param_detail(Json const& jso
             return std::unexpected(std::move(tag.error()));
         return QuestParamDetail(std::in_place_type<QuestItemTag>, std::move(*tag));
     } else if (*type == "entity") {
-        auto id = json.opt<String>("uniqueId");
-        if (!id)
-            return std::unexpected(std::move(id.error()));
-        auto species = json.opt<String>("species");
-        if (!species)
-            return std::unexpected(std::move(species.error()));
-        auto name = json.opt<String>("gender");
-        if (!name)
-            return std::unexpected(std::move(name.error()));
-        std::optional<Gender> gender;
-        if (*name) {
-            auto value = enum_value<GENDER_NAMES>(**name);
-            if (!value)
-                return std::unexpected(std::move(value.error()));
-            gender = *value;
-        }
-        return QuestParamDetail(QuestEntity{std::move(*id), std::move(*species), gender});
+        return read_detail<QuestEntity>(json, ENTITY);
     } else if (*type == "location") {
-        auto id = json.opt<String>("uniqueId");
-        if (!id)
-            return std::unexpected(std::move(id.error()));
-        auto region = json.get<RectF>("region");
-        if (!region)
-            return std::unexpected(std::move(region.error()));
-        return QuestParamDetail(QuestLocation{std::move(*id), *region});
+        return read_detail<QuestLocation>(json, LOCATION);
     } else if (*type == "monsterType") {
-        auto name = json.get<String>("typeName");
-        if (!name)
-            return std::unexpected(std::move(name.error()));
-        auto parameters = json.get<JsonObject>("parameters", {});
-        if (!parameters)
-            return std::unexpected(std::move(parameters.error()));
-        return QuestParamDetail(QuestMonsterType{std::move(*name), std::move(*parameters)});
+        return read_detail<QuestMonsterType>(json, MONSTER_TYPE);
     } else if (*type == "npcType") {
-        auto species = json.get<String>("species");
-        if (!species)
-            return std::unexpected(std::move(species.error()));
-        auto name = json.get<String>("typeName");
-        if (!name)
-            return std::unexpected(std::move(name.error()));
-        auto parameters = json.get<JsonObject>("parameters", {});
-        if (!parameters)
-            return std::unexpected(std::move(parameters.error()));
-        auto seed = json.opt<std::uint64_t>("seed");
-        if (!seed)
-            return std::unexpected(std::move(seed.error()));
-        return QuestParamDetail(
-            QuestNpcType{std::move(*species), std::move(*name), std::move(*parameters), *seed});
+        return read_detail<QuestNpcType>(json, NPC_TYPE);
     } else if (*type == "coordinate") {
         auto spec = json.get("coordinate");
         if (!spec)
@@ -222,17 +223,10 @@ std::expected<QuestParam, StarException> read_param(Json const& json, QuestCodec
     auto detail = read_param_detail(json, codec);
     if (!detail)
         return std::unexpected(std::move(detail.error()));
-    auto name = json.opt<String>("name");
-    if (!name)
-        return std::unexpected(std::move(name.error()));
-    auto portrait = json.opt("portrait");
-    if (!portrait)
-        return std::unexpected(std::move(portrait.error()));
-    auto indicator = json.opt<String>("indicator");
-    if (!indicator)
-        return std::unexpected(std::move(indicator.error()));
-    return QuestParam{std::move(*detail), std::move(*name), std::move(*portrait),
-                      std::move(*indicator)};
+    QuestParam param{std::move(*detail), {}, {}, {}};
+    if (auto read = PARAM.read_into(json, param); !read)
+        return std::unexpected(std::move(read.error()));
+    return param;
 }
 
 std::expected<JsonObject, StarException> write_param_detail(QuestParamDetail const& detail,
@@ -269,35 +263,13 @@ std::expected<JsonObject, StarException> write_param_detail(QuestParamDetail con
     } else if (std::holds_alternative<QuestItemTag>(detail)) {
         return JsonObject{{"type", "itemTag"}, {"tag", std::get<QuestItemTag>(detail)}};
     } else if (std::holds_alternative<QuestEntity>(detail)) {
-        auto const& entity = std::get<QuestEntity>(detail);
-        Json gender;
-        if (entity.gender) {
-            auto name = enum_name<GENDER_NAMES>(*entity.gender);
-            if (!name)
-                return std::unexpected(std::move(name.error()));
-            gender = String(*name);
-        }
-        return JsonObject{{"type", "entity"},
-                          {"uniqueId", json_from_optional(entity.uniqueId)},
-                          {"species", json_from_optional(entity.species)},
-                          {"gender", std::move(gender)}};
+        return write_detail("entity", std::get<QuestEntity>(detail), ENTITY);
     } else if (std::holds_alternative<QuestLocation>(detail)) {
-        auto const& location = std::get<QuestLocation>(detail);
-        return JsonObject{{"type", "location"},
-                          {"uniqueId", json_from_optional(location.uniqueId)},
-                          {"region", json_from_rectf(location.region)}};
+        return write_detail("location", std::get<QuestLocation>(detail), LOCATION);
     } else if (std::holds_alternative<QuestMonsterType>(detail)) {
-        auto const& monster = std::get<QuestMonsterType>(detail);
-        return JsonObject{{"type", "monsterType"},
-                          {"typeName", monster.typeName},
-                          {"parameters", monster.parameters}};
+        return write_detail("monsterType", std::get<QuestMonsterType>(detail), MONSTER_TYPE);
     } else if (std::holds_alternative<QuestNpcType>(detail)) {
-        auto const& npc = std::get<QuestNpcType>(detail);
-        return JsonObject{{"type", "npcType"},
-                          {"species", npc.species},
-                          {"typeName", npc.typeName},
-                          {"parameters", npc.parameters},
-                          {"seed", json_from_optional(npc.seed)}};
+        return write_detail("npcType", std::get<QuestNpcType>(detail), NPC_TYPE);
     } else if (std::holds_alternative<QuestCoordinate>(detail)) {
         return JsonObject{{"type", "coordinate"},
                           {"coordinate", std::get<QuestCoordinate>(detail).coordinate.to_json()}};
@@ -315,9 +287,14 @@ std::expected<Json, StarException> write_param(QuestParam const& param, QuestCod
     auto fields = write_param_detail(param.detail, codec);
     if (!fields)
         return std::unexpected(std::move(fields.error()));
-    fields->set("name", json_from_optional(param.name));
-    fields->set("portrait", json_from_optional(param.portrait));
-    fields->set("indicator", json_from_optional(param.indicator));
+    // A JSON detail carries the original envelope. Explicit metadata wins.
+    if (std::holds_alternative<QuestJson>(param.detail)) {
+        fields->set("name", json_from_optional(param.name));
+        fields->set("portrait", json_from_optional(param.portrait));
+        fields->set("indicator", json_from_optional(param.indicator));
+    } else if (auto write = PARAM.encode_into(*fields, param); !write) {
+        return std::unexpected(std::move(write.error()));
+    }
     return Json(std::move(*fields));
 }
 
@@ -336,12 +313,9 @@ std::expected<Json, StarException> write_params(StringMap<QuestParam> const& par
 
 std::expected<QuestDescriptor, StarException> read_quest_fields(Root& root, Json const& json,
                                                                 QuestCodec& codec) {
-    auto id = json.get<String>("questId");
-    if (!id)
-        return std::unexpected(std::move(id.error()));
-    auto templateId = json.get<String>("templateId");
-    if (!templateId)
-        return std::unexpected(std::move(templateId.error()));
+    QuestDescriptor quest{};
+    if (auto read = QUEST_IDS.read_into(json, quest); !read)
+        return std::unexpected(std::move(read.error()));
     auto params = json.get("parameters");
     if (!params)
         return std::unexpected(std::move(params.error()));
@@ -354,8 +328,9 @@ std::expected<QuestDescriptor, StarException> read_quest_fields(Root& root, Json
     if (!seed)
         return std::unexpected(std::move(seed.error()));
     codec.record_seed(!seed->has_value());
-    return QuestDescriptor{std::move(*id), std::move(*templateId), std::move(*parameters),
-                           seed->value_or(defaultSeed)};
+    quest.parameters = std::move(*parameters);
+    quest.seed = seed->value_or(defaultSeed);
+    return quest;
 }
 
 std::expected<QuestDescriptor, StarException> read_quest(Root& root, Json const& spec,
@@ -380,7 +355,9 @@ std::expected<Json, StarException> write_quest_fields(QuestDescriptor const& que
     auto params = write_params(quest.parameters, codec);
     if (!params)
         return params;
-    JsonObject fields{{"questId", quest.questId}, {"templateId", quest.templateId}};
+    JsonObject fields;
+    if (auto write = QUEST_IDS.encode_into(fields, quest); !write)
+        return std::unexpected(std::move(write.error()));
     fields.set("parameters", std::move(*params));
     fields.set("seed", quest.seed);
     return Json(std::move(fields));
@@ -393,10 +370,10 @@ read_arc_fields(Root& root, Json const& json, Json const& entries, QuestCodec& c
     });
     if (!quests)
         return std::unexpected(std::move(quests.error()));
-    auto id = json.opt<String>("stagehandUniqueId");
-    if (!id)
-        return std::unexpected(std::move(id.error()));
-    return QuestArcDescriptor{std::move(*quests), std::move(*id)};
+    QuestArcDescriptor arc{std::move(*quests), {}};
+    if (auto read = ARC.read_into(json, arc); !read)
+        return std::unexpected(std::move(read.error()));
+    return arc;
 }
 
 std::expected<QuestArcDescriptor, StarException> read_disk_arc(Root& root, Json const& spec,
@@ -419,7 +396,8 @@ std::expected<Json, StarException> write_arc_fields(QuestArcDescriptor const& ar
         return quests;
     JsonObject fields;
     fields.set("quests", std::move(*quests));
-    fields.set("stagehandUniqueId", json_from_optional(arc.stagehandUniqueId));
+    if (auto write = ARC.encode_into(fields, arc); !write)
+        return std::unexpected(std::move(write.error()));
     return Json(std::move(fields));
 }
 

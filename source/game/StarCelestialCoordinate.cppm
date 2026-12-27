@@ -150,6 +150,7 @@ public:
     friend std::expected<std::reference_wrapper<DataStream>, StarException>
     operator<<(DataStream& ds, CelestialCoordinate const& coordinate);
 private:
+    static constexpr auto disk_schema_();
     Vec3I location_;
     int planetaryOrbitNumber_;
     int satelliteOrbitNumber_;

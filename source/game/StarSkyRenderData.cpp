@@ -2,6 +2,7 @@ import star.format;
 import std;
 import star.json;
 import star.json_codec;
+import star.json_schema;
 import star.json_extra;
 import star.color;
 import star.sky_types;
@@ -19,24 +20,21 @@ std::expected<SkyRenderDefinition::BackOrbiterSettings, StarException> const&
 SkyRenderDefinition::back_orbiter_settings_() const {
     std::call_once(backOrbiterInit_, [this] {
         cachedBackOrbiterSettings_ = [this]() -> std::expected<BackOrbiterSettings, StarException> {
-            auto planetScale = settings.query<float>("satellite.planetScale");
-            if (!planetScale)
-                return std::unexpected(std::move(planetScale.error()));
-            auto moonScale = settings.query<float>("satellite.moonScale");
-            if (!moonScale)
-                return std::unexpected(std::move(moonScale.error()));
-            auto areaJson = settings.query("satellite.area");
-            if (!areaJson)
-                return std::unexpected(std::move(areaJson.error()));
-            auto area = areaJson->as<Vec2F>();
-            if (!area)
-                return std::unexpected(std::move(area.error()));
-
-            std::size_t layerCount =
-                parameters.nearbyPlanet ? parameters.nearbyPlanet->layers.size() : 0;
+            constexpr auto schema = json_read_schema(
+                json_fields::read_required("planetScale", &BackOrbiterSettings::planetScale),
+                json_fields::read_required("moonScale", &BackOrbiterSettings::moonScale),
+                json_fields::read_required("area", &BackOrbiterSettings::area));
+            BackOrbiterSettings result{};
+            auto satellite = settings.get("satellite");
+            if (!satellite)
+                return std::unexpected(std::move(satellite.error()));
+            if (auto read = schema.read_into(*satellite, result); !read)
+                return std::unexpected(std::move(read.error()).with_context("satellite"));
+            if (parameters.nearbyPlanet)
+                result.layerCount = parameters.nearbyPlanet->layers.size();
             for (auto const& moon : parameters.nearbyMoons)
-                layerCount += moon.layers.size();
-            return BackOrbiterSettings{*planetScale, *moonScale, *area, layerCount};
+                result.layerCount += moon.layers.size();
+            return result;
         }();
     });
     return cachedBackOrbiterSettings_;
@@ -84,41 +82,40 @@ SkyRenderDefinition::orbital_cloud_settings_() const {
             [this]() -> std::expected<OrbitalCloudSettings, StarException> {
             List<HorizonCloud> clouds;
             if (parameters.horizonClouds) {
-                auto countRange =
-                    settings.query("planetHorizon.cloudCount").and_then(&Json::as<Vec2I>);
-                if (!countRange)
-                    return std::unexpected(std::move(countRange.error()));
-                auto radiusRange =
-                    settings.query("planetHorizon.cloudRadius").and_then(&Json::as<Vec2F>);
-                if (!radiusRange)
-                    return std::unexpected(std::move(radiusRange.error()));
-                auto speedRange =
-                    settings.query("planetHorizon.cloudSpeed").and_then(&Json::as<Vec2F>);
-                if (!speedRange)
-                    return std::unexpected(std::move(speedRange.error()));
-                auto images =
-                    settings.query("planetHorizon.clouds").and_then(&Json::as<StringList>);
-                if (!images)
-                    return std::unexpected(std::move(images.error()));
+                struct CloudRanges {
+                    Vec2I count;
+                    Vec2F radius, speed;
+                    StringList images;
+                } ranges;
+                constexpr auto schema = json_read_schema(
+                    json_fields::read_required("cloudCount", &CloudRanges::count),
+                    json_fields::read_required("cloudRadius", &CloudRanges::radius),
+                    json_fields::read_required("cloudSpeed", &CloudRanges::speed),
+                    json_fields::read_required("clouds", &CloudRanges::images));
+                auto horizon = settings.get("planetHorizon");
+                if (!horizon)
+                    return std::unexpected(std::move(horizon.error()));
+                if (auto read = schema.read_into(*horizon, ranges); !read)
+                    return std::unexpected(std::move(read.error()).with_context("planetHorizon"));
 
                 // These keys and the iteration order are independent of the world seed.
-                auto cloudCount = static_random_i32_range((*countRange)[0], (*countRange)[1],
-                                                          "HorizonCloudCount");
+                auto cloudCount =
+                    static_random_i32_range(ranges.count[0], ranges.count[1], "HorizonCloudCount");
                 if (!cloudCount)
                     return std::unexpected(std::move(cloudCount.error()));
                 for (int i = 0; i < *cloudCount; ++i) {
-                    auto image = static_random_from(*images, i, "Cloud");
+                    auto image = static_random_from(ranges.images, i, "Cloud");
                     if (!image)
                         return std::unexpected(std::move(image.error()));
                     auto angle =
                         static_random_float_range(0, 2 * std::numbers::pi, i, "CloudStartAngle");
                     if (!angle)
                         return std::unexpected(std::move(angle.error()));
-                    auto speed = static_random_float_range((*speedRange)[0], (*speedRange)[1], i,
+                    auto speed = static_random_float_range(ranges.speed[0], ranges.speed[1], i,
                                                            "CloudSpeed");
                     if (!speed)
                         return std::unexpected(std::move(speed.error()));
-                    auto radius = static_random_float_range((*radiusRange)[0], (*radiusRange)[1], i,
+                    auto radius = static_random_float_range(ranges.radius[0], ranges.radius[1], i,
                                                             "CloudRadius");
                     if (!radius)
                         return std::unexpected(std::move(radius.error()));

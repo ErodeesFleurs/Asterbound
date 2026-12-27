@@ -105,6 +105,7 @@ private:
         HashMap<Uuid, MappedObject> mappedObjects;
         Set<OrbitBookmark> bookmarks;
 
+        static constexpr auto disk_schema();
         [[nodiscard]] static std::expected<SystemMap, StarException> from_json(Json const& json);
         [[nodiscard]] std::expected<Json, StarException> to_json() const;
         Json mapped_objects_json() const;
@@ -114,6 +115,7 @@ private:
         HashMap<Vec3I, SystemMap> systems;
         Set<TeleportBookmark> teleportBookmarks;
 
+        static constexpr auto disk_schema();
         [[nodiscard]] static std::expected<UniverseMap, StarException> from_json(Json const& json);
         [[nodiscard]] std::expected<Json, StarException> to_json() const;
     };

@@ -1,7 +1,7 @@
 #include <cstdio>
 import star.io_device;
 import star.json;
-import star.json_codec;
+import star.json_schema;
 import star.asset_source;
 import star.string;
 import star.directory_asset_source;
@@ -59,8 +59,11 @@ static std::expected<int, StarException> pack_assets(std::span<String const> arg
         return std::unexpected(std::move(outputArgument.error()));
     String outputFilename = std::move(outputArgument->get());
 
-    StringList ignoreFiles;
-    StringList extensionOrdering;
+    struct PackConfig {
+        StringList globalIgnore;
+        StringList serverIgnore;
+        StringList extensionOrdering;
+    } config;
     if (auto configArgument = opts.first_parameter("c")) {
         auto const& configFile = configArgument->get();
         auto configFileContents = File::read_file_string(configFile);
@@ -98,27 +101,14 @@ static std::expected<int, StarException> pack_assets(std::span<String const> arg
             return 1;
         }
 
-        auto readConfig = [&]() -> std::expected<void, StarException> {
-            auto globalPatterns =
-                configFileJson->get("globalIgnore", JsonArray()).and_then(&Json::as<StringList>);
-            if (!globalPatterns)
-                return std::unexpected(std::move(globalPatterns.error()));
-            ignoreFiles = std::move(*globalPatterns);
-            if (opts.switches.contains("s")) {
-                auto serverPatterns = configFileJson->get("serverIgnore", JsonArray())
-                                          .and_then(&Json::as<StringList>);
-                if (!serverPatterns)
-                    return std::unexpected(std::move(serverPatterns.error()));
-                ignoreFiles.append_range(std::move(*serverPatterns));
-            }
-            auto extensions = configFileJson->get("extensionOrdering", JsonArray())
-                                  .and_then(&Json::as<StringList>);
-            if (!extensions)
-                return std::unexpected(std::move(extensions.error()));
-            extensionOrdering = std::move(*extensions);
-            return {};
-        };
-        auto configRead = readConfig();
+        using namespace json_fields;
+        constexpr auto global = read_if_present("globalIgnore", &PackConfig::globalIgnore);
+        constexpr auto order = read_if_present("extensionOrdering", &PackConfig::extensionOrdering);
+        constexpr auto client = json_read_schema(global, order);
+        constexpr auto server = json_read_schema(
+            global, read_if_present("serverIgnore", &PackConfig::serverIgnore), order);
+        auto configRead = opts.switches.contains("s") ? server.read_into(*configFileJson, config)
+                                                      : client.read_into(*configFileJson, config);
         if (!configRead) {
             if (!configRead.error().is<JsonException>())
                 return std::unexpected(std::move(configRead.error()));
@@ -148,10 +138,12 @@ static std::expected<int, StarException> pack_assets(std::span<String const> arg
     if (!outputDirectory)
         return std::unexpected(std::move(outputDirectory.error()));
     outputFilename = File::relative_to(*outputDirectory, File::base_name(outputFilename));
-    auto directorySource = DirectoryAssetSource::create(logger, assetsFolderPath, ignoreFiles);
+    if (!config.serverIgnore.empty())
+        config.globalIgnore.append_range(std::move(config.serverIgnore));
+    auto directorySource = DirectoryAssetSource::create(logger, assetsFolderPath, config.globalIgnore);
     if (!directorySource)
         return std::unexpected(std::move(directorySource.error()));
-    if (auto built = PackedAssetSource::build(**directorySource, outputFilename, extensionOrdering,
+    if (auto built = PackedAssetSource::build(**directorySource, outputFilename, config.extensionOrdering,
                                               progressCallback);
         !built)
         return std::unexpected(std::move(built.error()));

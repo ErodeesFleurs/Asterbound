@@ -1,6 +1,7 @@
 import std;
 import star.format;
 import star.json;
+import star.json_schema;
 import star.string;
 import star.list;
 import star.map;
@@ -137,19 +138,19 @@ render_output_settings_from_json(Json const& config) {
     auto mode = enum_value<RENDER_OUTPUT_MODE_NAMES>(*name);
     if (!mode)
         return std::unexpected(RendererException("renderOutput must be legacy, sdr or hdr10"));
-    auto exposure = config.get<double>("renderExposure");
-    if (!exposure)
-        return std::unexpected(std::move(exposure.error()));
-    auto paperWhite = config.get<double>("hdrPaperWhite");
-    if (!paperWhite)
-        return std::unexpected(std::move(paperWhite.error()));
-    auto peak = config.get<double>("hdrPeakLuminance");
-    if (!peak)
-        return std::unexpected(std::move(peak.error()));
-    if (auto result = validate_output_levels(*exposure, *paperWhite, *peak); !result)
+    struct Levels {
+        double exposure, paperWhite, peak;
+    } levels;
+    constexpr auto LEVELS = json_read_schema(
+        json_fields::read_required("renderExposure", &Levels::exposure),
+        json_fields::read_required("hdrPaperWhite", &Levels::paperWhite),
+        json_fields::read_required("hdrPeakLuminance", &Levels::peak));
+    if (auto result = LEVELS.read_into(config, levels); !result)
         return std::unexpected(std::move(result.error()));
-    return RenderOutputSettings{*mode, static_cast<float>(*exposure),
-                                static_cast<float>(*paperWhite), static_cast<float>(*peak)};
+    if (auto result = validate_output_levels(levels.exposure, levels.paperWhite, levels.peak); !result)
+        return std::unexpected(std::move(result.error()));
+    return RenderOutputSettings{*mode, static_cast<float>(levels.exposure),
+                                static_cast<float>(levels.paperWhite), static_cast<float>(levels.peak)};
 }
 
 std::expected<double, StarException> validated_render_fps_limit(Json const& value) {

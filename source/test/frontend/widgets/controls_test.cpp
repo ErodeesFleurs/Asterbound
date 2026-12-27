@@ -788,12 +788,20 @@ void exercise_scroll_buttons(GameTest& fixture, Application const& application) 
 
     auto spec = Json::parse(R"({
         "type":"tabSet","size":[60,30],"tabButtonBaseImage":"/tab.png",
-        "tabButtonSpacing":[2,3],
+        "tabButtonSpacing":[2,3],"tabButtonTextOffset":null,
+        "tabButtonPressedImage":null,"tabButtonPressedImageSelected":null,
         "tabButtonHoverImage":"/tab.png","tabButtonBaseImageSelected":"/selected.png",
         "tabs":[{"tabName":"first","tabTitle":"","children":{}},
                 {"tabName":"second","tabTitle":"","children":{}}]
     })");
     ASSERT_TRUE(spec);
+    auto invalidOffset = Json::parse(R"({
+        "type":"tabSet","tabButtonBaseImage":"/tab.png","tabButtonHoverImage":"/tab.png",
+        "tabButtonPressedOffset":null,"size":[60,30],
+        "tabs":[{"tabName":"first","tabTitle":"","children":{}}]
+    })");
+    ASSERT_TRUE(invalidOffset);
+    EXPECT_FALSE(reader.make_single("invalidOffset", *invalidOffset));
     auto tabs = reader.make_single("pages", *spec);
     ASSERT_TRUE(tabs) << tabs.error().what();
     auto first = (*tabs)->require_child<ButtonWidget>("tabBar.0");
