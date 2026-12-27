@@ -20,7 +20,7 @@ Asterbound is the current product; OpenStarbound is the upstream and compatibili
 | Network versions      | Starbound protocol `747`, OpenStarbound extension and stream version up to `21`                                 |
 | Handshake             | `brand = "Asterbound"`; `openProtocolVersion`, compression negotiation and optional capabilities                |
 | Mod/resource identity | `asterbound_base`, `asterbound_compat`; owned virtual paths use `asterbound`, while entity IDs remain unchanged |
-| Script/input identity | Existing `OpenStarbound` script-context names and the `opensb` input group                                      |
+| Script/input identity | `Asterbound` script contexts and the `asterbound` input group                                                  |
 | Public protocol APIs  | `clientOpenProtocolVersion` / `serverOpenProtocolVersion`                                                       |
 | Save identifiers      | `SBVJ01` save header and `World4` world identifier                                                              |
 
@@ -207,8 +207,12 @@ cannot pull patches ahead of their targets.
 
 - Migrate owned `opensb` path segments to `asterbound` in imports, patches and
   resource references, including `/asterbound/modicon.png` and
-  `/binds/asterbound.binds`. There are **no old-path aliases**. Do not rename
-  the public `opensb` input group, entity IDs or Lua contexts.
+  `/binds/asterbound.binds`. There are **no old-path aliases**. Keep entity IDs unchanged.
+- Target `Asterbound` instead of `OpenStarbound` in `genericScriptContexts`,
+  `universeScriptContexts` and `scriptContexts`. Update binding patches and
+  `input` calls to use `asterbound` instead of `opensb`. On startup, saved bundled
+  actions move to `modBindings.asterbound`; existing new entries (including
+  explicit unbinds) win. Other mods' entries stay in their original group.
 - The metadata-only `opensb_base` marker preserves dependency ordering, not
   assets or source lookups. Remove old packs and duplicate markers. Change
   `opensb_compat` dependencies to `asterbound_compat`.

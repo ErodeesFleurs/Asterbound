@@ -102,7 +102,7 @@ const GameTestRegistration INPUT_SOURCE_ATTRIBUTION(
         auto created = Input::create(fixture.root());
         ASSERT_TRUE(created) << created.error().what();
         auto& input = **created;
-        String const category = "opensb";
+        String const category = "asterbound";
         String const action = "editingCopyItemJson";
         input.handle_input(KeyDownEvent{Key::B, KeyMod::NoMod});
         input.handle_input(KeyDownEvent{Key::A, KeyMod::LCtrl | KeyMod::LShift});

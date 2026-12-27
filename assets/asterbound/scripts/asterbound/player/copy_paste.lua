@@ -59,11 +59,11 @@ end
 
 local function updateClipboard()
   if entity.id() ~= world.mainPlayer() then return end
-  if input.bindDown("opensb", "editingCopyItemJson") then
+  if input.bindDown("asterbound", "editingCopyItemJson") then
     copyItem()
   end
 
-  if input.bindDown("opensb", "editingPasteItemJson") then
+  if input.bindDown("asterbound", "editingPasteItemJson") then
     pasteItem()
   end
 end

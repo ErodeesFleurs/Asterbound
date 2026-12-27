@@ -1,5 +1,5 @@
 {
-	"genericScriptContexts" : { "OpenStarbound" : "/scripts/asterbound/player/player.lua" },
+	"genericScriptContexts" : { "Asterbound" : "/scripts/asterbound/player/player.lua" },
   "wireConfig" : {
     "innerBrightnessScale" : 20,
     "firstStripeThickness" : 0.6,

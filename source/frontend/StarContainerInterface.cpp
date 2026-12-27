@@ -788,7 +788,7 @@ std::expected<void, StarException> ContainerPane::update(float dt) {
     }
     if (auto updated = update_fuel_(); !updated)
         return updated;
-    if (input->get().bind_down("opensb", "takeAll"))
+    if (input->get().bind_down("asterbound", "takeAll"))
         return containerInteractor_->clear_container();
     return {};
 }

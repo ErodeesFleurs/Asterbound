@@ -2657,8 +2657,8 @@ std::expected<void, StarException> ClientApplication::update_running_(float dt) 
             if (edgeActions.contains(action))
                 player_->add_emote(emote);
 
-        if (int newZoomDirection = static_cast<int>(input_->bind_held("opensb", "zoomIn")) -
-                                   static_cast<int>(input_->bind_held("opensb", "zoomOut")))
+        if (int newZoomDirection = static_cast<int>(input_->bind_held("asterbound", "zoomIn")) -
+                                   static_cast<int>(input_->bind_held("asterbound", "zoomOut")))
             cameraZoomDirection_ = newZoomDirection;
     }
     if (cameraZoomDirection_ != 0) {
@@ -2689,7 +2689,7 @@ std::expected<void, StarException> ClientApplication::update_running_(float dt) 
     else
         player_->set_move_vector(Vec2F());
 
-    voice_->set_input(input_->bind_held("opensb", "pushToTalk"));
+    voice_->set_input(input_->bind_held("asterbound", "pushToTalk"));
     DataStreamBuffer voiceData;
     voiceData.set_byte_order(ByteOrder::LittleEndian);
     auto voice = voice_->send(voiceData, 5000);

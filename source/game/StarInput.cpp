@@ -36,6 +36,52 @@ static String const INPUT_BINDING_CONFIG_ROOT = "modBindings";
 namespace {
 KeyMod const LOCK_MODS = KeyMod::Num | KeyMod::Caps | KeyMod::Scroll;
 
+// Move only bundled actions. Mods may still own other entries in the old group.
+std::expected<void, StarException> migrate_bindings(Configuration& config) {
+    auto saved = config.get(INPUT_BINDING_CONFIG_ROOT);
+    if (!saved)
+        return std::unexpected(std::move(saved.error()));
+    if (!saved->is_type(Json::Type::Object))
+        return {};
+    auto old = saved->get("opensb", {});
+    if (!old)
+        return std::unexpected(std::move(old.error()));
+    if (!old->is_type(Json::Type::Object))
+        return {};
+    auto current = saved->get("asterbound", JsonObject{});
+    if (!current)
+        return std::unexpected(std::move(current.error()));
+    if (!current->is_type(Json::Type::Object))
+        return {};
+
+    auto legacy = old->object_ptr();
+    auto active = current->object_ptr();
+    auto groups = saved->object_ptr();
+    if (!legacy || !active || !groups)
+        return std::unexpected(!legacy ? legacy.error() : !active ? active.error() : groups.error());
+    JsonObject remaining = **legacy;
+    JsonObject merged = **active;
+    static String const ACTIONS[] = {
+        "zoomIn", "zoomOut", "pushToTalk", "takeAll", "materialCollisionCycle",
+        "buildingRadiusGrow", "buildingRadiusShrink", "blockSwapToggle",
+        "editingCopyItemJson", "editingPasteItemJson"};
+    for (auto const& id : ACTIONS) {
+        if (auto it = remaining.find(id); it != remaining.end()) {
+            merged.try_emplace(id, it->second);
+            remaining.erase(it);
+        }
+    }
+    if (remaining.size() == (*legacy)->size())
+        return {};
+    JsonObject updated = **groups;
+    updated["asterbound"] = std::move(merged);
+    if (remaining.empty())
+        updated.erase("opensb");
+    else
+        updated["opensb"] = std::move(remaining);
+    return config.set(INPUT_BINDING_CONFIG_ROOT, std::move(updated));
+}
+
 }  // namespace
 
 // Keep mod binding wire names separate from the game's LMeta/RMeta spellings.
@@ -483,6 +529,11 @@ Input::maybe_bind_state_(String const& categoryId, String const& bindId) {
 Input::Input(ConstructionKey, Root& root) : root_(root) {}
 
 std::expected<std::shared_ptr<Input>, StarException> Input::create(Root& root) {
+    auto config = root.configuration();
+    if (!config)
+        return std::unexpected(std::move(config.error()));
+    if (auto migrated = migrate_bindings(**config); !migrated)
+        return std::unexpected(std::move(migrated.error()));
     auto result = std::make_shared<Input>(ConstructionKey{}, root);
     if (auto r = result->reload(); !r)
         return std::unexpected(std::move(r.error()));

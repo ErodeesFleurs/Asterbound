@@ -1,5 +1,5 @@
 {
-  "opensb": {
+  "asterbound": {
     "groups": {
       "camera": { "name": "Camera" },
       "voice": { "name": "Voice" },

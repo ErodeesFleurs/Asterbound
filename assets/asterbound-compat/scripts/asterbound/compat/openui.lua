@@ -298,15 +298,15 @@ end
 
 local function category()
   local target = "/binds/asterbound.binds"
-  local config = bytes(base, target, 1822, "f6dd158a0a8e04a6")
+  local config = bytes(base, target, 1826, "a718a588f08d7372")
   if not config or not bytes(source, "/binds/opensb.binds.patch", 262, "b7160bfe3b168bcf") then return end
-  -- The group's public ID stays opensb; use OpenUI's category styling without
+  -- Use OpenUI's category styling without
   -- renaming this client or replacing the user's action bindings.
   attach(
     "category",
     target,
     sb.parseJson(config),
-    { { op = "replace", path = "/opensb/name", value = "^0;^orange;Asterbound" } }
+    { { op = "replace", path = "/asterbound/name", value = "^0;^orange;Asterbound" } }
   )
 end
 

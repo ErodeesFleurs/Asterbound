@@ -461,7 +461,7 @@ std::expected<void, StarException> MaterialItem::update(float dt, FireMode fireM
         return std::unexpected(std::move(itemOwner.error()));
     if (auto player = as_ref<Player>(itemOwner->get())) {
         if (auto input = itemOwner->get().is_master() ? player->get().input() : std::nullopt) {
-            if (auto presses = input->get().bind_down("opensb", "materialCollisionCycle")) {
+            if (auto presses = input->get().bind_down("asterbound", "materialCollisionCycle")) {
                 auto database = root().content().get<MaterialDatabase>();
                 if (!database)
                     return std::unexpected(std::move(database.error()));
@@ -495,7 +495,7 @@ std::expected<void, StarException> MaterialItem::update(float dt, FireMode fireM
                     return sound;
             }
 
-            if (auto presses = input->get().bind_down("opensb", "buildingRadiusGrow")) {
+            if (auto presses = input->get().bind_down("asterbound", "buildingRadiusGrow")) {
                 blockRadius_ = std::min(BLOCK_RADIUS_LIMIT, int(blockRadius_ + *presses));
                 if (auto stored =
                         player->get().set_secret_property(BLOCK_RADIUS_PROPERTY_KEY, blockRadius_);
@@ -508,7 +508,7 @@ std::expected<void, StarException> MaterialItem::update(float dt, FireMode fireM
                     return sound;
             }
 
-            if (auto presses = input->get().bind_down("opensb", "buildingRadiusShrink")) {
+            if (auto presses = input->get().bind_down("asterbound", "buildingRadiusShrink")) {
                 blockRadius_ = std::max(1, int(blockRadius_ - *presses));
                 if (auto stored =
                         player->get().set_secret_property(BLOCK_RADIUS_PROPERTY_KEY, blockRadius_);
@@ -521,7 +521,7 @@ std::expected<void, StarException> MaterialItem::update(float dt, FireMode fireM
                     return sound;
             }
 
-            if (auto presses = input->get().bind_down("opensb", "blockSwapToggle")) {
+            if (auto presses = input->get().bind_down("asterbound", "blockSwapToggle")) {
                 if (*presses % 2 != 0)
                     blockSwap_ = !blockSwap_;
                 if (auto stored =

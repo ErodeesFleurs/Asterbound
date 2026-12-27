@@ -2361,16 +2361,16 @@ const GameTestRegistration CLEARED_MOD_BIND(
         ASSERT_TRUE((*config)->set("modBindings", JsonObject{}));
         auto input = Input::create(fixture.root());
         ASSERT_TRUE(input) << input.error().what();
-        auto defaults = (*input)->get_default_binds("opensb", "zoomIn");
+        auto defaults = (*input)->get_default_binds("asterbound", "zoomIn");
         ASSERT_TRUE(defaults);
         ASSERT_NE(*defaults, Json(JsonArray{}));
-        EXPECT_EQ((*input)->get_binds("opensb", "zoomIn").value(), *defaults);
-        ASSERT_TRUE((*input)->set_binds("opensb", "zoomIn", JsonArray{}));
+        EXPECT_EQ((*input)->get_binds("asterbound", "zoomIn").value(), *defaults);
+        ASSERT_TRUE((*input)->set_binds("asterbound", "zoomIn", JsonArray{}));
         auto reopened = Input::create(fixture.root());
         ASSERT_TRUE(reopened) << reopened.error().what();
-        EXPECT_EQ((*reopened)->get_binds("opensb", "zoomIn").value(), Json(JsonArray{}));
-        ASSERT_TRUE((*reopened)->reset_binds("opensb", "zoomIn"));
-        EXPECT_EQ((*reopened)->get_binds("opensb", "zoomIn").value(), *defaults);
+        EXPECT_EQ((*reopened)->get_binds("asterbound", "zoomIn").value(), Json(JsonArray{}));
+        ASSERT_TRUE((*reopened)->reset_binds("asterbound", "zoomIn"));
+        EXPECT_EQ((*reopened)->get_binds("asterbound", "zoomIn").value(), *defaults);
     });
 
 std::expected<Root::Settings, StarException> binding_test_settings(GameTest& fixture,
@@ -2719,6 +2719,40 @@ const GameTestRegistration LITERAL_BINDING_IDS(
         EXPECT_EQ((*input)->get_binds(category, action),
                   Json(JsonArray{JsonObject{{"type", "key"}, {"value", "A"}}}));
         EXPECT_EQ((*input)->get_binds(category, "also.b"), keyB);
+    });
+
+const GameTestRegistration MIGRATED_BINDINGS(
+    "InputBindings", "LegacyActionsMigrateOnceAcrossColdStart", [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto settings = binding_test_settings(fixture, *directory);
+        ASSERT_TRUE(settings);
+        ASSERT_TRUE(File::write_file(
+            String(R"({"asterbound":{"binds":{"zoomIn":{},"pushToTalk":{}}}})"),
+            File::relative_to(settings->assetSources[0], "camera.binds")));
+        Json key = JsonArray{JsonObject{{"type", "key"}, {"value", "B"}}};
+        Json saved = JsonObject{
+            {"opensb", JsonObject{{"zoomIn", key}, {"pushToTalk", key}, {"custom", key}}},
+            {"asterbound", JsonObject{{"zoomIn", JsonArray{}}}}, {"other", 17}};
+        Json expected = JsonObject{
+            {"opensb", JsonObject{{"custom", key}}},
+            {"asterbound", JsonObject{{"zoomIn", JsonArray{}}, {"pushToTalk", key}}}, {"other", 17}};
+        for (bool first : {true, false}) {
+            auto root = Root::create(*settings);
+            ASSERT_TRUE(root);
+            auto config = (*root)->configuration();
+            ASSERT_TRUE(config);
+            if (first)
+                ASSERT_TRUE((*config)->set("modBindings", saved));
+            auto revision = (*config)->snapshot().revision;
+            auto input = Input::create(**root);
+            ASSERT_TRUE(input);
+            EXPECT_EQ((*config)->get("modBindings"), expected);
+            EXPECT_EQ((*config)->snapshot().revision, revision + (first ? 1 : 0));
+            (*input)->handle_input(KeyDownEvent{Key::B, KeyMod::NoMod}, false);
+            EXPECT_TRUE((*input)->bind_held("asterbound", "pushToTalk"));
+            EXPECT_FALSE((*input)->bind_held("asterbound", "zoomIn"));
+        }
     });
 
 const GameTestRegistration FAILED_BINDING_WRITE(
