@@ -89,7 +89,7 @@ std::expected<void, StarException> ToolImage::load(Logger& logger, String const&
     if (size[0] > 8192 || size[1] > 8192)
         return std::unexpected(ImageException("Preview exceeds 8192 pixels per side"));
     if (auto rewound = (*file)->seek(0); !rewound)
-        return std::unexpected(std::move(rewound.error()));
+        return rewound;
     auto image = Image::read_png(logger, **file);
     if (!image)
         return std::unexpected(std::move(image.error()));

@@ -188,8 +188,7 @@ static float directive_coordinate(unsigned position, float scale) {
 static std::expected<Image, StarException> nearest_window(Image const& srcImage, Vec2F const& scale,
                                                           Vec2U const& offset,
                                                           Vec2U const& destSize, bool legacy) {
-    auto bytes = Image::size_bytes(destSize, srcImage.pixel_format());
-    if (!bytes)
+    if (auto bytes = Image::size_bytes(destSize, srcImage.pixel_format()); !bytes)
         return std::unexpected(std::move(bytes.error()));
     auto srcSize = srcImage.size();
     auto bpp = srcImage.bytes_per_pixel();
@@ -400,8 +399,7 @@ requires interpolation_samples<sampleCount>
 static std::expected<Image, StarException>
 interpolated_window(Image const& srcImage, Vec2F const& scale, Vec2U const& offset,
                     Vec2U const& destSize, bool legacy) {
-    auto bytes = Image::size_bytes(destSize, srcImage.pixel_format());
-    if (!bytes)
+    if (auto bytes = Image::size_bytes(destSize, srcImage.pixel_format()); !bytes)
         return std::unexpected(std::move(bytes.error()));
     auto bpp = srcImage.bytes_per_pixel();
     if (bpp > 4 || srcImage.empty() || destSize[0] == 0 || destSize[1] == 0)

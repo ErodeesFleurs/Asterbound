@@ -207,28 +207,25 @@ ScriptPane::create(GuiContext& guiContext, std::shared_ptr<UniverseClient> clien
                    EntityId sourceEntityId) {
     auto pane =
         std::shared_ptr<ScriptPane>(new ScriptPane(guiContext, std::move(client), sourceEntityId));
-    auto initialized = pane->init(std::move(config));
-    if (!initialized)
+    if (auto initialized = pane->init(std::move(config)); !initialized)
         return std::unexpected(std::move(initialized.error()));
     auto player =
         lua_bindings::make_player_callbacks(guiContext.root(), *pane->client_->main_player());
     if (!player)
         return std::unexpected(std::move(player.error()));
-    auto playerAdded = pane->script.add_callbacks("player", std::move(*player));
-    if (!playerAdded)
+    if (auto playerAdded = pane->script.add_callbacks("player", std::move(*player)); !playerAdded)
         return std::unexpected(std::move(playerAdded.error()));
     auto status = lua_bindings::make_status_controller_callbacks(
         pane->client_->main_player()->status_controller());
     if (!status)
         return std::unexpected(std::move(status.error()));
-    auto statusAdded = pane->script.add_callbacks("status", std::move(*status));
-    if (!statusAdded)
+    if (auto statusAdded = pane->script.add_callbacks("status", std::move(*status)); !statusAdded)
         return std::unexpected(std::move(statusAdded.error()));
     auto celestial = lua_bindings::make_celestial_callbacks(guiContext.root(), *pane->client_);
     if (!celestial)
         return std::unexpected(std::move(celestial.error()));
-    auto celestialAdded = pane->script.add_callbacks("celestial", std::move(*celestial));
-    if (!celestialAdded)
+    if (auto celestialAdded = pane->script.add_callbacks("celestial", std::move(*celestial));
+        !celestialAdded)
         return std::unexpected(std::move(celestialAdded.error()));
     return pane;
 }
@@ -236,16 +233,14 @@ ScriptPane::create(GuiContext& guiContext, std::shared_ptr<UniverseClient> clien
 std::expected<void, StarException> ScriptPane::displayed() {
     auto world = client_->world_client();
     if (world && world->in_world()) {
-        auto configured = script.set_lua_root(world->lua_root());
-        if (!configured)
-            return std::unexpected(std::move(configured.error()));
+        if (auto configured = script.set_lua_root(world->lua_root()); !configured)
+            return configured;
         auto callbacks =
             lua_bindings::make_world_callbacks(context().root().spatial_logger(), *world);
         if (!callbacks)
             return std::unexpected(std::move(callbacks.error()));
-        auto added = script.add_callbacks("world", std::move(*callbacks));
-        if (!added)
-            return std::unexpected(std::move(added.error()));
+        if (auto added = script.add_callbacks("world", std::move(*callbacks)); !added)
+            return added;
     }
     return BaseScriptPane::displayed();
 }
@@ -297,10 +292,10 @@ ScriptPane::create_tooltip(Vec2I const& screenPosition) {
 std::expected<LuaCallbacks, StarException> ScriptPane::make_pane_callbacks() {
     auto callbacks = BaseScriptPane::make_pane_callbacks();
     if (!callbacks)
-        return std::unexpected(std::move(callbacks.error()));
-    auto registered =
-        callbacks->register_callback("sourceEntity", [this]() { return sourceEntityId_; });
-    if (!registered)
+        return callbacks;
+    if (auto registered =
+            callbacks->register_callback("sourceEntity", [this]() { return sourceEntityId_; });
+        !registered)
         return std::unexpected(std::move(registered.error()));
     return std::move(*callbacks);
 }
@@ -312,7 +307,7 @@ std::expected<bool, StarException> ScriptPane::open_with_inventory() const {
 std::expected<bool, StarException> ScriptPane::close_with_inventory() const {
     auto open = open_with_inventory();
     if (!open)
-        return std::unexpected(std::move(open.error()));
+        return open;
     return resolvedConfig.get<bool>("closeWithInventory", *open);
 }
 

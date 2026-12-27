@@ -37,7 +37,7 @@ std::expected<std::optional<String>, StarException> match_tile(SearchParameters 
         auto const& namePattern = std::get<TileName>(search.criteria);
         auto tileName = properties.opt<String>("//name");
         if (!tileName)
-            return std::unexpected(std::move(tileName.error()));
+            return tileName;
         if (*tileName) {
             auto matches = (**tileName).regex_match(namePattern);
             if (!matches)
@@ -49,7 +49,7 @@ std::expected<std::optional<String>, StarException> match_tile(SearchParameters 
         auto const& property = std::get<TileProperty>(search.criteria);
         auto value = properties.opt<String>(property.first);
         if (!value)
-            return std::unexpected(std::move(value.error()));
+            return value;
         if (*value) {
             auto matches = (**value).regex_match(property.second);
             if (!matches)
@@ -57,7 +57,7 @@ std::expected<std::optional<String>, StarException> match_tile(SearchParameters 
             if (*matches) {
                 auto name = properties.opt<String>("//name");
                 if (!name)
-                    return std::unexpected(std::move(name.error()));
+                    return name;
                 return std::optional<String>{name->value_or("?")};
             }
         }
@@ -69,22 +69,22 @@ std::expected<std::optional<String>, StarException> match_tile(SearchParameters 
 std::expected<void, StarException> grep_tile_layer(SearchParameters const& search,
                                                    TmxMap const& map, TmxTileLayer const& tileLayer,
                                                    MatchReporter const& callback) {
-    auto visited =
-        tileLayer.for_each_tile(map,
-                                [&](Vec2I pos,
-                                    Tile const& tile) -> std::expected<bool, StarException> {
-                                    auto name =
-                                        match_tile(search, static_cast<tiled::Tile const&>(tile));
-                                    if (!name)
-                                        return std::unexpected(std::move(name.error()));
-                                    if (*name) {
-                                        auto reported = callback(**name, pos);
-                                        if (!reported)
-                                            return std::unexpected(std::move(reported.error()));
-                                    }
-                                    return false;
-                                });
-    if (!visited)
+    if (auto visited =
+            tileLayer.for_each_tile(map,
+                                    [&](Vec2I pos,
+                                        Tile const& tile) -> std::expected<bool, StarException> {
+                                        auto name =
+                                            match_tile(search,
+                                                       static_cast<tiled::Tile const&>(tile));
+                                        if (!name)
+                                            return std::unexpected(std::move(name.error()));
+                                        if (*name) {
+                                            if (auto reported = callback(**name, pos); !reported)
+                                                return std::unexpected(std::move(reported.error()));
+                                        }
+                                        return false;
+                                    });
+        !visited)
         return std::unexpected(std::move(visited.error()));
     return {};
 }
@@ -98,9 +98,8 @@ std::expected<void, StarException> grep_object_group(SearchParameters const& sea
         if (!name)
             return std::unexpected(std::move(name.error()));
         if (*name) {
-            auto reported = callback(**name, object.pos());
-            if (!reported)
-                return std::unexpected(std::move(reported.error()));
+            if (auto reported = callback(**name, object.pos()); !reported)
+                return reported;
         }
     }
     return {};
@@ -119,19 +118,22 @@ std::expected<void, StarException> grep_map(Root& root, SearchParameters const& 
     if (!map)
         return std::unexpected(std::move(map.error()));
     for (auto const& layer : map->tile_layers()) {
-        auto searched =
-            grep_tile_layer(search, *map, layer, [&](String const& name, Vec2I const& pos) {
-                return Star::print("{}: {}: {} @ {}\n", file, layer.name(), name, pos);
-            });
-        if (!searched)
-            return std::unexpected(std::move(searched.error()));
+        if (auto searched = grep_tile_layer(search, *map, layer,
+                                            [&](String const& name, Vec2I const& pos) {
+                                                return Star::print("{}: {}: {} @ {}\n", file,
+                                                                   layer.name(), name, pos);
+                                            });
+            !searched)
+            return searched;
     }
     for (auto const& group : map->object_groups()) {
-        auto searched = grep_object_group(search, group, [&](String const& name, Vec2I const& pos) {
-            return Star::print("{}: {}: {} @ {}\n", file, group.name(), name, pos);
-        });
-        if (!searched)
-            return std::unexpected(std::move(searched.error()));
+        if (auto searched = grep_object_group(search, group,
+                                              [&](String const& name, Vec2I const& pos) {
+                                                  return Star::print("{}: {}: {} @ {}\n", file,
+                                                                     group.name(), name, pos);
+                                              });
+            !searched)
+            return searched;
     }
     return {};
 }
@@ -150,26 +152,25 @@ std::expected<void, StarException> grep_directory(Root& root, SearchParameters c
             if (!symlink)
                 return std::unexpected(std::move(symlink.error()));
             if (*symlink) {
-                auto logged =
-                    root.logger().warn("map_grep: Not descending into '{}' because it is a symlink",
-                                       path);
-                if (!logged)
-                    return std::unexpected(std::move(logged.error()));
+                if (auto logged =
+                        root.logger()
+                            .warn("map_grep: Not descending into '{}' because it is a symlink",
+                                  path);
+                    !logged)
+                    return logged;
                 continue;
             }
         }
         if (entry.second) {
-            auto searched = grep_directory(root, search, path);
-            if (!searched)
-                return std::unexpected(std::move(searched.error()));
+            if (auto searched = grep_directory(root, search, path); !searched)
+                return searched;
         } else {
             auto matches = entry.first.ends_with(MAP_FILENAME_SUFFIX);
             if (!matches)
                 return std::unexpected(std::move(matches.error()));
             if (*matches) {
-                auto searched = grep_map(root, search, path);
-                if (!searched)
-                    return std::unexpected(std::move(searched.error()));
+                if (auto searched = grep_map(root, search, path); !searched)
+                    return searched;
             }
         }
     }
@@ -226,8 +227,7 @@ int main(int argc, char* argv[]) {
             return std::unexpected(std::move(criteria.error()));
         SearchParameters search{std::move(*criteria)};
         for (std::size_t i = 1; i < files.size(); ++i) {
-            auto searched = grep_path(*initialized->first, search, files[i]);
-            if (!searched)
+            if (auto searched = grep_path(*initialized->first, search, files[i]); !searched)
                 return std::unexpected(std::move(searched.error()));
         }
         return 0;

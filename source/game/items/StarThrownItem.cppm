@@ -132,11 +132,9 @@ std::expected<std::shared_ptr<ThrownItem>, StarException>
 ThrownItem::create(Root& root, Json const& config, String const& directory,
                    Json const& itemParameters) {
     auto item = std::shared_ptr<ThrownItem>(new ThrownItem(root));
-    auto initialized = item->initialize(config, directory, itemParameters);
-    if (!initialized)
+    if (auto initialized = item->initialize(config, directory, itemParameters); !initialized)
         return std::unexpected(std::move(initialized.error()));
-    auto swingable = item->initialize_swingable(config);
-    if (!swingable)
+    if (auto swingable = item->initialize_swingable(config); !swingable)
         return std::unexpected(std::move(swingable.error()));
     auto projectileType = item->instance_value("projectileType").and_then(&Json::as<String>);
     if (!projectileType)
@@ -209,13 +207,14 @@ refund_throw(Item& item, std::uint64_t amount, std::uint64_t originalCount,
     // Restore first: queries hide exhausted stacks. Follow a moved stack by
     // identity, but never credit a replacement occupying the old slot.
     bool retained = false;
-    auto found = std::as_const(*player->get().inventory())
-                     .for_each_item([&](InventorySlot const&, std::shared_ptr<Item> const& current)
-                                        -> std::expected<void, StarException> {
-                         retained |= current.get() == &item;
-                         return {};
-                     });
-    if (!found)
+    if (auto found =
+            std::as_const(*player->get().inventory())
+                .for_each_item([&](InventorySlot const&, std::shared_ptr<Item> const& current)
+                                   -> std::expected<void, StarException> {
+                    retained |= current.get() == &item;
+                    return {};
+                });
+        !found)
         return found;
     if (retained)
         amount -= restored;

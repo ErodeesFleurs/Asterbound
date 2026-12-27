@@ -710,7 +710,7 @@ Result<std::shared_ptr<GpuImage>> image_from_pixels(std::shared_ptr<Device> cons
                       : VK_FORMAT_R8G8B8A8_UNORM;
     auto image = make_image(device, size, format, VK_SAMPLE_COUNT_1_BIT, addressing, filtering);
     if (!image)
-        return std::unexpected(std::move(image.error()));
+        return image;
     if (!pixels.empty()) {
         auto upload = pack_pixels(pixels);
         if (!upload)
@@ -1090,32 +1090,32 @@ struct VkRenderBuffer final : RenderBuffer {
     }
     Result<void> append(List<RenderPrimitive> const& primitives) {
         for (auto const& primitive : primitives) {
-            auto result = std::visit(
-                [&](auto const& shape) -> Result<void> {
-                    using T = std::remove_cvref_t<decltype(shape)>;
-                    if constexpr (std::same_as<T, RenderPoly>) {
-                        return append(2, shape.vertexes.size(), shape.texture,
-                                      [&](std::size_t i) -> RenderVertex const& {
-                                          return shape.vertexes[i];
-                                      });
-                    } else {
-                        constexpr bool QUAD = std::same_as<T, RenderQuad>;
-                        return append(QUAD ? 1 : 0, QUAD ? 4 : 3, shape.texture,
-                                      [&](std::size_t i) -> RenderVertex const& {
-                                          if (!i)
-                                              return shape.a;
-                                          if (i == 1)
-                                              return shape.b;
-                                          if constexpr (QUAD)
-                                              if (i == 3)
-                                                  return shape.d;
-                                          return shape.c;
-                                      });
-                    }
-                },
-                primitive);
-            if (!result)
-                return std::unexpected(std::move(result.error()));
+            if (auto result = std::visit(
+                    [&](auto const& shape) -> Result<void> {
+                        using T = std::remove_cvref_t<decltype(shape)>;
+                        if constexpr (std::same_as<T, RenderPoly>) {
+                            return append(2, shape.vertexes.size(), shape.texture,
+                                          [&](std::size_t i) -> RenderVertex const& {
+                                              return shape.vertexes[i];
+                                          });
+                        } else {
+                            constexpr bool QUAD = std::same_as<T, RenderQuad>;
+                            return append(QUAD ? 1 : 0, QUAD ? 4 : 3, shape.texture,
+                                          [&](std::size_t i) -> RenderVertex const& {
+                                              if (!i)
+                                                  return shape.a;
+                                              if (i == 1)
+                                                  return shape.b;
+                                              if constexpr (QUAD)
+                                                  if (i == 3)
+                                                      return shape.d;
+                                              return shape.c;
+                                          });
+                        }
+                    },
+                    primitive);
+                !result)
+                return result;
         }
         return {};
     }
@@ -1606,7 +1606,7 @@ struct Frame {
         auto samplerCount = static_cast<std::uint32_t>(images.size());
         auto set = allocate_descriptor(layout, samplerCount);
         if (!set)
-            return std::unexpected(std::move(set.error()));
+            return set;
         // Bindings 1..N are consecutive, with identical types and stage flags.
         // One Vulkan write can therefore populate all the image bindings.
         std::array<VkWriteDescriptorSet, 2> writes{};
@@ -2491,10 +2491,8 @@ bool shader_identifier(String const& name) {
 }
 Result<RenderEffectParameter> parse_parameter(String const& type, Json const& value) {
     if (type == "bool") {
-        auto parsed = value.as<bool>();
-        if (!parsed)
-            return std::unexpected(std::move(parsed.error()));
-        return RenderEffectParameter(*parsed);
+        return value.as<bool>().transform(
+            [](auto const& parsed) { return RenderEffectParameter(parsed); });
     } else if (type == "int") {
         auto parsed = value.as<std::int64_t>();
         if (!parsed)
@@ -2504,25 +2502,17 @@ Result<RenderEffectParameter> parse_parameter(String const& type, Json const& va
                 RendererException("Vulkan integer effect parameter is outside int32 range"));
         return RenderEffectParameter(static_cast<int>(*parsed));
     } else if (type == "float") {
-        auto parsed = value.as<float>();
-        if (!parsed)
-            return std::unexpected(std::move(parsed.error()));
-        return RenderEffectParameter(static_cast<float>(*parsed));
+        return value.as<float>().transform(
+            [](auto const& parsed) { return RenderEffectParameter(parsed); });
     } else if (type == "vec2") {
-        auto parsed = value.as<Vec2F>();
-        if (!parsed)
-            return std::unexpected(std::move(parsed.error()));
-        return RenderEffectParameter(*parsed);
+        return value.as<Vec2F>().transform(
+            [](auto const& parsed) { return RenderEffectParameter(parsed); });
     } else if (type == "vec3") {
-        auto parsed = value.as<Vec3F>();
-        if (!parsed)
-            return std::unexpected(std::move(parsed.error()));
-        return RenderEffectParameter(*parsed);
+        return value.as<Vec3F>().transform(
+            [](auto const& parsed) { return RenderEffectParameter(parsed); });
     } else if (type == "vec4") {
-        auto parsed = value.as<Vec4F>();
-        if (!parsed)
-            return std::unexpected(std::move(parsed.error()));
-        return RenderEffectParameter(*parsed);
+        return value.as<Vec4F>().transform(
+            [](auto const& parsed) { return RenderEffectParameter(parsed); });
     }
     return std::unexpected(
         RendererException::format("Unknown Vulkan effect parameter type '{}'", type));
@@ -3980,8 +3970,7 @@ VulkanRenderer::~VulkanRenderer() = default;
 Result<std::shared_ptr<VulkanRenderer>> VulkanRenderer::create(Logger& logger, SDL_Window& window,
                                                                bool vsync) {
     auto state = std::make_unique<State>(logger, window, vsync);
-    auto initialized = state->initialize();
-    if (!initialized)
+    if (auto initialized = state->initialize(); !initialized)
         return std::unexpected(std::move(initialized.error()));
     return std::shared_ptr<VulkanRenderer>(new VulkanRenderer(std::move(state)));
 }

@@ -261,8 +261,8 @@ std::expected<std::shared_ptr<Player>, StarException>
 Player::create(Root& root, std::shared_ptr<PlayerConfig const> config, Uuid uuid,
                std::optional<std::reference_wrapper<StringMap<String> const>> scriptContexts) {
     auto player = std::shared_ptr<Player>(new Player(root));
-    auto initialized = player->initialize_(std::move(config), std::move(uuid), scriptContexts);
-    if (!initialized)
+    if (auto initialized = player->initialize_(std::move(config), std::move(uuid), scriptContexts);
+        !initialized)
         return std::unexpected(std::move(initialized.error()));
     return player;
 }
@@ -296,27 +296,25 @@ Player::initialize_(std::shared_ptr<PlayerConfig const> config, Uuid uuid,
     auto toolsResult = ToolUser::create(root());
     if (!toolsResult)
         return std::unexpected(std::move(toolsResult.error()));
-    auto tools = std::move(*toolsResult);
-    tools_ = std::move(tools);
+    tools_ = std::move(*toolsResult);
     auto armorResult = ArmorWearer::create(root());
     if (!armorResult)
         return std::unexpected(std::move(armorResult.error()));
-    auto armor = std::move(*armorResult);
-    armor_ = std::move(armor);
+    armor_ = std::move(*armorResult);
     companions_ = std::make_shared<PlayerCompanions>(root(), config_->companionsConfig);
 
     auto const& contexts = scriptContexts ? scriptContexts->get() : config_->genericScriptContexts;
     for (auto const& p : contexts) {
         auto scriptComponent = std::make_shared<GenericScriptComponent>(root());
         if (auto result = scriptComponent->set_script(p.second); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         genericScriptContexts_.set(p.first, scriptComponent);
     }
 
     // Disk and network loads replace this later. Default initialization can
     // fail or advance Root's RNG when the humanoid animation has flicker.
     if (auto result = install_humanoid_(); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     auto movementParameters = decode_humanoid_movement_parameters_();
     if (!movementParameters)
         return std::unexpected(std::move(movementParameters.error()));
@@ -326,27 +324,23 @@ Player::initialize_(std::shared_ptr<PlayerConfig const> config, Uuid uuid,
     auto movementControllerResult = ActorMovementController::create(root(), *movementParameters);
     if (!movementControllerResult)
         return std::unexpected(std::move(movementControllerResult.error()));
-    auto movementController = std::move(*movementControllerResult);
-    movementController_ = std::move(movementController);
+    movementController_ = std::move(*movementControllerResult);
 
     auto techControllerResult = TechController::create(root());
     if (!techControllerResult)
         return std::unexpected(std::move(techControllerResult.error()));
-    auto techController = std::move(*techControllerResult);
-    techController_ = std::move(techController);
+    techController_ = std::move(*techControllerResult);
     auto statusControllerResult =
         StatusController::create(root(), config_->statusControllerSettings);
     if (!statusControllerResult)
         return std::unexpected(std::move(statusControllerResult.error()));
-    auto statusController = std::move(*statusControllerResult);
-    statusController_ = std::move(statusController);
+    statusController_ = std::move(*statusControllerResult);
     deployment_ = std::make_unique<PlayerDeployment>(root(), config_->deploymentConfig);
 
     auto inventoryResult = PlayerInventory::create(root());
     if (!inventoryResult)
         return std::unexpected(std::move(inventoryResult.error()));
-    auto inventory = std::move(*inventoryResult);
-    inventory_ = std::move(inventory);
+    inventory_ = std::move(*inventoryResult);
     inventory_->set_player(std::ref(*this));
 
     blueprints_ = std::make_shared<PlayerBlueprints>();
@@ -354,24 +348,17 @@ Player::initialize_(std::shared_ptr<PlayerConfig const> config, Uuid uuid,
     codexes_ = std::make_shared<PlayerCodexes>(root());
 
     if (auto result = set_mode_type(PlayerMode::Casual); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
 
     set_team(EntityDamageTeam(TeamType::Friendly));
 
-    auto footstepVolumeVarianceJsonResult = assets->json("/sfx.config:footstepVolumeVariance");
-    if (!footstepVolumeVarianceJsonResult)
-        return std::unexpected(std::move(footstepVolumeVarianceJsonResult.error()));
-    auto footstepVolumeVarianceJson = std::move(*footstepVolumeVarianceJsonResult);
-    auto footstepVolumeVarianceResult = footstepVolumeVarianceJson.as<float>();
+    auto footstepVolumeVarianceResult =
+        assets->json_as<float>("/sfx.config:footstepVolumeVariance");
     if (!footstepVolumeVarianceResult)
         return std::unexpected(std::move(footstepVolumeVarianceResult.error()));
     auto footstepVolumeVariance = std::move(*footstepVolumeVarianceResult);
     footstepVolumeVariance_ = footstepVolumeVariance;
-    auto landingVolumeJsonResult = assets->json("/sfx.config:landingVolume");
-    if (!landingVolumeJsonResult)
-        return std::unexpected(std::move(landingVolumeJsonResult.error()));
-    auto landingVolumeJson = std::move(*landingVolumeJsonResult);
-    auto landingVolumeResult = landingVolumeJson.as<float>();
+    auto landingVolumeResult = assets->json_as<float>("/sfx.config:landingVolume");
     if (!landingVolumeResult)
         return std::unexpected(std::move(landingVolumeResult.error()));
     auto landingVolume = std::move(*landingVolumeResult);
@@ -384,13 +371,11 @@ Player::initialize_(std::shared_ptr<PlayerConfig const> config, Uuid uuid,
     auto effectsAnimatorResult = NetworkedAnimator::create(root(), effectsConfig);
     if (!effectsAnimatorResult)
         return std::unexpected(std::move(effectsAnimatorResult.error()));
-    auto effectsAnimator = std::move(*effectsAnimatorResult);
-    effectsAnimator_ = std::move(effectsAnimator);
+    effectsAnimator_ = std::move(*effectsAnimatorResult);
     auto emitterResult = EffectEmitter::create(root());
     if (!emitterResult)
         return std::unexpected(std::move(emitterResult.error()));
-    auto emitter = std::move(*emitterResult);
-    effectEmitter_ = std::move(emitter);
+    effectEmitter_ = std::move(*emitterResult);
 
     interactRadius_ = config_->interactRadius;
 
@@ -410,8 +395,7 @@ Player::initialize_(std::shared_ptr<PlayerConfig const> config, Uuid uuid,
     auto songbookResult = Songbook::create(root(), species());
     if (!songbookResult)
         return std::unexpected(std::move(songbookResult.error()));
-    auto songbook = std::move(*songbookResult);
-    songbook_ = std::move(songbook);
+    songbook_ = std::move(*songbookResult);
 
     lastDamagedOtherTimer_ = 0;
     lastDamagedTarget_ = NULL_ENTITY_ID;
@@ -419,128 +403,63 @@ Player::initialize_(std::shared_ptr<PlayerConfig const> config, Uuid uuid,
     ageItemsTimer_ = GameTimer(config_->ageItemsEvery);
 
     if (auto result = refresh_equipment(); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
 
     if (auto result = synchronize_equipment_status_effects(*armor_, *tools_, *statusController_);
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = statusController_->reset_all_resources(); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
 
     landingNoisePending_ = false;
     footstepPending_ = false;
 
     set_keep_alive(true);
 
-    {
-        if (auto result = netGroup_.add_net_element(stateNetState_); !result)
-            return std::unexpected(std::move(result.error()));
-    }
-    {
-        if (auto result = netGroup_.add_net_element(shiftingNetState_); !result)
-            return std::unexpected(std::move(result.error()));
-    }
-    {
-        if (auto result = netGroup_.add_net_element(xAimPositionNetState_); !result)
-            return std::unexpected(std::move(result.error()));
-    }
-    {
-        if (auto result = netGroup_.add_net_element(yAimPositionNetState_); !result)
-            return std::unexpected(std::move(result.error()));
-    }
-    {
-        if (auto result = netGroup_.add_net_element(identityNetState_); !result)
-            return std::unexpected(std::move(result.error()));
-    }
-    {
-        if (auto result = netGroup_.add_net_element(teamNetState_); !result)
-            return std::unexpected(std::move(result.error()));
-    }
-    {
-        if (auto result = netGroup_.add_net_element(landedNetState_); !result)
-            return std::unexpected(std::move(result.error()));
-    }
-    {
-        if (auto result = netGroup_.add_net_element(chatMessageNetState_); !result)
-            return std::unexpected(std::move(result.error()));
-    }
-    {
-        if (auto result = netGroup_.add_net_element(newChatMessageNetState_); !result)
-            return std::unexpected(std::move(result.error()));
-    }
-    {
-        if (auto result = netGroup_.add_net_element(emoteNetState_); !result)
-            return std::unexpected(std::move(result.error()));
-    }
+    if (auto added = netGroup_.add_net_elements(
+            {stateNetState_, shiftingNetState_, xAimPositionNetState_, yAimPositionNetState_,
+             identityNetState_, teamNetState_, landedNetState_, chatMessageNetState_,
+             newChatMessageNetState_, emoteNetState_});
+        !added)
+        return added;
 
     xAimPositionNetState_.set_fixed_point_base(0.003125);
     yAimPositionNetState_.set_fixed_point_base(0.003125);
     yAimPositionNetState_.set_interpolator(lerp<float, float>);
 
-    {
-        if (auto result = netGroup_.add_net_element(*inventory_); !result)
-            return std::unexpected(std::move(result.error()));
-    }
-    {
-        if (auto result = netGroup_.add_net_element(*tools_); !result)
-            return std::unexpected(std::move(result.error()));
-    }
-    {
-        if (auto result = netGroup_.add_net_element(*armor_); !result)
-            return std::unexpected(std::move(result.error()));
-    }
-    {
-        if (auto result = netGroup_.add_net_element(*songbook_); !result)
-            return std::unexpected(std::move(result.error()));
-    }
-    {
-        if (auto result = netGroup_.add_net_element(*movementController_); !result)
-            return std::unexpected(std::move(result.error()));
-    }
-    {
-        if (auto result = netGroup_.add_net_element(*effectEmitter_); !result)
-            return std::unexpected(std::move(result.error()));
-    }
-    {
-        if (auto result = netGroup_.add_net_element(*effectsAnimator_); !result)
-            return std::unexpected(std::move(result.error()));
-    }
-    {
-        if (auto result = netGroup_.add_net_element(*statusController_); !result)
-            return std::unexpected(std::move(result.error()));
-    }
-    {
-        if (auto result = netGroup_.add_net_element(*techController_); !result)
-            return std::unexpected(std::move(result.error()));
-    }
+    if (auto added = netGroup_.add_net_elements(
+            {*inventory_, *tools_, *armor_, *songbook_, *movementController_, *effectEmitter_,
+             *effectsAnimator_, *statusController_, *techController_});
+        !added)
+        return added;
 
     netHumanoid_.set_compatibility_version(10);
     {
         if (auto result = netGroup_.add_net_element(netHumanoid_); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     refreshedHumanoidParameters_.set_compatibility_version(10);
     {
         if (auto result = netGroup_.add_net_element(refreshedHumanoidParameters_); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
 
     scriptedAnimationParameters_.set_compatibility_version(10);
     {
         if (auto result = netGroup_.add_net_element(scriptedAnimationParameters_); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
 
     deathParticleBurst_.set_compatibility_version(10);
     {
         if (auto result = netGroup_.add_net_element(deathParticleBurst_); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
 
     humanoidDanceNetState_.set_compatibility_version(13);
     {
         if (auto result = netGroup_.add_net_element(humanoidDanceNetState_); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
 
     netGroup_.set_needs_load_callback([this](bool initial) { return get_net_states_(initial); });
@@ -553,9 +472,8 @@ Player::create(Root& rootOwner, std::shared_ptr<PlayerConfig const> config,
                ByteArray const& netStore, NetCompatibilityRules rules) {
     auto player = create(rootOwner, std::move(config), std::nullopt);
     if (!player)
-        return std::unexpected(std::move(player.error()));
-    auto loaded = (*player)->net_load_(netStore, rules);
-    if (!loaded)
+        return player;
+    if (auto loaded = (*player)->net_load_(netStore, rules); !loaded)
         return std::unexpected(std::move(loaded.error()));
     return player;
 }
@@ -567,22 +485,21 @@ std::expected<void, StarException> Player::net_load_(ByteArray const& netStore,
     auto idResult = ds.read<String>();
     if (!idResult)
         return std::unexpected(std::move(idResult.error()));
-    auto id = std::move(*idResult);
-    set_unique_id(std::move(id));
+    set_unique_id(std::move(*idResult));
     if (auto result = ds.read(description_); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = ds.read(modeType_); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = ds.read(identity_); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (rules.version() >= 10) {
         if (auto result = ds.read(humanoidParameters_); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     if (auto result = install_humanoid_(); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = reset_humanoid_movement_parameters_(); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     deathParticleBurst_.set(humanoid()->default_death_particles());
     return {};
 }
@@ -619,9 +536,8 @@ std::expected<std::shared_ptr<Player>, StarException>
 Player::create(Root& rootOwner, std::shared_ptr<PlayerConfig const> config, Json const& diskStore) {
     auto player = create(rootOwner, std::move(config), std::nullopt);
     if (!player)
-        return std::unexpected(std::move(player.error()));
-    auto loaded = (*player)->disk_load(diskStore);
-    if (!loaded)
+        return player;
+    if (auto loaded = (*player)->disk_load(diskStore); !loaded)
         return std::unexpected(std::move(loaded.error()));
     return player;
 }
@@ -638,8 +554,7 @@ std::expected<void, StarException> Player::disk_load(Json const& diskStore) {
     auto descriptionResult = diskStore.get<String>("description");
     if (!descriptionResult)
         return std::unexpected(std::move(descriptionResult.error()));
-    auto description = std::move(*descriptionResult);
-    description_ = std::move(description);
+    description_ = std::move(*descriptionResult);
     auto modeNameResult = diskStore.get<String>("modeType");
     if (!modeNameResult)
         return std::unexpected(std::move(modeNameResult.error()));
@@ -647,7 +562,7 @@ std::expected<void, StarException> Player::disk_load(Json const& diskStore) {
     if (!modeResult)
         return std::unexpected(std::move(modeResult.error()));
     if (auto result = set_mode_type(*modeResult); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     auto shipResult = diskStore.get("shipUpgrades");
     if (!shipResult)
         return std::unexpected(std::move(shipResult.error()));
@@ -655,8 +570,7 @@ std::expected<void, StarException> Player::disk_load(Json const& diskStore) {
     auto shipUpgradesResult = ShipUpgrades::create(ship);
     if (!shipUpgradesResult)
         return std::unexpected(std::move(shipUpgradesResult.error()));
-    auto shipUpgrades = std::move(*shipUpgradesResult);
-    shipUpgrades_ = std::move(shipUpgrades);
+    shipUpgrades_ = std::move(*shipUpgradesResult);
     auto blueprintsJson = diskStore.get("blueprints");
     if (!blueprintsJson)
         return std::unexpected(std::move(blueprintsJson.error()));
@@ -689,8 +603,7 @@ std::expected<void, StarException> Player::disk_load(Json const& diskStore) {
     auto identityResult = HumanoidIdentity::create(identityJson);
     if (!identityResult)
         return std::unexpected(std::move(identityResult.error()));
-    auto identity = std::move(*identityResult);
-    identity_ = std::move(identity);
+    identity_ = std::move(*identityResult);
     identityUpdated_ = true;
     auto teamJsonResult = diskStore.get("team");
     if (!teamJsonResult)
@@ -699,33 +612,32 @@ std::expected<void, StarException> Player::disk_load(Json const& diskStore) {
     auto teamResult = EntityDamageTeam::create(teamJson);
     if (!teamResult)
         return std::unexpected(std::move(teamResult.error()));
-    auto team = std::move(*teamResult);
-    set_team(std::move(team));
+    set_team(std::move(*teamResult));
     state_ = State::Idle;
     auto inventoryResult = diskStore.get("inventory");
     if (!inventoryResult)
         return std::unexpected(std::move(inventoryResult.error()));
     auto inventory = std::move(*inventoryResult);
     if (auto result = inventory_->load(inventory); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     auto movementResult = diskStore.get("movementController");
     if (!movementResult)
         return std::unexpected(std::move(movementResult.error()));
     auto movement = std::move(*movementResult);
     if (auto result = movementController_->load_state(movement); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     auto techControllerResult = diskStore.get("techController");
     if (!techControllerResult)
         return std::unexpected(std::move(techControllerResult.error()));
     auto techController = std::move(*techControllerResult);
     if (auto result = techController_->disk_load(techController); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     auto statusControllerResult = diskStore.get("statusController");
     if (!statusControllerResult)
         return std::unexpected(std::move(statusControllerResult.error()));
     auto statusController = std::move(*statusControllerResult);
     if (auto result = statusController_->disk_load(statusController); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     auto loadedLog = diskStore.get("log").and_then(PlayerLog::create);
     if (!loadedLog)
         return std::unexpected(std::move(loadedLog.error()));
@@ -734,56 +646,52 @@ std::expected<void, StarException> Player::disk_load(Json const& diskStore) {
     auto speciesDatabaseResult = root().content().get<SpeciesDatabase>();
     if (!speciesDatabaseResult)
         return std::unexpected(std::move(speciesDatabaseResult.error()));
-    auto speciesDatabase = std::move(*speciesDatabaseResult);
-    auto speciesDefResult = speciesDatabase->species(identity_.species);
+    auto speciesDefResult = (*speciesDatabaseResult)->species(identity_.species);
     if (!speciesDefResult)
         return std::unexpected(std::move(speciesDefResult.error()));
     auto speciesDef = std::move(*speciesDefResult);
     auto shipSpeciesResult = diskStore.get<String>("shipSpecies", identity_.species);
     if (!shipSpeciesResult)
         return std::unexpected(std::move(shipSpeciesResult.error()));
-    auto shipSpecies = std::move(*shipSpeciesResult);
-    shipSpecies_ = std::move(shipSpecies);
+    shipSpecies_ = std::move(*shipSpeciesResult);
     auto questsResult = diskStore.get("quests", JsonObject{});
     if (!questsResult)
         return std::unexpected(std::move(questsResult.error()));
     auto quests = std::move(*questsResult);
     if (auto result = questManager_->disk_load(quests); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     auto companionsResult = diskStore.get("companions", JsonObject{});
     if (!companionsResult)
         return std::unexpected(std::move(companionsResult.error()));
     if (auto result = companions_->disk_load(*companionsResult); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     auto deploymentResult = diskStore.get("deployment", JsonObject{});
     if (!deploymentResult)
         return std::unexpected(std::move(deploymentResult.error()));
     auto deployment = std::move(*deploymentResult);
     if (auto result = deployment_->disk_load(deployment); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     auto parametersResult = diskStore.get<JsonObject>("humanoidParameters", JsonObject());
     if (!parametersResult)
         return std::unexpected(std::move(parametersResult.error()));
-    auto parameters = std::move(*parametersResult);
-    humanoidParameters_ = std::move(parameters);
+    humanoidParameters_ = std::move(*parametersResult);
     if (auto result = install_humanoid_(); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = reset_humanoid_movement_parameters_(); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     effectsAnimator_->set_global_tag("effectDirectives", speciesDef->effect_directives());
     deathParticleBurst_.set(humanoid()->default_death_particles());
     auto propertiesResult = diskStore.get<JsonObject>("genericProperties");
     if (!propertiesResult)
         return std::unexpected(std::move(propertiesResult.error()));
-    auto properties = std::move(*propertiesResult);
-    genericProperties_ = std::move(properties);
+    genericProperties_ = std::move(*propertiesResult);
     armor_->reset();
     if (auto result = refresh_armor(); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = set_net_armor_secrets_(true); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = (*codexes)->learn_initial(species()); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     auto aiJson = diskStore.find("aiState");
     if (!aiJson)
         return std::unexpected(std::move(aiJson.error()));
@@ -797,13 +705,12 @@ std::expected<void, StarException> Player::disk_load(Json const& diskStore) {
     }
     for (auto&& script : genericScriptContexts_) {
         if (auto result = script.second->set_script_storage({}); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     auto storageJsonResult = diskStore.get("genericScriptStorage", JsonObject{});
     if (!storageJsonResult)
         return std::unexpected(std::move(storageJsonResult.error()));
-    auto storageJson = std::move(*storageJsonResult);
-    auto storageResult = storageJson.as<JsonObject>();
+    auto storageResult = storageJsonResult->as<JsonObject>();
     if (!storageResult)
         return std::unexpected(std::move(storageResult.error()));
     auto storage = std::move(*storageResult);
@@ -813,9 +720,8 @@ std::expected<void, StarException> Player::disk_load(Json const& diskStore) {
             auto objectResult = p.second.as<JsonObject>();
             if (!objectResult)
                 return std::unexpected(std::move(objectResult.error()));
-            auto object = std::move(*objectResult);
-            if (auto result = script->set_script_storage(std::move(object)); !result)
-                return std::unexpected(std::move(result.error()));
+            if (auto result = script->set_script_storage(std::move(*objectResult)); !result)
+                return result;
         }
     }
     for (auto const& descriptor : config_->defaultBlueprints)
@@ -884,22 +790,21 @@ std::expected<void, StarException> Player::init(World& world, EntityId entityId,
     movementAnimationState_.reset();
     movementController_->set_network_moving_direction({});
     if (auto result = Entity::init(world, entityId, mode); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     inspectionDelivery_.clear();
     if (auto result = tools_->init(*this); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     movementController_->init(world);
     movementController_->set_ignore_physics_entities({entityId});
     if (auto result = statusController_->init(*this, *movementController_); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = techController_->init(*this, *movementController_, *statusController_);
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     auto speciesDatabaseResult = root().content().get<SpeciesDatabase>();
     if (!speciesDatabaseResult)
         return std::unexpected(std::move(speciesDatabaseResult.error()));
-    auto speciesDatabase = std::move(*speciesDatabaseResult);
-    auto speciesDefinitionResult = speciesDatabase->species(identity_.species);
+    auto speciesDefinitionResult = (*speciesDatabaseResult)->species(identity_.species);
     if (!speciesDefinitionResult)
         return std::unexpected(std::move(speciesDefinitionResult.error()));
     auto speciesDefinition = std::move(*speciesDefinitionResult);
@@ -910,93 +815,88 @@ std::expected<void, StarException> Player::init(World& world, EntityId entityId,
                                                speciesDefinition->ouch_noise(identity_.gender));
         emoteState_ = HumanoidEmote::Idle;
         if (auto result = questManager_->init(*this, world); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         if (auto result = companions_->init(*this, world); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         if (auto result = deployment_->init(*this, world); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         missionRadioMessages_.clear();
         if (auto result =
                 statusController_->set_persistent_effects("species",
                                                           speciesDefinition->status_effects());
             !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         for (auto&& p : genericScriptContexts_) {
             if (auto result = p.second->add_actor_movement_callbacks(*movementController_); !result)
-                return std::unexpected(std::move(result.error()));
+                return result;
             auto playerCallbacksResult = lua_bindings::make_player_callbacks(root(), *this);
             if (!playerCallbacksResult)
                 return std::unexpected(std::move(playerCallbacksResult.error()));
-            auto playerCallbacks = std::move(*playerCallbacksResult);
-            if (auto result = p.second->add_callbacks("player", std::move(playerCallbacks));
+            if (auto result = p.second->add_callbacks("player", std::move(*playerCallbacksResult));
                 !result)
-                return std::unexpected(std::move(result.error()));
+                return result;
             auto entityCallbacksResult = lua_bindings::make_entity_callbacks(*this);
             if (!entityCallbacksResult)
                 return std::unexpected(std::move(entityCallbacksResult.error()));
-            auto entityCallbacks = std::move(*entityCallbacksResult);
-            if (auto result = p.second->add_callbacks("entity", std::move(entityCallbacks));
+            if (auto result = p.second->add_callbacks("entity", std::move(*entityCallbacksResult));
                 !result)
-                return std::unexpected(std::move(result.error()));
+                return result;
             auto statusCallbacksResult =
                 lua_bindings::make_status_controller_callbacks(*statusController_);
             if (!statusCallbacksResult)
                 return std::unexpected(std::move(statusCallbacksResult.error()));
-            auto statusCallbacks = std::move(*statusCallbacksResult);
-            if (auto result = p.second->add_callbacks("status", std::move(statusCallbacks));
+            if (auto result = p.second->add_callbacks("status", std::move(*statusCallbacksResult));
                 !result)
-                return std::unexpected(std::move(result.error()));
+                return result;
             auto songbookCallbacksResult = lua_bindings::make_songbook_callbacks(*songbook_);
             if (!songbookCallbacksResult)
                 return std::unexpected(std::move(songbookCallbacksResult.error()));
-            auto songbookCallbacks = std::move(*songbookCallbacksResult);
-            if (auto result = p.second->add_callbacks("songbook", std::move(songbookCallbacks));
+            if (auto result =
+                    p.second->add_callbacks("songbook", std::move(*songbookCallbacksResult));
                 !result)
-                return std::unexpected(std::move(result.error()));
+                return result;
             auto animatorCallbacksResult = lua_bindings::make_networked_animator_callbacks(
                 humanoid()->networked_animator()->get());
             if (!animatorCallbacksResult)
                 return std::unexpected(std::move(animatorCallbacksResult.error()));
-            auto animatorCallbacks = std::move(*animatorCallbacksResult);
-            if (auto result = p.second->add_callbacks("animator", std::move(animatorCallbacks));
+            if (auto result =
+                    p.second->add_callbacks("animator", std::move(*animatorCallbacksResult));
                 !result)
-                return std::unexpected(std::move(result.error()));
+                return result;
             if (client_) {
                 auto celestialCallbacksResult =
                     lua_bindings::make_celestial_callbacks(root(), client_->get());
                 if (!celestialCallbacksResult)
                     return std::unexpected(std::move(celestialCallbacksResult.error()));
-                auto celestialCallbacks = std::move(*celestialCallbacksResult);
                 if (auto result =
-                        p.second->add_callbacks("celestial", std::move(celestialCallbacks));
+                        p.second->add_callbacks("celestial", std::move(*celestialCallbacksResult));
                     !result)
-                    return std::unexpected(std::move(result.error()));
+                    return result;
             }
             if (auto client = universe_client(); client && world.is_client()) {
                 auto callbacks = lua_bindings::make_client_character_callbacks(client->get());
                 if (!callbacks)
                     return std::unexpected(std::move(callbacks.error()));
                 if (auto result = p.second->add_callbacks("client", std::move(*callbacks)); !result)
-                    return std::unexpected(std::move(result.error()));
+                    return result;
             }
             if (auto result = recover_lua_script_error(p.second->init(world, *this)); !result)
-                return std::unexpected(std::move(result.error()));
+                return result;
         }
         for (auto& p : inventory_->pull_overflow()) {
             auto dropResult =
                 ItemDrop::create_randomized_drop(root(), p, movementController_->position(), true);
             if (!dropResult)
                 return std::unexpected(std::move(dropResult.error()));
-            auto drop = std::move(*dropResult);
-            if (auto result = world.add_entity(std::move(drop)); !result)
-                return std::unexpected(std::move(result.error()));
+            if (auto result = world.add_entity(std::move(*dropResult)); !result)
+                return result;
         }
         if (auto result = set_net_armor_secrets_(); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     if (world.is_client()) {
         if (auto result = scriptedAnimator_.set_scripts(humanoid()->animation_scripts()); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         auto animationCallbacksResult = lua_bindings::
             make_scripted_animator_callbacks(humanoid()->networked_animator()->get(),
                                              [&parameters =
@@ -1008,26 +908,25 @@ std::expected<void, StarException> Player::init(World& world, EntityId entityId,
                                              });
         if (!animationCallbacksResult)
             return std::unexpected(std::move(animationCallbacksResult.error()));
-        auto animationCallbacks = std::move(*animationCallbacksResult);
-        if (auto result =
-                scriptedAnimator_.add_callbacks("animationConfig", std::move(animationCallbacks));
+        if (auto result = scriptedAnimator_.add_callbacks("animationConfig",
+                                                          std::move(*animationCallbacksResult));
             !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         auto entityCallbacksResult = lua_bindings::make_entity_callbacks(*this);
         if (!entityCallbacksResult)
             return std::unexpected(std::move(entityCallbacksResult.error()));
-        auto entityCallbacks = std::move(*entityCallbacksResult);
-        if (auto result = scriptedAnimator_.add_callbacks("entity", std::move(entityCallbacks));
+        if (auto result =
+                scriptedAnimator_.add_callbacks("entity", std::move(*entityCallbacksResult));
             !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         if (auto result = recover_lua_script_error(scriptedAnimator_.init(world, *this)); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     xAimPositionNetState_.set_interpolator(world.geometry().x_lerp_function());
     if (auto result = refresh_equipment(); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = update_humanoid_directives_(); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     return humanoid()->prepare_animator_pose();
 }
 
@@ -1072,8 +971,8 @@ std::expected<void, StarException> Player::uninit() {
         if (is_master())
             clear_local_controls();
         remember(recover_lua_script_error(scriptedAnimator_.uninit()));
-        remember(scriptedAnimator_.remove_callbacks("animationConfig"));
-        remember(scriptedAnimator_.remove_callbacks("entity"));
+        for (std::string_view group : {"animationConfig", "entity"})
+            remember(scriptedAnimator_.remove_callbacks(group));
     }
     controls_.pose.reset();
     movementAnimationState_.reset();
@@ -1126,7 +1025,7 @@ std::expected<List<Drawable>, StarException> Player::drawables_(float interpolat
             auto const& directives = presentationHumanoidDirectives_;
             auto renderedResult = humanoid()->render(true, true, interpolation);
             if (!renderedResult)
-                return std::unexpected(std::move(renderedResult.error()));
+                return renderedResult;
             auto const offset = position() + techController_->parent_offset();
             auto const anchor = as<LoungeAnchor>(movementController_->entity_anchor());
             bool const hasExtra = anchor && anchor->directives && !anchor->directives->empty();
@@ -1163,20 +1062,17 @@ std::expected<List<Drawable>, StarException> Player::drawables_(float interpolat
         auto rangeResult = in_tool_range();
         if (!rangeResult)
             return std::unexpected(std::move(rangeResult.error()));
-        auto range = std::move(*rangeResult);
         auto previewsResult = tools_->render_object_previews(aimPosition_, walking_direction(),
-                                                             range, favorite_color());
+                                                             *rangeResult, favorite_color());
         if (!previewsResult)
-            return std::unexpected(std::move(previewsResult.error()));
-        auto previews = std::move(*previewsResult);
-        drawables.append_range(std::move(previews));
+            return previewsResult;
+        drawables.append_range(std::move(*previewsResult));
     }
     auto effectsSample = effectsAnimator_->sample(interpolation);
     auto effectsResult = effectsSample.drawables(position());
     if (!effectsResult)
-        return std::unexpected(std::move(effectsResult.error()));
-    auto effects = std::move(*effectsResult);
-    drawables.append_range(std::move(effects));
+        return effectsResult;
+    drawables.append_range(std::move(*effectsResult));
     return drawables;
 }
 
@@ -1188,7 +1084,7 @@ std::expected<List<Particle>, StarException> Player::particles_() {
         config_->splashConfig.generate_particles(position(), movementController_->velocity(),
                                                  currentWorld->get());
     if (!generated)
-        return std::unexpected(std::move(generated.error()));
+        return generated;
     auto particles = std::move(*generated);
     particles.append_range(std::exchange(callbackParticles_, {}));
     particles.append_range(humanoidDynamicTarget_.pull_new_particles());
@@ -1299,8 +1195,7 @@ Player::query_hit(DamageSource const& source) const {
     auto shieldResult = tools_->query_shield_hit(source);
     if (!shieldResult)
         return std::unexpected(std::move(shieldResult.error()));
-    auto shield = std::move(*shieldResult);
-    if (shield)
+    if (*shieldResult)
         return std::optional<HitType>{HitType::ShieldHit};
     auto currentWorldResult = world();
     if (!currentWorldResult)
@@ -1310,8 +1205,7 @@ Player::query_hit(DamageSource const& source) const {
         source.intersects_with_poly(currentWorld.geometry(), movementController_->collision_body());
     if (!intersectsResult)
         return std::unexpected(std::move(intersectsResult.error()));
-    auto intersects = std::move(*intersectsResult);
-    if (intersects)
+    if (*intersectsResult)
         return std::optional<HitType>{HitType::Hit};
     return std::optional<HitType>{};
 }
@@ -1387,7 +1281,7 @@ Player::destroy(std::optional<std::reference_wrapper<RenderCallback>> renderCall
             auto const& policy = modeConfig_.deathDropPolicy;
             if (policy.drops_all()) {
                 if (auto result = drop_everything(); !result)
-                    return std::unexpected(std::move(result.error()));
+                    return result;
             } else {
                 auto types = policy.selected_types();
                 if (!types)
@@ -1406,7 +1300,7 @@ Player::destroy(std::optional<std::reference_wrapper<RenderCallback>> renderCall
                                 return types.contains(*type);
                             });
                         !result)
-                        return std::unexpected(std::move(result.error()));
+                        return result;
                 }
             }
         }
@@ -1435,8 +1329,7 @@ std::expected<bool, StarException> Player::lounge(EntityId loungeableEntityId,
     auto loungersResult = loungeableEntity->entities_lounging_in(anchorIndex);
     if (!loungersResult)
         return std::unexpected(std::move(loungersResult.error()));
-    auto loungers = std::move(*loungersResult);
-    if (!loungers.empty())
+    if (!loungersResult->empty())
         return false;
     auto anchorResult = loungeableEntity->lounge_anchor(anchorIndex);
     if (!anchorResult)
@@ -1455,12 +1348,12 @@ std::expected<void, StarException> Player::stop_lounging() {
     if (lounging_in()) {
         {
             if (auto result = movementController_->reset_anchor_state(); !result)
-                return std::unexpected(std::move(result.error()));
+                return result;
         }
         state_ = State::Idle;
         {
             if (auto result = statusController_->set_persistent_effects("lounging", {}); !result)
-                return std::unexpected(std::move(result.error()));
+                return result;
         }
     }
     return {};
@@ -1477,7 +1370,7 @@ Vec2F Player::velocity() const {
 std::expected<Vec2F, StarException> Player::mouth_offset(bool ignoreAdjustments) const {
     auto offsetResult = humanoid()->mouth_offset(ignoreAdjustments);
     if (!offsetResult)
-        return std::unexpected(std::move(offsetResult.error()));
+        return offsetResult;
     auto offset = std::move(*offsetResult);
     return Vec2F(offset[0] * numerical_direction(facing_direction()), offset[1]);
 }
@@ -1485,7 +1378,7 @@ std::expected<Vec2F, StarException> Player::mouth_offset(bool ignoreAdjustments)
 std::expected<Vec2F, StarException> Player::feet_offset() const {
     auto offsetResult = humanoid()->feet_offset();
     if (!offsetResult)
-        return std::unexpected(std::move(offsetResult.error()));
+        return offsetResult;
     auto offset = std::move(*offsetResult);
     return Vec2F(offset[0] * numerical_direction(facing_direction()), offset[1]);
 }
@@ -1493,7 +1386,7 @@ std::expected<Vec2F, StarException> Player::feet_offset() const {
 std::expected<Vec2F, StarException> Player::head_armor_offset() const {
     auto offsetResult = humanoid()->head_armor_offset();
     if (!offsetResult)
-        return std::unexpected(std::move(offsetResult.error()));
+        return offsetResult;
     auto offset = std::move(*offsetResult);
     return Vec2F(offset[0] * numerical_direction(facing_direction()), offset[1]);
 }
@@ -1501,7 +1394,7 @@ std::expected<Vec2F, StarException> Player::head_armor_offset() const {
 std::expected<Vec2F, StarException> Player::chest_armor_offset() const {
     auto offsetResult = humanoid()->chest_armor_offset();
     if (!offsetResult)
-        return std::unexpected(std::move(offsetResult.error()));
+        return offsetResult;
     auto offset = std::move(*offsetResult);
     return Vec2F(offset[0] * numerical_direction(facing_direction()), offset[1]);
 }
@@ -1509,7 +1402,7 @@ std::expected<Vec2F, StarException> Player::chest_armor_offset() const {
 std::expected<Vec2F, StarException> Player::back_armor_offset() const {
     auto offsetResult = humanoid()->back_armor_offset();
     if (!offsetResult)
-        return std::unexpected(std::move(offsetResult.error()));
+        return offsetResult;
     auto offset = std::move(*offsetResult);
     return Vec2F(offset[0] * numerical_direction(facing_direction()), offset[1]);
 }
@@ -1517,7 +1410,7 @@ std::expected<Vec2F, StarException> Player::back_armor_offset() const {
 std::expected<Vec2F, StarException> Player::legs_armor_offset() const {
     auto offsetResult = humanoid()->legs_armor_offset();
     if (!offsetResult)
-        return std::unexpected(std::move(offsetResult.error()));
+        return offsetResult;
     auto offset = std::move(*offsetResult);
     return Vec2F(offset[0] * numerical_direction(facing_direction()), offset[1]);
 }
@@ -1529,7 +1422,7 @@ std::expected<Vec2F, StarException> Player::mouth_position() const {
 std::expected<Vec2F, StarException> Player::mouth_position(bool ignoreAdjustments) const {
     auto offsetResult = mouth_offset(ignoreAdjustments);
     if (!offsetResult)
-        return std::unexpected(std::move(offsetResult.error()));
+        return offsetResult;
     auto offset = std::move(*offsetResult);
     return position() + offset;
 }
@@ -1545,11 +1438,11 @@ std::expected<void, StarException> Player::revive(Vec2F const& footPosition) {
     emoteState_ = HumanoidEmote::Idle;
     if (auto result = synchronize_equipment_status_effects(*armor_, *tools_, *statusController_);
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = statusController_->reset_all_resources(); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = statusController_->clear_ephemeral_effects(); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     end_primary_fire();
     end_alt_fire();
     end_trigger();
@@ -1562,7 +1455,7 @@ std::expected<void, StarException> Player::revive(Vec2F const& footPosition) {
     movementController_->set_position(footPosition - offset);
     movementController_->set_velocity(Vec2F());
     if (auto result = techController_->reload_tech(); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     float moneyCost = inventory_->currency("money") * modeConfig_.reviveCostPercentile;
     inventory_->consume_currency("money",
                                  std::min(static_cast<std::uint64_t>(std::round(moneyCost)),
@@ -1684,8 +1577,7 @@ std::expected<void, StarException> Player::drop_item() {
                     ItemDrop::throw_drop(root(), drop, position(), velocity(), throwDirection);
                 if (!entityResult)
                     return std::unexpected(std::move(entityResult.error()));
-                auto entity = std::move(*entityResult);
-                return currentWorld->get().add_entity(std::move(entity));
+                return currentWorld->get().add_entity(std::move(*entityResult));
             }
         }
     }
@@ -1747,8 +1639,7 @@ Player::process_presentation_message(Root& root, PresentationMessage message, Js
                 return checked;
         }
         if (recipient) {
-            auto queued = recipient->get().set_pending_cinematic(args[0], unique);
-            if (!queued)
+            if (auto queued = recipient->get().set_pending_cinematic(args[0], unique); !queued)
                 return std::unexpected(std::move(queued.error()));
         }
         return {};
@@ -1818,8 +1709,7 @@ MessageResponseResult Player::receive_message(ConnectionId fromConnection, Strin
             auto valueResult = args[1].as<float>();
             if (!valueResult)
                 return std::unexpected(std::move(valueResult.error()));
-            auto value = std::move(*valueResult);
-            delay = value;
+            delay = *valueResult;
         }
         auto checked = process_radio_message_(args[0], delay);
         if (!checked)
@@ -1834,16 +1724,14 @@ MessageResponseResult Player::receive_message(ConnectionId fromConnection, Strin
             auto valueResult = args[1].as<String>();
             if (!valueResult)
                 return std::unexpected(std::move(valueResult.error()));
-            auto value = std::move(*valueResult);
-            animation = std::move(value);
+            animation = std::move(*valueResult);
         }
         bool deploy = false;
         if (args.size() > 2) {
             auto valueResult = args[2].as<bool>();
             if (!valueResult)
                 return std::unexpected(std::move(valueResult.error()));
-            auto value = std::move(*valueResult);
-            deploy = value;
+            deploy = *valueResult;
         }
         auto actionResult = args.get(0).as<String>();
         if (!actionResult)
@@ -1872,8 +1760,7 @@ MessageResponseResult Player::receive_message(ConnectionId fromConnection, Strin
         auto eventResult = eventJson.as<String>();
         if (!eventResult)
             return std::unexpected(std::move(eventResult.error()));
-        auto event = std::move(*eventResult);
-        statistics()->record_event(std::move(event), fields);
+        statistics()->record_event(std::move(*eventResult), fields);
     } else if (message == "addCollectable") {
         auto collectionResult = args.get(0).as<String>();
         if (!collectionResult)
@@ -1886,8 +1773,7 @@ MessageResponseResult Player::receive_message(ConnectionId fromConnection, Strin
         auto databaseResult = root().content().get<CollectionDatabase>();
         if (!databaseResult)
             return std::unexpected(std::move(databaseResult.error()));
-        auto database = std::move(*databaseResult);
-        if (database->contains(collection, collectable)) {
+        if ((*databaseResult)->contains(collection, collectable)) {
             if (auto result = add_collectable(collection, collectable); !result)
                 return std::unexpected(std::move(result.error()));
         }
@@ -1972,10 +1858,10 @@ std::expected<void, StarException> Player::collect_render_events(RenderCallback&
         return {};
     };
     if (!std::holds_alternative<std::monostate>(rejectedEvents_)) {
-        auto retried = std::holds_alternative<List<Particle>>(rejectedEvents_)
-                           ? submit(std::move(std::get<List<Particle>>(rejectedEvents_)))
-                           : submit(std::move(std::get<List<Audio>>(rejectedEvents_)));
-        if (!retried)
+        if (auto retried = std::holds_alternative<List<Particle>>(rejectedEvents_)
+                               ? submit(std::move(std::get<List<Particle>>(rejectedEvents_)))
+                               : submit(std::move(std::get<List<Audio>>(rejectedEvents_)));
+            !retried)
             return retried;
         rejectedEvents_.emplace<std::monostate>();
     }
@@ -2012,7 +1898,7 @@ std::expected<void, StarException> Player::collect_render_events(RenderCallback&
             auto prepare = [&]() -> std::expected<Audio, StarException> {
                 auto noise = AudioInstance::create(**sample);
                 if (!noise)
-                    return std::unexpected(std::move(noise.error()));
+                    return noise;
                 auto offset = feet_offset();
                 if (!offset)
                     return std::unexpected(std::move(offset.error()));
@@ -2101,11 +1987,11 @@ std::expected<void, StarException> Player::collect_render_events(RenderCallback&
     if (auto result = submit(std::move(*emitted)); !result)
         return result;
     if (auto result = tools_->collect_render_events(renderCallback); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = effectEmitter_->collect_render_events(renderCallback); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = songbook_->collect_render_events(renderCallback); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (is_master())
         return deployment_->collect_render_events(renderCallback, position());
     return {};
@@ -2133,13 +2019,13 @@ std::expected<void, StarException> Player::render(RenderCallback& renderCallback
     if (!renderedResult)
         return std::unexpected(std::move(renderedResult.error()));
     if (auto result = renderCallback.add_drawables(std::move(*renderedResult), layer); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (!is_teleporting()) {
         if (auto result = renderCallback.add_overhead_bars(presentationBars_, position()); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     if (auto result = tools_->render(renderCallback, controls_.shifting, layer); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (is_master())
         return deployment_->render(renderCallback, position());
     return {};
@@ -2150,7 +2036,7 @@ std::expected<void, StarException> Player::render_light_sources(RenderCallback& 
     if (!lights)
         return std::unexpected(std::move(lights.error()));
     if (auto result = renderCallback.add_light_sources(*lights); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     return deployment_->render_light_sources(renderCallback);
 }
 
@@ -2192,8 +2078,7 @@ Player::pickup_items_impl_(std::shared_ptr<Item> const& items, bool silent,
     auto capacityResult = inventory_->items_can_fit(items);
     if (!capacityResult)
         return std::unexpected(std::move(capacityResult.error()));
-    auto capacity = std::move(*capacityResult);
-    if (capacity == 0)
+    if (*capacityResult == 0)
         return items;
     // Pickup events and inventory insertion can both fail after committing part of their work.
     if (effectsStarted)
@@ -2232,10 +2117,9 @@ Player::pickup_items_impl_(std::shared_ptr<Item> const& items, bool silent,
         auto databaseResult = root().content().get<ItemDatabase>();
         if (!databaseResult)
             return std::unexpected(std::move(databaseResult.error()));
-        auto database = std::move(*databaseResult);
-        auto sharedResult = database->item_shared(items->descriptor());
+        auto sharedResult = (*databaseResult)->item_shared(items->descriptor());
         if (!sharedResult)
-            return std::unexpected(std::move(sharedResult.error()));
+            return sharedResult;
         auto shared = std::move(*sharedResult);
         queue_item_pickup_message(shared);
     }
@@ -2278,8 +2162,7 @@ Player::trigger_pickup_events(std::shared_ptr<Item> const& source) {
     auto messagesResult = item->instance_value("radioMessagesOnPickup", JsonArray());
     if (!messagesResult)
         return std::unexpected(std::move(messagesResult.error()));
-    auto messages = std::move(*messagesResult);
-    auto messageArrayResult = messages.as<JsonArray>();
+    auto messageArrayResult = messagesResult->as<JsonArray>();
     if (!messageArrayResult)
         return std::unexpected(std::move(messageArrayResult.error()));
     auto messageArray = std::move(*messageArrayResult);
@@ -2293,13 +2176,12 @@ Player::trigger_pickup_events(std::shared_ptr<Item> const& source) {
                 auto delayResult = parts[1].as<float>();
                 if (!delayResult)
                     return std::unexpected(std::move(delayResult.error()));
-                auto delay = std::move(*delayResult);
-                if (auto result = queue_radio_message(parts[0], delay); !result)
-                    return std::unexpected(std::move(result.error()));
+                if (auto result = queue_radio_message(parts[0], *delayResult); !result)
+                    return result;
             }
         } else {
             if (auto result = queue_radio_message(message); !result)
-                return std::unexpected(std::move(result.error()));
+                return result;
         }
     }
     auto cinematicResult = item->instance_value("cinematicOnPickup", Json());
@@ -2308,7 +2190,7 @@ Player::trigger_pickup_events(std::shared_ptr<Item> const& source) {
     auto cinematic = std::move(*cinematicResult);
     if (cinematic) {
         if (auto result = set_pending_cinematic(cinematic, true); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     auto questsResult = item->pickup_quest_templates();
     if (!questsResult)
@@ -2318,14 +2200,13 @@ Player::trigger_pickup_events(std::shared_ptr<Item> const& source) {
         auto canStartResult = questManager_->can_start(arc);
         if (!canStartResult)
             return std::unexpected(std::move(canStartResult.error()));
-        auto canStart = std::move(*canStartResult);
-        if (canStart) {
+        if (*canStartResult) {
             auto questResult = Quest::create(root(), std::move(arc), 0, *this);
             if (!questResult)
                 return std::unexpected(std::move(questResult.error()));
             auto quest = std::move(*questResult);
             if (auto result = questManager_->offer(quest); !result)
-                return std::unexpected(std::move(result.error()));
+                return result;
         }
     }
     auto consumeResult = item->instance_value("consumeOnPickup", Json());
@@ -2336,8 +2217,7 @@ Player::trigger_pickup_events(std::shared_ptr<Item> const& source) {
         auto enabledResult = consume.as<bool>();
         if (!enabledResult)
             return std::unexpected(std::move(enabledResult.error()));
-        auto enabled = std::move(*enabledResult);
-        if (enabled)
+        if (*enabledResult)
             item->consume(item->count());
     }
     auto categoryResult = item->instance_value("eventCategory", item->category());
@@ -2371,8 +2251,7 @@ std::expected<void, StarException> Player::give_item(ItemDescriptor const& descr
     auto databaseResult = root().content().get<ItemDatabase>();
     if (!databaseResult)
         return std::unexpected(std::move(databaseResult.error()));
-    auto database = std::move(*databaseResult);
-    auto itemResult = database->item(descriptor);
+    auto itemResult = (*databaseResult)->item(descriptor);
     if (!itemResult)
         return std::unexpected(std::move(itemResult.error()));
     auto item = std::move(*itemResult);
@@ -2393,9 +2272,8 @@ std::expected<void, StarException> Player::clear_swap() {
             auto dropResult = ItemDrop::create_randomized_drop(root(), item, position());
             if (!dropResult)
                 return std::unexpected(std::move(dropResult.error()));
-            auto drop = std::move(*dropResult);
-            if (auto result = currentWorld->get().add_entity(std::move(drop)); !result)
-                return std::unexpected(std::move(result.error()));
+            if (auto result = currentWorld->get().add_entity(std::move(*dropResult)); !result)
+                return result;
         }
     }
     end_primary_fire();
@@ -2430,8 +2308,7 @@ std::expected<void, StarException> Player::refresh_items() {
     auto secondaryResult = inventory_->secondary_held_item();
     if (!secondaryResult)
         return std::unexpected(std::move(secondaryResult.error()));
-    auto secondary = std::move(*secondaryResult);
-    return tools_->set_items(std::move(primary), std::move(secondary));
+    return tools_->set_items(std::move(primary), std::move(*secondaryResult));
 }
 
 std::expected<void, StarException> Player::refresh_armor() {
@@ -2447,7 +2324,7 @@ std::expected<void, StarException> Player::refresh_armor() {
         if (armor_->set_item(i, item, visible)) {
             if (slot >= EquipmentSlot::Cosmetic1 && shouldSetArmorSecrets) {
                 if (auto result = set_net_armor_secret_(slot, item, visible); !result)
-                    return std::unexpected(std::move(result.error()));
+                    return result;
             }
         }
     }
@@ -2471,11 +2348,11 @@ std::expected<void, StarException> Player::refresh_humanoid() const {
 std::expected<void, StarException> Player::refresh_equipment() {
     {
         if (auto result = refresh_armor(); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     {
         if (auto result = refresh_items(); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     return {};
 }
@@ -2573,10 +2450,10 @@ std::expected<void, StarException>
 Player::override_tech(std::optional<StringList> const& techModules) {
     if (techModules) {
         if (auto result = techController_->set_override_tech(*techModules); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     } else {
         if (auto result = techController_->clear_override_tech(); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     return {};
 }
@@ -2609,7 +2486,7 @@ Player::best_interaction_entity(bool includeNearby) {
         currentWorld.get_interactive_in_range(aimPosition_, is_admin() ? aimPosition_ : position(),
                                               interactRadius_);
     if (!entityResult)
-        return std::unexpected(std::move(entityResult.error()));
+        return entityResult;
     auto entity = std::move(*entityResult);
     if (!entity && includeNearby) {
         Vec2F bias = config_->walkIntoInteractBias;
@@ -2618,9 +2495,8 @@ Player::best_interaction_entity(bool includeNearby) {
         auto nearbyResult =
             currentWorld.get_interactive_in_range(position() + bias, position(), interactRadius_);
         if (!nearbyResult)
-            return std::unexpected(std::move(nearbyResult.error()));
-        auto nearby = std::move(*nearbyResult);
-        entity = std::move(nearby);
+            return nearbyResult;
+        entity = std::move(*nearbyResult);
     }
     if (!entity)
         return std::shared_ptr<InteractiveEntity>{};
@@ -2655,10 +2531,10 @@ Player::dispatch_use_interaction_(std::shared_ptr<InteractiveEntity> const& enti
     for (auto const& questId : *turnIns) {
         if (auto quest = questManager_->turn_in_quest(questId)) {
             if (auto result = quest->set_entity_parameter("questReceiver", entity); !result)
-                return std::unexpected(std::move(result.error()));
+                return result;
             controls_.useReady = false;
             if (auto result = quest->complete(); !result)
-                return std::unexpected(std::move(result.error()));
+                return result;
             anyTurnedIn = true;
         }
     }
@@ -2676,7 +2552,7 @@ Player::dispatch_use_interaction_(std::shared_ptr<InteractiveEntity> const& enti
                 (*quest)->set_world_id(client_context()->player_world_id());
                 (*quest)->set_server_uuid(client_context()->server_uuid());
                 if (auto result = (*quest)->set_entity_parameter("questGiver", entity); !result)
-                    return std::unexpected(std::move(result.error()));
+                    return result;
                 controls_.useReady = false;
                 return questManager_->offer(*quest);
             }
@@ -2865,8 +2741,7 @@ std::expected<void, StarException> Player::process_secondary_interactions() {
                     auto index = action.data.as<std::uint64_t>();
                     if (!index)
                         return std::unexpected(std::move(index.error()));
-                    auto lounged = lounge(action.entityId, *index);
-                    if (!lounged)
+                    if (auto lounged = lounge(action.entityId, *index); !lounged)
                         return std::unexpected(std::move(lounged.error()));
                     return {};
                 }
@@ -2983,8 +2858,8 @@ std::expected<bool, StarException> Player::full_energy() const {
     auto maximumResult = max_energy();
     if (!maximumResult)
         return std::unexpected(std::move(maximumResult.error()));
-    auto maximum = std::move(*maximumResult);
-    return statusController_->actor_resource(StatusController::ActorResource::Energy) >= maximum;
+    return statusController_->actor_resource(StatusController::ActorResource::Energy) >=
+           *maximumResult;
 }
 
 std::expected<bool, StarException> Player::energy_locked() const {
@@ -3113,7 +2988,7 @@ std::expected<String, StarException> Player::get_footstep_sound_(Vec2I const& se
                                                           TileLayer::Foreground),
                                     currentWorld.mod(sensor + subSensor, TileLayer::Foreground));
         if (!soundResult)
-            return std::unexpected(std::move(soundResult.error()));
+            return soundResult;
         auto sound = std::move(*soundResult);
         if (!sound.empty() && sound != fallback)
             return sound;
@@ -3167,13 +3042,13 @@ std::expected<void, StarException> Player::get_net_states_(bool initial) {
         if (identity_.species == newIdentity.species &&
             identity_.imagePath == newIdentity.imagePath) {
             if (auto result = humanoid()->set_identity(newIdentity); !result)
-                return std::unexpected(std::move(result.error()));
+                return result;
         }
         identity_ = std::move(newIdentity);
     }
     if (refreshedHumanoidParameters_.pull_occurred() && !initial) {
         if (auto result = refresh_humanoid_parameters(); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     set_team(teamNetState_.get());
     if (landedNetState_.pull_occurred() && !initial)
@@ -3242,10 +3117,10 @@ Player::set_net_armor_secret_(EquipmentSlot slot, std::shared_ptr<ArmorItem> con
     auto store = std::move(*storeResult);
     if (auto result = set_secret_property(Star::format("armorWearer.{}.data", slotName), store);
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (armorSecretNetVersions_.empty()) {
         if (auto result = set_secret_property("armorWearer.replicating", true); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     return set_secret_property(Star::format("armorWearer.{}.version", slotName),
                                ++armorSecretNetVersions_[slot]);
@@ -3263,7 +3138,7 @@ std::expected<void, StarException> Player::set_net_armor_secrets_(bool includeEm
             bool visible = inventory_->equipment_visibility(slot);
             if ((item && visible) || includeEmpty) {
                 if (auto result = set_net_armor_secret_(slot, item, visible); !result)
-                    return std::unexpected(std::move(result.error()));
+                    return result;
             }
         }
     }
@@ -3412,7 +3287,7 @@ std::expected<void, StarException> Player::update_busy_indicator_(std::uint8_t a
             return std::unexpected(std::move(name.error()));
         if (auto result = set_player_effect(root(), *effectsAnimator_, "busy", String(*name));
             !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     busyStates_ = active;
     hiddenBusyIndicators_ = hidden;
@@ -3494,7 +3369,7 @@ std::expected<void, StarException> Player::teleport_out(String const& animationT
     deployment_->set_deploying(deploy);
     {
         if (auto result = deployment_->teleport_out(); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     teleportTimer_ = deploy ? config_->deployOutTime : config_->teleportOutTime;
     return {};
@@ -3682,9 +3557,8 @@ std::optional<Json> Player::get_humanoid_parameter(String key) {
 }
 
 std::expected<void, StarException> Player::set_humanoid_parameters(JsonObject parameters) {
-    auto applied = currentNetHumanoid_->set_humanoid_parameters(parameters);
-    if (!applied)
-        return std::unexpected(std::move(applied.error()));
+    if (auto applied = currentNetHumanoid_->set_humanoid_parameters(parameters); !applied)
+        return applied;
     humanoidParameters_ = std::move(parameters);
     return {};
 }
@@ -3780,8 +3654,7 @@ std::expected<void, StarException> Player::set_species(String const& species) {
     auto databaseResult = root().content().get<SpeciesDatabase>();
     if (!databaseResult)
         return std::unexpected(std::move(databaseResult.error()));
-    auto database = std::move(*databaseResult);
-    if (auto result = database->species(species); !result)
+    if (auto result = (*databaseResult)->species(species); !result)
         return std::unexpected(std::move(result.error()));
     identity_.species = species;
     return update_identity();
@@ -4017,47 +3890,47 @@ std::expected<Json, StarException> Player::disk_store() {
         return std::unexpected(std::move(mode.error()));
     auto universeMapResult = universeMap_->to_json();
     if (!universeMapResult)
-        return std::unexpected(std::move(universeMapResult.error()));
+        return universeMapResult;
     auto universeMap = std::move(*universeMapResult);
     auto techsResult = techs_.to_json();
     if (!techsResult)
-        return std::unexpected(std::move(techsResult.error()));
+        return techsResult;
     auto techs = std::move(*techsResult);
     auto identityResult = identity_.to_json();
     if (!identityResult)
-        return std::unexpected(std::move(identityResult.error()));
+        return identityResult;
     auto identity = std::move(*identityResult);
     auto teamResult = get_team().to_json();
     if (!teamResult)
-        return std::unexpected(std::move(teamResult.error()));
+        return teamResult;
     auto team = std::move(*teamResult);
     auto inventoryResult = inventory_->store();
     if (!inventoryResult)
-        return std::unexpected(std::move(inventoryResult.error()));
+        return inventoryResult;
     auto inventory = std::move(*inventoryResult);
     auto movementResult = movementController_->store_state();
     if (!movementResult)
-        return std::unexpected(std::move(movementResult.error()));
+        return movementResult;
     auto movement = std::move(*movementResult);
     auto techControllerResult = techController_->disk_store();
     if (!techControllerResult)
-        return std::unexpected(std::move(techControllerResult.error()));
+        return techControllerResult;
     auto techController = std::move(*techControllerResult);
     auto statusControllerResult = statusController_->disk_store();
     if (!statusControllerResult)
-        return std::unexpected(std::move(statusControllerResult.error()));
+        return statusControllerResult;
     auto statusController = std::move(*statusControllerResult);
     auto questsResult = questManager_->disk_store();
     if (!questsResult)
-        return std::unexpected(std::move(questsResult.error()));
+        return questsResult;
     auto quests = std::move(*questsResult);
     auto companionsResult = companions_->disk_store();
     if (!companionsResult)
-        return std::unexpected(std::move(companionsResult.error()));
+        return companionsResult;
     auto companions = std::move(*companionsResult);
     auto deploymentResult = deployment_->disk_store();
     if (!deploymentResult)
-        return std::unexpected(std::move(deploymentResult.error()));
+        return deploymentResult;
     auto deployment = std::move(*deploymentResult);
     return JsonObject{{"uuid", *id},
                       {"description", description_},
@@ -4098,13 +3971,13 @@ std::expected<void, StarException> Player::write_store_(DataStream& ds,
     if (!id)
         return std::unexpected(PlayerException("Player has no unique id"));
     if (auto result = ds.write(*id); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = ds.write(description_); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = ds.write(modeType_); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = ds.write(identity_); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (rules.version() >= 10)
         return ds.write(humanoidParameters_);
     return {};
@@ -4184,8 +4057,7 @@ std::expected<void, StarException> Player::finalize_creation() {
     auto speciesDatabaseResult = root().content().get<SpeciesDatabase>();
     if (!speciesDatabaseResult)
         return std::unexpected(std::move(speciesDatabaseResult.error()));
-    auto speciesDatabase = std::move(*speciesDatabaseResult);
-    auto speciesDefinitionResult = speciesDatabase->species(identity_.species);
+    auto speciesDefinitionResult = (*speciesDatabaseResult)->species(identity_.species);
     if (!speciesDefinitionResult)
         return std::unexpected(std::move(speciesDefinitionResult.error()));
     auto speciesDefinition = std::move(*speciesDefinitionResult);
@@ -4202,14 +4074,14 @@ std::expected<void, StarException> Player::finalize_creation() {
     for (auto const& descriptor : speciesDefinition->default_blueprints())
         blueprints_->add(descriptor);
     if (auto result = refresh_equipment(); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     state_ = State::Idle;
     emoteState_ = HumanoidEmote::Idle;
     if (auto result = synchronize_equipment_status_effects(*armor_, *tools_, *statusController_);
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = statusController_->reset_all_resources(); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     effectEmitter_->reset();
     description_ = Star::format("This {} seems to have nothing to say for {}self.",
                                 identity_.gender == Gender::Male ? "guy" : "gal",
@@ -4223,7 +4095,7 @@ bool Player::invisible() const {
 
 std::expected<void, StarException> Player::animate_portrait(float dt) {
     if (auto result = humanoid()->animate(dt, {}); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (emoteCooldownTimer_.tick(dt))
         emoteState_ = HumanoidEmote::Idle;
     return humanoid()->set_emote_state(emoteState_);
@@ -4238,9 +4110,8 @@ std::expected<bool, StarException> Player::is_outside() {
     auto& currentWorld = currentWorldResult->get();
     auto undergroundResult = currentWorld.is_underground(position());
     if (!undergroundResult)
-        return std::unexpected(std::move(undergroundResult.error()));
-    auto underground = std::move(*undergroundResult);
-    if (underground)
+        return undergroundResult;
+    if (*undergroundResult)
         return false;
     auto mouthResult = mouth_position();
     if (!mouthResult)
@@ -4248,7 +4119,7 @@ std::expected<bool, StarException> Player::is_outside() {
     auto mouth = std::move(*mouthResult);
     auto occupiedResult = currentWorld.tile_is_occupied(Vec2I::floor(mouth), TileLayer::Background);
     if (!occupiedResult)
-        return std::unexpected(std::move(occupiedResult.error()));
+        return occupiedResult;
     auto occupied = std::move(*occupiedResult);
     return !occupied;
 }
@@ -4279,8 +4150,7 @@ std::expected<void, StarException> Player::drop_selected_items(
                                                    velocity(), Vec2F::with_angle(angle), true);
             if (!dropResult)
                 return std::unexpected(std::move(dropResult.error()));
-            auto drop = std::move(*dropResult);
-            return currentWorld->get().add_entity(std::move(drop));
+            return currentWorld->get().add_entity(std::move(*dropResult));
         });
 }
 
@@ -4414,10 +4284,10 @@ std::expected<void, StarException> Player::set_in_cinematic(bool inCinematic) {
                 statusController_->set_persistent_effects("cinematic",
                                                           config_->inCinematicStatusEffects);
             !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     } else {
         if (auto result = statusController_->set_persistent_effects("cinematic", {}); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     return {};
 }
@@ -4570,7 +4440,7 @@ std::expected<void, StarException> Player::set_secret_property(String const& nam
     if (value) {
         DataStreamBuffer ds;
         if (auto result = ds.write(value); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         auto const& data = ds.data();
         effectsAnimator_->set_global_tag(SECRET_PROPERTY_PREFIX + name,
                                          String(std::string_view(data.span().data(), data.size())));
@@ -4584,15 +4454,14 @@ std::expected<void, StarException> Player::refresh_humanoid_parameters() {
     auto databaseResult = root().content().get<SpeciesDatabase>();
     if (!databaseResult)
         return std::unexpected(std::move(databaseResult.error()));
-    auto database = std::move(*databaseResult);
-    auto definitionResult = database->species(identity_.species);
+    auto definitionResult = (*databaseResult)->species(identity_.species);
     if (!definitionResult)
         return std::unexpected(std::move(definitionResult.error()));
     auto definition = std::move(*definitionResult);
     if (is_master() || !in_world()) {
         refreshedHumanoidParameters_.trigger();
         if (auto result = install_humanoid_(); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         effectsAnimator_->set_global_tag("effectDirectives", definition->effect_directives());
         deathParticleBurst_.set(humanoid()->default_death_particles());
         statusController_->set_status_property("ouchNoise",
@@ -4607,11 +4476,11 @@ std::expected<void, StarException> Player::refresh_humanoid_parameters() {
     auto armor = std::move(*armorResult);
     armor_->reset();
     if (auto result = armor_->disk_load(armor); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = armor_->setup_humanoid(*humanoid(), force_nude()); !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = reset_humanoid_movement_parameters_(); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (in_world()) {
         if (is_master()) {
             for (auto&& script : genericScriptContexts_) {
@@ -4622,11 +4491,10 @@ std::expected<void, StarException> Player::refresh_humanoid_parameters() {
                         humanoid()->networked_animator()->get());
                     if (!callbacksResult)
                         return std::unexpected(std::move(callbacksResult.error()));
-                    auto callbacks = std::move(*callbacksResult);
                     if (auto result =
-                            script.second->add_callbacks("animator", std::move(callbacks));
+                            script.second->add_callbacks("animator", std::move(*callbacksResult));
                         !result)
-                        return std::unexpected(std::move(result.error()));
+                        return result;
                     if (auto result = recover_lua_script_error(
                             script.second->invoke("refreshHumanoidParameters"));
                         !result)
@@ -4640,14 +4508,14 @@ std::expected<void, StarException> Player::refresh_humanoid_parameters() {
         auto& currentWorld = currentWorldResult->get();
         if (currentWorld.is_client() && scriptedAnimator_.initialized()) {
             if (auto result = recover_lua_script_error(scriptedAnimator_.uninit()); !result)
-                return std::unexpected(std::move(result.error()));
-            if (auto result = scriptedAnimator_.remove_callbacks("animationConfig"); !result)
-                return std::unexpected(std::move(result.error()));
-            if (auto result = scriptedAnimator_.remove_callbacks("entity"); !result)
-                return std::unexpected(std::move(result.error()));
+                return result;
+            for (std::string_view group : {"animationConfig", "entity"}) {
+                if (auto removed = scriptedAnimator_.remove_callbacks(group); !removed)
+                    return std::unexpected(std::move(removed.error()));
+            }
             if (auto result = scriptedAnimator_.set_scripts(humanoid()->animation_scripts());
                 !result)
-                return std::unexpected(std::move(result.error()));
+                return result;
             auto animationCallbacksResult = lua_bindings::make_scripted_animator_callbacks(
                 humanoid()->networked_animator()->get(),
                 [&parameters = scriptedAnimationParameters_](String const& name,
@@ -4657,25 +4525,24 @@ std::expected<void, StarException> Player::refresh_humanoid_parameters() {
                 });
             if (!animationCallbacksResult)
                 return std::unexpected(std::move(animationCallbacksResult.error()));
-            auto animationCallbacks = std::move(*animationCallbacksResult);
             if (auto result = scriptedAnimator_.add_callbacks("animationConfig",
-                                                              std::move(animationCallbacks));
+                                                              std::move(*animationCallbacksResult));
                 !result)
-                return std::unexpected(std::move(result.error()));
+                return result;
             auto entityCallbacksResult = lua_bindings::make_entity_callbacks(*this);
             if (!entityCallbacksResult)
                 return std::unexpected(std::move(entityCallbacksResult.error()));
-            auto entityCallbacks = std::move(*entityCallbacksResult);
-            if (auto result = scriptedAnimator_.add_callbacks("entity", std::move(entityCallbacks));
+            if (auto result =
+                    scriptedAnimator_.add_callbacks("entity", std::move(*entityCallbacksResult));
                 !result)
-                return std::unexpected(std::move(result.error()));
+                return result;
             if (auto result = recover_lua_script_error(scriptedAnimator_.init(currentWorld, *this));
                 !result)
-                return std::unexpected(std::move(result.error()));
+                return result;
         }
     }
     if (auto result = update_humanoid_directives_(); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     return humanoid()->prepare_animator_pose();
 }
 

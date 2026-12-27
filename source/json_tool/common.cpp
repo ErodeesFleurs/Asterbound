@@ -81,7 +81,7 @@ static void append_line_ending(String& text) {
 std::expected<String, StarException> Star::repr_with_line_ending(FormattedJson const& json) {
     auto repr = json.repr();
     if (!repr)
-        return std::unexpected(std::move(repr.error()));
+        return repr;
     append_line_ending(*repr);
     return repr;
 }
@@ -172,22 +172,20 @@ std::expected<void, StarException> for_each_file_recursive(
             if (!symlink)
                 return std::unexpected(std::move(symlink.error()));
             if (*symlink) {
-                auto logged =
-                    logger.warn("json_tool: Not descending into '{}' because it is a symlink",
-                                filename);
-                if (!logged)
-                    return std::unexpected(std::move(logged.error()));
+                if (auto logged =
+                        logger.warn("json_tool: Not descending into '{}' because it is a symlink",
+                                    filename);
+                    !logged)
+                    return logged;
                 continue;
             }
         }
         if (entry.second) {
-            auto visited = for_each_file_recursive(logger, filename, func);
-            if (!visited)
-                return std::unexpected(std::move(visited.error()));
+            if (auto visited = for_each_file_recursive(logger, filename, func); !visited)
+                return visited;
         } else {
-            auto visited = func(filename);
-            if (!visited)
-                return std::unexpected(std::move(visited.error()));
+            if (auto visited = func(filename); !visited)
+                return visited;
         }
     }
     return {};
@@ -196,19 +194,19 @@ std::expected<void, StarException> for_each_file_recursive(
 std::expected<StringList, StarException> Star::find_files(Logger& logger,
                                                           FindInput const& findArgs) {
     StringList matches;
-    auto visited =
-        for_each_file_recursive(logger, findArgs.directory,
-                                [&findArgs, &matches](
-                                    String const& filename) -> std::expected<void, StarException> {
-                                    auto matchesSuffix =
-                                        filename.ends_with(findArgs.filenameSuffix);
-                                    if (!matchesSuffix)
-                                        return std::unexpected(std::move(matchesSuffix.error()));
-                                    if (*matchesSuffix)
-                                        matches.push_back(filename);
-                                    return {};
-                                });
-    if (!visited)
+    if (auto visited = for_each_file_recursive(logger, findArgs.directory,
+                                               [&findArgs, &matches](String const& filename)
+                                                   -> std::expected<void, StarException> {
+                                                   auto matchesSuffix =
+                                                       filename.ends_with(findArgs.filenameSuffix);
+                                                   if (!matchesSuffix)
+                                                       return std::unexpected(
+                                                           std::move(matchesSuffix.error()));
+                                                   if (*matchesSuffix)
+                                                       matches.push_back(filename);
+                                                   return {};
+                                               });
+        !visited)
         return std::unexpected(std::move(visited.error()));
     return matches;
 }

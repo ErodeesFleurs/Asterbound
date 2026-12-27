@@ -168,7 +168,7 @@ std::expected<void, StarException> Vehicle::initialize_(Root& rootContext, Json 
     if (!script)
         return std::unexpected(std::move(script.error()));
     if (auto loaded = scriptComponent_.set_script(AssetPath::relative_to(path, *script)); !loaded)
-        return std::unexpected(std::move(loaded.error()));
+        return loaded;
 
     auto scriptDelta = config_value_("scriptDelta", 1).and_then(&Json::as<std::uint64_t>);
     if (!scriptDelta)
@@ -240,17 +240,17 @@ std::expected<void, StarException> Vehicle::initialize_(Root& rootContext, Json 
         return std::unexpected(std::move(animationScript.error()));
     if (*animationScript) {
         if (auto loaded = scriptedAnimator_.set_script(std::move(**animationScript)); !loaded)
-            return std::unexpected(std::move(loaded.error()));
+            return loaded;
     }
 
     if (auto parsed = parse_lounge_positions_(); !parsed)
-        return std::unexpected(std::move(parsed.error()));
+        return parsed;
     if (auto parsed = parse_moving_collisions_(); !parsed)
-        return std::unexpected(std::move(parsed.error()));
+        return parsed;
     if (auto parsed = parse_force_regions_(); !parsed)
-        return std::unexpected(std::move(parsed.error()));
+        return parsed;
     if (auto parsed = parse_damage_sources_(); !parsed)
-        return std::unexpected(std::move(parsed.error()));
+        return parsed;
 
     auto assets = this->root().assets();
     if (!assets)
@@ -311,50 +311,39 @@ std::expected<void, StarException> Vehicle::initialize_(Root& rootContext, Json 
     if (!movement->physicsEffectCategories)
         movement->physicsEffectCategories = StringSet({"vehicle"});
     if (auto reset = movementController_->reset_parameters(*movement); !reset)
-        return std::unexpected(std::move(reset.error()));
+        return reset;
 
     // Registration order is part of the vehicle wire format.
-    if (auto added = netGroup_.add_net_element(interactive_); !added)
-        return std::unexpected(std::move(added.error()));
-    if (auto added = netGroup_.add_net_element(*movementController_); !added)
-        return std::unexpected(std::move(added.error()));
-    if (auto added = netGroup_.add_net_element(*networkedAnimator_); !added)
-        return std::unexpected(std::move(added.error()));
-    if (auto added = netGroup_.add_net_element(damageTeam_); !added)
-        return std::unexpected(std::move(added.error()));
+    if (auto added = netGroup_.add_net_elements(
+            {interactive_, *movementController_, *networkedAnimator_, damageTeam_});
+        !added)
+        return added;
 
     loungePositions_.sort_by_key();
     for (auto& [name, position] : loungePositions_) {
-        if (auto added = netGroup_.add_net_element(position.enabled); !added)
-            return std::unexpected(std::move(added.error()));
-        if (auto added = netGroup_.add_net_element(position.orientation); !added)
-            return std::unexpected(std::move(added.error()));
-        if (auto added = netGroup_.add_net_element(position.emote); !added)
-            return std::unexpected(std::move(added.error()));
-        if (auto added = netGroup_.add_net_element(position.dance); !added)
-            return std::unexpected(std::move(added.error()));
-        if (auto added = netGroup_.add_net_element(position.directives); !added)
-            return std::unexpected(std::move(added.error()));
-        if (auto added = netGroup_.add_net_element(position.statusEffects); !added)
-            return std::unexpected(std::move(added.error()));
+        if (auto added = netGroup_.add_net_elements({position.enabled, position.orientation,
+                                                     position.emote, position.dance,
+                                                     position.directives, position.statusEffects});
+            !added)
+            return added;
     }
 
     movingCollisions_.sort_by_key();
     for (auto& [name, collision] : movingCollisions_) {
         if (auto added = netGroup_.add_net_element(collision.enabled); !added)
-            return std::unexpected(std::move(added.error()));
+            return added;
     }
 
     forceRegions_.sort_by_key();
     for (auto& [name, region] : forceRegions_) {
         if (auto added = netGroup_.add_net_element(region.enabled); !added)
-            return std::unexpected(std::move(added.error()));
+            return added;
     }
 
     damageSources_.sort_by_key();
     for (auto& [name, source] : damageSources_) {
         if (auto added = netGroup_.add_net_element(source.enabled); !added)
-            return std::unexpected(std::move(added.error()));
+            return added;
     }
 
     // Don't interpolate scripted animation parameters.
@@ -540,7 +529,7 @@ std::expected<ByteArray, StarException> Vehicle::net_store(NetCompatibilityRules
 std::expected<Json, StarException> Vehicle::disk_store() const {
     auto damageTeam = damageTeam_.get().to_json();
     if (!damageTeam)
-        return std::unexpected(std::move(damageTeam.error()));
+        return damageTeam;
     auto scriptStorage = scriptComponent_.get_script_storage();
     if (!scriptStorage)
         return std::unexpected(std::move(scriptStorage.error()));
@@ -555,7 +544,7 @@ std::expected<void, StarException> Vehicle::disk_load(Json const& diskStore) {
     if (!movement)
         return std::unexpected(std::move(movement.error()));
     if (auto loaded = movementController_->load_state(movement->get()); !loaded)
-        return std::unexpected(std::move(loaded.error()));
+        return loaded;
     auto encodedTeam = json_detail::require_field(diskStore, "damageTeam");
     if (!encodedTeam)
         return std::unexpected(std::move(encodedTeam.error()));
@@ -570,9 +559,7 @@ std::expected<void, StarException> Vehicle::disk_load(Json const& diskStore) {
     auto scriptStorage = diskStore.get<JsonObject>("scriptStorage");
     if (!scriptStorage)
         return std::unexpected(std::move(scriptStorage.error()));
-    if (auto stored = scriptComponent_.set_script_storage(std::move(*scriptStorage)); !stored)
-        return std::unexpected(std::move(stored.error()));
-    return {};
+    return scriptComponent_.set_script_storage(std::move(*scriptStorage));
 }
 
 EntityType Vehicle::entity_type() const {
@@ -601,14 +588,14 @@ ClientEntityMode Vehicle::client_entity_mode() const {
 
 std::expected<std::optional<HitType>, StarException>
 Vehicle::query_hit(DamageSource const& source) const {
-    auto result1264 = world();
-    if (!result1264)
-        return std::unexpected(std::move(result1264.error()));
-    auto result1265 = source.intersects_with_poly(result1264->get().geometry(),
+    auto currentWorld = world();
+    if (!currentWorld)
+        return std::unexpected(std::move(currentWorld.error()));
+    auto intersects = source.intersects_with_poly(currentWorld->get().geometry(),
                                                   movementController_->collision_body());
-    if (!result1265)
-        return std::unexpected(std::move(result1265.error()));
-    if (std::move(*result1265))
+    if (!intersects)
+        return std::unexpected(std::move(intersects.error()));
+    if (std::move(*intersects))
         return HitType::Hit;
 
     return {};
@@ -623,68 +610,71 @@ Vehicle::apply_damage(DamageRequest const& damage) {
     if (!in_world())
         return {};
 
-    auto result1262 = recover_lua_script_error(
+    auto notifications = recover_lua_script_error(
         scriptComponent_.invoke<List<DamageNotification>>("applyDamage", damage));
-    if (!result1262)
-        return std::unexpected(std::move(result1262.error()));
-    return std::move(*result1262).value_or(List<DamageNotification>{});
+    if (!notifications)
+        return std::unexpected(std::move(notifications.error()));
+    return std::move(*notifications).value_or(List<DamageNotification>{});
 }
 
 std::expected<List<DamageNotification>, StarException> Vehicle::self_damage_notifications() {
-    auto result1260 = recover_lua_script_error(
+    auto notifications = recover_lua_script_error(
         scriptComponent_.invoke<List<DamageNotification>>("selfDamageNotifications"));
-    if (!result1260)
-        return std::unexpected(std::move(result1260.error()));
-    return std::move(*result1260).value_or(List<DamageNotification>{});
+    if (!notifications)
+        return std::unexpected(std::move(notifications.error()));
+    return std::move(*notifications).value_or(List<DamageNotification>{});
 }
 
 std::expected<void, StarException> Vehicle::init(World& world, EntityId entityId, EntityMode mode) {
-    auto result1241 = Entity::init(world, entityId, mode);
-    if (!result1241)
-        return std::unexpected(std::move(result1241.error()));
+    if (auto initialized = Entity::init(world, entityId, mode); !initialized)
+        return initialized;
     movementController_->init(world);
     movementController_->set_ignore_physics_entities({entityId});
     if (is_master()) {
-        auto result1242 = make_vehicle_callbacks_();
-        if (!result1242)
-            return std::unexpected(std::move(result1242.error()));
-        auto result1243 = scriptComponent_.add_callbacks("vehicle", std::move(*result1242));
-        if (!result1243)
-            return std::unexpected(std::move(result1243.error()));
-        auto result1244 = lua_bindings::make_config_callbacks(
+        auto vehicleCallbacks = make_vehicle_callbacks_();
+        if (!vehicleCallbacks)
+            return std::unexpected(std::move(vehicleCallbacks.error()));
+        if (auto installed =
+                scriptComponent_.add_callbacks("vehicle", std::move(*vehicleCallbacks));
+            !installed)
+            return installed;
+        auto configCallbacks = lua_bindings::make_config_callbacks(
             [this](String const& name, Json const& def) { return config_value_(name, def); });
-        if (!result1244)
-            return std::unexpected(std::move(result1244.error()));
-        auto result1245 = scriptComponent_.add_callbacks("config", std::move(*result1244));
-        if (!result1245)
-            return std::unexpected(std::move(result1245.error()));
-        auto result1246 = lua_bindings::make_entity_callbacks(*this);
-        if (!result1246)
-            return std::unexpected(std::move(result1246.error()));
-        auto result1247 = scriptComponent_.add_callbacks("entity", std::move(*result1246));
-        if (!result1247)
-            return std::unexpected(std::move(result1247.error()));
-        auto result1248 = lua_bindings::make_movement_controller_callbacks(*movementController_);
-        if (!result1248)
-            return std::unexpected(std::move(result1248.error()));
-        auto result1249 = scriptComponent_.add_callbacks("mcontroller", std::move(*result1248));
-        if (!result1249)
-            return std::unexpected(std::move(result1249.error()));
-        auto result1250 = lua_bindings::make_networked_animator_callbacks(*networkedAnimator_);
-        if (!result1250)
-            return std::unexpected(std::move(result1250.error()));
-        auto result1251 = scriptComponent_.add_callbacks("animator", std::move(*result1250));
-        if (!result1251)
-            return std::unexpected(std::move(result1251.error()));
-        auto result1252 = recover_lua_script_error(scriptComponent_.init(world, *this));
-        if (!result1252)
-            return std::unexpected(std::move(result1252.error()));
+        if (!configCallbacks)
+            return std::unexpected(std::move(configCallbacks.error()));
+        if (auto installed = scriptComponent_.add_callbacks("config", std::move(*configCallbacks));
+            !installed)
+            return installed;
+        auto entityCallbacks = lua_bindings::make_entity_callbacks(*this);
+        if (!entityCallbacks)
+            return std::unexpected(std::move(entityCallbacks.error()));
+        if (auto installed = scriptComponent_.add_callbacks("entity", std::move(*entityCallbacks));
+            !installed)
+            return installed;
+        auto movementCallbacks =
+            lua_bindings::make_movement_controller_callbacks(*movementController_);
+        if (!movementCallbacks)
+            return std::unexpected(std::move(movementCallbacks.error()));
+        if (auto installed =
+                scriptComponent_.add_callbacks("mcontroller", std::move(*movementCallbacks));
+            !installed)
+            return installed;
+        auto animatorCallbacks =
+            lua_bindings::make_networked_animator_callbacks(*networkedAnimator_);
+        if (!animatorCallbacks)
+            return std::unexpected(std::move(animatorCallbacks.error()));
+        if (auto installed =
+                scriptComponent_.add_callbacks("animator", std::move(*animatorCallbacks));
+            !installed)
+            return installed;
+        if (auto invoked = recover_lua_script_error(scriptComponent_.init(world, *this)); !invoked)
+            return invoked;
     } else {
         slaveHeartbeatTimer_.reset();
     }
 
     if (world.is_client()) {
-        auto result1253 =
+        auto animationCallbacks =
             lua_bindings::make_scripted_animator_callbacks(*networkedAnimator_,
                                                            [this](String const& name,
                                                                   Json const& defaultValue)
@@ -693,29 +683,28 @@ std::expected<void, StarException> Vehicle::init(World& world, EntityId entityId
                                                                return scriptedAnimationParameters_
                                                                    .value(name, defaultValue);
                                                            });
-        if (!result1253)
-            return std::unexpected(std::move(result1253.error()));
-        auto result1254 =
-            scriptedAnimator_.add_callbacks("animationConfig", std::move(*result1253));
-        if (!result1254)
-            return std::unexpected(std::move(result1254.error()));
-        auto result1255 = lua_bindings::make_config_callbacks(
+        if (!animationCallbacks)
+            return std::unexpected(std::move(animationCallbacks.error()));
+        if (auto installed =
+                scriptedAnimator_.add_callbacks("animationConfig", std::move(*animationCallbacks));
+            !installed)
+            return installed;
+        auto configCallbacks = lua_bindings::make_config_callbacks(
             [this](String const& name, Json const& def) { return config_value_(name, def); });
-        if (!result1255)
-            return std::unexpected(std::move(result1255.error()));
-        auto result1256 = scriptedAnimator_.add_callbacks("config", std::move(*result1255));
-        if (!result1256)
-            return std::unexpected(std::move(result1256.error()));
-        auto result1257 = lua_bindings::make_entity_callbacks(*this);
-        if (!result1257)
-            return std::unexpected(std::move(result1257.error()));
-        auto result1258 = scriptedAnimator_.add_callbacks("entity", std::move(*result1257));
-        if (!result1258)
-            return std::unexpected(std::move(result1258.error()));
+        if (!configCallbacks)
+            return std::unexpected(std::move(configCallbacks.error()));
+        if (auto installed = scriptedAnimator_.add_callbacks("config", std::move(*configCallbacks));
+            !installed)
+            return installed;
+        auto entityCallbacks = lua_bindings::make_entity_callbacks(*this);
+        if (!entityCallbacks)
+            return std::unexpected(std::move(entityCallbacks.error()));
+        if (auto installed = scriptedAnimator_.add_callbacks("entity", std::move(*entityCallbacks));
+            !installed)
+            return installed;
 
-        auto result1259 = recover_lua_script_error(scriptedAnimator_.init(world, *this));
-        if (!result1259)
-            return std::unexpected(std::move(result1259.error()));
+        if (auto invoked = recover_lua_script_error(scriptedAnimator_.init(world, *this)); !invoked)
+            return invoked;
     }
     return {};
 }
@@ -733,17 +722,13 @@ std::expected<void, StarException> Vehicle::uninit() {
     };
     if (is_master()) {
         remember(recover_lua_script_error(scriptComponent_.uninit()));
-        remember(scriptComponent_.remove_callbacks("vehicle"));
-        remember(scriptComponent_.remove_callbacks("config"));
-        remember(scriptComponent_.remove_callbacks("entity"));
-        remember(scriptComponent_.remove_callbacks("mcontroller"));
-        remember(scriptComponent_.remove_callbacks("animator"));
+        for (std::string_view group : {"vehicle", "config", "entity", "mcontroller", "animator"})
+            remember(scriptComponent_.remove_callbacks(group));
     }
     if (auto attachedWorld = maybe_world(); attachedWorld && attachedWorld->get().is_client()) {
         remember(recover_lua_script_error(scriptedAnimator_.uninit()));
-        remember(scriptedAnimator_.remove_callbacks("animationConfig"));
-        remember(scriptedAnimator_.remove_callbacks("config"));
-        remember(scriptedAnimator_.remove_callbacks("entity"));
+        for (std::string_view group : {"animationConfig", "config", "entity"})
+            remember(scriptedAnimator_.remove_callbacks(group));
     }
     movementController_->uninit();
     remember(Entity::uninit());
@@ -770,10 +755,7 @@ Vec2F Vehicle::velocity() const {
 
 std::expected<std::pair<ByteArray, std::uint64_t>, StarException>
 Vehicle::write_net_state(std::uint64_t fromVersion, NetCompatibilityRules rules) {
-    auto result1229 = netGroup_.write_net_state(fromVersion, rules);
-    if (!result1229)
-        return std::unexpected(std::move(result1229.error()));
-    return std::move(*result1229);
+    return netGroup_.write_net_state(fromVersion, rules);
 }
 
 std::expected<void, StarException> Vehicle::read_net_state(ByteArray const& data,
@@ -783,17 +765,11 @@ std::expected<void, StarException> Vehicle::read_net_state(ByteArray const& data
 }
 
 std::expected<void, StarException> Vehicle::enable_interpolation(float extrapolationHint) {
-    auto result1227 = netGroup_.enable_net_interpolation(extrapolationHint);
-    if (!result1227)
-        return std::unexpected(std::move(result1227.error()));
-    return {};
+    return netGroup_.enable_net_interpolation(extrapolationHint);
 }
 
 std::expected<void, StarException> Vehicle::disable_interpolation() {
-    auto result1226 = netGroup_.disable_net_interpolation();
-    if (!result1226)
-        return std::unexpected(std::move(result1226.error()));
-    return {};
+    return netGroup_.disable_net_interpolation();
 }
 
 std::expected<void, StarException> Vehicle::update(float dt, std::uint64_t) {
@@ -806,7 +782,7 @@ std::expected<void, StarException> Vehicle::update(float dt, std::uint64_t) {
         if (auto updated =
                 networkedAnimator_->update(dt, std::ref(networkedAnimatorDynamicTarget_));
             !updated)
-            return std::unexpected(std::move(updated.error()));
+            return updated;
         networkedAnimatorDynamicTarget_.update_position(position());
     } else if (auto updated = networkedAnimator_->update(dt, std::nullopt); !updated) {
         return std::unexpected(std::move(updated.error()));
@@ -814,7 +790,7 @@ std::expected<void, StarException> Vehicle::update(float dt, std::uint64_t) {
 
     if (is_master()) {
         if (auto moved = movementController_->tick_master(dt); !moved)
-            return std::unexpected(std::move(moved.error()));
+            return moved;
         if (auto scripted =
                 recover_lua_script_error(scriptComponent_.update(scriptComponent_.update_dt(dt)));
             !scripted)
@@ -836,9 +812,9 @@ std::expected<void, StarException> Vehicle::update(float dt, std::uint64_t) {
         }
     } else {
         if (auto interpolated = netGroup_.tick_net_interpolation(dt); !interpolated)
-            return std::unexpected(std::move(interpolated.error()));
+            return interpolated;
         if (auto moved = movementController_->tick_slave(dt); !moved)
-            return std::unexpected(std::move(moved.error()));
+            return moved;
 
         bool const heartbeat = slaveHeartbeatTimer_.wrap_tick(root().timing().time_step());
         auto controlAllowed = [this](LoungeControl control) {
@@ -883,10 +859,10 @@ std::expected<void, StarException> Vehicle::update(float dt, std::uint64_t) {
                 };
                 if (auto sent = sendChanges(seat.slaveNewControls, seat.slaveOldControls, true);
                     !sent)
-                    return std::unexpected(std::move(sent.error()));
+                    return sent;
                 if (auto sent = sendChanges(seat.slaveOldControls, seat.slaveNewControls, false);
                     !sent)
-                    return std::unexpected(std::move(sent.error()));
+                    return sent;
             }
             if (seat.slaveOldAimPosition != seat.slaveNewAimPosition) {
                 auto sent =
@@ -925,51 +901,45 @@ std::uint64_t Vehicle::presentation_epoch() const {
 }
 
 std::expected<void, StarException> Vehicle::collect_render_events(RenderCallback& renderer) {
-    auto&& result1190 = networkedAnimatorDynamicTarget_.pull_new_audios();
-    auto result1191 = renderer.add_audios(std::move(result1190));
-    if (!result1191)
-        return std::unexpected(std::move(result1191.error()));
-    auto&& result1192 = networkedAnimatorDynamicTarget_.pull_new_particles();
-    auto result1193 = renderer.add_particles(std::move(result1192));
-    if (!result1193)
-        return std::unexpected(std::move(result1193.error()));
-    auto&& result1196 = scriptedAnimator_.pull_new_audios();
-    auto result1197 = renderer.add_audios(std::move(result1196));
-    if (!result1197)
-        return std::unexpected(std::move(result1197.error()));
-    auto&& result1198 = scriptedAnimator_.pull_new_particles();
-    auto result1199 = renderer.add_particles(std::move(result1198));
-    if (!result1199)
-        return std::unexpected(std::move(result1199.error()));
-    return {};
+    auto&& animationAudio = networkedAnimatorDynamicTarget_.pull_new_audios();
+    if (auto added = renderer.add_audios(std::move(animationAudio)); !added)
+        return added;
+    auto&& animationParticles = networkedAnimatorDynamicTarget_.pull_new_particles();
+    if (auto added = renderer.add_particles(std::move(animationParticles)); !added)
+        return added;
+    auto&& scriptAudio = scriptedAnimator_.pull_new_audios();
+    if (auto added = renderer.add_audios(std::move(scriptAudio)); !added)
+        return added;
+    auto&& scriptParticles = scriptedAnimator_.pull_new_particles();
+    return renderer.add_particles(std::move(scriptParticles));
 }
 
 std::expected<void, StarException> Vehicle::render(RenderCallback& renderer) {
     auto sample = networkedAnimator_->sample(renderer.presentation().interpolation());
-    auto result1187 = sample.drawables_with_z_level(position());
-    if (!result1187)
-        return std::unexpected(std::move(result1187.error()));
-    for (auto& drawable : std::move(*result1187)) {
+    auto drawables = sample.drawables_with_z_level(position());
+    if (!drawables)
+        return std::unexpected(std::move(drawables.error()));
+    for (auto& drawable : std::move(*drawables)) {
         if (drawable.second < 0.0f) {
-            auto result1188 =
-                renderer.add_drawable(std::move(drawable.first), render_layer_(VehicleLayer::Back));
-            if (!result1188)
-                return std::unexpected(std::move(result1188.error()));
+            if (auto added = renderer.add_drawable(std::move(drawable.first),
+                                                   render_layer_(VehicleLayer::Back));
+                !added)
+                return added;
         } else {
-            auto result1189 = renderer.add_drawable(std::move(drawable.first),
-                                                    render_layer_(VehicleLayer::Front));
-            if (!result1189)
-                return std::unexpected(std::move(result1189.error()));
+            if (auto added = renderer.add_drawable(std::move(drawable.first),
+                                                   render_layer_(VehicleLayer::Front));
+                !added)
+                return added;
         }
     }
 
-    auto&& result1194 = scriptedAnimator_.drawables();
-    for (auto const& drawablePair : result1194) {
-        auto result1195 =
-            renderer.add_drawable(drawablePair.first,
-                                  drawablePair.second.value_or(render_layer_(VehicleLayer::Front)));
-        if (!result1195)
-            return std::unexpected(std::move(result1195.error()));
+    auto&& scriptDrawables = scriptedAnimator_.drawables();
+    for (auto const& drawablePair : scriptDrawables) {
+        if (auto added =
+                renderer.add_drawable(drawablePair.first, drawablePair.second.value_or(
+                                                              render_layer_(VehicleLayer::Front)));
+            !added)
+            return added;
     }
     return {};
 }
@@ -980,7 +950,7 @@ std::expected<void, StarException> Vehicle::render_light_sources(RenderCallback&
     if (!lights)
         return std::unexpected(std::move(lights.error()));
     if (auto added = renderer.add_light_sources(*lights); !added)
-        return std::unexpected(std::move(added.error()));
+        return added;
     return renderer.add_light_sources(scriptedAnimator_.light_sources());
 }
 
@@ -995,19 +965,17 @@ std::expected<bool, StarException> Vehicle::should_destroy() const {
 std::expected<void, StarException>
 Vehicle::destroy(std::optional<std::reference_wrapper<RenderCallback>> renderCallback) {
     if (renderCallback) {
-        auto result1177 =
-            networkedAnimator_->update(0.0, std::ref(networkedAnimatorDynamicTarget_));
-        if (!result1177)
-            return std::unexpected(std::move(result1177.error()));
+        if (auto updated =
+                networkedAnimator_->update(0.0, std::ref(networkedAnimatorDynamicTarget_));
+            !updated)
+            return updated;
 
-        auto&& result1178 = networkedAnimatorDynamicTarget_.pull_new_audios();
-        auto result1179 = renderCallback->get().add_audios(std::move(result1178));
-        if (!result1179)
-            return std::unexpected(std::move(result1179.error()));
-        auto&& result1180 = networkedAnimatorDynamicTarget_.pull_new_particles();
-        auto result1181 = renderCallback->get().add_particles(std::move(result1180));
-        if (!result1181)
-            return std::unexpected(std::move(result1181.error()));
+        auto&& animationAudio = networkedAnimatorDynamicTarget_.pull_new_audios();
+        if (auto added = renderCallback->get().add_audios(std::move(animationAudio)); !added)
+            return added;
+        auto&& animationParticles = networkedAnimatorDynamicTarget_.pull_new_particles();
+        if (auto added = renderCallback->get().add_particles(std::move(animationParticles)); !added)
+            return added;
     }
     return {};
 }
@@ -1184,25 +1152,25 @@ std::size_t Vehicle::anchor_count() const {
 
 std::expected<std::shared_ptr<LoungeAnchor const>, StarException>
 Vehicle::lounge_anchor(std::size_t positionIndex) const {
-    auto result1130 = loungePositions_.value_at(positionIndex);
-    if (!result1130)
-        return std::unexpected(std::move(result1130.error()));
-    auto const& positionConfig = result1130->get();
+    auto positionEntry = loungePositions_.value_at(positionIndex);
+    if (!positionEntry)
+        return std::unexpected(std::move(positionEntry.error()));
+    auto const& positionConfig = positionEntry->get();
     if (!positionConfig.enabled.get())
         return {};
 
-    auto result1131 = networkedAnimator_->final_part_transformation(positionConfig.part);
-    if (!result1131)
-        return std::unexpected(std::move(result1131.error()));
-    Mat3F partTransformation = std::move(*result1131);
-    auto result1132 =
+    auto transform = networkedAnimator_->final_part_transformation(positionConfig.part);
+    if (!transform)
+        return std::unexpected(std::move(transform.error()));
+    Mat3F partTransformation = std::move(*transform);
+    auto positionProperty =
         networkedAnimator_->part_property(positionConfig.part, positionConfig.partAnchor);
-    if (!result1132)
-        return std::unexpected(std::move(result1132.error()));
-    auto result1133 = result1132->as<Vec2F>();
-    if (!result1133)
-        return std::unexpected(std::move(result1133.error()));
-    Vec2F partAnchor = std::move(*result1133);
+    if (!positionProperty)
+        return std::unexpected(std::move(positionProperty.error()));
+    auto anchorPoint = positionProperty->as<Vec2F>();
+    if (!anchorPoint)
+        return std::unexpected(std::move(anchorPoint.error()));
+    Vec2F partAnchor = std::move(*anchorPoint);
 
     auto loungePosition = std::make_shared<LoungeAnchor>();
     loungePosition->position = partTransformation.transform_point(partAnchor) + position();
@@ -1235,10 +1203,10 @@ Vehicle::lounge_anchor(std::size_t positionIndex) const {
 
 std::expected<void, StarException> Vehicle::lounge_control(std::size_t index,
                                                            LoungeControl loungeControl) {
-    auto result1129 = loungePositions_.value_at(index);
-    if (!result1129)
-        return std::unexpected(std::move(result1129.error()));
-    auto& loungePosition = result1129->get();
+    auto positionEntry = loungePositions_.value_at(index);
+    if (!positionEntry)
+        return std::unexpected(std::move(positionEntry.error()));
+    auto& loungePosition = positionEntry->get();
     if (is_slave())
         loungePosition.slaveNewControls.add(loungeControl);
     else
@@ -1248,10 +1216,10 @@ std::expected<void, StarException> Vehicle::lounge_control(std::size_t index,
 
 std::expected<void, StarException> Vehicle::lounge_aim(std::size_t index,
                                                        Vec2F const& aimPosition) {
-    auto result1128 = loungePositions_.value_at(index);
-    if (!result1128)
-        return std::unexpected(std::move(result1128.error()));
-    auto& loungePosition = result1128->get();
+    auto positionEntry = loungePositions_.value_at(index);
+    if (!positionEntry)
+        return std::unexpected(std::move(positionEntry.error()));
+    auto& loungePosition = positionEntry->get();
     if (is_slave())
         loungePosition.slaveNewAimPosition = aimPosition;
     else
@@ -1285,11 +1253,11 @@ std::expected<List<DamageSource>, StarException> Vehicle::damage_sources() const
             DamageSource damageSource = p.second.damageSource;
 
             if (p.second.attachToPart) {
-                auto result1126 =
+                auto transform =
                     networkedAnimator_->final_part_transformation(p.second.attachToPart.value());
-                if (!result1126)
-                    return std::unexpected(std::move(result1126.error()));
-                Mat3F partTransformation = std::move(*result1126);
+                if (!transform)
+                    return std::unexpected(std::move(transform.error()));
+                Mat3F partTransformation = std::move(*transform);
                 std::visit(
                     [partTransformation](auto& da) {
                         if constexpr (!std::is_same_v<std::remove_cvref_t<decltype(da)>,
@@ -1314,21 +1282,21 @@ std::size_t Vehicle::moving_collision_count() const {
 
 std::expected<std::optional<PhysicsMovingCollision>, StarException>
 Vehicle::moving_collision(std::size_t positionIndex) const {
-    auto result1124 = movingCollisions_.value_at(positionIndex);
-    if (!result1124)
-        return std::unexpected(std::move(result1124.error()));
-    auto const& collisionConfig = result1124->get();
+    auto collisionEntry = movingCollisions_.value_at(positionIndex);
+    if (!collisionEntry)
+        return std::unexpected(std::move(collisionEntry.error()));
+    auto const& collisionConfig = collisionEntry->get();
     if (!collisionConfig.enabled.get())
         return {};
 
     PhysicsMovingCollision collision = collisionConfig.movingCollision;
 
     if (collisionConfig.attachToPart) {
-        auto result1125 =
+        auto transform =
             networkedAnimator_->final_part_transformation(*collisionConfig.attachToPart);
-        if (!result1125)
-            return std::unexpected(std::move(result1125.error()));
-        Mat3F partTransformation = std::move(*result1125);
+        if (!transform)
+            return std::unexpected(std::move(transform.error()));
+        Mat3F partTransformation = std::move(*transform);
 
         Vec2F localTranslation = partTransformation.transform_point(Vec2F());
         collision.position += localTranslation;
@@ -1344,17 +1312,11 @@ Vehicle::moving_collision(std::size_t positionIndex) const {
 
 std::expected<std::optional<LuaValue>, StarException>
 Vehicle::call_script(String const& func, LuaVariadic<LuaValue> const& args) {
-    auto result1123 = recover_lua_script_error(scriptComponent_.invoke(func, args));
-    if (!result1123)
-        return std::unexpected(std::move(result1123.error()));
-    return std::move(*result1123);
+    return recover_lua_script_error(scriptComponent_.invoke(func, args));
 }
 
 std::expected<std::optional<LuaValue>, StarException> Vehicle::eval_script(String const& code) {
-    auto result1122 = recover_lua_script_error(scriptComponent_.eval(code));
-    if (!result1122)
-        return std::unexpected(std::move(result1122.error()));
-    return std::move(*result1122);
+    return recover_lua_script_error(scriptComponent_.eval(code));
 }
 
 MovementController& Vehicle::movement_controller() {
@@ -1377,252 +1339,271 @@ EntityRenderLayer Vehicle::render_layer_(VehicleLayer vehicleLayer) const {
 std::expected<LuaCallbacks, StarException> Vehicle::make_vehicle_callbacks_() {
     LuaCallbacks callbacks;
 
-    auto controlHeld =
-        callbacks.register_callback("controlHeld",
-                                    [this](String const& loungeName, String const& controlName)
-                                        -> std::expected<bool, StarException> {
-                                        auto lounge = loungePositions_.get(loungeName);
-                                        if (!lounge)
-                                            return std::unexpected(std::move(lounge.error()));
-                                        auto control =
-                                            enum_value<LOUNGE_CONTROL_NAMES>(controlName);
-                                        if (!control)
-                                            return std::unexpected(std::move(control.error()));
-                                        auto const& states = lounge->get().masterControlState;
-                                        auto state = states.find_ref(*control);
-                                        return state && (state->get().masterHeld ||
-                                                         !state->get().slavesHeld.empty());
-                                    });
-    if (!controlHeld)
+    if (auto controlHeld =
+            callbacks.register_callback("controlHeld",
+                                        [this](String const& loungeName, String const& controlName)
+                                            -> std::expected<bool, StarException> {
+                                            auto lounge = loungePositions_.get(loungeName);
+                                            if (!lounge)
+                                                return std::unexpected(std::move(lounge.error()));
+                                            auto control =
+                                                enum_value<LOUNGE_CONTROL_NAMES>(controlName);
+                                            if (!control)
+                                                return std::unexpected(std::move(control.error()));
+                                            auto const& states = lounge->get().masterControlState;
+                                            auto state = states.find_ref(*control);
+                                            return state && (state->get().masterHeld ||
+                                                             !state->get().slavesHeld.empty());
+                                        });
+        !controlHeld)
         return std::unexpected(std::move(controlHeld.error()));
 
-    auto shiftingHeld =
-        callbacks
-            .register_callback("shiftingHeld",
-                               [this](
-                                   String const& loungeName) -> std::expected<bool, StarException> {
-                                   auto lounge = loungePositions_.get(loungeName);
-                                   if (!lounge)
-                                       return std::unexpected(std::move(lounge.error()));
-                                   auto const& states = lounge->get().masterControlState;
-                                   if (auto walk = states.find_ref(LoungeControl::Walk);
-                                       walk &&
-                                       (walk->get().masterHeld || !walk->get().slavesHeld.empty()))
-                                       return true;
+    if (auto shiftingHeld =
+            callbacks.register_callback("shiftingHeld",
+                                        [this](String const& loungeName)
+                                            -> std::expected<bool, StarException> {
+                                            auto lounge = loungePositions_.get(loungeName);
+                                            if (!lounge)
+                                                return std::unexpected(std::move(lounge.error()));
+                                            auto const& states = lounge->get().masterControlState;
+                                            if (auto walk = states.find_ref(LoungeControl::Walk);
+                                                walk && (walk->get().masterHeld ||
+                                                         !walk->get().slavesHeld.empty()))
+                                                return true;
 
-                                   auto index = lounge_index_(loungeName);
-                                   if (!index)
-                                       return std::unexpected(std::move(index.error()));
-                                   auto occupants = entities_lounging_in(*index);
-                                   if (!occupants)
-                                       return std::unexpected(std::move(occupants.error()));
-                                   for (EntityId entity : *occupants) {
-                                       auto currentWorld = world();
-                                       if (!currentWorld)
-                                           return std::unexpected(std::move(currentWorld.error()));
-                                       if (auto player = currentWorld->get().get<Player>(entity))
-                                           return player->shifting();
-                                   }
-                                   return false;
-                               });
-    if (!shiftingHeld)
+                                            auto index = lounge_index_(loungeName);
+                                            if (!index)
+                                                return std::unexpected(std::move(index.error()));
+                                            auto occupants = entities_lounging_in(*index);
+                                            if (!occupants)
+                                                return std::unexpected(
+                                                    std::move(occupants.error()));
+                                            for (EntityId entity : *occupants) {
+                                                auto currentWorld = world();
+                                                if (!currentWorld)
+                                                    return std::unexpected(
+                                                        std::move(currentWorld.error()));
+                                                if (auto player =
+                                                        currentWorld->get().get<Player>(entity))
+                                                    return player->shifting();
+                                            }
+                                            return false;
+                                        });
+        !shiftingHeld)
         return std::unexpected(std::move(shiftingHeld.error()));
 
-    auto result1106 =
-        callbacks.register_callback("aimPosition",
-                                    [this](String const& loungeName)
-                                        -> std::expected<Vec2F, StarException> {
-                                        auto result999 = loungePositions_.get(loungeName);
-                                        if (!result999)
-                                            return std::unexpected(std::move(result999.error()));
-                                        return result999->get().masterAimPosition;
-                                    });
-    if (!result1106)
-        return std::unexpected(std::move(result1106.error()));
+    if (auto registered =
+            callbacks.register_callback("aimPosition",
+                                        [this](String const& loungeName)
+                                            -> std::expected<Vec2F, StarException> {
+                                            auto positionEntry = loungePositions_.get(loungeName);
+                                            if (!positionEntry)
+                                                return std::unexpected(
+                                                    std::move(positionEntry.error()));
+                                            return positionEntry->get().masterAimPosition;
+                                        });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
 
-    auto result1107 =
-        callbacks.register_callback("entityLoungingIn",
-                                    [this](String const& name)
-                                        -> std::expected<LuaValue, StarException> {
-                                        auto result996 = lounge_index_(name);
-                                        if (!result996)
-                                            return std::unexpected(std::move(result996.error()));
-                                        auto result997 =
-                                            entities_lounging_in(std::move(*result996));
-                                        if (!result997)
-                                            return std::unexpected(std::move(result997.error()));
-                                        auto entitiesIn = std::move(*result997);
-                                        if (entitiesIn.empty())
-                                            return LUA_NIL;
-                                        auto result998 = entitiesIn.first();
-                                        if (!result998)
-                                            return std::unexpected(std::move(result998.error()));
-                                        return LuaInt(*result998);
-                                    });
-    if (!result1107)
-        return std::unexpected(std::move(result1107.error()));
+    if (auto registered =
+            callbacks.register_callback("entityLoungingIn",
+                                        [this](String const& name)
+                                            -> std::expected<LuaValue, StarException> {
+                                            auto loungeIndex = lounge_index_(name);
+                                            if (!loungeIndex)
+                                                return std::unexpected(
+                                                    std::move(loungeIndex.error()));
+                                            auto occupants =
+                                                entities_lounging_in(std::move(*loungeIndex));
+                                            if (!occupants)
+                                                return std::unexpected(
+                                                    std::move(occupants.error()));
+                                            auto entitiesIn = std::move(*occupants);
+                                            if (entitiesIn.empty())
+                                                return LUA_NIL;
+                                            auto occupant = entitiesIn.first();
+                                            if (!occupant)
+                                                return std::unexpected(std::move(occupant.error()));
+                                            return LuaInt(*occupant);
+                                        });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
 
-    auto result1108 =
-        callbacks.register_callback("setLoungeEnabled",
-                                    [this](String const& name,
-                                           bool enabled) -> std::expected<void, StarException> {
-                                        auto result995 = loungePositions_.get(name);
-                                        if (!result995)
-                                            return std::unexpected(std::move(result995.error()));
-                                        result995->get().enabled.set(enabled);
-                                        return {};
-                                    });
-    if (!result1108)
-        return std::unexpected(std::move(result1108.error()));
+    if (auto registered =
+            callbacks.register_callback("setLoungeEnabled",
+                                        [this](String const& name,
+                                               bool enabled) -> std::expected<void, StarException> {
+                                            auto positionEntry = loungePositions_.get(name);
+                                            if (!positionEntry)
+                                                return std::unexpected(
+                                                    std::move(positionEntry.error()));
+                                            positionEntry->get().enabled.set(enabled);
+                                            return {};
+                                        });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
 
-    auto result1109 =
-        callbacks.register_callback("setLoungeOrientation",
-                                    [this](String const& name, String const& orientation)
-                                        -> std::expected<void, StarException> {
-                                        auto result993 = loungePositions_.get(name);
-                                        if (!result993)
-                                            return std::unexpected(std::move(result993.error()));
-                                        auto parsed =
-                                            enum_value<LOUNGE_ORIENTATION_NAMES>(orientation);
-                                        if (!parsed)
-                                            return std::unexpected(std::move(parsed.error()));
-                                        result993->get().orientation.set(*parsed);
-                                        return {};
-                                    });
-    if (!result1109)
-        return std::unexpected(std::move(result1109.error()));
+    if (auto registered =
+            callbacks.register_callback("setLoungeOrientation",
+                                        [this](String const& name, String const& orientation)
+                                            -> std::expected<void, StarException> {
+                                            auto positionEntry = loungePositions_.get(name);
+                                            if (!positionEntry)
+                                                return std::unexpected(
+                                                    std::move(positionEntry.error()));
+                                            auto parsed =
+                                                enum_value<LOUNGE_ORIENTATION_NAMES>(orientation);
+                                            if (!parsed)
+                                                return std::unexpected(std::move(parsed.error()));
+                                            positionEntry->get().orientation.set(*parsed);
+                                            return {};
+                                        });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
 
-    auto result1110 =
-        callbacks.register_callback("setLoungeEmote",
-                                    [this](String const& name, std::optional<String> emote)
-                                        -> std::expected<void, StarException> {
-                                        auto result992 = loungePositions_.get(name);
-                                        if (!result992)
-                                            return std::unexpected(std::move(result992.error()));
-                                        result992->get().emote.set(std::move(emote));
-                                        return {};
-                                    });
-    if (!result1110)
-        return std::unexpected(std::move(result1110.error()));
+    if (auto registered =
+            callbacks.register_callback("setLoungeEmote",
+                                        [this](String const& name, std::optional<String> emote)
+                                            -> std::expected<void, StarException> {
+                                            auto positionEntry = loungePositions_.get(name);
+                                            if (!positionEntry)
+                                                return std::unexpected(
+                                                    std::move(positionEntry.error()));
+                                            positionEntry->get().emote.set(std::move(emote));
+                                            return {};
+                                        });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
 
-    auto result1111 =
-        callbacks.register_callback("setLoungeDance",
-                                    [this](String const& name, std::optional<String> dance)
-                                        -> std::expected<void, StarException> {
-                                        auto result991 = loungePositions_.get(name);
-                                        if (!result991)
-                                            return std::unexpected(std::move(result991.error()));
-                                        result991->get().dance.set(std::move(dance));
-                                        return {};
-                                    });
-    if (!result1111)
-        return std::unexpected(std::move(result1111.error()));
+    if (auto registered =
+            callbacks.register_callback("setLoungeDance",
+                                        [this](String const& name, std::optional<String> dance)
+                                            -> std::expected<void, StarException> {
+                                            auto positionEntry = loungePositions_.get(name);
+                                            if (!positionEntry)
+                                                return std::unexpected(
+                                                    std::move(positionEntry.error()));
+                                            positionEntry->get().dance.set(std::move(dance));
+                                            return {};
+                                        });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
 
-    auto result1112 = callbacks.register_image_callback(
-        "setLoungeDirectives", [this](String const& name, std::optional<String> directives)
-                                   -> std::expected<void, StarException> {
-            auto position = loungePositions_.get(name);
-            if (!position)
-                return std::unexpected(std::move(position.error()));
-            position->get().directiveSource = directives ? ImageScriptScope::current() : nullptr;
-            position->get().directives.set(directives);
-            return {};
-        });
-    if (!result1112)
-        return std::unexpected(std::move(result1112.error()));
+    if (auto registered =
+            callbacks.register_image_callback("setLoungeDirectives",
+                                              [this](String const& name,
+                                                     std::optional<String> directives)
+                                                  -> std::expected<void, StarException> {
+                                                  auto position = loungePositions_.get(name);
+                                                  if (!position)
+                                                      return std::unexpected(
+                                                          std::move(position.error()));
+                                                  position->get().directiveSource =
+                                                      directives ? ImageScriptScope::current()
+                                                                 : nullptr;
+                                                  position->get().directives.set(directives);
+                                                  return {};
+                                              });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
 
-    auto result1113 =
-        callbacks
-            .register_callback("setLoungeStatusEffects",
-                               [this](String const& name, JsonArray const& statusEffects)
-                                   -> std::expected<void, StarException> {
-                                   auto result988 = loungePositions_.get(name);
-                                   if (!result988)
-                                       return std::unexpected(std::move(result988.error()));
-                                   auto result989 = json_to_list<
-                                       PersistentStatusEffect>(Json(statusEffects),
-                                                               json_to_persistent_status_effect);
-                                   if (!result989)
-                                       return std::unexpected(std::move(result989.error()));
-                                   result988->get().statusEffects.set(std::move(*result989));
-                                   return {};
-                               });
-    if (!result1113)
-        return std::unexpected(std::move(result1113.error()));
+    if (auto registered = callbacks.register_callback(
+            "setLoungeStatusEffects",
+            [this](String const& name,
+                   JsonArray const& statusEffects) -> std::expected<void, StarException> {
+                auto positionEntry = loungePositions_.get(name);
+                if (!positionEntry)
+                    return std::unexpected(std::move(positionEntry.error()));
+                auto effects =
+                    json_to_list<PersistentStatusEffect>(Json(statusEffects),
+                                                         json_to_persistent_status_effect);
+                if (!effects)
+                    return std::unexpected(std::move(effects.error()));
+                positionEntry->get().statusEffects.set(std::move(*effects));
+                return {};
+            });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
 
-    auto result1114 = callbacks.register_callback("setPersistent", [this](bool persistent) {
-        set_persistent(persistent);
-    });
-    if (!result1114)
-        return std::unexpected(std::move(result1114.error()));
+    if (auto registered =
+            callbacks.register_callback("setPersistent",
+                                        [this](bool persistent) { set_persistent(persistent); });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
 
-    auto result1115 = callbacks.register_callback("setInteractive", [this](bool interactive) {
-        interactive_.set(interactive);
-    });
-    if (!result1115)
-        return std::unexpected(std::move(result1115.error()));
+    if (auto registered = callbacks.register_callback("setInteractive",
+                                                      [this](bool interactive) {
+                                                          interactive_.set(interactive);
+                                                      });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
 
-    auto result1116 =
-        callbacks.register_callback("setDamageTeam",
-                                    [this](Json damageTeam) -> std::expected<void, StarException> {
-                                        auto result987 = EntityDamageTeam::create(damageTeam);
-                                        if (!result987)
-                                            return std::unexpected(std::move(result987.error()));
-                                        damageTeam_.set(std::move(*result987));
-                                        return {};
-                                    });
-    if (!result1116)
-        return std::unexpected(std::move(result1116.error()));
+    if (auto registered =
+            callbacks.register_callback("setDamageTeam",
+                                        [this](
+                                            Json damageTeam) -> std::expected<void, StarException> {
+                                            auto team = EntityDamageTeam::create(damageTeam);
+                                            if (!team)
+                                                return std::unexpected(std::move(team.error()));
+                                            damageTeam_.set(std::move(*team));
+                                            return {};
+                                        });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
 
-    auto result1117 =
-        callbacks.register_callback("setDamageSourceEnabled",
-                                    [this](String const& name,
-                                           bool enabled) -> std::expected<void, StarException> {
-                                        auto result986 = damageSources_.get(name);
-                                        if (!result986)
-                                            return std::unexpected(std::move(result986.error()));
-                                        result986->get().enabled.set(enabled);
-                                        return {};
-                                    });
-    if (!result1117)
-        return std::unexpected(std::move(result1117.error()));
+    if (auto registered =
+            callbacks.register_callback("setDamageSourceEnabled",
+                                        [this](String const& name,
+                                               bool enabled) -> std::expected<void, StarException> {
+                                            auto source = damageSources_.get(name);
+                                            if (!source)
+                                                return std::unexpected(std::move(source.error()));
+                                            source->get().enabled.set(enabled);
+                                            return {};
+                                        });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
 
-    auto result1118 =
-        callbacks.register_callback("setMovingCollisionEnabled",
-                                    [this](String const& name,
-                                           bool enabled) -> std::expected<void, StarException> {
-                                        auto result985 = movingCollisions_.get(name);
-                                        if (!result985)
-                                            return std::unexpected(std::move(result985.error()));
-                                        result985->get().enabled.set(enabled);
-                                        return {};
-                                    });
-    if (!result1118)
-        return std::unexpected(std::move(result1118.error()));
+    if (auto registered =
+            callbacks.register_callback("setMovingCollisionEnabled",
+                                        [this](String const& name,
+                                               bool enabled) -> std::expected<void, StarException> {
+                                            auto collision = movingCollisions_.get(name);
+                                            if (!collision)
+                                                return std::unexpected(
+                                                    std::move(collision.error()));
+                                            collision->get().enabled.set(enabled);
+                                            return {};
+                                        });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
 
-    auto result1119 =
-        callbacks.register_callback("setForceRegionEnabled",
-                                    [this](String const& name,
-                                           bool enabled) -> std::expected<void, StarException> {
-                                        auto result984 = forceRegions_.get(name);
-                                        if (!result984)
-                                            return std::unexpected(std::move(result984.error()));
-                                        result984->get().enabled.set(enabled);
-                                        return {};
-                                    });
-    if (!result1119)
-        return std::unexpected(std::move(result1119.error()));
+    if (auto registered =
+            callbacks.register_callback("setForceRegionEnabled",
+                                        [this](String const& name,
+                                               bool enabled) -> std::expected<void, StarException> {
+                                            auto region = forceRegions_.get(name);
+                                            if (!region)
+                                                return std::unexpected(std::move(region.error()));
+                                            region->get().enabled.set(enabled);
+                                            return {};
+                                        });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
 
-    auto result1120 = callbacks.register_callback("destroy", [this]() { shouldDestroy_ = true; });
-    if (!result1120)
-        return std::unexpected(std::move(result1120.error()));
+    if (auto registered =
+            callbacks.register_callback("destroy", [this]() { shouldDestroy_ = true; });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
 
-    auto result1121 =
-        callbacks.register_callback("setAnimationParameter", [this](String name, Json value) {
-            scriptedAnimationParameters_.set(std::move(name), std::move(value));
-        });
-    if (!result1121)
-        return std::unexpected(std::move(result1121.error()));
+    if (auto registered =
+            callbacks.register_callback("setAnimationParameter",
+                                        [this](String name, Json value) {
+                                            scriptedAnimationParameters_.set(std::move(name),
+                                                                             std::move(value));
+                                        });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
 
     return callbacks;
 }

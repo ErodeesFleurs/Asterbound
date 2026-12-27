@@ -100,7 +100,7 @@ std::expected<Json, StarException> ItemBag::disk_store() const {
         }
         auto stored = item->descriptor().disk_store(**database);
         if (!stored)
-            return std::unexpected(std::move(stored.error()));
+            return stored;
         entries.push_back(std::move(*stored));
     }
     return Json(std::move(entries));
@@ -171,7 +171,7 @@ std::expected<std::reference_wrapper<std::shared_ptr<Item>>, StarException>
 ItemBag::at(std::size_t i) {
     auto item = items_.at(i);
     if (!item)
-        return std::unexpected(std::move(item.error()));
+        return item;
     if (item->get() && item->get()->empty())
         item->get() = {};
     return *item;
@@ -223,7 +223,7 @@ std::expected<std::shared_ptr<Item>, StarException> ItemBag::take_items(std::siz
         return std::shared_ptr<Item>();
     auto taken = storedItem->take(count);
     if (!taken)
-        return std::unexpected(std::move(taken.error()));
+        return taken;
     if (storedItem->empty())
         storedItem.reset();
     return taken;
@@ -528,8 +528,7 @@ std::expected<void, StarException> ItemBag::read(DataStream& ds) {
         auto descriptor = ds.read<ItemDescriptor>();
         if (!descriptor)
             return std::unexpected(std::move(descriptor.error()));
-        auto loaded = (*database)->load_item(*descriptor, slots[i]);
-        if (!loaded)
+        if (auto loaded = (*database)->load_item(*descriptor, slots[i]); !loaded)
             return std::unexpected(std::move(loaded.error()));
     }
     items_ = std::move(slots);
@@ -543,14 +542,13 @@ std::expected<void, StarException> ItemBag::write(DataStream& ds) const {
     auto prefix = items_.size();
     while (prefix && (!items_[prefix - 1] || items_[prefix - 1]->empty()))
         --prefix;
-    auto writtenSize = ds.write_vlq_u(prefix);
-    if (!writtenSize)
+    if (auto writtenSize = ds.write_vlq_u(prefix); !writtenSize)
         return std::unexpected(std::move(writtenSize.error()));
     for (std::size_t i = 0; i < prefix; ++i) {
         auto const& item = items_[i];
-        auto written = ds.write(item && !item->empty() ? item->descriptor() : ItemDescriptor());
-        if (!written)
-            return std::unexpected(std::move(written.error()));
+        if (auto written = ds.write(item && !item->empty() ? item->descriptor() : ItemDescriptor());
+            !written)
+            return written;
     }
     return {};
 }

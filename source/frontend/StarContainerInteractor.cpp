@@ -37,9 +37,8 @@ namespace Star {
 std::expected<void, StarException>
 ContainerInteractor::open_container(std::shared_ptr<ContainerEntity> containerEntity) {
     if (openContainer_ && openContainer_->in_world()) {
-        auto closed = openContainer_->container_close();
-        if (!closed)
-            return std::unexpected(std::move(closed.error()));
+        if (auto closed = openContainer_->container_close(); !closed)
+            return closed;
     }
     openContainer_ = std::move(containerEntity);
     if (openContainer_) {

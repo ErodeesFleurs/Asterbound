@@ -266,12 +266,13 @@ std::expected<void, StarException> TextBoxWidget::render_impl() {
             int left = static_cast<int>(widths->selectionStart / scale);
             int width = static_cast<int>(widths->selection / scale);
             int offset = anchor_width(hAnchor_, static_cast<int>(widths->full / scale));
-            auto highlighted =
-                context().draw_interface_quad(RectF::with_size(pos + Vec2F(left - offset, 0),
-                                                               Vec2F(width, textStyle_.fontSize)),
-                                              Vec4B(70, 100, 180, 160));
-            if (!highlighted)
-                return std::unexpected(std::move(highlighted.error()));
+            if (auto highlighted =
+                    context().draw_interface_quad(RectF::with_size(pos + Vec2F(left - offset, 0),
+                                                                   Vec2F(width,
+                                                                         textStyle_.fontSize)),
+                                                  Vec4B(70, 100, 180, 160));
+                !highlighted)
+                return highlighted;
         }
         auto result =
             context().render_interface_text(text_.empty() ? hint_ : text,
@@ -301,20 +302,20 @@ std::expected<void, StarException> TextBoxWidget::render_impl() {
                          300.0);
         auto cursorColor = Color::rgb_f(cc, cc, cc).to_rgba();
         float fontSize = textStyle_.fontSize;
-        auto vertical =
-            context().draw_interface_line(pos + Vec2F(cursorOffset, fontSize * cursorVert_[0]),
-                                          pos + Vec2F(cursorOffset, fontSize * cursorVert_[1]),
-                                          cursorColor);
-        if (!vertical)
-            return std::unexpected(std::move(vertical.error()));
-        auto horizontal =
-            context().draw_interface_line(pos + Vec2F(cursorOffset + fontSize * cursorHoriz_[0],
-                                                      fontSize * cursorVert_[0]),
-                                          pos + Vec2F(cursorOffset + fontSize * cursorHoriz_[1],
-                                                      fontSize * cursorVert_[0]),
-                                          cursorColor);
-        if (!horizontal)
-            return std::unexpected(std::move(horizontal.error()));
+        if (auto vertical =
+                context().draw_interface_line(pos + Vec2F(cursorOffset, fontSize * cursorVert_[0]),
+                                              pos + Vec2F(cursorOffset, fontSize * cursorVert_[1]),
+                                              cursorColor);
+            !vertical)
+            return vertical;
+        if (auto horizontal =
+                context().draw_interface_line(pos + Vec2F(cursorOffset + fontSize * cursorHoriz_[0],
+                                                          fontSize * cursorVert_[0]),
+                                              pos + Vec2F(cursorOffset + fontSize * cursorHoriz_[1],
+                                                          fontSize * cursorVert_[0]),
+                                              cursorColor);
+            !horizontal)
+            return horizontal;
     }
     if (drawBorder_)
         return context().draw_interface_poly_lines(PolyF(screen_bound_rect()),
@@ -330,8 +331,7 @@ std::expected<int, StarException> TextBoxWidget::get_cursor_draw_offset() const 
 }
 
 std::expected<int, StarException> TextBoxWidget::cursor_offset_(String const& display) const {
-    auto styled = context().set_text_style(textStyle_);
-    if (!styled)
+    if (auto styled = context().set_text_style(textStyle_); !styled)
         return std::unexpected(std::move(styled.error()));
     auto widths = widths_(display, cursorOffset_);
     auto cleared = context().clear_text_style();
@@ -343,9 +343,8 @@ std::expected<int, StarException> TextBoxWidget::cursor_offset_(String const& di
 }
 
 std::expected<void, StarException> TextBoxWidget::update(float dt) {
-    auto updated = Widget::update(dt);
-    if (!updated)
-        return std::unexpected(std::move(updated.error()));
+    if (auto updated = Widget::update(dt); !updated)
+        return updated;
     if (repeatCode_ != SpecialRepeatKeyCodes::None &&
         std::chrono::time_point_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() +
                                                                 std::chrono::microseconds(500)) >=
@@ -366,7 +365,7 @@ std::expected<bool, StarException> TextBoxWidget::set_text(String const& text, b
         return true;
     auto valid = new_text_valid_(text);
     if (!valid)
-        return std::unexpected(std::move(valid.error()));
+        return valid;
     if (!*valid)
         return false;
     auto length = text.size();
@@ -541,9 +540,8 @@ std::expected<void, StarException> TextBoxWidget::cancel_pointer_input() {
 }
 
 std::expected<void, StarException> TextBoxWidget::mouse_over() {
-    auto over = Widget::mouse_over();
-    if (!over)
-        return std::unexpected(std::move(over.error()));
+    if (auto over = Widget::mouse_over(); !over)
+        return over;
     isHover_ = true;
     return {};
 }
@@ -554,9 +552,8 @@ std::expected<void, StarException> TextBoxWidget::mouse_out() {
 }
 
 std::expected<void, StarException> TextBoxWidget::mouse_return_still_down() {
-    auto returned = Widget::mouse_return_still_down();
-    if (!returned)
-        return std::unexpected(std::move(returned.error()));
+    if (auto returned = Widget::mouse_return_still_down(); !returned)
+        return returned;
     isHover_ = true;
     isPressed_ = true;
     return {};
@@ -610,7 +607,7 @@ TextBoxWidget::keyboard_capture_area() const {
 std::expected<bool, StarException> TextBoxWidget::send_event(InputEvent const& event) {
     auto focused = has_focus();
     if (!focused)
-        return std::unexpected(std::move(focused.error()));
+        return focused;
     if (!*focused)
         return false;
     auto owner = shared_from_this();
@@ -635,8 +632,7 @@ std::expected<bool, StarException> TextBoxWidget::inner_send_event_(InputEvent c
         repeatSelecting_ = selecting;
         if (keyDown.key == Key::Escape) {
             if (auto hook = onEscapeKey_) {
-                auto called = (*hook)(*this);
-                if (!called)
+                if (auto called = (*hook)(*this); !called)
                     return std::unexpected(std::move(called.error()));
                 return true;
             }
@@ -644,14 +640,12 @@ std::expected<bool, StarException> TextBoxWidget::inner_send_event_(InputEvent c
         }
         if (keyDown.key == Key::Return || keyDown.key == Key::KeypadEnter) {
             if ((keyDown.mods & (KeyMod::LShift | KeyMod::RShift)) != KeyMod::NoMod) {
-                auto modified = replace_selection_("\n");
-                if (!modified)
-                    return std::unexpected(std::move(modified.error()));
+                if (auto modified = replace_selection_("\n"); !modified)
+                    return modified;
                 return true;
             }
             if (auto hook = onEnterKey_) {
-                auto called = (*hook)(*this);
-                if (!called)
+                if (auto called = (*hook)(*this); !called)
                     return std::unexpected(std::move(called.error()));
                 return true;
             }
@@ -665,8 +659,7 @@ std::expected<bool, StarException> TextBoxWidget::inner_send_event_(InputEvent c
                 if (!widget)
                     return std::unexpected(std::move(widget.error()));
                 if (*widget) {
-                    auto focused = (*widget)->focus();
-                    if (!focused)
+                    if (auto focused = (*widget)->focus(); !focused)
                         return std::unexpected(std::move(focused.error()));
                     return true;
                 }
@@ -694,16 +687,15 @@ std::expected<bool, StarException> TextBoxWidget::inner_send_event_(InputEvent c
                     auto modified =
                         wholeField ? edit_text_(0, textLength_, "") : replace_selection_("");
                     if (!modified)
-                        return std::unexpected(std::move(modified.error()));
+                        return modified;
                     if (*modified && wholeField)
                         selectionAnchor_ = cursorOffset_ = 0;
                 }
                 return true;
             }
             if (keyDown.key == Key::V) {
-                auto modified = replace_selection_(context().get_clipboard());
-                if (!modified)
-                    return std::unexpected(std::move(modified.error()));
+                if (auto modified = replace_selection_(context().get_clipboard()); !modified)
+                    return modified;
                 return true;
             }
         }
@@ -730,7 +722,7 @@ std::expected<bool, StarException> TextBoxWidget::inner_send_event_(InputEvent c
                 if (deleting) {
                     auto modified = replace_selection_("");
                     if (!modified)
-                        return std::unexpected(std::move(modified.error()));
+                        return modified;
                     if (*modified)
                         repeatCode_ = right ? SpecialRepeatKeyCodes::Delete
                                             : SpecialRepeatKeyCodes::Backspace;
@@ -770,9 +762,8 @@ std::expected<bool, StarException> TextBoxWidget::inner_send_event_(InputEvent c
     if (std::holds_alternative<TextInputEvent>(event)) {
         auto const& textInput = std::get<TextInputEvent>(event);
         repeatCode_ = SpecialRepeatKeyCodes::None;
-        auto modified = replace_selection_(textInput.text);
-        if (!modified)
-            return std::unexpected(std::move(modified.error()));
+        if (auto modified = replace_selection_(textInput.text); !modified)
+            return modified;
         return true;
     }
     return false;
@@ -872,8 +863,7 @@ std::expected<bool, StarException> TextBoxWidget::new_text_valid_(String const& 
             return false;
     }
     if (maxWidth_ != -1 && !overfillMode_) {
-        auto styled = context().set_text_style(textStyle_);
-        if (!styled)
+        if (auto styled = context().set_text_style(textStyle_); !styled)
             return std::unexpected(std::move(styled.error()));
         auto width = context().string_interface_width(text);
         auto cleared = context().clear_text_style();

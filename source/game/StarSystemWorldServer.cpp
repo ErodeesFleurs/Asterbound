@@ -127,12 +127,10 @@ SystemWorldServer::create(Root& root, Vec3I location, std::shared_ptr<Clock cons
     auto binding = root.content().pin();
     auto server = std::shared_ptr<SystemWorldServer>(
         new SystemWorldServer(root, std::move(universeClock), std::move(celestialDatabase)));
-    auto initialized = server->initialize();
-    if (!initialized)
+    if (auto initialized = server->initialize(); !initialized)
         return std::unexpected(std::move(initialized.error()));
     server->systemLocation = std::move(location);
-    auto placed = server->place_initial_objects_(binding.snapshot());
-    if (!placed)
+    if (auto placed = server->place_initial_objects_(binding.snapshot()); !placed)
         return std::unexpected(std::move(placed.error()));
     server->lastSpawn_ = server->time() - server->system_config().objectSpawnCycle;
     auto interval = root.random().uniform_float(server->system_config().objectSpawnInterval[0],
@@ -140,8 +138,7 @@ SystemWorldServer::create(Root& root, Vec3I location, std::shared_ptr<Clock cons
     if (!interval)
         return std::unexpected(std::move(interval.error()));
     server->objectSpawnTime_ = *interval;
-    auto spawned = server->spawn_objects_(binding.snapshot());
-    if (!spawned)
+    if (auto spawned = server->spawn_objects_(binding.snapshot()); !spawned)
         return std::unexpected(std::move(spawned.error()));
     return server;
 }
@@ -153,8 +150,7 @@ SystemWorldServer::create(Root& root, Json const& diskStore,
     auto binding = root.content().pin();
     auto server = std::shared_ptr<SystemWorldServer>(
         new SystemWorldServer(root, std::move(universeClock), std::move(celestialDatabase)));
-    auto initialized = server->initialize();
-    if (!initialized)
+    if (auto initialized = server->initialize(); !initialized)
         return std::unexpected(std::move(initialized.error()));
     auto location = diskStore.get<Vec3I>("location");
     if (!location)
@@ -178,8 +174,7 @@ SystemWorldServer::create(Root& root, Json const& diskStore,
     if (!interval)
         return std::unexpected(std::move(interval.error()));
     server->objectSpawnTime_ = *interval;
-    auto spawned = server->spawn_objects_(binding.snapshot());
-    if (!spawned)
+    if (auto spawned = server->spawn_objects_(binding.snapshot()); !spawned)
         return std::unexpected(std::move(spawned.error()));
     return server;
 }
@@ -335,7 +330,7 @@ std::expected<List<CelestialCoordinate>, StarException>
 SystemWorldServer::available_planets() const {
     auto available = planets();
     if (!available)
-        return std::unexpected(std::move(available.error()));
+        return available;
     available->filter([this](CelestialCoordinate const& planet) {
         return std::ranges::none_of(objects_.value_view(), [&](auto const& object) {
             return object->orbit_target() == planet;
@@ -454,26 +449,21 @@ SystemWorldServer::add_object(std::shared_ptr<SystemObject> object, bool doRange
 std::expected<void, StarException> SystemWorldServer::update(float dt) {
     auto binding = root().content().pin();
     for (auto const& entry : ships_) {
-        auto updated = entry.second->server_update(*this, dt);
-        if (!updated)
-            return std::unexpected(std::move(updated.error()));
+        if (auto updated = entry.second->server_update(*this, dt); !updated)
+            return updated;
     }
     for (auto const& entry : objects_) {
-        auto updated = entry.second->server_update(*this, dt);
-        if (!updated)
-            return std::unexpected(std::move(updated.error()));
+        if (auto updated = entry.second->server_update(*this, dt); !updated)
+            return updated;
         if (entry.second->should_destroy() && !has_ship_at_location(entry.first)) {
-            auto removed = remove_object(entry.first);
-            if (!removed)
-                return std::unexpected(std::move(removed.error()));
+            if (auto removed = remove_object(entry.first); !removed)
+                return removed;
         }
     }
-    auto spawned = spawn_objects_(binding.snapshot());
-    if (!spawned)
-        return std::unexpected(std::move(spawned.error()));
-    auto queued = queue_update_packets_();
-    if (!queued)
-        return std::unexpected(std::move(queued.error()));
+    if (auto spawned = spawn_objects_(binding.snapshot()); !spawned)
+        return spawned;
+    if (auto queued = queue_update_packets_(); !queued)
+        return queued;
     for (auto uuid : std::exchange(objectDestroyQueue_, {})) {
         for (auto&& entry : clientNetVersions_) {
             entry.second.objects.remove(uuid);
@@ -530,10 +520,10 @@ std::expected<void, StarException> SystemWorldServer::queue_update_packets_() {
     for (auto&& [clientId, versions] : clientNetVersions_) {
         HashMap<Uuid, ByteArray> shipUpdates;
         if (auto collected = collectDeltas(ships_, versions.ships, shipUpdates); !collected)
-            return std::unexpected(std::move(collected.error()));
+            return collected;
         HashMap<Uuid, ByteArray> objectUpdates;
         if (auto collected = collectDeltas(objects_, versions.objects, objectUpdates); !collected)
-            return std::unexpected(std::move(collected.error()));
+            return collected;
         outgoingPackets_[clientId].push_back(
             std::make_shared<SystemWorldUpdatePacket>(std::move(objectUpdates),
                                                       std::move(shipUpdates)));
@@ -557,8 +547,7 @@ SystemWorldServer::handle_incoming_packet(ConnectionId, std::shared_ptr<Packet> 
                                            time(), spawn->parameters);
         if (!object)
             return std::unexpected(std::move(object.error()));
-        auto added = add_object(std::move(*object), spawn->position.has_value());
-        if (!added)
+        if (auto added = add_object(std::move(*object), spawn->position.has_value()); !added)
             return std::unexpected(std::move(added.error()));
     }
     return {};
@@ -580,7 +569,7 @@ std::expected<Json, StarException> SystemWorldServer::disk_store() {
     for (auto const& entry : objects_) {
         auto store = entry.second->disk_store();
         if (!store)
-            return std::unexpected(std::move(store.error()));
+            return store;
         objects.push_back(std::move(*store));
     }
     return JsonObject{{"location", json_from_vec3i(systemLocation)},
@@ -702,8 +691,7 @@ SystemWorldServer::spawn_objects_(ContentSnapshot const& content) {
                 return std::unexpected(std::move(created.error()));
             object = std::move(*created);
         }
-        auto added = add_object(std::move(object), false);
-        if (!added)
+        if (auto added = add_object(std::move(object), false); !added)
             return std::unexpected(std::move(added.error()));
     }
     return {};

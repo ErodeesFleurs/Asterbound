@@ -40,16 +40,10 @@ ServerQueryThread::create(UniverseServer& universe, HostAddressWithPort const& b
     auto configuration = universe.root().configuration();
     if (!configuration)
         return std::unexpected(std::move(configuration.error()));
-    auto maxPlayers = (*configuration)->get("maxPlayers");
-    if (!maxPlayers)
-        return std::unexpected(std::move(maxPlayers.error()));
-    auto count = maxPlayers->as<std::uint64_t>();
+    auto count = (*configuration)->get("maxPlayers").and_then(&Json::as<std::uint64_t>);
     if (!count)
         return std::unexpected(std::move(count.error()));
-    auto name = (*configuration)->get("serverName");
-    if (!name)
-        return std::unexpected(std::move(name.error()));
-    auto text = name->as<String>();
+    auto text = (*configuration)->get("serverName").and_then(&Json::as<String>);
     if (!text)
         return std::unexpected(std::move(text.error()));
     return std::unique_ptr<ServerQueryThread>(
@@ -102,8 +96,7 @@ void ServerQueryThread::stop() {
 
 std::expected<void, StarException> ServerQueryThread::send_to_(HostAddressWithPort const& address,
                                                                DataStreamBuffer const& ds) {
-    auto sent = queryServer_->send(address, ds.span());
-    if (!sent)
+    if (auto sent = queryServer_->send(address, ds.span()); !sent)
         return std::unexpected(std::move(sent.error()));
     return {};
 }
@@ -118,7 +111,7 @@ std::expected<String, StarException> ServerQueryThread::server_world_names_() {
     for (auto const& world : *activeWorlds) {
         auto name = Star::print_world_id(world);
         if (!name)
-            return std::unexpected(std::move(name.error()));
+            return name;
         names.push_back(std::move(*name));
     }
     return names.join(",");
@@ -146,24 +139,25 @@ ServerQueryThread::process_packet_(HostAddressWithPort const& address,
                     return std::unexpected(std::move(worlds.error()));
                 auto count = server_query::player_count(universe_.get().number_of_clients());
                 generalResponse_.clear();
-                auto response = generalResponse_
-                                << A2S_HEAD_INT << A2S_INFO_REPLY << A2S_VERSION << serverName_
-                                << *worlds << GAME_DIR << GAME_DESC
-                                << A2S_APPID  // Should be SteamAppId but this isn't a short :(
-                                << count << maxPlayers_ << static_cast<std::uint8_t>(0x00)  // bots
-                                << A2S_TYPE_DEDICATED  // dedicated
+                if (auto response = generalResponse_
+                                    << A2S_HEAD_INT << A2S_INFO_REPLY << A2S_VERSION << serverName_
+                                    << *worlds << GAME_DIR << GAME_DESC
+                                    << A2S_APPID  // Should be SteamAppId but this isn't a short :(
+                                    << count << maxPlayers_
+                                    << static_cast<std::uint8_t>(0x00)  // bots
+                                    << A2S_TYPE_DEDICATED               // dedicated
 #ifdef STAR_SYSTEM_FAMILY_WINDOWS
-                                << A2S_ENV_WINDOWS  // os
+                                    << A2S_ENV_WINDOWS  // os
 #elif defined(STAR_SYSTEM_MACOS)
-                                << A2S_ENV_MAC  // os
+                                    << A2S_ENV_MAC  // os
 #else
-                                << A2S_ENV_LINUX  // os
+                                    << A2S_ENV_LINUX  // os
 #endif
-                                << false << A2S_VAC_OFF
-                                << BASE_GAME_VERSION
-                                // No published TCP endpoint: omit the optional game port.
-                                << std::uint8_t{0};
-                if (!response)
+                                    << false << A2S_VAC_OFF
+                                    << BASE_GAME_VERSION
+                                    // No published TCP endpoint: omit the optional game port.
+                                    << std::uint8_t{0};
+                    !response)
                     return std::unexpected(std::move(response.error()));
                 return send_to_(address, generalResponse_);
             }
@@ -184,8 +178,8 @@ ServerQueryThread::process_packet_(HostAddressWithPort const& address,
                     return {};
 
                 bool players = buf[4] == A2S_PLAYER_REQUEST;
-                auto built = players ? build_player_response_() : build_rule_response_();
-                if (!built)
+                if (auto built = players ? build_player_response_() : build_rule_response_();
+                    !built)
                     return built;
                 return send_to_(address, players ? playersResponse_ : rulesResponse_);
             }
@@ -214,14 +208,12 @@ std::expected<void, StarException> server_query::write_players(DataStreamBuffer&
     response.clear();
     response.set_byte_order(ByteOrder::LittleEndian);
     response.set_null_terminated_strings(true);
-    auto header = response << A2S_HEAD_INT << A2S_PLAYER_REPLY << count;
-    if (!header)
+    if (auto header = response << A2S_HEAD_INT << A2S_PLAYER_REPLY << count; !header)
         return std::unexpected(std::move(header.error()));
     std::uint8_t i = 0;
     for (auto const& [name, created] : players.first(count)) {
         auto timeConnected = static_cast<float>((now - created).count()) / 1000.f;
-        auto player = response << i++ << name << std::int32_t{0} << timeConnected;
-        if (!player)
+        if (auto player = response << i++ << name << std::int32_t{0} << timeConnected; !player)
             return std::unexpected(std::move(player.error()));
     }
     return {};
@@ -231,9 +223,9 @@ std::expected<void, StarException> ServerQueryThread::build_rule_response_() {
     if (rulesReady_)
         return {};
     rulesResponse_.clear();
-    auto rules = rulesResponse_ << A2S_HEAD_INT << A2S_RULES_REPLY << std::uint16_t{1} << "plugins"
-                                << std::string_view("none");
-    if (!rules)
+    if (auto rules = rulesResponse_ << A2S_HEAD_INT << A2S_RULES_REPLY << std::uint16_t{1}
+                                    << "plugins" << std::string_view("none");
+        !rules)
         return std::unexpected(std::move(rules.error()));
     rulesReady_ = true;
     return {};
@@ -244,8 +236,8 @@ ServerQueryThread::send_challenge_(HostAddressWithPort const& address) {
     auto challenge = universe_.get().root().random().next_i32();
     validChallenges_.insert_or_assign(address.address(), RequestChallenge{query_time(), challenge});
     generalResponse_.clear();
-    auto response = generalResponse_ << A2S_HEAD_INT << A2S_CHALLENGE_RESPONSE << challenge;
-    if (!response)
+    if (auto response = generalResponse_ << A2S_HEAD_INT << A2S_CHALLENGE_RESPONSE << challenge;
+        !response)
         return std::unexpected(std::move(response.error()));
     return send_to_(address, generalResponse_);
 }
@@ -281,9 +273,8 @@ std::expected<void, StarException> ServerQueryThread::run() {
     while (!stopToken.stop_requested()) {
         auto received = queryServer_->receive(std::ref(udpAddress), std::span(udpData), 100);
         if (!received) {
-            auto logged = report(received.error());
-            if (!logged)
-                return std::unexpected(std::move(logged.error()));
+            if (auto logged = report(received.error()); !logged)
+                return logged;
             continue;
         }
         prune_challenges_();
@@ -293,9 +284,8 @@ std::expected<void, StarException> ServerQueryThread::run() {
                                 std::span(reinterpret_cast<std::uint8_t const*>(udpData),
                                           *received));
             if (!processed) {
-                auto logged = report(processed.error());
-                if (!logged)
-                    return std::unexpected(std::move(logged.error()));
+                if (auto logged = report(processed.error()); !logged)
+                    return logged;
             }
         }
     }

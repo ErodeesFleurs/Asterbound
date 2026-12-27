@@ -250,8 +250,7 @@ NetElementMapWrapper<BaseMap>::write_net_delta(DataStream& ds, std::uint64_t fro
 
     if (fromVersion < changeData_.floor()) {
         {
-            auto result = ds.write_vlq_u(1);
-            if (!result)
+            if (auto result = ds.write_vlq_u(1); !result)
                 return std::unexpected(std::move(result.error()));
         }
         {
@@ -269,8 +268,7 @@ NetElementMapWrapper<BaseMap>::write_net_delta(DataStream& ds, std::uint64_t fro
         }
     }
 
-    auto result = ds.write_vlq_u(0);
-    if (!result)
+    if (auto result = ds.write_vlq_u(0); !result)
         return std::unexpected(std::move(result.error()));
     return true;
 }
@@ -484,9 +482,8 @@ template <typename BaseMap>
 NetElementMapWrapper<BaseMap>::write_set_change_(DataStream& ds, key_type const& key,
                                                  mapped_type const& value) {
     {
-        auto result = ds.write<std::uint8_t>(0);
-        if (!result)
-            return std::unexpected(std::move(result.error()));
+        if (auto result = ds.write<std::uint8_t>(0); !result)
+            return result;
     }
     {
         auto result = ds.write(key);
@@ -504,9 +501,8 @@ NetElementMapWrapper<BaseMap>::write_change_(DataStream& ds, ElementChange const
         return write_set_change_(ds, set.key, set.value);
     } else if (std::holds_alternative<RemoveChange>(change)) {
         {
-            auto result = ds.write<std::uint8_t>(1);
-            if (!result)
-                return std::unexpected(std::move(result.error()));
+            if (auto result = ds.write<std::uint8_t>(1); !result)
+                return result;
         }
         {
             auto result = ds.write(std::get<RemoveChange>(change).key);
@@ -515,9 +511,8 @@ NetElementMapWrapper<BaseMap>::write_change_(DataStream& ds, ElementChange const
         }
     } else {
         {
-            auto result = ds.write<std::uint8_t>(2);
-            if (!result)
-                return std::unexpected(std::move(result.error()));
+            if (auto result = ds.write<std::uint8_t>(2); !result)
+                return result;
         }
     }
     return {};

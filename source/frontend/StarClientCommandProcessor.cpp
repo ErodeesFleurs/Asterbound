@@ -386,7 +386,7 @@ std::expected<String, StarException>
 ClientCommandProcessor::faults_(String const& argumentsString) {
     auto args = argumentsString.trim();
     if (!args)
-        return std::unexpected(std::move(args.error()));
+        return args;
     std::size_t page = 1;
     if (!args->empty()) {
         auto const& text = args->utf8();
@@ -425,7 +425,7 @@ std::expected<bool, StarException> ClientCommandProcessor::admin_command_allowed
         return std::unexpected(std::move(allow.error()));
     auto enabled = allow->as<bool>();
     if (!enabled)
-        return std::unexpected(std::move(enabled.error()));
+        return enabled;
     return *enabled || universeClient_->main_player()->is_admin();
 }
 
@@ -438,8 +438,9 @@ ClientCommandProcessor::preview_quest_dialog_(StringList const& arguments, Strin
     if (!quest)
         return std::unexpected(std::move(quest.error()));
     if (*quest) {
-        auto previewed = universeClient_->quest_manager()->preview_dialog(std::move(*quest), kind);
-        if (!previewed)
+        if (auto previewed =
+                universeClient_->quest_manager()->preview_dialog(std::move(*quest), kind);
+            !previewed)
             return std::unexpected(std::move(previewed.error()));
         return "Previewed quest";
     }
@@ -462,8 +463,7 @@ std::expected<StringList, StarException>
 ClientCommandProcessor::handle_command(String const& commandLine) {
     StringList output;
     MacroPath path;
-    auto handled = append_command_(commandLine, output, path);
-    if (!handled)
+    if (auto handled = append_command_(commandLine, output, path); !handled)
         return std::unexpected(std::move(handled.error()));
     return output;
 }
@@ -475,20 +475,21 @@ ClientCommandProcessor::append_command_(String const& commandLine, StringList& o
     if (result)
         return {};
     if (result.error().is<ShellParsingException>()) {
-        auto logged = context_.root().logger().error("Shell parsing exception: {}",
-                                                     Star::output_exception(ExceptionDiagnostic(
-                                                                                result.error()),
-                                                                            false));
-        if (!logged)
-            return std::unexpected(std::move(logged.error()));
+        if (auto logged = context_.root().logger().error("Shell parsing exception: {}",
+                                                         Star::output_exception(ExceptionDiagnostic(
+                                                                                    result.error()),
+                                                                                false));
+            !logged)
+            return logged;
         output.push_back("Shell parsing exception");
     } else {
-        auto logged = context_.root()
-                          .logger()
-                          .error("Exception caught handling client command {}: {}", commandLine,
-                                 Star::output_exception(ExceptionDiagnostic(result.error()), true));
-        if (!logged)
-            return std::unexpected(std::move(logged.error()));
+        if (auto logged =
+                context_.root()
+                    .logger()
+                    .error("Exception caught handling client command {}: {}", commandLine,
+                           Star::output_exception(ExceptionDiagnostic(result.error()), true));
+            !logged)
+            return logged;
         output.push_back(Star::format("Exception caught handling client command {}", commandLine));
     }
     return {};
@@ -532,9 +533,8 @@ ClientCommandProcessor::execute_command_(String const& commandLine, StringList& 
             if (!isCommand)
                 return std::unexpected(std::move(isCommand.error()));
             if (*isCommand) {
-                auto handled = append_command_(entry, output, path);
-                if (!handled)
-                    return std::unexpected(std::move(handled.error()));
+                if (auto handled = append_command_(entry, output, path); !handled)
+                    return handled;
             } else {
                 output.push_back(entry);
             }
@@ -574,8 +574,7 @@ std::expected<bool, StarException> poll_command(RpcPromise<Json> const& promise,
         if (!*value)
             return std::unexpected(
                 StarException("Successful client command promise has no result"));
-        auto appended = append_command_result(replies, **value);
-        if (!appended)
+        if (auto appended = append_command_result(replies, **value); !appended)
             return std::unexpected(std::move(appended.error()));
     } else {
         auto error = promise.error();
@@ -643,7 +642,7 @@ std::expected<String, StarException> ClientCommandProcessor::hot_reload_() {
 std::expected<String, StarException> ClientCommandProcessor::whoami_() {
     auto name = universeClient_->main_player()->name();
     if (!name)
-        return std::unexpected(std::move(name.error()));
+        return name;
     return Star::format("Client: You are {}. You are {}an Admin.", *name,
                         universeClient_->main_player()->is_admin() ? std::string_view("")
                                                                    : std::string_view("not "));
@@ -747,10 +746,7 @@ std::expected<String, StarException> ClientCommandProcessor::monochrome_lighting
     auto config = context_.root().configuration();
     if (!config)
         return std::unexpected(std::move(config.error()));
-    auto value = (*config)->get("monochromeLighting");
-    if (!value)
-        return std::unexpected(std::move(value.error()));
-    auto enabled = value->as<bool>();
+    auto enabled = (*config)->get("monochromeLighting").and_then(&Json::as<bool>);
     if (!enabled)
         return std::unexpected(std::move(enabled.error()));
     bool monochrome = !*enabled;
@@ -1006,7 +1002,7 @@ ClientCommandProcessor::statistic_(String const& argumentsString) {
         auto value = universeClient_->statistics()->stat(name);
         auto printed = value.repr();
         if (!printed)
-            return std::unexpected(std::move(printed.error()));
+            return printed;
         values.push_back(Star::format("{} = {}", name, *printed));
     }
     return values.join("\n");
@@ -1110,9 +1106,9 @@ std::expected<String, StarException> ClientCommandProcessor::swap_(String const&
         if (!paneManager_)
             return std::unexpected(
                 StarException("Command processor is detached from its interface"));
-        auto displayed =
-            paneManager_->get().display_registered_pane(MainInterfacePanes::CharacterSwap);
-        if (!displayed)
+        if (auto displayed =
+                paneManager_->get().display_registered_pane(MainInterfacePanes::CharacterSwap);
+            !displayed)
             return std::unexpected(std::move(displayed.error()));
         return "";
     }
@@ -1132,10 +1128,7 @@ ClientCommandProcessor::respawn_in_world_(String const& argumentsString) {
         return Star::format("Respawn in this world is currently {}",
                             worldClient->respawn_in_world() ? std::string_view("true")
                                                             : std::string_view("false"));
-    auto parsed = Json::parse((*arguments)[0]);
-    if (!parsed)
-        return std::unexpected(std::move(parsed.error()));
-    auto enabled = parsed->as<bool>();
+    auto enabled = Json::parse((*arguments)[0]).and_then(&Json::as<bool>);
     if (!enabled)
         return std::unexpected(std::move(enabled.error()));
     worldClient->set_respawn_in_world(*enabled);
@@ -1164,7 +1157,7 @@ std::expected<String, StarException> ClientCommandProcessor::render_(String cons
         auto& args = *parsedArgs;
         auto lowered = args.front_value().value_or(String{}).to_lower();
         if (!lowered)
-            return std::unexpected(std::move(lowered.error()));
+            return lowered;
         auto const& first = *lowered;
         auto humanoid = player->humanoid();
         auto& identity = humanoid->identity();
@@ -1182,7 +1175,7 @@ std::expected<String, StarException> ClientCommandProcessor::render_(String cons
             }
             auto loweredSheet = args[1].to_lower();
             if (!loweredSheet)
-                return std::unexpected(std::move(loweredSheet.error()));
+                return loweredSheet;
             String sheet = std::move(*loweredSheet);
             outputName += " " + sheet;
             if (sheet == "torso") {
@@ -1201,7 +1194,7 @@ std::expected<String, StarException> ClientCommandProcessor::render_(String cons
             if (args.size() > 2) {
                 auto old = args[2].to_lower();
                 if (!old)
-                    return std::unexpected(std::move(old.error()));
+                    return old;
                 if (*old == "old") {
                     auto prefix =
                         assetPath.basePath.starts_with("/items/armors/avian/avian-tier6separator/");
@@ -1210,7 +1203,7 @@ std::expected<String, StarException> ClientCommandProcessor::render_(String cons
                     if (*prefix) {
                         auto suffix = assetPath.basePath.substr(41);
                         if (!suffix)
-                            return std::unexpected(std::move(suffix.error()));
+                            return suffix;
                         assetPath.basePath =
                             "/items/armors/avian/avian-tier6separator/old/" + *suffix;
                     }
@@ -1323,8 +1316,8 @@ std::expected<String, StarException> ClientCommandProcessor::render_(String cons
         }
 
         for (auto&& entry : frames) {
-            auto copied = sheet->copy_into(entry.second.first.min(), *entry.second.second);
-            if (!copied)
+            if (auto copied = sheet->copy_into(entry.second.first.min(), *entry.second.second);
+                !copied)
                 return std::unexpected(std::move(copied.error()));
         }
 
@@ -1364,7 +1357,7 @@ std::expected<String, StarException> ClientCommandProcessor::render_(String cons
         return std::unexpected(std::move(closed.error()));
     auto fullPath = File::full_path(outputPath);
     if (!fullPath)
-        return std::unexpected(std::move(fullPath.error()));
+        return fullPath;
     auto copied =
         context_.set_clipboard_image(*image, std::ref(buffer.data()), std::cref(*fullPath));
     if (!copied)

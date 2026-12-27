@@ -10,7 +10,6 @@ import star.game_types;
 import star.json;
 import star.list;
 import star.net_compatibility;
-import star.net_element;
 import star.rect;
 import star.root;
 import star.vector;
@@ -44,17 +43,10 @@ WorldClientState::create_from_config_(Json const& clientConfig) {
     auto state = std::shared_ptr<WorldClientState>(new WorldClientState());
     state->windowMonitoringBorder_ = *windowBorder;
     state->presenceEntityMonitoringBorder_ = *presenceBorder;
-    auto registered = std::apply(
-        [&](auto&... fields) -> std::expected<void, StarException> {
-            for (auto element : {std::ref<NetElement>(fields)...}) {
-                auto added = state->netGroup_.add_net_element(element.get());
-                if (!added)
-                    return std::unexpected(std::move(added.error()));
-            }
-            return {};
-        },
-        state->fields_());
-    if (!registered)
+    if (auto registered = std::
+            apply([&](auto&... fields) { return state->netGroup_.add_net_elements({fields...}); },
+                  state->fields_());
+        !registered)
         return std::unexpected(std::move(registered.error()));
     return state;
 }

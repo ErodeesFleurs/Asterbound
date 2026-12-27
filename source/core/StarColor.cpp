@@ -228,8 +228,8 @@ std::expected<Color, StarException> Color::create(StringView name) {
     if (bytes.starts_with('#'))
         return from_hex(bytes.substr(1));
     // Validate the full extent before lookup, including unknown names and NULs.
-    auto validated = for_each_codepoint(bytes, [](Utf32Type, std::size_t, std::size_t) {});
-    if (!validated)
+    if (auto validated = for_each_codepoint(bytes, [](Utf32Type, std::size_t, std::size_t) {});
+        !validated)
         return std::unexpected(std::move(validated.error()));
     for (auto const& [key, color] : NAMED_PALETTE) {
         if (bytes.size() != key.size())

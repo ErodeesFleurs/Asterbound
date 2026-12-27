@@ -30,8 +30,7 @@ PaneManager::PaneManager(GuiContext& context) : context_(context) {}
 std::expected<std::shared_ptr<PaneManager>, StarException>
 PaneManager::create(GuiContext& context) {
     auto manager = std::make_shared<PaneManager>(context);
-    auto initialized = manager->initialize_pane_manager();
-    if (!initialized)
+    if (auto initialized = manager->initialize_pane_manager(); !initialized)
         return std::unexpected(std::move(initialized.error()));
     return manager;
 }
@@ -505,9 +504,11 @@ std::expected<bool, StarException> PaneManager::send_input_event(InputEvent cons
                 return std::unexpected(handled.error().with_related(
                     removed.error(), "Dismissing failed input pane also failed"));
         }
-        auto logged = context_.root().logger().warn_exception(
-            Star::format("Rejected input in {}", pane->dynamic_type_name()), handled.error());
-        if (!logged)
+        if (auto logged =
+                context_.root().logger().warn_exception(Star::format("Rejected input in {}",
+                                                                     pane->dynamic_type_name()),
+                                                        handled.error());
+            !logged)
             return std::unexpected(std::move(logged.error()));
         return true;
     };
@@ -577,7 +578,7 @@ std::expected<bool, StarException> PaneManager::send_input_event(InputEvent cons
             continue;
         auto consumed = dispatch(display->pane);
         if (!consumed)
-            return std::unexpected(std::move(consumed.error()));
+            return consumed;
         if (*consumed) {
             if (pressing && display->attached &&
                 (display->layer == PaneLayer::Window || display->layer == PaneLayer::ModalWindow)) {

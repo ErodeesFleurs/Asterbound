@@ -72,10 +72,7 @@ std::expected<std::int64_t, StarException> AssetTextureGroup::texture_timeout() 
         auto assets = binding.snapshot().get<Assets>();
         if (!assets)
             return std::unexpected(std::move(assets.error()));
-        auto config = (*assets)->json("/rendering.config:textureTimeout");
-        if (!config)
-            return std::unexpected(std::move(config.error()));
-        auto timeout = config->as<std::int64_t>();
+        auto timeout = (*assets)->json_as<std::int64_t>("/rendering.config:textureTimeout");
         if (!timeout)
             return std::unexpected(std::move(timeout.error()));
         textureTimeout_ = *timeout;
@@ -118,8 +115,7 @@ AssetTextureGroup::load_texture_(AssetPath const& imagePath, bool tryTexture) {
             // A log sink can evict the path and its image during delivery.
             auto trace = cached->second.trace;
             if (auto assets = traceOwner_.lock()) {
-                auto reported = assets->report_media_request(trace, imagePath);
-                if (!reported)
+                if (auto reported = assets->report_media_request(trace, imagePath); !reported)
                     return std::unexpected(std::move(reported.error()));
             }
         }
@@ -152,7 +148,7 @@ AssetTextureGroup::load_texture_(AssetPath const& imagePath, bool tryTexture) {
         usage_.miss();
         auto created = textureGroup_->create_immutable(image);
         if (!created)
-            return std::unexpected(std::move(created.error()));
+            return created;
         auto bytes = texture_payload_bytes(*image);
         entry = images_.emplace(std::move(image), ImageEntry{std::move(*created), bytes}).first;
         usage_.retain(bytes);

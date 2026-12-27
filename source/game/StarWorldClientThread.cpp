@@ -131,12 +131,9 @@ std::expected<void, StarException> WorldClientThread::run() {
 
 std::expected<void, StarException> WorldClientThread::run_loop_() {
     auto startup = actor_.runtime().take_startup();
-    auto measureConfig = startup->get<Assets>().and_then([](auto const& assets) {
-        return assets->json("/client.config:subWorldUpdateMeasureWindow");
+    auto updateMeasureWindow = startup->get<Assets>().and_then([](auto const& assets) {
+        return assets->template json_as<double>("/client.config:subWorldUpdateMeasureWindow");
     });
-    if (!measureConfig)
-        return std::unexpected(std::move(measureConfig.error()));
-    auto updateMeasureWindow = measureConfig->as<double>();
     if (!updateMeasureWindow)
         return std::unexpected(std::move(updateMeasureWindow.error()));
 
@@ -161,14 +158,13 @@ std::expected<bool, StarException> WorldClientThread::update_(SimulationClock ti
     if (stopToken.stop_requested())
         return true;
     if (actor_.runtime().should_advance(tick)) {
-        auto updated = turn.world().update(tick.delta);
-        if (!updated)
+        if (auto updated = turn.world().update(tick.delta); !updated)
             return std::unexpected(std::move(updated.error()));
     }
 
     if (turn.world().in_world()) {
-        auto settled = turn.dispatch(
-            [&](String const& message, JsonArray const& args) -> MessageResponseResult {
+        if (auto settled = turn.dispatch([&](String const& message,
+                                             JsonArray const& args) -> MessageResponseResult {
                 if (stopToken.stop_requested())
                     return std::nullopt;
                 auto result = turn.world().receive_message(SERVER_CONNECTION_ID, message, args);
@@ -182,7 +178,7 @@ std::expected<bool, StarException> WorldClientThread::update_(SimulationClock ti
                 }
                 return result;
             });
-        if (!settled)
+            !settled)
             return std::unexpected(std::move(settled.error()));
     }
 

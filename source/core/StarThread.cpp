@@ -43,8 +43,7 @@ std::expected<bool, StarException> NativeThread::start() {
     std::lock_guard lock(mutex_);
     if (!is_joined())
         return false;
-    auto started = launch();
-    if (!started)
+    if (auto started = launch(); !started)
         return std::unexpected(std::move(started.error()));
     return true;
 }
@@ -56,8 +55,7 @@ NativeThread::join(std::optional<std::reference_wrapper<Execute>> afterExit) {
     std::lock_guard lock(mutex_);
     if (is_joined())
         return false;
-    auto joined = join_native_();
-    if (!joined)
+    if (auto joined = join_native_(); !joined)
         return std::unexpected(std::move(joined.error()));
     if (afterExit)
         afterExit->get()(*this);
@@ -179,8 +177,7 @@ ThreadFunction<void>::create_erased_(UniqueFunction<std::expected<void, StarExce
                                      String const& name) {
     ThreadFunction result;
     result.impl_ = std::make_shared<ThreadFunctionImpl>(std::move(function), name);
-    auto started = result.impl_->launch();
-    if (!started)
+    if (auto started = result.impl_->launch(); !started)
         return std::unexpected(std::move(started.error()));
     return result;
 }

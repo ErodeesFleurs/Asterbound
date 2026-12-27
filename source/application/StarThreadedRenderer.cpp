@@ -240,11 +240,9 @@ struct ThreadedRendererState : std::enable_shared_from_this<ThreadedRendererStat
         return {};
     }
     std::expected<std::reference_wrapper<Command>, StarException> append(Operation operation) {
-        auto ready = status();
-        if (!ready)
+        if (auto ready = status(); !ready)
             return std::unexpected(std::move(ready.error()));
-        auto captured = capture_immediate();
-        if (!captured)
+        if (auto captured = capture_immediate(); !captured)
             return std::unexpected(std::move(captured.error()));
         return std::ref(writing().append(operation));
     }
@@ -282,14 +280,12 @@ struct ThreadedRendererState : std::enable_shared_from_this<ThreadedRendererStat
         return result;
     }
     std::expected<void, StarException> synchronize() {
-        auto access = check_synchronous_access();
-        if (!access)
+        if (auto access = check_synchronous_access(); !access)
             return access;
         return flush_synchronous_commands();
     }
     std::expected<void, StarException> barrier() {
-        auto captured = capture_immediate();
-        if (!captured)
+        if (auto captured = capture_immediate(); !captured)
             return captured;
         return dispatcher.invoke([this] { return synchronize(); });
     }
@@ -521,9 +517,9 @@ std::expected<void, StarException> ThreadedRendererState::execute(CommandSlot& s
                     }
                 case Operation::Switch:
                     {
-                        auto switched =
-                            backend->switch_effect_config(slot.namedValues[command.payload].name);
-                        if (!switched)
+                        if (auto switched = backend->switch_effect_config(
+                                slot.namedValues[command.payload].name);
+                            !switched)
                             return std::unexpected(std::move(switched.error()));
                         return {};
                     }
@@ -671,8 +667,7 @@ void ThreadedRenderer::render(RenderPrimitive primitive) {
 std::expected<void, StarException> ThreadedRenderer::start_frame(bool surfaceStable) {
     if (state_->preparing || state_->outstanding)
         return std::unexpected(RendererException("A renderer frame is already in flight"));
-    auto command = state_->append(Operation::Begin);
-    if (!command)
+    if (auto command = state_->append(Operation::Begin); !command)
         return std::unexpected(std::move(command.error()));
     state_->preparing = true;
     state_->surfaceBarrierPending = !surfaceStable || state_->writing().resizePending;
@@ -681,8 +676,7 @@ std::expected<void, StarException> ThreadedRenderer::start_frame(bool surfaceSta
 std::expected<void, StarException> ThreadedRenderer::finish_frame() {
     if (!state_->preparing || state_->outstanding)
         return std::unexpected(RendererException("No renderer frame is being prepared"));
-    auto command = state_->append(Operation::End);
-    if (!command)
+    if (auto command = state_->append(Operation::End); !command)
         return std::unexpected(std::move(command.error()));
     auto& slot = state_->writing();
     slot.generation = state_->nextGeneration++;
@@ -859,9 +853,8 @@ ThreadedRenderer::get_effect_scriptable_parameter(String const& effect, String c
 }
 std::expected<void, StarException> ThreadedRenderer::set_effect_texture(String const& name,
                                                                         ImageView const& image) {
-    auto ready = state_->status();
-    if (!ready)
-        return std::unexpected(std::move(ready.error()));
+    if (auto ready = state_->status(); !ready)
+        return ready;
 
     auto bytes = Image::size_bytes(image.size, image.format);
     if (!bytes)
@@ -869,9 +862,8 @@ std::expected<void, StarException> ThreadedRenderer::set_effect_texture(String c
     if (image.data.size() != *bytes)
         return std::unexpected(RendererException("Invalid effect texture image byte count"));
 
-    auto captured = state_->capture_immediate();
-    if (!captured)
-        return std::unexpected(std::move(captured.error()));
+    if (auto captured = state_->capture_immediate(); !captured)
+        return captured;
     auto& slot = state_->writing();
     auto& payload = slot.effect_image(slot.append(Operation::EffectTexture));
     payload.name = name;

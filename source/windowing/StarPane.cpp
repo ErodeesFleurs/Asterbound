@@ -74,8 +74,7 @@ Pane::Pane(GuiContext& context) : Widget(context) {
 
 std::expected<std::shared_ptr<Pane>, StarException> Pane::create(GuiContext& context) {
     auto pane = std::shared_ptr<Pane>(new Pane(context));
-    auto initialized = pane->initialize_pane();
-    if (!initialized)
+    if (auto initialized = pane->initialize_pane(); !initialized)
         return std::unexpected(std::move(initialized.error()));
     return pane;
 }
@@ -267,8 +266,7 @@ std::expected<bool, StarException> Pane::send_event(InputEvent const& event) {
             mouseOver_ = target;
             if (left)
                 clickDown_ = target;
-            auto over = left ? target->mouse_return_still_down() : target->mouse_over();
-            if (!over)
+            if (auto over = left ? target->mouse_return_still_down() : target->mouse_over(); !over)
                 return std::unexpected(std::move(over.error()));
             if (interrupted())
                 return false;
@@ -373,9 +371,8 @@ std::expected<void, StarException> Pane::set_focus(Widget const& focus) {
     auto const revision = ++focusRevision_;
     if (auto previous = std::move(focusWidget_)) {
         auto const attachment = child->attachment;
-        auto blurred = previous->blur();
-        if (!blurred)
-            return std::unexpected(std::move(blurred.error()));
+        if (auto blurred = previous->blur(); !blurred)
+            return blurred;
         // An onBlur callback may have selected a different widget or replaced the tree.
         auto owner = child->window();
         if (revision != focusRevision_ || attachment != child->attachment || !owner ||
@@ -611,9 +608,8 @@ void Pane::unlock_position() {
 
 std::expected<void, StarException> Pane::set_title(std::shared_ptr<Widget> icon,
                                                    String const& title, String const& subTitle) {
-    auto result = set_title_icon(std::move(icon));
-    if (!result)
-        return std::unexpected(std::move(result.error()));
+    if (auto result = set_title_icon(std::move(icon)); !result)
+        return result;
     paneTitle = title;
     paneSubTitle = subTitle;
     return {};
@@ -628,9 +624,8 @@ std::expected<void, StarException> Pane::set_title_icon(std::shared_ptr<Widget> 
     if (icon) {
         if (auto valid = check_attachment(*icon); !valid)
             return valid;
-        auto shown = icon->show();
-        if (!shown)
-            return std::unexpected(std::move(shown.error()));
+        if (auto shown = icon->show(); !shown)
+            return shown;
         if (auto previous = icon->parent())
             previous->get().remove_child(*icon);
     }
@@ -707,245 +702,261 @@ std::expected<LuaCallbacks, StarException> Pane::make_pane_callbacks() {
         return callbacks.register_callback(std::move(name), std::move(guarded));
     };
 
-    auto toWidget =
-        registerPaneCallback("toWidget",
-                             [](Pane& pane) -> std::expected<LuaCallbacks, StarException> {
-                                 return lua_bindings::make_widget_callbacks(pane.context(), pane,
-                                                                            pane.reader());
-                             });
-    if (!toWidget)
+    if (auto toWidget =
+            registerPaneCallback("toWidget",
+                                 [](Pane& pane) -> std::expected<LuaCallbacks, StarException> {
+                                     return lua_bindings::make_widget_callbacks(pane.context(),
+                                                                                pane,
+                                                                                pane.reader());
+                                 });
+        !toWidget)
         return std::unexpected(std::move(toWidget.error()));
 
-    auto dismissCallback =
-        registerPaneCallback("dismiss", [](Pane& pane) -> std::expected<void, StarException> {
-            pane.dismiss();
-            return {};
-        });
-    if (!dismissCallback)
+    if (auto dismissCallback =
+            registerPaneCallback("dismiss",
+                                 [](Pane& pane) -> std::expected<void, StarException> {
+                                     pane.dismiss();
+                                     return {};
+                                 });
+        !dismissCallback)
         return std::unexpected(std::move(dismissCallback.error()));
 
-    auto playSound =
-        registerPaneCallback("playSound",
-                             [](Pane& pane, String const& audio, std::optional<int> loops,
-                                std::optional<float> volume) -> std::expected<void, StarException> {
-                                 auto instance = pane.context().play_audio(audio, loops.value_or(0),
-                                                                           volume.value_or(1.0f));
-                                 if (!instance)
-                                     return std::unexpected(std::move(instance.error()));
-                                 pane.playingSounds_.emplace_back(audio, std::move(*instance));
-                                 return {};
-                             });
-    if (!playSound)
+    if (auto playSound =
+            registerPaneCallback("playSound",
+                                 [](Pane& pane, String const& audio, std::optional<int> loops,
+                                    std::optional<float> volume)
+                                     -> std::expected<void, StarException> {
+                                     auto instance =
+                                         pane.context().play_audio(audio, loops.value_or(0),
+                                                                   volume.value_or(1.0f));
+                                     if (!instance)
+                                         return std::unexpected(std::move(instance.error()));
+                                     pane.playingSounds_.emplace_back(audio, std::move(*instance));
+                                     return {};
+                                 });
+        !playSound)
         return std::unexpected(std::move(playSound.error()));
 
-    auto stopSounds = registerPaneCallback("stopAllSounds",
-                                           [](Pane& pane, std::optional<String> const& audio)
-                                               -> std::expected<bool, StarException> {
-                                               bool stopped{};
-                                               pane.playingSounds_.filter([&](auto const& sound) {
-                                                   if (audio && sound.first != *audio)
-                                                       return true;
-                                                   if (!sound.second->finished()) {
-                                                       sound.second->stop();
-                                                       stopped = true;
-                                                   }
-                                                   return false;
-                                               });
-                                               return stopped;
-                                           });
-    if (!stopSounds)
+    if (auto stopSounds =
+            registerPaneCallback("stopAllSounds",
+                                 [](Pane& pane, std::optional<String> const& audio)
+                                     -> std::expected<bool, StarException> {
+                                     bool stopped{};
+                                     pane.playingSounds_.filter([&](auto const& sound) {
+                                         if (audio && sound.first != *audio)
+                                             return true;
+                                         if (!sound.second->finished()) {
+                                             sound.second->stop();
+                                             stopped = true;
+                                         }
+                                         return false;
+                                     });
+                                     return stopped;
+                                 });
+        !stopSounds)
         return std::unexpected(std::move(stopSounds.error()));
 
-    auto titleCallback =
-        registerPaneCallback("setTitle",
-                             [](Pane& pane, String const& title,
-                                String const& subTitle) -> std::expected<void, StarException> {
-                                 pane.set_title_string(title, subTitle);
-                                 return {};
-                             });
-    if (!titleCallback)
+    if (auto titleCallback =
+            registerPaneCallback("setTitle",
+                                 [](Pane& pane, String const& title,
+                                    String const& subTitle) -> std::expected<void, StarException> {
+                                     pane.set_title_string(title, subTitle);
+                                     return {};
+                                 });
+        !titleCallback)
         return std::unexpected(std::move(titleCallback.error()));
 
-    auto titleIconCallback =
-        registerPaneCallback("setTitleIcon",
-                             [](Pane& pane,
-                                String const& image) -> std::expected<void, StarException> {
-                                 if (auto icon = as<ImageWidget>(pane.title_icon()))
-                                     return icon->set_image(image);
-                                 return {};
-                             });
-    if (!titleIconCallback)
+    if (auto titleIconCallback =
+            registerPaneCallback("setTitleIcon",
+                                 [](Pane& pane,
+                                    String const& image) -> std::expected<void, StarException> {
+                                     if (auto icon = as<ImageWidget>(pane.title_icon()))
+                                         return icon->set_image(image);
+                                     return {};
+                                 });
+        !titleIconCallback)
         return std::unexpected(std::move(titleIconCallback.error()));
 
-    auto getPosition =
-        registerPaneCallback("getPosition", [](Pane& pane) -> std::expected<Vec2I, StarException> {
-            return pane.relative_position();
-        });
-    if (!getPosition)
+    if (auto getPosition =
+            registerPaneCallback("getPosition",
+                                 [](Pane& pane) -> std::expected<Vec2I, StarException> {
+                                     return pane.relative_position();
+                                 });
+        !getPosition)
         return std::unexpected(std::move(getPosition.error()));
-    auto setPositionCallback =
-        registerPaneCallback("setPosition",
-                             [](Pane& pane,
-                                Vec2I const& position) -> std::expected<void, StarException> {
-                                 pane.set_position(position);
-                                 return {};
-                             });
-    if (!setPositionCallback)
+    if (auto setPositionCallback =
+            registerPaneCallback("setPosition",
+                                 [](Pane& pane,
+                                    Vec2I const& position) -> std::expected<void, StarException> {
+                                     pane.set_position(position);
+                                     return {};
+                                 });
+        !setPositionCallback)
         return std::unexpected(std::move(setPositionCallback.error()));
-    auto getSize =
-        registerPaneCallback("getSize", [](Pane& pane) -> std::expected<Vec2I, StarException> {
-            return pane.size();
-        });
-    if (!getSize)
+    if (auto getSize = registerPaneCallback("getSize",
+                                            [](Pane& pane) -> std::expected<Vec2I, StarException> {
+                                                return pane.size();
+                                            });
+        !getSize)
         return std::unexpected(std::move(getSize.error()));
-    auto setSizeCallback =
-        registerPaneCallback("setSize",
-                             [](Pane& pane,
-                                Vec2I const& size) -> std::expected<void, StarException> {
-                                 pane.set_size(size);
-                                 return {};
-                             });
-    if (!setSizeCallback)
+    if (auto setSizeCallback =
+            registerPaneCallback("setSize",
+                                 [](Pane& pane,
+                                    Vec2I const& size) -> std::expected<void, StarException> {
+                                     pane.set_size(size);
+                                     return {};
+                                 });
+        !setSizeCallback)
         return std::unexpected(std::move(setSizeCallback.error()));
-    auto setBackground =
-        registerPaneCallback("setBackground",
-                             [](Pane& pane, String const& header, std::optional<String> const& body,
-                                std::optional<String> const& footer) {
-                                 return pane.set_bg(header, body.value_or(""), footer.value_or(""));
-                             });
-    if (!setBackground)
+    if (auto setBackground = registerPaneCallback("setBackground",
+                                                  [](Pane& pane, String const& header,
+                                                     std::optional<String> const& body,
+                                                     std::optional<String> const& footer) {
+                                                      return pane.set_bg(header, body.value_or(""),
+                                                                         footer.value_or(""));
+                                                  });
+        !setBackground)
         return std::unexpected(std::move(setBackground.error()));
-    auto setScissoring =
-        registerPaneCallback("setScissoringEnabled",
-                             [](Pane& pane, bool enabled) -> std::expected<void, StarException> {
-                                 if (enabled)
-                                     pane.enable_scissoring();
-                                 else
-                                     pane.disable_scissoring();
-                                 return {};
-                             });
-    if (!setScissoring)
+    if (auto setScissoring =
+            registerPaneCallback("setScissoringEnabled",
+                                 [](Pane& pane,
+                                    bool enabled) -> std::expected<void, StarException> {
+                                     if (enabled)
+                                         pane.enable_scissoring();
+                                     else
+                                         pane.disable_scissoring();
+                                     return {};
+                                 });
+        !setScissoring)
         return std::unexpected(std::move(setScissoring.error()));
 
-    auto addWidget =
-        registerPaneCallback("addWidget",
-                             [](Pane& pane, Json const& config,
-                                std::optional<String> const& widgetName)
-                                 -> std::expected<std::optional<LuaCallbacks>, StarException> {
-                                 auto guiReader = pane.reader();
-                                 auto widget =
-                                     lua_bindings::add_widget(pane, *guiReader, config, widgetName);
-                                 if (!widget)
-                                     return std::unexpected(std::move(widget.error()));
-                                 if (!*widget)
-                                     return std::optional<LuaCallbacks>{};
-                                 auto bindings =
-                                     lua_bindings::make_widget_callbacks(pane.context(), **widget,
-                                                                         guiReader);
-                                 if (!bindings) {
-                                     pane.remove_child(**widget);
-                                     return std::unexpected(std::move(bindings.error()));
-                                 }
-                                 return std::optional<LuaCallbacks>(std::move(*bindings));
-                             });
-    if (!addWidget)
+    if (auto addWidget =
+            registerPaneCallback("addWidget",
+                                 [](Pane& pane, Json const& config,
+                                    std::optional<String> const& widgetName)
+                                     -> std::expected<std::optional<LuaCallbacks>, StarException> {
+                                     auto guiReader = pane.reader();
+                                     auto widget = lua_bindings::add_widget(pane, *guiReader,
+                                                                            config, widgetName);
+                                     if (!widget)
+                                         return std::unexpected(std::move(widget.error()));
+                                     if (!*widget)
+                                         return std::optional<LuaCallbacks>{};
+                                     auto bindings =
+                                         lua_bindings::make_widget_callbacks(pane.context(),
+                                                                             **widget, guiReader);
+                                     if (!bindings) {
+                                         pane.remove_child(**widget);
+                                         return std::unexpected(std::move(bindings.error()));
+                                     }
+                                     return std::optional<LuaCallbacks>(std::move(*bindings));
+                                 });
+        !addWidget)
         return std::unexpected(std::move(addWidget.error()));
 
-    auto removeWidget =
-        registerPaneCallback("removeWidget",
-                             [](Pane& pane,
-                                String const& name) -> std::expected<bool, StarException> {
-                                 return pane.remove_child(name);
-                             });
-    if (!removeWidget)
+    if (auto removeWidget =
+            registerPaneCallback("removeWidget",
+                                 [](Pane& pane,
+                                    String const& name) -> std::expected<bool, StarException> {
+                                     return pane.remove_child(name);
+                                 });
+        !removeWidget)
         return std::unexpected(std::move(removeWidget.error()));
-    auto scale =
-        registerPaneCallback("scale", [](Pane& pane) -> std::expected<float, StarException> {
-            return pane.context().interface_scale();
-        });
-    if (!scale)
+    if (auto scale = registerPaneCallback("scale",
+                                          [](Pane& pane) -> std::expected<float, StarException> {
+                                              return pane.context().interface_scale();
+                                          });
+        !scale)
         return std::unexpected(std::move(scale.error()));
-    auto displayedCallback =
-        registerPaneCallback("isDisplayed", [](Pane& pane) -> std::expected<bool, StarException> {
-            return pane.is_displayed();
-        });
-    if (!displayedCallback)
+    if (auto displayedCallback =
+            registerPaneCallback("isDisplayed",
+                                 [](Pane& pane) -> std::expected<bool, StarException> {
+                                     return pane.is_displayed();
+                                 });
+        !displayedCallback)
         return std::unexpected(std::move(displayedCallback.error()));
-    auto focusCallback = registerPaneCallback("hasFocus", [](Pane& pane) {
-        return pane.has_focus().transform(
-            [&](bool focused) { return focused || pane.has_focused_child(); });
-    });
-    if (!focusCallback)
+    if (auto focusCallback =
+            registerPaneCallback("hasFocus",
+                                 [](Pane& pane) {
+                                     return pane.has_focus().transform([&](bool focused) {
+                                         return focused || pane.has_focused_child();
+                                     });
+                                 });
+        !focusCallback)
         return std::unexpected(std::move(focusCallback.error()));
-    auto showCallback = registerPaneCallback("show", [](Pane& pane) { return pane.show(); });
-    if (!showCallback)
+    if (auto showCallback = registerPaneCallback("show", [](Pane& pane) { return pane.show(); });
+        !showCallback)
         return std::unexpected(std::move(showCallback.error()));
-    auto hideCallback = registerPaneCallback("hide", [](Pane& pane) { return pane.hide(); });
-    if (!hideCallback)
+    if (auto hideCallback = registerPaneCallback("hide", [](Pane& pane) { return pane.hide(); });
+        !hideCallback)
         return std::unexpected(std::move(hideCallback.error()));
-    auto anchorCallback =
-        registerPaneCallback("anchor", [](Pane& pane) -> std::expected<String, StarException> {
-            auto name = enum_name<PANE_ANCHOR_NAMES>(pane.anchor());
-            if (!name)
-                return std::unexpected(std::move(name.error()));
-            return String(*name);
-        });
-    if (!anchorCallback)
+    if (auto anchorCallback =
+            registerPaneCallback("anchor",
+                                 [](Pane& pane) -> std::expected<String, StarException> {
+                                     auto name = enum_name<PANE_ANCHOR_NAMES>(pane.anchor());
+                                     if (!name)
+                                         return std::unexpected(std::move(name.error()));
+                                     return String(*name);
+                                 });
+        !anchorCallback)
         return std::unexpected(std::move(anchorCallback.error()));
-    auto setAnchorCallback =
-        registerPaneCallback("setAnchor",
-                             [](Pane& pane,
-                                String const& name) -> std::expected<void, StarException> {
-                                 auto value = enum_value<PANE_ANCHOR_NAMES>(name);
-                                 if (!value)
-                                     return std::unexpected(std::move(value.error()));
-                                 pane.set_anchor(*value);
-                                 return {};
-                             });
-    if (!setAnchorCallback)
+    if (auto setAnchorCallback =
+            registerPaneCallback("setAnchor",
+                                 [](Pane& pane,
+                                    String const& name) -> std::expected<void, StarException> {
+                                     auto value = enum_value<PANE_ANCHOR_NAMES>(name);
+                                     if (!value)
+                                         return std::unexpected(std::move(value.error()));
+                                     pane.set_anchor(*value);
+                                     return {};
+                                 });
+        !setAnchorCallback)
         return std::unexpected(std::move(setAnchorCallback.error()));
-    auto getOffset =
-        registerPaneCallback("anchorOffset", [](Pane& pane) -> std::expected<Vec2I, StarException> {
-            return pane.anchor_offset();
-        });
-    if (!getOffset)
+    if (auto getOffset =
+            registerPaneCallback("anchorOffset",
+                                 [](Pane& pane) -> std::expected<Vec2I, StarException> {
+                                     return pane.anchor_offset();
+                                 });
+        !getOffset)
         return std::unexpected(std::move(getOffset.error()));
-    auto setOffset =
-        registerPaneCallback("setAnchorOffset",
-                             [](Pane& pane, Vec2I offset) -> std::expected<void, StarException> {
-                                 pane.set_anchor_offset(offset);
-                                 return {};
-                             });
-    if (!setOffset)
+    if (auto setOffset =
+            registerPaneCallback("setAnchorOffset",
+                                 [](Pane& pane,
+                                    Vec2I offset) -> std::expected<void, StarException> {
+                                     pane.set_anchor_offset(offset);
+                                     return {};
+                                 });
+        !setOffset)
         return std::unexpected(std::move(setOffset.error()));
-    auto getScreenPosition =
-        registerPaneCallback("getScreenPosition",
-                             [](Pane& pane) -> std::expected<Vec2I, StarException> {
-                                 auto window = pane.widgetContext.window_interface_size();
-                                 if (!window)
-                                     return std::unexpected(std::move(window.error()));
-                                 Vec2I offset =
-                                     pane.anchor_offset() +
-                                     pane_anchor_base(pane.anchor(), Vec2I(*window), pane.size());
-                                 return offset + pane.relative_position();
-                             });
-    if (!getScreenPosition)
+    if (auto getScreenPosition =
+            registerPaneCallback("getScreenPosition",
+                                 [](Pane& pane) -> std::expected<Vec2I, StarException> {
+                                     auto window = pane.widgetContext.window_interface_size();
+                                     if (!window)
+                                         return std::unexpected(std::move(window.error()));
+                                     Vec2I offset = pane.anchor_offset() +
+                                                    pane_anchor_base(pane.anchor(), Vec2I(*window),
+                                                                     pane.size());
+                                     return offset + pane.relative_position();
+                                 });
+        !getScreenPosition)
         return std::unexpected(std::move(getScreenPosition.error()));
 
-    auto setScreenPosition =
-        registerPaneCallback("setScreenPosition",
-                             [](Pane& pane, Vec2I screenPos) -> std::expected<void, StarException> {
-                                 auto window = pane.widgetContext.window_interface_size();
-                                 if (!window)
-                                     return std::unexpected(std::move(window.error()));
-                                 Vec2I offset =
-                                     pane.anchor_offset() +
-                                     pane_anchor_base(pane.anchor(), Vec2I(*window), pane.size());
+    if (auto setScreenPosition =
+            registerPaneCallback("setScreenPosition",
+                                 [](Pane& pane,
+                                    Vec2I screenPos) -> std::expected<void, StarException> {
+                                     auto window = pane.widgetContext.window_interface_size();
+                                     if (!window)
+                                         return std::unexpected(std::move(window.error()));
+                                     Vec2I offset = pane.anchor_offset() +
+                                                    pane_anchor_base(pane.anchor(), Vec2I(*window),
+                                                                     pane.size());
 
-                                 pane.set_position(screenPos - offset);
-                                 return {};
-                             });
-    if (!setScreenPosition)
+                                     pane.set_position(screenPos - offset);
+                                     return {};
+                                 });
+        !setScreenPosition)
         return std::unexpected(std::move(setScreenPosition.error()));
 
     return callbacks;

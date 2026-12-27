@@ -109,9 +109,9 @@ struct WireProcessor::Scan {
 std::expected<void, StarException> WireProcessor::process(WorldStorage& storage) {
     auto clearWorking = make_scope_exit([&] { workingWireEntities_.clear(); });
     Scan scan{storage, workingWireEntities_};
-    auto populated = storage.entity_map()->for_all_entities(
-        [&](auto const& entity) { return scan.collect(*entity, false); });
-    if (!populated)
+    if (auto populated = storage.entity_map()->for_all_entities(
+            [&](auto const& entity) { return scan.collect(*entity, false); });
+        !populated)
         return populated;
 
     std::vector<std::reference_wrapper<Scan::Entry const>> roots;
@@ -167,7 +167,7 @@ std::expected<void, StarException> WireProcessor::Scan::snapshot(WireEntity& wir
                              .debug("Multiple wire entities share tile position: {}",
                                     wireEntity.position());
                 !r)
-                return std::unexpected(std::move(r.error()));
+                return r;
         }
         return {};
     }
@@ -204,11 +204,12 @@ std::expected<void, StarException> WireProcessor::Scan::load_network(Vec2I posit
             auto region = storage.region_for_sector(*sector);
             if (!region)
                 return std::unexpected(StarException("Wire sector has no region"));
-            auto populated =
-                storage.entity_map()->for_each_entity(RectF(*region), [&](auto const& entity) {
-                    return collect(*entity, true);
-                });
-            if (!populated)
+            if (auto populated = storage.entity_map()->for_each_entity(RectF(*region),
+                                                                       [&](auto const& entity) {
+                                                                           return collect(*entity,
+                                                                                          true);
+                                                                       });
+                !populated)
                 return std::unexpected(std::move(populated.error()));
         }
 
@@ -237,10 +238,10 @@ std::expected<void, StarException> WireProcessor::Scan::load_network(Vec2I posit
                 return std::unexpected(std::move(found.error()));
             if (!*found) {
                 // No child was pushed: frame and its owned snapshot are still valid.
-                auto removed =
-                    frame.entity.remove_node_connection({frame.direction, frame.nextNode - 1},
-                                                        connection);
-                if (!removed)
+                if (auto removed =
+                        frame.entity.remove_node_connection({frame.direction, frame.nextNode - 1},
+                                                            connection);
+                    !removed)
                     return removed;
             }
         } else if (frame.nextNode < frame.nodeCount) {

@@ -194,8 +194,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_input_callbacks(In
                                                 auto event = Input::input_event_to_json(inputEvent,
                                                                                         processed);
                                                 if (!event)
-                                                    return std::unexpected(
-                                                        std::move(event.error()));
+                                                    return event;
                                                 if (*event)
                                                     result.emplace_back(std::move(*event));
                                             }

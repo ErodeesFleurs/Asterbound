@@ -55,9 +55,8 @@ static std::expected<void, StarException> run_server(std::span<String const> arg
         return std::unexpected(std::move(initialized.error()));
     auto root = std::move(initialized->first);
     auto result = [&]() -> std::expected<void, StarException> {
-        auto loaded = root->fully_load();
-        if (!loaded)
-            return std::unexpected(std::move(loaded.error()));
+        if (auto loaded = root->fully_load(); !loaded)
+            return loaded;
 
         auto signalHandler = SignalHandler::create();
         if (!signalHandler)
@@ -67,9 +66,9 @@ static std::expected<void, StarException> run_server(std::span<String const> arg
         if (!configuration)
             return std::unexpected(std::move(configuration.error()));
         {
-            auto versionLogged = root->logger().info("{}", rootLoader->version_string());
-            if (!versionLogged)
-                return std::unexpected(std::move(versionLogged.error()));
+            if (auto versionLogged = root->logger().info("{}", rootLoader->version_string());
+                !versionLogged)
+                return versionLogged;
             auto rateSetting = (*configuration)->get("updateRate");
             if (!rateSetting)
                 return std::unexpected(std::move(rateSetting.error()));
@@ -85,10 +84,10 @@ static std::expected<void, StarException> run_server(std::span<String const> arg
                         StarException("updateRate produces an invalid time step"));
                 root->timing().set_time_step(timeStep);
                 root->timing().set_server_time_step(timeStep);
-                auto rateLogged =
-                    root->logger().info("Configured tick rate is {:4.2f}hz", *updateRate);
-                if (!rateLogged)
-                    return std::unexpected(std::move(rateLogged.error()));
+                if (auto rateLogged =
+                        root->logger().info("Configured tick rate is {:4.2f}hz", *updateRate);
+                    !rateLogged)
+                    return rateLogged;
             }
 
             auto created = UniverseServer::create(*root, root->to_storage_path("universe"));
@@ -119,16 +118,10 @@ static std::expected<void, StarException> run_server(std::span<String const> arg
             auto session = [&]() -> std::expected<void, StarException> {
                 auto bindAddress = [&configuration](String const& bindKey, String const& portKey)
                     -> std::expected<HostAddressWithPort, StarException> {
-                    auto bind = (*configuration)->get(bindKey);
-                    if (!bind)
-                        return std::unexpected(std::move(bind.error()));
-                    auto host = bind->as<String>();
+                    auto host = (*configuration)->get(bindKey).and_then(&Json::as<String>);
                     if (!host)
                         return std::unexpected(std::move(host.error()));
-                    auto port = (*configuration)->get(portKey);
-                    if (!port)
-                        return std::unexpected(std::move(port.error()));
-                    auto number = port->as<std::int64_t>();
+                    auto number = (*configuration)->get(portKey).and_then(&Json::as<std::int64_t>);
                     if (!number)
                         return std::unexpected(std::move(number.error()));
                     if (!std::in_range<std::uint16_t>(*number))
@@ -167,12 +160,11 @@ static std::expected<void, StarException> run_server(std::span<String const> arg
 
                 while (server->is_running()) {
                     if (signalHandler->interrupted()) {
-                        auto interruptLogged = root->logger().info("Interrupt caught!");
-                        if (!interruptLogged)
-                            return std::unexpected(std::move(interruptLogged.error()));
-                        auto stopped = server->stop();
-                        if (!stopped)
-                            return std::unexpected(std::move(stopped.error()));
+                        if (auto interruptLogged = root->logger().info("Interrupt caught!");
+                            !interruptLogged)
+                            return interruptLogged;
+                        if (auto stopped = server->stop(); !stopped)
+                            return stopped;
                         break;
                     }
                     std::this_thread::sleep_for(std::chrono::milliseconds(100));

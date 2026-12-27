@@ -237,7 +237,7 @@ Drawable::bound_box_all(ImageMetadataDatabase const& imageMetadata,
     for (auto const& drawable : drawables) {
         auto bounds = drawable.bound_box(imageMetadata, cropImages);
         if (!bounds)
-            return std::unexpected(std::move(bounds.error()));
+            return bounds;
         result.combine(*bounds);
     }
     return result;

@@ -90,7 +90,7 @@ std::expected<Json, StarException> BiomePlaceables::to_json() const {
     for (auto const& distribution : itemDistributions) {
         auto json = distribution.to_json();
         if (!json)
-            return std::unexpected(std::move(json.error()));
+            return json;
         distributions.push_back(std::move(*json));
     }
     return JsonObject{{"grassMod", grassMod},
@@ -204,15 +204,15 @@ std::expected<Biome, StarException> Biome::create(Root& root, Json const& store)
 std::expected<Json, StarException> Biome::to_json() const {
     auto surface = surfacePlaceables.to_json();
     if (!surface)
-        return std::unexpected(std::move(surface.error()));
+        return surface;
     auto underground = undergroundPlaceables.to_json();
     if (!underground)
-        return std::unexpected(std::move(underground.error()));
+        return underground;
     Json parallaxStore;
     if (parallax) {
         auto value = parallax->store();
         if (!value)
-            return std::unexpected(std::move(value.error()));
+            return value;
         parallaxStore = std::move(*value);
     }
     return JsonObject{{"baseName", baseName},

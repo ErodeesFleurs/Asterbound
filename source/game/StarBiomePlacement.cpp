@@ -84,9 +84,9 @@ std::expected<BiomeItem, StarException> variant_to_biome_item(Assets const& asse
             auto parameters = object->get(1);
             if (!parameters)
                 return std::unexpected(std::move(parameters.error()));
-            auto inserted =
-                pool.insert(*weight, std::pair{std::move(*name), std::move(*parameters)});
-            if (!inserted)
+            if (auto inserted =
+                    pool.insert(*weight, std::pair{std::move(*name), std::move(*parameters)});
+                !inserted)
                 return std::unexpected(std::move(inserted.error()));
         }
         return BiomeItem{std::move(pool)};
@@ -132,10 +132,10 @@ struct StoreBiomeItem {
     Result operator()(TreePair const& trees) const {
         auto first = trees.first.to_json();
         if (!first)
-            return std::unexpected(std::move(first.error()));
+            return first;
         auto second = trees.second.to_json();
         if (!second)
-            return std::unexpected(std::move(second.error()));
+            return second;
         return json_pair("treePair", json_pair(std::move(*first), std::move(*second)));
     }
 
@@ -186,16 +186,10 @@ struct TreeCandidates {
 
 std::expected<TreeCandidates, StarException> prepare_tree_candidates(Root& root,
                                                                      Json const& config) {
-    auto stemConfig = config.get("treeStemList", JsonArray());
-    if (!stemConfig)
-        return std::unexpected(std::move(stemConfig.error()));
-    auto stems = stemConfig->as<StringList>();
+    auto stems = config.get("treeStemList", JsonArray()).and_then(&Json::as<StringList>);
     if (!stems)
         return std::unexpected(std::move(stems.error()));
-    auto foliageConfig = config.get("treeFoliageList", JsonArray());
-    if (!foliageConfig)
-        return std::unexpected(std::move(foliageConfig.error()));
-    auto foliages = foliageConfig->as<StringList>();
+    auto foliages = config.get("treeFoliageList", JsonArray()).and_then(&Json::as<StringList>);
     if (!foliages)
         return std::unexpected(std::move(foliages.error()));
 
@@ -254,9 +248,9 @@ create_tree_item(Root& root, Json const& config, RandomSource& rand,
     }
     auto& candidates = *cached;
     if (candidates.matches.empty() && !candidates.stems.empty() && !candidates.foliages.empty()) {
-        auto logged =
-            root.logger().warn("Specified stemList and foliageList, but no matching pairs found.");
-        if (!logged)
+        if (auto logged = root.logger().warn(
+                "Specified stemList and foliageList, but no matching pairs found.");
+            !logged)
             return std::unexpected(std::move(logged.error()));
     }
 
@@ -404,8 +398,8 @@ create_item(Root& root, Json const& config, RandomSource& rand, float biomeHueSh
             auto name = pair.get<String>(1);
             if (!name)
                 return std::unexpected(std::move(name.error()));
-            auto inserted = pool.insert(*weight, std::pair{std::move(*name), *parameters});
-            if (!inserted)
+            if (auto inserted = pool.insert(*weight, std::pair{std::move(*name), *parameters});
+                !inserted)
                 return std::unexpected(std::move(inserted.error()));
         }
         return BiomeItem{std::move(pool)};
@@ -422,10 +416,9 @@ create_item(Root& root, Json const& config, RandomSource& rand, float biomeHueSh
     } else if (auto match = type->equals_ignore_case("microdungeon"); !match)
         return std::unexpected(std::move(match.error()));
     else if (*match) {
-        auto names = config.get("microdungeons");
-        if (!names)
-            return std::unexpected(std::move(names.error()));
-        return read_micro_dungeon_names(*names);
+        return config.get("microdungeons").and_then([](auto const& names) {
+            return read_micro_dungeon_names(names);
+        });
     } else {
         return std::unexpected(
             BiomeException(Star::format("No such item type '{}' in item distribution", *type)));
@@ -705,24 +698,24 @@ std::expected<Json, StarException> BiomeItemDistribution::to_json() const {
     for (auto const& item : randomItems_) {
         auto json = variant_from_biome_item(item);
         if (!json)
-            return std::unexpected(std::move(json.error()));
+            return json;
         randomItems.push_back(std::move(*json));
     }
     auto density = densityFunction_.to_json();
     if (!density)
-        return std::unexpected(std::move(density.error()));
+        return density;
     auto distortion = modulusDistortion_.to_json();
     if (!distortion)
-        return std::unexpected(std::move(distortion.error()));
+        return distortion;
     JsonArray weightedItems;
     weightedItems.reserve(weightedItems_.size());
     for (auto const& entry : weightedItems_) {
         auto item = variant_from_biome_item(entry.item);
         if (!item)
-            return std::unexpected(std::move(item.error()));
+            return item;
         auto weight = entry.weight.to_json();
         if (!weight)
-            return std::unexpected(std::move(weight.error()));
+            return weight;
         weightedItems.push_back(json_pair(std::move(*item), std::move(*weight)));
     }
     JsonObject store;

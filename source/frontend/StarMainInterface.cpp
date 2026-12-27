@@ -332,7 +332,7 @@ std::expected<float, StarException> adjacent_gap(GuiContext& context) {
     auto assets = context.root().assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    return (*assets)->json("/interface.config:bringAdjacentWindowGap").and_then(&Json::as<float>);
+    return (*assets)->json_as<float>("/interface.config:bringAdjacentWindowGap");
 }
 
 template <typename ScriptHost>
@@ -368,8 +368,7 @@ MainInterface::create(GuiContext& guiContext, std::shared_ptr<UniverseClient> cl
     auto interface = std::unique_ptr<MainInterface>(new MainInterface(guiContext, std::move(client),
                                                                       std::move(painter),
                                                                       std::move(cinematicOverlay)));
-    auto initialized = interface->initialize_();
-    if (!initialized)
+    if (auto initialized = interface->initialize_(); !initialized)
         return std::unexpected(std::move(initialized.error()));
     return interface;
 }
@@ -387,7 +386,7 @@ std::expected<void, StarException> MainInterface::initialize_() {
         return std::unexpected(std::move(cursor.error()));
     cursor_ = std::move(*cursor);
     if (auto initialized = paneManager_.initialize(); !initialized)
-        return std::unexpected(std::move(initialized.error()));
+        return initialized;
 
     GuiReader itemSlotReader(context());
     auto slot = itemSlotReader.make_single("cursorItemSlot", config_->cursorItemSlot);
@@ -402,13 +401,13 @@ std::expected<void, StarException> MainInterface::initialize_() {
     debugMapClearTimer_ = GameTimer(config_->debugMapClearTime);
 
     if (auto initialized = bind_player_panes_(); !initialized)
-        return std::unexpected(std::move(initialized.error()));
+        return initialized;
     if (auto initialized = init_main_bar_panes_(); !initialized)
-        return std::unexpected(std::move(initialized.error()));
+        return initialized;
     if (auto initialized = init_ui_controller_(); !initialized)
-        return std::unexpected(std::move(initialized.error()));
+        return initialized;
     if (auto initialized = init_character_swap_(); !initialized)
-        return std::unexpected(std::move(initialized.error()));
+        return initialized;
     return init_world_overlays_();
 }
 
@@ -416,14 +415,14 @@ std::expected<void, StarException> MainInterface::handle_inventory_dismissed_() 
     if (!preparingPlayerReload_) {
         if (auto player = client_->main_player()) {
             if (auto cleared = player->clear_swap(); !cleared)
-                return std::unexpected(std::move(cleared.error()));
+                return cleared;
         }
     }
     if (containerPane_) {
         containerPane_->dismiss();
         containerPane_.reset();
         if (auto closed = containerInteractor_->close_container(); !closed)
-            return std::unexpected(std::move(closed.error()));
+            return closed;
     }
     for (EntityId id : interactionScriptPanes_.key_view()) {
         auto pane = as<ScriptPane>(interactionScriptPanes_[id]);
@@ -444,25 +443,21 @@ std::expected<void, StarException> MainInterface::init_main_bar_panes_() {
         return std::unexpected(std::move(ai.error()));
     if (auto result = paneManager_.register_pane(MainInterfacePanes::Ai, PaneLayer::Window, *ai);
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             install_pane(paneManager_, MainInterfacePanes::Options, PaneLayer::ModalWindow,
                          OptionsMenu::create(context(), paneManager_, client_), optionsMenu_);
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             install_pane(paneManager_, MainInterfacePanes::Confirmation, PaneLayer::ModalWindow,
                          ConfirmationDialog::create(context()), confirmationDialog_);
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = init_http_trust_dialog_(); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result =
-            install_pane(paneManager_, MainInterfacePanes::JoinRequest, PaneLayer::ModalWindow,
-                         JoinRequestDialog::create(context()), joinRequestDialog_);
-        !result)
-        return std::unexpected(std::move(result.error()));
-    return {};
+        return result;
+    return install_pane(paneManager_, MainInterfacePanes::JoinRequest, PaneLayer::ModalWindow,
+                        JoinRequestDialog::create(context()), joinRequestDialog_);
 }
 
 std::expected<void, StarException> MainInterface::bind_player_panes_() {
@@ -472,7 +467,7 @@ std::expected<void, StarException> MainInterface::bind_player_panes_() {
     if (!inventory)
         return std::unexpected(std::move(inventory.error()));
     if (auto cleared = (*inventory)->clear_changed_slots(); !cleared)
-        return std::unexpected(std::move(cleared.error()));
+        return cleared;
     auto crafting =
         CraftingPane::create(context(), world, player, JsonObject{{"filter", JsonArray{"plain"}}},
                              player->entity_id());
@@ -511,10 +506,10 @@ std::expected<void, StarException> MainInterface::bind_player_panes_() {
             PaneManager::DismissCallback dismissed = {}) -> std::expected<void, StarException> {
         if (!pane)
             return std::unexpected(std::move(pane.error()));
-        auto installed = destination
-                             ? paneManager_.replace_pane(id, layer, *pane, std::move(dismissed))
-                             : paneManager_.register_pane(id, layer, *pane, std::move(dismissed));
-        if (!installed)
+        if (auto installed =
+                destination ? paneManager_.replace_pane(id, layer, *pane, std::move(dismissed))
+                            : paneManager_.register_pane(id, layer, *pane, std::move(dismissed));
+            !installed)
             return installed;
         destination = std::move(*pane);
         return {};
@@ -526,25 +521,25 @@ std::expected<void, StarException> MainInterface::bind_player_panes_() {
     if (auto installed = replace(MainInterfacePanes::Inventory, PaneLayer::Window, inventoryWindow_,
                                  std::move(inventory), inventoryDismissed);
         !installed)
-        return std::unexpected(std::move(installed.error()));
+        return installed;
     if (oldInventory)
         oldInventory->detach_interface();
     if (auto installed = replace(MainInterfacePanes::CraftingPlain, PaneLayer::Window,
                                  plainCraftingWindow_, std::move(crafting));
         !installed)
-        return std::unexpected(std::move(installed.error()));
+        return installed;
     if (auto installed = replace(MainInterfacePanes::MmUpgrade, PaneLayer::Window, mmUpgrade_,
                                  std::move(upgradePane));
         !installed)
-        return std::unexpected(std::move(installed.error()));
+        return installed;
     if (auto installed = replace(MainInterfacePanes::Collections, PaneLayer::Window, collections_,
                                  std::move(collectionsPane));
         !installed)
-        return std::unexpected(std::move(installed.error()));
+        return installed;
     if (auto installed = replace(MainInterfacePanes::WireInterface, PaneLayer::World,
                                  wireInterface_, std::move(wire));
         !installed)
-        return std::unexpected(std::move(installed.error()));
+        return installed;
     player->set_wire_connector(std::ref(*wireInterface_));
 
     return {};
@@ -566,20 +561,16 @@ std::expected<void, StarException> MainInterface::init_character_swap_() {
             auto configuration = context().root().configuration();
             if (!configuration)
                 return std::unexpected(std::move(configuration.error()));
-            auto moveToFrontConfig = (*configuration)->get("characterSwapMovesToFront", false);
-            if (!moveToFrontConfig)
-                return std::unexpected(std::move(moveToFrontConfig.error()));
-            auto moveToFront = moveToFrontConfig->as<bool>();
+            auto moveToFront =
+                (*configuration)->get("characterSwapMovesToFront", false).and_then(&Json::as<bool>);
             if (!moveToFront)
                 return std::unexpected(std::move(moveToFront.error()));
             if (*moveToFront) {
                 if (auto result = client_->player_storage()->move_to_front(*playerUuid); !result)
-                    return std::unexpected(std::move(result.error()));
+                    return result;
             }
-            auto dismissAfterSwapConfig = (*configuration)->get("characterSwapDismisses", false);
-            if (!dismissAfterSwapConfig)
-                return std::unexpected(std::move(dismissAfterSwapConfig.error()));
-            auto dismissAfterSwap = dismissAfterSwapConfig->as<bool>();
+            auto dismissAfterSwap =
+                (*configuration)->get("characterSwapDismisses", false).and_then(&Json::as<bool>);
             if (!dismissAfterSwap)
                 return std::unexpected(std::move(dismissAfterSwap.error()));
             if (*dismissAfterSwap)
@@ -594,33 +585,31 @@ std::expected<void, StarException> MainInterface::init_character_swap_() {
         return std::unexpected(std::move(selection.error()));
     auto charSelectionMenu = std::move(*selection);
     if (auto result = charSelectionMenu->set_read_only(true); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     charSelectionMenu->set_anchor(PaneAnchor::Center);
     charSelectionMenu->unlock_position();
     auto backgrounds = charSelectionMenu->get_bg();
     backgrounds.header = std::move(backgrounds.body);
     if (auto result = charSelectionMenu->set_bg(backgrounds); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     auto dismissLabel = charSelectionMenu->require_child("toggleDismissLabel");
     if (!dismissLabel)
         return std::unexpected(std::move(dismissLabel.error()));
     if (auto result = (*dismissLabel)->set_visibility(true); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     auto toggleDismiss = charSelectionMenu->require_child<ButtonWidget>("toggleDismissCheckbox");
     if (!toggleDismiss)
         return std::unexpected(std::move(toggleDismiss.error()));
     auto configuration = context().root().configuration();
     if (!configuration)
         return std::unexpected(std::move(configuration.error()));
-    auto dismissAfterSwapConfig = (*configuration)->get("characterSwapDismisses", false);
-    if (!dismissAfterSwapConfig)
-        return std::unexpected(std::move(dismissAfterSwapConfig.error()));
-    auto dismissAfterSwap = dismissAfterSwapConfig->as<bool>();
+    auto dismissAfterSwap =
+        (*configuration)->get("characterSwapDismisses", false).and_then(&Json::as<bool>);
     if (!dismissAfterSwap)
         return std::unexpected(std::move(dismissAfterSwap.error()));
     (*toggleDismiss)->set_checked(*dismissAfterSwap);
     if (auto result = (*toggleDismiss)->set_visibility(true); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     return paneManager_.register_pane(MainInterfacePanes::CharacterSwap, PaneLayer::Window,
                                       charSelectionMenu);
 }
@@ -642,7 +631,7 @@ std::expected<LuaCallbacks, StarException> MainInterface::make_client_callbacks(
     auto lifetime = callback_stop_token();
     auto characterCallbacks = lua_bindings::make_client_character_callbacks(*client_, lifetime);
     if (!characterCallbacks)
-        return std::unexpected(std::move(characterCallbacks.error()));
+        return characterCallbacks;
     auto callbacks = std::move(*characterCallbacks);
     auto storage = client_->player_storage();
     if (auto added = callbacks.register_callback(
@@ -714,7 +703,7 @@ std::expected<void, StarException> MainInterface::init_ui_controller_() {
     // installed independently on every pane. LuaBaseComponent owns script reload.
     if (auto scripts = uiController_->set_script("/interface/asterbound/ui/controller.lua");
         !scripts)
-        return std::unexpected(std::move(scripts.error()));
+        return scripts;
     return synchronize_ui_session_();
 }
 
@@ -759,10 +748,10 @@ std::expected<void, StarException> MainInterface::synchronize_ui_session_() {
     // Script hooks may change the registry; retain snapshot ownership.
     for (auto const& instance : paneInstances_.values()) {
         if (auto stopped = instance.first->stop_scripts(); !stopped)
-            return std::unexpected(std::move(stopped.error()));
+            return stopped;
     }
     if (auto stopped = recover_lua_script_error(uiController_->uninit()); !stopped)
-        return std::unexpected(std::move(stopped.error()));
+        return stopped;
     uiCapabilities_.clear();
     uiPlayer_ = std::move(player);
     uiPlayerUuid_ = std::move(playerUuid);
@@ -837,17 +826,16 @@ std::expected<void, StarException> MainInterface::synchronize_ui_session_() {
     for (auto const& entry : paneInstances_) {
         if (auto bound = bind_ui_capabilities(*entry.second.first, uiRoot_, uiCapabilities_);
             !bound)
-            return std::unexpected(std::move(bound.error()));
+            return bound;
     }
     if (auto bound = bind_ui_capabilities(*uiController_, uiRoot_, uiCapabilities_); !bound)
-        return std::unexpected(std::move(bound.error()));
-    auto initialized = recover_lua_script_error(uiController_->init());
-    if (!initialized)
+        return bound;
+    if (auto initialized = recover_lua_script_error(uiController_->init()); !initialized)
         return std::unexpected(std::move(initialized.error()));
     for (auto const& instance : paneInstances_.values()) {
         if (paneManager_.is_displayed(instance.first)) {
             if (auto resumed = instance.first->resume_scripts(); !resumed)
-                return std::unexpected(std::move(resumed.error()));
+                return resumed;
         }
     }
     return {};
@@ -894,7 +882,7 @@ std::expected<void, StarException> MainInterface::create_pane(String const& id, 
     if (!pane)
         return std::unexpected(std::move(pane.error()));
     if (auto bound = bind_ui_capabilities(**pane, uiRoot_, uiCapabilities_); !bound)
-        return std::unexpected(std::move(bound.error()));
+        return bound;
     auto entry = paneInstances_.try_emplace(id, std::move(*pane), *parsed).first;
     paneIds_.emplace(entry->second.first, std::cref(entry->first));
     return {};
@@ -933,7 +921,7 @@ std::expected<void, StarException> MainInterface::display_registered_pane(String
         auto [pane, layer] = instance->get();
         if (paneManager_.is_displayed(pane)) {
             if (auto shown = pane->show(); !shown)
-                return std::unexpected(std::move(shown.error()));
+                return shown;
             return pane->resume_scripts();
         }
         return paneManager_.display_pane(layer, pane);
@@ -1006,12 +994,12 @@ MainInterface::add_chat_messages(List<ChatReceivedMessage> const& messages, bool
     JsonArray payload;
     payload.reserve(messages.size());
     for (auto const& message : messages) {
-        auto logged =
-            message.fromNick.empty()
-                ? context().root().logger().info("Chat: {}", message.text)
-                : context().root().logger().info("Chat: <{}> {}", message.fromNick, message.text);
-        if (!logged)
-            return std::unexpected(std::move(logged.error()));
+        if (auto logged = message.fromNick.empty()
+                              ? context().root().logger().info("Chat: {}", message.text)
+                              : context().root().logger().info("Chat: <{}> {}", message.fromNick,
+                                                               message.text);
+            !logged)
+            return logged;
         auto json = message.to_json();
         if (!json)
             return std::unexpected(std::move(json.error()));
@@ -1102,7 +1090,7 @@ std::expected<bool, StarException> MainInterface::travel(String const& operation
             return false;
         auto allowed = client_->can_beam_to_team_ship();
         if (!allowed)
-            return std::unexpected(std::move(allowed.error()));
+            return allowed;
         if (!*allowed)
             return false;
         bool reachable = false;
@@ -1113,8 +1101,7 @@ std::expected<bool, StarException> MainInterface::travel(String const& operation
             }
         if (!reachable)
             return false;
-        auto warped = warp_to(WarpToWorld{ClientShipWorldId(*member), {}});
-        if (!warped)
+        if (auto warped = warp_to(WarpToWorld{ClientShipWorldId(*member), {}}); !warped)
             return std::unexpected(std::move(warped.error()));
         return true;
     }
@@ -1124,12 +1111,12 @@ std::expected<bool, StarException> MainInterface::travel(String const& operation
     auto allowed = operation == "beamUp" ? client_->can_beam_up()
                                          : client_->can_beam_down(operation == "deploy");
     if (!allowed)
-        return std::unexpected(std::move(allowed.error()));
+        return allowed;
     if (!*allowed)
         return false;
-    auto warped =
-        operation == "beamUp" ? warp_to_own_ship() : warp_to_orbited_world(operation == "deploy");
-    if (!warped)
+    if (auto warped = operation == "beamUp" ? warp_to_own_ship()
+                                            : warp_to_orbited_world(operation == "deploy");
+        !warped)
         return std::unexpected(std::move(warped.error()));
     return true;
 }
@@ -1171,18 +1158,15 @@ std::expected<void, StarException> MainInterface::open_crafting_window(Json cons
         }
     }
     craftingWindow_ = std::move(*window);
-    auto displayed = paneManager_.display_pane(PaneLayer::Window, craftingWindow_,
-                                               [this](std::shared_ptr<Pane> const&)
-                                                   -> std::expected<void, StarException> {
-                                                   if (!preparingPlayerReload_) {
-                                                       if (auto player = client_->main_player())
-                                                           return player->clear_swap();
-                                                   }
-                                                   return {};
-                                               });
-    if (!displayed)
-        return std::unexpected(std::move(displayed.error()));
-    return {};
+    return paneManager_.display_pane(PaneLayer::Window, craftingWindow_,
+                                     [this](std::shared_ptr<Pane> const&)
+                                         -> std::expected<void, StarException> {
+                                         if (!preparingPlayerReload_) {
+                                             if (auto player = client_->main_player())
+                                                 return player->clear_swap();
+                                         }
+                                         return {};
+                                     });
 }
 
 std::expected<void, StarException> MainInterface::open_merchant_window(Json const& config,
@@ -1212,23 +1196,25 @@ std::expected<void, StarException> MainInterface::open_merchant_window(Json cons
     }
     bool const close = closeWithInventory->value_or(!paneManager_.is_displayed(inventoryWindow_));
     merchantWindow_ = std::move(*window);
-    auto displayed =
-        paneManager_.display_pane(PaneLayer::Window, merchantWindow_,
-                                  [this, close](std::shared_ptr<Pane> const&)
-                                      -> std::expected<void, StarException> {
-                                      if (close) {
-                                          auto dismissed = paneManager_.dismiss_registered_pane(
-                                              MainInterfacePanes::Inventory);
-                                          if (!dismissed)
-                                              return std::unexpected(std::move(dismissed.error()));
-                                      }
-                                      return {};
-                                  });
-    if (!displayed)
-        return std::unexpected(std::move(displayed.error()));
+    if (auto displayed =
+            paneManager_.display_pane(PaneLayer::Window, merchantWindow_,
+                                      [this, close](std::shared_ptr<Pane> const&)
+                                          -> std::expected<void, StarException> {
+                                          if (close) {
+                                              if (auto dismissed =
+                                                      paneManager_.dismiss_registered_pane(
+                                                          MainInterfacePanes::Inventory);
+                                                  !dismissed)
+                                                  return std::unexpected(
+                                                      std::move(dismissed.error()));
+                                          }
+                                          return {};
+                                      });
+        !displayed)
+        return displayed;
     if (*openWithInventory) {
-        auto opened = paneManager_.display_registered_pane(MainInterfacePanes::Inventory);
-        if (!opened)
+        if (auto opened = paneManager_.display_registered_pane(MainInterfacePanes::Inventory);
+            !opened)
             return std::unexpected(std::move(opened.error()));
     }
     auto gap = adjacent_gap(context());
@@ -1238,14 +1224,13 @@ std::expected<void, StarException> MainInterface::open_merchant_window(Json cons
 }
 
 std::expected<void, StarException> MainInterface::toggle_plain_crafting_window() {
-    auto toggled = paneManager_.toggle_registered_pane(MainInterfacePanes::CraftingPlain);
-    if (!toggled)
+    if (auto toggled = paneManager_.toggle_registered_pane(MainInterfacePanes::CraftingPlain);
+        !toggled)
         return std::unexpected(std::move(toggled.error()));
     if (craftingWindow_ && craftingWindow_->is_displayed() &&
         craftingWindow_ != plainCraftingWindow_) {
-        auto dismissed = paneManager_.dismiss_pane(craftingWindow_);
-        if (!dismissed)
-            return std::unexpected(std::move(dismissed.error()));
+        if (auto dismissed = paneManager_.dismiss_pane(craftingWindow_); !dismissed)
+            return dismissed;
     }
     craftingWindow_ = plainCraftingWindow_;
     return {};
@@ -1341,7 +1326,7 @@ std::expected<bool, StarException> MainInterface::handle_input_event(InputEvent 
                                     matchedActions.contains(InterfaceAction::ChatSendLine);
             auto consumed = dispatchUiInput(input, userSubmit ? captured : std::shared_ptr<Pane>{});
             if (!consumed)
-                return std::unexpected(std::move(consumed.error()));
+                return consumed;
             if (*consumed)
                 return true;
         }
@@ -1349,14 +1334,14 @@ std::expected<bool, StarException> MainInterface::handle_input_event(InputEvent 
 
     auto paneConsumed = paneManager_.send_input_event(event);
     if (!paneConsumed)
-        return std::unexpected(std::move(paneConsumed.error()));
+        return paneConsumed;
     if (*paneConsumed && !std::holds_alternative<MouseButtonUpEvent>(event) &&
         !std::holds_alternative<KeyUpEvent>(event))
         return true;
     if (pendingUiInput) {
         auto consumed = dispatchUiInput(*pendingUiInput, {});
         if (!consumed)
-            return std::unexpected(std::move(consumed.error()));
+            return consumed;
         if (*consumed)
             return true;
     }
@@ -1369,62 +1354,64 @@ std::expected<bool, StarException> MainInterface::handle_input_event(InputEvent 
             // Pane and Lua input callbacks can change bindings during dispatch.
             auto const current = context().actions(event);
             for (auto action : current.ordered()) {
-                auto handled = [&, action]() -> std::expected<void, StarException> {
-                    switch (action) {
-                        case InterfaceAction::GuiShifting:
-                            context().set_shift_source(std::get<KeyDownEvent>(event).key, true);
-                            return {};
-                        case InterfaceAction::InterfaceHideHud:
-                            disableHud_ = !disableHud_;
-                            return {};
-                        case InterfaceAction::InterfaceRepeatCommand:
-                            {
-                                if (lastCommand_.empty())
+                if (auto handled = [&, action]() -> std::expected<void, StarException> {
+                        switch (action) {
+                            case InterfaceAction::GuiShifting:
+                                context().set_shift_source(std::get<KeyDownEvent>(event).key, true);
+                                return {};
+                            case InterfaceAction::InterfaceHideHud:
+                                disableHud_ = !disableHud_;
+                                return {};
+                            case InterfaceAction::InterfaceRepeatCommand:
+                                {
+                                    if (lastCommand_.empty())
+                                        return {};
+                                    auto input = context().input();
+                                    if (!input)
+                                        return std::unexpected(std::move(input.error()));
+                                    auto clipboardUnlock = input->get().unlock_clipboard();
+                                    auto results = execute_client_command(lastCommand_);
+                                    if (!results)
+                                        return std::unexpected(std::move(results.error()));
+                                    for (auto const& result : *results) {
+                                        if (auto added =
+                                                add_chat_messages({{{MessageContext::CommandResult},
+                                                                    SERVER_CONNECTION_ID,
+                                                                    "",
+                                                                    result}},
+                                                                  true);
+                                            !added)
+                                            return added;
+                                    }
                                     return {};
-                                auto input = context().input();
-                                if (!input)
-                                    return std::unexpected(std::move(input.error()));
-                                auto clipboardUnlock = input->get().unlock_clipboard();
-                                auto results = execute_client_command(lastCommand_);
-                                if (!results)
-                                    return std::unexpected(std::move(results.error()));
-                                for (auto const& result : *results) {
-                                    if (auto added =
-                                            add_chat_messages({{{MessageContext::CommandResult},
-                                                                SERVER_CONNECTION_ID,
-                                                                "",
-                                                                result}},
-                                                              true);
-                                        !added)
-                                        return std::unexpected(std::move(added.error()));
                                 }
+                            case InterfaceAction::InterfaceToggleFullscreen:
+                                {
+                                    auto changed = optionsMenu_->toggle_fullscreen();
+                                    if (!changed && changed.error().is<WindowModeRejected>())
+                                        return queue_message(
+                                            "Fullscreen switch failed. Check Graphics settings.");
+                                    return changed;
+                                }
+                            case InterfaceAction::InterfaceReload:
+                                if (auto reloaded = root.reload(); !reloaded)
+                                    return reloaded;
+                                return root.fully_load();
+                            case InterfaceAction::InterfaceCrafting:
+                                return toggle_plain_crafting_window();
+                            case InterfaceAction::InterfaceInventory:
+                                {
+                                    if (auto toggled = paneManager_.toggle_registered_pane(
+                                            MainInterfacePanes::Inventory);
+                                        !toggled)
+                                        return std::unexpected(std::move(toggled.error()));
+                                    return {};
+                                }
+                            default:
                                 return {};
-                            }
-                        case InterfaceAction::InterfaceToggleFullscreen: {
-                            auto changed = optionsMenu_->toggle_fullscreen();
-                            if (!changed && changed.error().is<WindowModeRejected>())
-                                return queue_message("Fullscreen switch failed. Check Graphics settings.");
-                            return changed;
                         }
-                        case InterfaceAction::InterfaceReload:
-                            if (auto reloaded = root.reload(); !reloaded)
-                                return std::unexpected(std::move(reloaded.error()));
-                            return root.fully_load();
-                        case InterfaceAction::InterfaceCrafting:
-                            return toggle_plain_crafting_window();
-                        case InterfaceAction::InterfaceInventory:
-                            {
-                                auto toggled = paneManager_.toggle_registered_pane(
-                                    MainInterfacePanes::Inventory);
-                                if (!toggled)
-                                    return std::unexpected(std::move(toggled.error()));
-                                return {};
-                            }
-                        default:
-                            return {};
-                    }
-                }();
-                if (!handled)
+                    }();
+                    !handled)
                     return std::unexpected(std::move(handled.error()));
             }
         }
@@ -1454,7 +1441,7 @@ std::expected<bool, StarException> MainInterface::handle_input_event(InputEvent 
     for (auto&& pair : canvases_) {
         auto consumed = pair.second->send_event(event);
         if (!consumed)
-            return std::unexpected(std::move(consumed.error()));
+            return consumed;
         captured |= *consumed;
     }
     return captured;
@@ -1486,16 +1473,15 @@ MainInterface::handle_interact_action(InteractAction interactAction) {
             return paneManager_.dismiss_pane(containerPane_);
         if (containerPane_) {
             if (auto dismissed = paneManager_.dismiss_pane(containerPane_); !dismissed)
-                return std::unexpected(std::move(dismissed.error()));
+                return dismissed;
         }
         auto world = client_->world_client();
         auto entity = world->get<ContainerEntity>(interactAction.entityId);
         if (!entity)
             return {};
         bool const inventoryDisplayed = paneManager_.is_displayed(inventoryWindow_);
-        auto opened = containerInteractor_->open_container(entity);
-        if (!opened)
-            return std::unexpected(std::move(opened.error()));
+        if (auto opened = containerInteractor_->open_container(entity); !opened)
+            return opened;
         if (!containerInteractor_->container_open())
             return {};
         auto containerPane =
@@ -1527,9 +1513,10 @@ MainInterface::handle_interact_action(InteractAction interactAction) {
                                                  !inventoryDisplayed](std::shared_ptr<Pane> const&)
                                           -> std::expected<void, StarException> {
                                           if (closeWithInventory) {
-                                              auto dismissed = paneManager_.dismiss_registered_pane(
-                                                  MainInterfacePanes::Inventory);
-                                              if (!dismissed)
+                                              if (auto dismissed =
+                                                      paneManager_.dismiss_registered_pane(
+                                                          MainInterfacePanes::Inventory);
+                                                  !dismissed)
                                                   return std::unexpected(
                                                       std::move(dismissed.error()));
                                           } else {
@@ -1558,8 +1545,8 @@ MainInterface::handle_interact_action(InteractAction interactAction) {
         auto index = interactAction.data.as<std::uint64_t>();
         if (!index)
             return context().root().logger().warn_exception("Ignoring malformed SitDown", index.error());
-        auto lounged = client_->main_player()->lounge(interactAction.entityId, *index);
-        if (!lounged)
+        if (auto lounged = client_->main_player()->lounge(interactAction.entityId, *index);
+            !lounged)
             return std::unexpected(std::move(lounged.error()));
     } else if (interactAction.type == InteractActionType::OpenCraftingInterface ||
                interactAction.type == InteractActionType::OpenNpcCraftingInterface) {
@@ -1575,8 +1562,8 @@ MainInterface::handle_interact_action(InteractAction interactAction) {
             return {};
         return open_merchant_window(interactAction.data, interactAction.entityId);
     } else if (interactAction.type == InteractActionType::OpenAiInterface) {
-        auto displayed = paneManager_.display_registered_pane(MainInterfacePanes::Ai);
-        if (!displayed)
+        if (auto displayed = paneManager_.display_registered_pane(MainInterfacePanes::Ai);
+            !displayed)
             return std::unexpected(std::move(displayed.error()));
     } else if (interactAction.type == InteractActionType::OpenTeleportDialog) {
         auto teleportAllowed = client_->can_teleport();
@@ -1634,13 +1621,14 @@ MainInterface::handle_interact_action(InteractAction interactAction) {
                         auto bookmark = currentLocation.to_json();
                         if (!bookmark)
                             return std::unexpected(std::move(bookmark.error()));
-                        auto sent =
-                            send_pane_event("bookmarkEditor", "edit",
-                                            JsonObject{{"bookmark", std::move(*bookmark)},
-                                                       {"sourceEntityId", interactAction.entityId},
-                                                       {"sourceUniqueId", *uniqueEntityId}});
-                        if (!sent)
-                            return std::unexpected(std::move(sent.error()));
+                        if (auto sent =
+                                send_pane_event("bookmarkEditor", "edit",
+                                                JsonObject{{"bookmark", std::move(*bookmark)},
+                                                           {"sourceEntityId",
+                                                            interactAction.entityId},
+                                                           {"sourceUniqueId", *uniqueEntityId}});
+                            !sent)
+                            return sent;
                         if (auto previous = teleportDialog_;
                             previous && !previous->is_dismissed()) {
                             // enqueue() alone does not establish the replacement editor.
@@ -1676,9 +1664,9 @@ MainInterface::handle_interact_action(InteractAction interactAction) {
                                                  std::move(currentLocation));
             if (!dialog)
                 return std::unexpected(std::move(dialog.error()));
-            auto displayed = paneManager_.display_pane(PaneLayer::ModalWindow, *dialog);
-            if (!displayed)
-                return std::unexpected(std::move(displayed.error()));
+            if (auto displayed = paneManager_.display_pane(PaneLayer::ModalWindow, *dialog);
+                !displayed)
+                return displayed;
             if (teleportDialog_)
                 teleportDialog_->dismiss();
             teleportDialog_ = std::move(*dialog);
@@ -1790,81 +1778,76 @@ std::expected<void, StarException> MainInterface::update(float dt) {
     debugSpatialClearDue_ |= debugSpatialClearTimer_.wrap_tick(dt);
     debugMapClearDue_ |= debugMapClearTimer_.wrap_tick(dt);
     if (auto synchronized = synchronize_ui_session_(); !synchronized)
-        return std::unexpected(std::move(synchronized.error()));
+        return synchronized;
 
     // Retire stale input and scripts before ticking panes, but still drain transfers below.
     if (containerPane_ && !containerInteractor_->container_open()) {
         if (auto dismissed = paneManager_.dismiss_pane(containerPane_); !dismissed)
-            return std::unexpected(std::move(dismissed.error()));
+            return dismissed;
     }
 
     if (uiInWorld_ && hud_visible() && (!cinematicOverlay_ || !cinematic_active())) {
         if (auto count = faultNotifications_.poll(context().root().logger(), dt)) {
-            auto queued = queue_message(Star::format("{} alert{} - /faults", count,
-                                                     count == 1 ? "" : "s"), 5.0f, 0.0f);
-            if (!queued)
+            if (auto queued = queue_message(Star::format("{} alert{} - /faults", count,
+                                                         count == 1 ? "" : "s"),
+                                            5.0f, 0.0f);
+                !queued)
                 return queued;
         }
     }
 
     for (auto const& message : client_->main_player()->pull_queued_messages()) {
-        auto queued = queue_message(message);
-        if (!queued)
-            return std::unexpected(std::move(queued.error()));
+        if (auto queued = queue_message(message); !queued)
+            return queued;
     }
     for (auto const& drop : client_->main_player()->pull_queued_item_drops()) {
-        auto queued = queue_item_pickup_text(drop);
-        if (!queued)
-            return std::unexpected(std::move(queued.error()));
+        if (auto queued = queue_item_pickup_text(drop); !queued)
+            return queued;
     }
     auto controlled = recover_lua_script_error(uiController_->update<Json>(dt));
     if (!controlled)
         return std::unexpected(std::move(controlled.error()));
-    auto panesUpdated = paneManager_.update(dt);
-    if (!panesUpdated)
-        return std::unexpected(std::move(panesUpdated.error()));
-    auto cursorUpdated = cursor_->update(dt);
-    if (!cursorUpdated)
-        return std::unexpected(std::move(cursorUpdated.error()));
+    if (auto panesUpdated = paneManager_.update(dt); !panesUpdated)
+        return panesUpdated;
+    if (auto cursorUpdated = cursor_->update(dt); !cursorUpdated)
+        return cursorUpdated;
 
     auto player = client_->main_player();
     if (player->wire_tool_in_use()) {
-        auto displayed = paneManager_.display_registered_pane(MainInterfacePanes::WireInterface);
-        if (!displayed)
+        if (auto displayed =
+                paneManager_.display_registered_pane(MainInterfacePanes::WireInterface);
+            !displayed)
             return std::unexpected(std::move(displayed.error()));
         player->set_wire_connector(std::ref(*wireInterface_));
     } else {
-        auto dismissed = paneManager_.dismiss_if_displayed(wireInterface_);
-        if (!dismissed)
+        if (auto dismissed = paneManager_.dismiss_if_displayed(wireInterface_); !dismissed)
             return std::unexpected(std::move(dismissed.error()));
     }
 
     // update inventory pane items, to know if item slots changed
-    auto inventoryUpdated = inventoryWindow_->update_items();
-    if (!inventoryUpdated)
-        return std::unexpected(std::move(inventoryUpdated.error()));
+    if (auto inventoryUpdated = inventoryWindow_->update_items(); !inventoryUpdated)
+        return inventoryUpdated;
 
     if (!cinematicOverlay_ || cinematicOverlay_->completed()) {
-        auto cinematicState = client_->main_player()->set_in_cinematic(false);
-        if (!cinematicState)
-            return std::unexpected(std::move(cinematicState.error()));
+        if (auto cinematicState = client_->main_player()->set_in_cinematic(false); !cinematicState)
+            return cinematicState;
     } else {
-        auto cinematicState = client_->main_player()->set_in_cinematic(true);
-        if (!cinematicState)
-            return std::unexpected(std::move(cinematicState.error()));
+        if (auto cinematicState = client_->main_player()->set_in_cinematic(true); !cinematicState)
+            return cinematicState;
     }
 
-    auto chatAdded = add_chat_messages(client_->pull_chat_messages(), true);
-    if (!chatAdded)
-        return std::unexpected(std::move(chatAdded.error()));
+    if (auto chatAdded = add_chat_messages(client_->pull_chat_messages(), true); !chatAdded)
+        return chatAdded;
     StringList commandReplies;
     auto polled = clientCommandProcessor_->poll_replies(commandReplies);
     for (auto const& result : commandReplies) {
-        auto added =
-            add_chat_messages({{{MessageContext::CommandResult}, SERVER_CONNECTION_ID, "", result}},
-                              true);
-        if (!added)
-            return std::unexpected(std::move(added.error()));
+        if (auto added = add_chat_messages({{{MessageContext::CommandResult},
+                                             SERVER_CONNECTION_ID,
+                                             "",
+                                             result}},
+                                           true);
+            !added)
+            return added;
     }
     if (!polled)
         return std::unexpected(std::move(polled.error()));
@@ -1879,9 +1862,9 @@ std::expected<void, StarException> MainInterface::update(float dt) {
                     auto assets = context().root().assets();
                     if (!assets)
                         return std::unexpected(std::move(assets.error()));
-                    auto loaded = cinematicOverlay_->load_optional(
-                        (*assets)->fetch_json(std::move(*cinematic)));
-                    if (!loaded)
+                    if (auto loaded = cinematicOverlay_->load_optional(
+                            (*assets)->fetch_json(std::move(*cinematic)));
+                        !loaded)
                         return loaded;
                 } else {
                     cinematicOverlay_->stop();
@@ -1895,14 +1878,15 @@ std::expected<void, StarException> MainInterface::update(float dt) {
         if (!pendingConfirmation)
             return std::unexpected(std::move(pendingConfirmation.error()));
         if (auto& confirmation = *pendingConfirmation) {
-            auto displayed = paneManager_.display_registered_pane(MainInterfacePanes::Confirmation);
-            if (!displayed)
+            if (auto displayed =
+                    paneManager_.display_registered_pane(MainInterfacePanes::Confirmation);
+                !displayed)
                 return std::unexpected(std::move(displayed.error()));
-            auto confirmed =
-                confirmationDialog_->display_confirmation(confirmation->first,
-                                                          std::move(confirmation->second));
-            if (!confirmed)
-                return std::unexpected(std::move(confirmed.error()));
+            if (auto confirmed =
+                    confirmationDialog_->display_confirmation(confirmation->first,
+                                                              std::move(confirmation->second));
+                !confirmed)
+                return confirmed;
         }
     } else {
         auto confirmationSource = confirmationDialog_->source_entity_id();
@@ -1917,19 +1901,20 @@ std::expected<void, StarException> MainInterface::update(float dt) {
 
     if (!joinRequestDialog_->is_displayed()) {
         if (auto req = queuedJoinRequests_.try_take_back()) {
-            auto displayed = paneManager_.display_registered_pane(MainInterfacePanes::JoinRequest);
-            if (!displayed)
+            if (auto displayed =
+                    paneManager_.display_registered_pane(MainInterfacePanes::JoinRequest);
+                !displayed)
                 return std::unexpected(std::move(displayed.error()));
             auto userName = std::move(req->first);
-            auto requested =
-                joinRequestDialog_->display_request(userName,
-                                                    [req = std::move(*req)](
-                                                        P2PJoinRequestReply reply) mutable
-                                                        -> std::expected<void, StarException> {
-                                                        return req.second.fulfill(reply);
-                                                    });
-            if (!requested)
-                return std::unexpected(std::move(requested.error()));
+            if (auto requested =
+                    joinRequestDialog_->display_request(userName,
+                                                        [req = std::move(*req)](
+                                                            P2PJoinRequestReply reply) mutable
+                                                            -> std::expected<void, StarException> {
+                                                            return req.second.fulfill(reply);
+                                                        });
+                !requested)
+                return requested;
         }
     }
 
@@ -1959,36 +1944,34 @@ std::expected<void, StarException> MainInterface::update(float dt) {
                         auto remaining = client_->main_player()->pickup_items(item);
                         if (!remaining)
                             return std::unexpected(std::move(remaining.error()));
-                        auto returned = containerInteractor_->add_to_container(*remaining);
-                        if (!returned)
-                            return std::unexpected(std::move(returned.error()));
+                        if (auto returned = containerInteractor_->add_to_container(*remaining);
+                            !returned)
+                            return returned;
                     } else {
-                        auto givenToPlayer = client_->main_player()->give_item(item);
-                        if (!givenToPlayer)
-                            return std::unexpected(std::move(givenToPlayer.error()));
+                        if (auto givenToPlayer = client_->main_player()->give_item(item);
+                            !givenToPlayer)
+                            return givenToPlayer;
                     }
                 }
             }
         }
     }
 
-    auto cursorState = update_cursor_();
-    if (!cursorState)
-        return std::unexpected(std::move(cursorState.error()));
+    if (auto cursorState = update_cursor_(); !cursorState)
+        return cursorState;
 
-    auto nameplatesUpdated =
-        nameplatePainter_->update(dt, client_->world_client(), worldPainter_->camera(),
-                                  client_->world_client()->interactive_highlight_mode());
-    if (!nameplatesUpdated)
-        return std::unexpected(std::move(nameplatesUpdated.error()));
-    auto indicatorsUpdated =
-        questIndicatorPainter_->update(dt, client_->world_client(), worldPainter_->camera());
-    if (!indicatorsUpdated)
-        return std::unexpected(std::move(indicatorsUpdated.error()));
+    if (auto nameplatesUpdated =
+            nameplatePainter_->update(dt, client_->world_client(), worldPainter_->camera(),
+                                      client_->world_client()->interactive_highlight_mode());
+        !nameplatesUpdated)
+        return nameplatesUpdated;
+    if (auto indicatorsUpdated =
+            questIndicatorPainter_->update(dt, client_->world_client(), worldPainter_->camera());
+        !indicatorsUpdated)
+        return indicatorsUpdated;
 
-    auto cameraSet = chatBubbleManager_->set_camera(worldPainter_->camera());
-    if (!cameraSet)
-        return std::unexpected(std::move(cameraSet.error()));
+    if (auto cameraSet = chatBubbleManager_->set_camera(worldPainter_->camera()); !cameraSet)
+        return cameraSet;
     if (auto worldClient = client_->world_client()) {
         auto chatActions = worldClient->pull_pending_chat_actions();
         if (!chatActions)
@@ -2014,9 +1997,8 @@ std::expected<void, StarException> MainInterface::update(float dt) {
                                                text::strip_escape_codes(name),
                                                text::strip_escape_codes(portraitAction.text),
                                                text::strip_escape_codes(*portrait)};
-                auto added = add_chat_messages({message}, false);
-                if (!added)
-                    return std::unexpected(std::move(added.error()));
+                if (auto added = add_chat_messages({message}, false); !added)
+                    return added;
             } else if (std::holds_alternative<SayChatAction>(action)) {
                 SayChatAction& sayAction = std::get<SayChatAction>(action);
 
@@ -2031,20 +2013,19 @@ std::expected<void, StarException> MainInterface::update(float dt) {
                         auto showPane = sayAction.config.get<bool>("showPane", false);
                         if (!showPane)
                             return std::unexpected(std::move(showPane.error()));
-                        auto added = add_chat_messages({std::move(*received)}, *showPane);
-                        if (!added)
-                            return std::unexpected(std::move(added.error()));
+                        if (auto added = add_chat_messages({std::move(*received)}, *showPane);
+                            !added)
+                            return added;
                     }
                 }
             }
         }
 
-        auto actionsAdded = chatBubbleManager_->add_chat_actions(std::move(*chatActions));
-        if (!actionsAdded)
-            return std::unexpected(std::move(actionsAdded.error()));
-        auto bubblesUpdated = chatBubbleManager_->update(dt, worldClient);
-        if (!bubblesUpdated)
-            return std::unexpected(std::move(bubblesUpdated.error()));
+        if (auto actionsAdded = chatBubbleManager_->add_chat_actions(std::move(*chatActions));
+            !actionsAdded)
+            return actionsAdded;
+        if (auto bubblesUpdated = chatBubbleManager_->update(dt, worldClient); !bubblesUpdated)
+            return bubblesUpdated;
     }
 
     if (auto container = client_->world_client()->get<ContainerEntity>(
@@ -2053,9 +2034,8 @@ std::expected<void, StarException> MainInterface::update(float dt) {
         if (!reachable)
             return std::unexpected(std::move(reachable.error()));
         if (!*reachable || !container->is_interactive()) {
-            auto closed = containerInteractor_->close_container();
-            if (!closed)
-                return std::unexpected(std::move(closed.error()));
+            if (auto closed = containerInteractor_->close_container(); !closed)
+                return closed;
         }
     }
 
@@ -2069,15 +2049,15 @@ MainInterface::render_in_world_elements(PresentationContext presentation) {
     if (disableHud_)
         return {};
     if (auto cleared = context().clear_text_style(); !cleared)
-        return std::unexpected(std::move(cleared.error()));
+        return cleared;
     auto world = client_->world_client();
     if (!world)
         return {};
     auto const& camera = worldPainter_->camera();
     if (auto rendered = questIndicatorPainter_->render(*world, camera, presentation); !rendered)
-        return std::unexpected(std::move(rendered.error()));
+        return rendered;
     if (auto rendered = nameplatePainter_->render(*world, camera, presentation); !rendered)
-        return std::unexpected(std::move(rendered.error()));
+        return rendered;
     return chatBubbleManager_->render(*world, camera, presentation);
 }
 
@@ -2085,20 +2065,20 @@ std::expected<void, StarException> MainInterface::render() {
     if (disableHud_)
         return {};
     if (auto cleared = context().clear_text_style(); !cleared)
-        return std::unexpected(std::move(cleared.error()));
+        return cleared;
     if (auto result = paneManager_.render_layers(PaneLayer::Background, PaneLayer::Background);
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = render_debug_(); !result)
-        return std::unexpected(std::move(result.error()));
-    auto canvases = visit_interface_canvases(context(), canvases_,
-                                             [](CanvasWidget& canvas, RectI const& screenRect) {
-                                                 return canvas.render(screenRect);
-                                             });
-    if (!canvases)
+        return result;
+    if (auto canvases = visit_interface_canvases(context(), canvases_,
+                                                 [](CanvasWidget& canvas, RectI const& screenRect) {
+                                                     return canvas.render(screenRect);
+                                                 });
+        !canvases)
         return canvases;
     if (auto rendered = render_windows_(); !rendered)
-        return std::unexpected(std::move(rendered.error()));
+        return rendered;
     return render_cursor_();
 }
 
@@ -2191,8 +2171,8 @@ std::expected<void, StarException> MainInterface::warp_to(WarpAction const& warp
     if (client_->beam_up_rule() == BeamUpRule::AnywhereWithWarning) {
         if (confirmationDialog_->is_displayed())
             confirmationDialog_->dismiss();
-        auto displayed = paneManager_.display_registered_pane(MainInterfacePanes::Confirmation);
-        if (!displayed)
+        if (auto displayed = paneManager_.display_registered_pane(MainInterfacePanes::Confirmation);
+            !displayed)
             return std::unexpected(std::move(displayed.error()));
         return confirmationDialog_->display_confirmation(
             "/interface/windowconfig/beamupconfirmation.config",
@@ -2218,7 +2198,7 @@ MainInterface::fetch_canvas(String const& canvasName, bool ignoreInterfaceScale)
     } else {
         auto created = CanvasWidget::create(context());
         if (!created)
-            return std::unexpected(std::move(created.error()));
+            return created;
         canvas = std::move(*created);
         canvas->set_position(Vec2I());
         canvases_.emplace(canvasName, canvas);
@@ -2268,11 +2248,11 @@ std::expected<void, StarException> MainInterface::prepare_player_reload() {
         }
     }
     if (auto closed = containerInteractor_->close_container(); !closed)
-        return std::unexpected(std::move(closed.error()));
+        return closed;
     containerPane_.reset();
 
     if (auto taken = take_script_panes_(); !taken)
-        return std::unexpected(std::move(taken.error()));
+        return taken;
     for (auto const& pane :
          std::array<std::shared_ptr<Pane>, 2>{merchantWindow_, craftingWindow_}) {
         if (pane) {
@@ -2314,17 +2294,17 @@ std::expected<void, StarException> MainInterface::finish_player_reload(bool rese
     if (!resetInterfaces)
         return inventoryWindow_->clear_changed_slots();
     if (auto bound = bind_player_panes_(); !bound)
-        return std::unexpected(std::move(bound.error()));
+        return bound;
     if (playerReplaced) {
         // Multi-character focus changes are delivered at the logical update
         // boundary. Keep session panes, but invalidate their old player capabilities.
         if (auto synchronized = synchronize_ui_session_(); !synchronized)
-            return std::unexpected(std::move(synchronized.error()));
+            return synchronized;
     } else {
         // Legacy /swap can run inside the managed UI's Lua callback. Its next
         // synchronization detects the UUID change without uninitializing live Lua.
         if (auto revived = revive_script_panes_(); !revived)
-            return std::unexpected(std::move(revived.error()));
+            return revived;
         if (reloadInventoryPosition_ && !paneManager_.is_displayed(inventoryWindow_)) {
             if (auto displayed =
                     paneManager_.display_registered_pane(MainInterfacePanes::Inventory);
@@ -2357,7 +2337,7 @@ std::expected<void, StarException> MainInterface::take_script_panes_() {
         }
         interactionScriptPanes_.remove(script->source_entity_id());
         if (auto dismissed = paneManager_.dismiss_pane(script); !dismissed)
-            return std::unexpected(std::move(dismissed.error()));
+            return dismissed;
     }
     interactionScriptPanes_.clear();
     return {};
@@ -2375,11 +2355,11 @@ std::expected<void, StarException> MainInterface::revive_script_panes_() {
             pane = std::move(*created);
         }
         if (auto displayed = display_script_pane_(pane, info.sourceEntityId); !displayed)
-            return std::unexpected(std::move(displayed.error()));
+            return displayed;
         // displayed() shows the pane before running its script hooks.
         if (!info.visible && pane->visibility()) {
             if (auto hidden = pane->hide(); !hidden)
-                return std::unexpected(std::move(hidden.error()));
+                return hidden;
         }
         pane->set_position(info.position);
     }
@@ -2412,7 +2392,7 @@ std::expected<void, StarException> MainInterface::render_debug_() {
             if (auto r = context().set_text_style(config_->debugTextStyle); !r)
                 return std::unexpected(std::move(r.error()));
             if (auto r = context().set_line_spacing(0.5f); !r)
-                return std::unexpected(std::move(r.error()));
+                return r;
             auto& logMap = context().root().log_map();
             auto logMapValues =
                 std::exchange(debugMapClearDue_, false) ? logMap.drain() : logMap.snapshot();
@@ -2464,45 +2444,45 @@ std::expected<void, StarException> MainInterface::render_debug_() {
                             TILE_PIXELS +
                         begin;
             if (auto r = context().draw_line(begin, end, line.color, 1); !r)
-                return std::unexpected(std::move(r.error()));
+                return r;
         }
         for (auto const& line :
              context().root().spatial_logger().get_lines("screen", clearSpatial)) {
             if (auto r = context().draw_line(Vec2F(line.begin), Vec2F(line.end), line.color, 1); !r)
-                return std::unexpected(std::move(r.error()));
+                return r;
         }
         auto drawPoint = [&](Vec2F position,
                              Vec4B const& color) -> std::expected<void, StarException> {
             if (auto r = context().draw_line(position + Vec2F(-2, -2), position + Vec2F(-2, 2),
                                              color, 1);
                 !r)
-                return std::unexpected(std::move(r.error()));
+                return r;
             if (auto r =
                     context().draw_line(position + Vec2F(-2, 2), position + Vec2F(2, 2), color, 1);
                 !r)
-                return std::unexpected(std::move(r.error()));
+                return r;
             if (auto r =
                     context().draw_line(position + Vec2F(2, 2), position + Vec2F(2, -2), color, 1);
                 !r)
-                return std::unexpected(std::move(r.error()));
+                return r;
             return context().draw_line(position + Vec2F(2, -2), position + Vec2F(-2, -2), color, 1);
         };
         for (auto const& point :
              context().root().spatial_logger().get_points("world", clearSpatial)) {
             if (auto r = drawPoint(camera.world_to_screen(point.position), point.color); !r)
-                return std::unexpected(std::move(r.error()));
+                return r;
         }
         for (auto const& point :
              context().root().spatial_logger().get_points("screen", clearSpatial)) {
             if (auto r = drawPoint(point.position, point.color); !r)
-                return std::unexpected(std::move(r.error()));
+                return r;
         }
         if (auto r = context().set_text_style(config_->debugTextStyle); !r)
             return std::unexpected(std::move(r.error()));
         for (auto const& logText :
              context().root().spatial_logger().get_text("world", clearSpatial)) {
             if (auto r = context().set_font_color(logText.color); !r)
-                return std::unexpected(std::move(r.error()));
+                return r;
             if (auto r =
                     context().render_text(logText.text, camera.world_to_screen(logText.position));
                 !r)
@@ -2511,7 +2491,7 @@ std::expected<void, StarException> MainInterface::render_debug_() {
         for (auto const& logText :
              context().root().spatial_logger().get_text("screen", clearSpatial)) {
             if (auto r = context().set_font_color(logText.color); !r)
-                return std::unexpected(std::move(r.error()));
+                return r;
             if (auto r = context().render_text(logText.text, logText.position); !r)
                 return std::unexpected(std::move(r.error()));
         }
@@ -2594,7 +2574,7 @@ std::expected<void, StarException> MainInterface::render_cursor_() {
         return std::unexpected(std::move(hardwareCursor.error()));
     if (!*hardwareCursor) {
         if (auto r = context().draw_drawable(*cursorDrawable, cursorPos, cursorScale); !r)
-            return std::unexpected(std::move(r.error()));
+            return r;
     }
     cursorItem_->set_position(Vec2I::round(cursorScreenPos_ / interface_scale_() +
                                            Vec2F(config_->inventoryItemMouseOffset)));
@@ -2656,32 +2636,32 @@ MainInterface::display_script_pane_(std::shared_ptr<ScriptPane>& scriptPane,
         auto gap = adjacent_gap(context());
         if (!gap)
             return std::unexpected(std::move(gap.error()));
-        auto displayed =
-            paneManager_.display_pane(layer, scriptPane,
-                                      [this, close = *close](std::shared_ptr<Pane> const&)
-                                          -> std::expected<void, StarException> {
-                                          if (close) {
-                                              auto dismissed = paneManager_.dismiss_registered_pane(
-                                                  MainInterfacePanes::Inventory);
-                                              if (!dismissed)
-                                                  return std::unexpected(
-                                                      std::move(dismissed.error()));
-                                          }
-                                          return {};
-                                      });
-        if (!displayed)
-            return std::unexpected(std::move(displayed.error()));
-        auto inventoryDisplayed =
-            paneManager_.display_registered_pane(MainInterfacePanes::Inventory);
-        if (!inventoryDisplayed)
+        if (auto displayed =
+                paneManager_.display_pane(layer, scriptPane,
+                                          [this, close = *close](std::shared_ptr<Pane> const&)
+                                              -> std::expected<void, StarException> {
+                                              if (close) {
+                                                  if (auto dismissed =
+                                                          paneManager_.dismiss_registered_pane(
+                                                              MainInterfacePanes::Inventory);
+                                                      !dismissed)
+                                                      return std::unexpected(
+                                                          std::move(dismissed.error()));
+                                              }
+                                              return {};
+                                          });
+            !displayed)
+            return displayed;
+        if (auto inventoryDisplayed =
+                paneManager_.display_registered_pane(MainInterfacePanes::Inventory);
+            !inventoryDisplayed)
             return std::unexpected(std::move(inventoryDisplayed.error()));
         if (auto positioned = paneManager_.bring_pane_adjacent(inventoryWindow_, scriptPane, *gap);
             !positioned)
-            return std::unexpected(std::move(positioned.error()));
+            return positioned;
     } else {
-        auto displayed = paneManager_.display_pane(layer, scriptPane);
-        if (!displayed)
-            return std::unexpected(std::move(displayed.error()));
+        if (auto displayed = paneManager_.display_pane(layer, scriptPane); !displayed)
+            return displayed;
     }
     return {};
 }

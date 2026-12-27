@@ -61,9 +61,7 @@ std::expected<void, StarException> PlantDrop::initialize_net_elements_(Root& roo
     if (!controller)
         return std::unexpected(std::move(controller.error()));
     movementController_ = std::move(*controller);
-    if (auto added = netGroup_.add_net_element(*movementController_); !added)
-        return added;
-    return netGroup_.add_net_element(spawnedDrops_);
+    return netGroup_.add_net_elements({*movementController_, spawnedDrops_});
 }
 
 std::expected<std::shared_ptr<PlantDrop>, StarException>
@@ -180,21 +178,21 @@ std::expected<void, StarException> PlantDrop::initialize_(ByteArray const& netSt
         return read;
     if (auto read = stream.read(rotationRate_); !read)
         return read;
-    auto pieces =
-        stream.read_container(pieces_,
-                              [](DataStream& stream,
-                                 PlantDropPiece& piece) -> std::expected<void, StarException> {
-                                  if (auto read = stream.read(piece.image); !read)
-                                      return read;
-                                  if (auto read = stream.read(piece.offset[0]); !read)
-                                      return read;
-                                  if (auto read = stream.read(piece.offset[1]); !read)
-                                      return read;
-                                  if (auto read = stream.read(piece.flip); !read)
-                                      return read;
-                                  return stream.read(piece.kind);
-                              });
-    if (!pieces)
+    if (auto pieces =
+            stream.read_container(pieces_,
+                                  [](DataStream& stream,
+                                     PlantDropPiece& piece) -> std::expected<void, StarException> {
+                                      if (auto read = stream.read(piece.image); !read)
+                                          return read;
+                                      if (auto read = stream.read(piece.offset[0]); !read)
+                                          return read;
+                                      if (auto read = stream.read(piece.offset[1]); !read)
+                                          return read;
+                                      if (auto read = stream.read(piece.flip); !read)
+                                          return read;
+                                      return stream.read(piece.kind);
+                                  });
+        !pieces)
         return pieces;
     if (auto read = stream.read(stemConfig_); !read)
         return read;
@@ -217,21 +215,21 @@ std::expected<ByteArray, StarException> PlantDrop::net_store(NetCompatibilityRul
         return std::unexpected(std::move(written.error()));
     if (auto written = stream.write(rotationRate_); !written)
         return std::unexpected(std::move(written.error()));
-    auto pieces =
-        stream.write_container(pieces_,
-                               [](DataStream& stream, PlantDropPiece const& piece)
-                                   -> std::expected<void, StarException> {
-                                   if (auto written = stream.write(piece.image); !written)
-                                       return written;
-                                   if (auto written = stream.write(piece.offset[0]); !written)
-                                       return written;
-                                   if (auto written = stream.write(piece.offset[1]); !written)
-                                       return written;
-                                   if (auto written = stream.write(piece.flip); !written)
-                                       return written;
-                                   return stream.write(piece.kind);
-                               });
-    if (!pieces)
+    if (auto pieces =
+            stream.write_container(pieces_,
+                                   [](DataStream& stream, PlantDropPiece const& piece)
+                                       -> std::expected<void, StarException> {
+                                       if (auto written = stream.write(piece.image); !written)
+                                           return written;
+                                       if (auto written = stream.write(piece.offset[0]); !written)
+                                           return written;
+                                       if (auto written = stream.write(piece.offset[1]); !written)
+                                           return written;
+                                       if (auto written = stream.write(piece.flip); !written)
+                                           return written;
+                                       return stream.write(piece.kind);
+                                   });
+        !pieces)
         return std::unexpected(std::move(pieces.error()));
     if (auto written = stream.write(stemConfig_); !written)
         return std::unexpected(std::move(written.error()));
@@ -485,9 +483,10 @@ std::expected<void, StarException> PlantDrop::update(float dt, std::uint64_t) {
 std::expected<PlantDrop::ParticleBurst, StarException>
 PlantDrop::prepare_particles_(PlantDropPiece const& piece, Json const& config, String const& mode) {
     auto skip = [&](StarException error) -> std::expected<ParticleBurst, StarException> {
-        auto recovered = recover_event_error<PlantException>(
-            root().logger(), "Preparing plant drop particles", std::move(error));
-        if (!recovered)
+        if (auto recovered = recover_event_error<PlantException>(root().logger(),
+                                                                 "Preparing plant drop particles",
+                                                                 std::move(error));
+            !recovered)
             return std::unexpected(std::move(recovered.error()));
         return ParticleBurst{};
     };
@@ -590,9 +589,10 @@ std::expected<void, StarException> PlantDrop::submit_particles_(RenderCallback& 
             }
             auto particle = database->particle(*particles.sampledConfig);
             if (!particle) {
-                auto recovered = recover_event_error(root().logger(), "Creating plant drop particle",
-                                                     std::move(particle.error()));
-                if (!recovered)
+                if (auto recovered =
+                        recover_event_error(root().logger(), "Creating plant drop particle",
+                                            std::move(particle.error()));
+                    !recovered)
                     return recovered;
                 if (particles.options->size() == 1) {
                     particles.remaining = 0;
@@ -625,9 +625,9 @@ std::expected<bool, StarException> PlantDrop::submit_render_burst_(RenderCallbac
     for (; burst.soundIndex < 2; ++burst.soundIndex) {
         if (!burst.pendingAudio) {
             auto const& config = burst.soundIndex == 0 ? stemConfig_ : foliageConfig_;
-            auto prepared = Plant::prepare_sound_(root(), config, mode, burst.selectedSound,
-                                                  burst.pendingAudio);
-            if (!prepared)
+            if (auto prepared = Plant::prepare_sound_(root(), config, mode, burst.selectedSound,
+                                                      burst.pendingAudio);
+                !prepared)
                 return std::unexpected(std::move(prepared.error()));
             if (burst.pendingAudio)
                 burst.pendingAudio->set_position(collision_rect_(burst.rotation).center() +

@@ -230,11 +230,8 @@ std::expected<void, StarException> CharCreationPane::init_(
     auto assets = binding.snapshot().get<Assets>();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    auto speciesConfig =
-        (*assets)->json("/interface/windowconfig/charcreation.config:speciesOrdering");
-    if (!speciesConfig)
-        return std::unexpected(std::move(speciesConfig.error()));
-    auto speciesList = speciesConfig->as<StringList>();
+    auto speciesList = (*assets)->json_as<StringList>(
+        "/interface/windowconfig/charcreation.config:speciesOrdering");
     if (!speciesList)
         return std::unexpected(std::move(speciesList.error()));
     speciesList_ = std::move(*speciesList);
@@ -263,11 +260,11 @@ std::expected<void, StarException> CharCreationPane::init_(
                                     if ((*skipIntro)->is_checked())
                                         previewPlayer_->log().set_intro_complete(true);
                                     if (auto result = requestCloseFunc(previewPlayer_); !result)
-                                        return std::unexpected(std::move(result.error()));
+                                        return result;
                                     if (auto result = create_player_(); !result)
-                                        return std::unexpected(std::move(result.error()));
+                                        return result;
                                     if (auto result = randomize(); !result)
-                                        return std::unexpected(std::move(result.error()));
+                                        return result;
                                     return randomize_name();
                                 });
     for (auto const& [callback, member, increment, clothing] :
@@ -327,7 +324,7 @@ std::expected<void, StarException> CharCreationPane::init_(
                                     if (choice < speciesList_.size() && choice != speciesChoice_) {
                                         speciesChoice_ = choice;
                                         if (auto result = randomize(); !result)
-                                            return std::unexpected(std::move(result.error()));
+                                            return result;
                                         return randomize_name();
                                     }
                                     return {};
@@ -354,15 +351,15 @@ std::expected<void, StarException> CharCreationPane::init_(
     if (!layout)
         return std::unexpected(std::move(layout.error()));
     if (auto result = guiReader.construct(*layout, *this); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = create_player_(); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     RandomSource random(context().root().random().next_u64());
     speciesChoice_ = random.next_u32() % speciesList_.size();
     genderChoice_ = random.next_u32();
     modeChoice_ = 1;
     if (auto result = randomize(); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     return randomize_name();
 }
 
@@ -403,7 +400,7 @@ std::expected<void, StarException> CharCreationPane::randomize() {
 
 std::expected<void, StarException> CharCreationPane::tick(float dt) {
     if (auto result = Pane::tick(dt); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (!active() || !previewPlayer_)
         return {};
     return previewPlayer_->animate_portrait(dt);
@@ -497,28 +494,28 @@ std::expected<void, StarException> CharCreationPane::changed_() {
         if (!label)
             return std::unexpected(std::move(label.error()));
         if (auto result = setRequiredLabel(name, label->get()); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     auto altyLabel = labels.at(4);
     if (!altyLabel)
         return std::unexpected(std::move(altyLabel.error()));
     if (!altyLabel->get().empty()) {
         if (auto result = setRequiredLabel("labelAlty", altyLabel->get()); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     for (std::string_view name : {std::string_view("labelAlty"), std::string_view("alty")}) {
         auto child = require_child(name);
         if (!child)
             return std::unexpected(std::move(child.error()));
         if (auto result = (*child)->set_visibility(!altyLabel->get().empty()); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     auto speciesButton = fetch_child<ButtonWidget>(Star::format("species.{}", speciesChoice_));
     if (!speciesButton)
         return std::unexpected(std::move(speciesButton.error()));
     if (*speciesButton) {
         if (auto result = (*speciesButton)->check(); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     auto genderButton = fetch_child<ButtonWidget>(Star::format("gender.{}", genderIndex));
     if (!genderButton)
@@ -536,12 +533,12 @@ std::expected<void, StarException> CharCreationPane::changed_() {
     if (!modeButton)
         return std::unexpected(std::move(modeButton.error()));
     if (auto result = (*modeButton)->check(); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     auto description = (*modeButton)->data().get<String>("description", "fail");
     if (!description)
         return std::unexpected(std::move(description.error()));
     if (auto result = setRequiredLabel("labelMode", *description); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     for (std::size_t i = 0; i < genderOptions.size(); ++i) {
         auto button = fetch_child<ButtonWidget>(Star::format("gender.{}", i));
         if (!button)
@@ -578,15 +575,15 @@ std::expected<void, StarException> CharCreationPane::changed_() {
     if (!results)
         return std::unexpected(std::move(results.error()));
     if (auto result = previewPlayer_->set_mode_type(static_cast<PlayerMode>(modeChoice_)); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             previewPlayer_->set_humanoid_parameters(std::move(results->humanoidParameters));
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = previewPlayer_->set_identity(std::move(results->identity)); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = previewPlayer_->refresh_humanoid_parameters(); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     auto itemDatabase = content.get<ItemDatabase>();
     if (!itemDatabase)
         return std::unexpected(std::move(itemDatabase.error()));
@@ -609,7 +606,7 @@ std::expected<void, StarException> CharCreationPane::changed_() {
         }
     }
     if (auto result = previewPlayer_->refresh_equipment(); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = previewPlayer_->finalize_creation(); !result)
         return result;
     // The same mode can now have different bounds after a species or outfit change.
@@ -641,7 +638,7 @@ CharCreationPane::create_tooltip(Vec2I const& screenPosition) {
                 return std::unexpected(std::move(definition.error()));
             auto tooltip = Pane::create(context());
             if (!tooltip)
-                return std::unexpected(std::move(tooltip.error()));
+                return tooltip;
             (*tooltip)->remove_all_children();
             GuiReader reader(context());
             auto assets = binding.snapshot().get<Assets>();

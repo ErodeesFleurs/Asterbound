@@ -228,7 +228,7 @@ std::expected<void, StarException> GraphicsMenu::apply_live_setting_(String cons
     if (!config)
         return std::unexpected(std::move(config.error()));
     if (auto result = (*config)->set(key, value); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     return sync_gui_();
 }
 
@@ -406,7 +406,7 @@ std::expected<void, StarException> GraphicsMenu::init_(std::shared_ptr<UniverseC
                                      return std::unexpected(std::move(config.error()));
                                  if (auto result = (*config)->set("hardwareCursor", checked);
                                      !result)
-                                     return std::unexpected(std::move(result.error()));
+                                     return result;
                                  context().application_controller()->set_cursor_hardware(checked);
                                  return {};
                              });
@@ -419,17 +419,17 @@ std::expected<void, StarException> GraphicsMenu::init_(std::shared_ptr<UniverseC
     auto config =
         (*assets)->read_json("/interface/windowconfig/graphicsmenu.config",
                              [&](Json const& document) -> std::expected<Json, StarException> {
-                                 auto fields =
-                                     json_fields::read_fields(document,
-                                                              required("paneLayout", layout),
-                                                              required("interfaceScaleList",
-                                                                       interfaceScaleList_),
-                                                              required("zoomList", zoomList_),
-                                                              required("cameraSpeedList",
-                                                                       cameraSpeedList_),
-                                                              required("renderFpsList",
-                                                                       renderFpsJson));
-                                 if (!fields)
+                                 if (auto fields =
+                                         json_fields::read_fields(document,
+                                                                  required("paneLayout", layout),
+                                                                  required("interfaceScaleList",
+                                                                           interfaceScaleList_),
+                                                                  required("zoomList", zoomList_),
+                                                                  required("cameraSpeedList",
+                                                                           cameraSpeedList_),
+                                                                  required("renderFpsList",
+                                                                           renderFpsJson));
+                                     !fields)
                                      return std::unexpected(std::move(fields.error()));
                                  return document;
                              });
@@ -451,7 +451,7 @@ std::expected<void, StarException> GraphicsMenu::init_(std::shared_ptr<UniverseC
     if (interfaceScaleList_.empty() || zoomList_.empty() || cameraSpeedList_.empty())
         return std::unexpected(GuiException("Graphics menu slider value lists must not be empty"));
     if (auto result = reader.construct(layout, *this); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     for (auto const& [name, count] :
          {std::pair{std::string_view("interfaceScaleSlider"), interfaceScaleList_.size()},
           std::pair{std::string_view("zoomSlider"), zoomList_.size()},
@@ -460,12 +460,12 @@ std::expected<void, StarException> GraphicsMenu::init_(std::shared_ptr<UniverseC
         if (!slider)
             return std::unexpected(std::move(slider.error()));
         if (auto result = (*slider)->set_range(0, count - 1, 1); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     if (auto result = init_config_(); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = sync_gui_(); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     auto shadersPath =
         config->get<String>("shadersPanePath", "/interface/asterbound/shaders/shaders.config");
     if (!shadersPath)
@@ -482,9 +482,9 @@ std::expected<void, StarException> GraphicsMenu::init_(std::shared_ptr<UniverseC
 
 std::expected<void, StarException> GraphicsMenu::show() {
     if (auto result = Pane::show(); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = init_config_(); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     return sync_gui_();
 }
 
@@ -585,7 +585,7 @@ std::expected<void, StarException> GraphicsMenu::init_config_() {
     if (!slider)
         return std::unexpected(std::move(slider.error()));
     if (auto result = (*slider)->set_range(0, renderFpsList_.size() - 1, 1); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     Json localConfig(localChanges_);
     renderExposureList_.clear();
     for (int step = -20; step <= 20; ++step)
@@ -612,24 +612,21 @@ std::expected<void, StarException> GraphicsMenu::init_config_() {
         if (!control)
             return std::unexpected(std::move(control.error()));
         if (auto result = (*control)->set_range(0, list.size() - 1, 1); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     auto modeSlider = require_child<SliderBarWidget>("renderOutputSlider");
     if (!modeSlider)
         return std::unexpected(std::move(modeSlider.error()));
     if (auto result = (*modeSlider)->set_range(0, 2, 1); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     auto status = require_child<LabelWidget>("renderOutputStatusLabel");
     if (!status)
         return std::unexpected(std::move(status.error()));
     auto const& notice = preferences.outputNotice;
-    if (auto result = (*status)->set_text(
-            notice.empty() ? String("Legacy keeps original colors. SDR/HDR10 require Vulkan. HDR10 "
-                                    "needs an HDR-enabled display.")
-                           : Star::format("^red;{}^reset;", notice));
-        !result)
-        return std::unexpected(std::move(result.error()));
-    return {};
+    return (*status)->set_text(
+        notice.empty() ? String("Legacy keeps original colors. SDR/HDR10 require Vulkan. HDR10 "
+                                "needs an HDR-enabled display.")
+                       : Star::format("^red;{}^reset;", notice));
 }
 
 std::expected<void, StarException> GraphicsMenu::sync_gui_() {
@@ -652,11 +649,11 @@ std::expected<void, StarException> GraphicsMenu::sync_gui_() {
         return std::unexpected(std::move(resSlider.error()));
     auto resIt = std::ranges::find(resList_, *resolution);
     if (auto result = (*resSlider)->set_val(resIt - resList_.begin(), false); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = setRequiredLabel("resValueLabel", resList_.empty() ? String("Unavailable")
                                        : Star::format("{}x{}", (*resolution)[0], (*resolution)[1]));
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
 
     auto scaleSetting = localChanges_.get("interfaceScale");
     if (!scaleSetting)
@@ -679,12 +676,12 @@ std::expected<void, StarException> GraphicsMenu::sync_gui_() {
     if (auto result =
             updateFloatSlider("interfaceScaleSlider", interfaceScaleList_, interfaceScale);
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             setRequiredLabel("interfaceScaleValueLabel",
                              interfaceScale != 0 ? Star::to_string(interfaceScale) : "AUTO");
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     auto zoomSetting = localChanges_.get("zoomLevel");
     if (!zoomSetting)
         return std::unexpected(std::move(zoomSetting.error()));
@@ -692,9 +689,9 @@ std::expected<void, StarException> GraphicsMenu::sync_gui_() {
     if (!zoom)
         return std::unexpected(std::move(zoom.error()));
     if (auto result = updateFloatSlider("zoomSlider", zoomList_, *zoom); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = setRequiredLabel("zoomValueLabel", Star::format("{}x", *zoom)); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     auto speedSetting = localChanges_.get("cameraSpeedFactor");
     if (!speedSetting)
         return std::unexpected(std::move(speedSetting.error()));
@@ -702,10 +699,10 @@ std::expected<void, StarException> GraphicsMenu::sync_gui_() {
     if (!speed)
         return std::unexpected(std::move(speed.error()));
     if (auto result = updateFloatSlider("cameraSpeedSlider", cameraSpeedList_, *speed); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = setRequiredLabel("cameraSpeedValueLabel", Star::format("{}x", *speed));
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     auto fpsSetting = localChanges_.get("renderFpsLimit");
     if (!fpsSetting)
         return std::unexpected(std::move(fpsSetting.error()));
@@ -717,11 +714,11 @@ std::expected<void, StarException> GraphicsMenu::sync_gui_() {
         return std::unexpected(std::move(fpsSlider.error()));
     auto fpsIt = std::lower_bound(renderFpsList_.begin(), renderFpsList_.end(), *fps);
     if (auto result = (*fpsSlider)->set_val(fpsIt - renderFpsList_.begin(), false); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = setRequiredLabel("renderFpsValueLabel",
                                        *fps == 0 ? "UNLIMITED" : Star::to_string(*fps));
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     auto modeName = localConfig.get<String>("renderOutput");
     if (!modeName)
         return std::unexpected(std::move(modeName.error()));
@@ -732,12 +729,12 @@ std::expected<void, StarException> GraphicsMenu::sync_gui_() {
     if (!modeSlider)
         return std::unexpected(std::move(modeSlider.error()));
     if (auto result = (*modeSlider)->set_val(static_cast<unsigned>(*mode), false); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     constexpr std::array<std::string_view, 3> MODE_LABELS{"LEGACY", "SDR (LINEAR)", "HDR10"};
     if (auto result = setRequiredLabel("renderOutputValueLabel",
                                        String(MODE_LABELS.at(static_cast<unsigned>(*mode))));
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     for (auto const& [name, key, values, unit] :
          {std::tuple{std::string_view("renderExposure"), std::string_view("renderExposure"),
                      std::cref(renderExposureList_), std::string_view(" EV")},
@@ -754,11 +751,11 @@ std::expected<void, StarException> GraphicsMenu::sync_gui_() {
             return std::unexpected(std::move(control.error()));
         auto position = std::lower_bound(list.begin(), list.end(), *value);
         if (auto result = (*control)->set_val(position - list.begin(), false); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         if (auto result =
                 setRequiredLabel(String(name) + "ValueLabel", Star::format("{}{}", *value, unit));
             !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     for (auto const& [name, key] :
          {std::pair{std::string_view("speechBubbleCheckbox"), std::string_view("speechBubbles")},
@@ -816,7 +813,7 @@ std::expected<void, StarException> GraphicsMenu::sync_gui_() {
     constexpr std::array<std::string_view, 3> LABELS{"SHADOW: LOW", "SHADOW: MED", "SHADOW: HIGH"};
     if (auto result = setRequiredLabel("terrainShadowQualityLabel", String(LABELS.at(*quality)));
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     for (auto const& [name, key] :
          {std::pair{std::string_view("multiTextureCheckbox"),
                     std::string_view("useMultiTexturing")},
@@ -862,18 +859,18 @@ std::expected<void, StarException> GraphicsMenu::apply_() {
     // previous working mode and configuration available for another selection.
     if (auto result = context().render_preferences().apply_output(renderer->get(), *output);
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     context().render_preferences().outputNotice.clear();
     for (auto const& [key, value] : localChanges_) {
         // Only publish window settings after SDL has confirmed the transition.
         if (key == "fullscreen" || key == "borderless" || key == "fullscreenResolution")
             continue;
         if (auto result = (*configuration)->set(key, value); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     auto controller = context().application_controller();
     if (auto result = controller->set_v_sync_enabled(*vsync); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     controller->set_target_render_rate(static_cast<float>(*fps));
     return {};
 }

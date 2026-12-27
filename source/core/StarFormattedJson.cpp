@@ -43,8 +43,7 @@ public:
     Builder& operator=(Builder const&) = delete;
 
     std::expected<void, StarException> append(JsonElement elem) {
-        auto indexed = index_(elem, result_.elements_.size());
-        if (!indexed)
+        if (auto indexed = index_(elem, result_.elements_.size()); !indexed)
             return indexed;
         result_.elements_.push_back(std::move(elem));
         return {};
@@ -62,8 +61,7 @@ public:
         Builder builder(object, values);
         builder.result_.elements_ = std::move(elements);
         for (std::size_t loc = 0; loc < builder.result_.elements_.size(); ++loc) {
-            auto indexed = builder.index_(builder.result_.elements_[loc], loc);
-            if (!indexed)
+            if (auto indexed = builder.index_(builder.result_.elements_[loc], loc); !indexed)
                 return std::unexpected(std::move(indexed.error()));
         }
         return builder.finish();
@@ -226,8 +224,7 @@ std::expected<FormattedJson, StarException> FormattedJson::create(Json const& js
                 auto text = value.string_ref();
                 if (!text)
                     return std::unexpected(std::move(text.error()));
-                auto valid = utf8_length(text->get().utf8());
-                if (!valid)
+                if (auto valid = utf8_length(text->get().utf8()); !valid)
                     return std::unexpected(std::move(valid.error()));
             }
             if (nested && value.is_type(Json::Type::Float)) {
@@ -238,8 +235,8 @@ std::expected<FormattedJson, StarException> FormattedJson::create(Json const& js
                     // Keep the builder's existing rejection of unparseable numeric text
                     // when converting a container, without formatting ordinary numbers.
                     FormattedJsonBuilderStream stream;
-                    auto written = JsonStreamer<Json>::to_json_stream(value, stream, false);
-                    if (!written)
+                    if (auto written = JsonStreamer<Json>::to_json_stream(value, stream, false);
+                        !written)
                         return std::unexpected(std::move(written.error()));
                 }
             }
@@ -250,8 +247,7 @@ std::expected<FormattedJson, StarException> FormattedJson::create(Json const& js
         auto appendValue = [&](Builder& builder, Json const& child,
                                bool first) -> std::expected<void, StarException> {
             if (!first) {
-                auto comma = builder.append(CommaElement{});
-                if (!comma)
+                if (auto comma = builder.append(CommaElement{}); !comma)
                     return comma;
             }
             auto formatted = self(self, child, true);
@@ -269,21 +265,16 @@ std::expected<FormattedJson, StarException> FormattedJson::create(Json const& js
             Builder builder(true, size, size * 4, std::cref(value));
             for (auto const& [key, child] : members) {
                 if (!first) {
-                    auto comma = builder.append(CommaElement{});
-                    if (!comma)
+                    if (auto comma = builder.append(CommaElement{}); !comma)
                         return std::unexpected(std::move(comma.error()));
                 }
-                auto valid = utf8_length(key.utf8());
-                if (!valid)
+                if (auto valid = utf8_length(key.utf8()); !valid)
                     return std::unexpected(std::move(valid.error()));
-                auto added = builder.append(ObjectKeyElement{key});
-                if (!added)
+                if (auto added = builder.append(ObjectKeyElement{key}); !added)
                     return std::unexpected(std::move(added.error()));
-                added = builder.append(ColonElement{});
-                if (!added)
+                if (auto added = builder.append(ColonElement{}); !added)
                     return std::unexpected(std::move(added.error()));
-                added = appendValue(builder, child, true);
-                if (!added)
+                if (auto added = appendValue(builder, child, true); !added)
                     return std::unexpected(std::move(added.error()));
                 first = false;
             }
@@ -296,8 +287,7 @@ std::expected<FormattedJson, StarException> FormattedJson::create(Json const& js
             auto size = elements.size();
             Builder builder(false, size, size * 2, std::cref(value));
             for (auto const& child : elements) {
-                auto added = appendValue(builder, child, first);
-                if (!added)
+                if (auto added = appendValue(builder, child, first); !added)
                     return std::unexpected(std::move(added.error()));
                 first = false;
             }
@@ -313,12 +303,10 @@ FormattedJson::create_array(std::span<FormattedJson const> values) {
     bool first = true;
     for (auto const& value : values) {
         if (!first) {
-            auto comma = builder.append(CommaElement{});
-            if (!comma)
+            if (auto comma = builder.append(CommaElement{}); !comma)
                 return std::unexpected(std::move(comma.error()));
         }
-        auto appended = builder.append(ValueElement{value});
-        if (!appended)
+        if (auto appended = builder.append(ValueElement{value}); !appended)
             return std::unexpected(std::move(appended.error()));
         first = false;
     }
@@ -733,8 +721,7 @@ std::expected<String, StarException> FormattedJson::repr() const {
         return *formatting_;
     std::string result;
     JsonWriter<JsonUtf8StringOutputIterator, true> writer{JsonUtf8StringOutputIterator(result)};
-    auto written = JsonStreamer<FormattedJson>::to_json_stream(*this, writer, false);
-    if (!written)
+    if (auto written = JsonStreamer<FormattedJson>::to_json_stream(*this, writer, false); !written)
         return std::unexpected(std::move(written.error()));
     return String(std::move(result));
 }
@@ -838,8 +825,7 @@ FormattedJsonBuilderStream::object_key(std::span<String::Char const> s) {
 }
 
 std::expected<void, StarException> FormattedJsonBuilderStream::object_key_utf8(std::string_view s) {
-    auto valid = utf8_length(s);
-    if (!valid)
+    if (auto valid = utf8_length(s); !valid)
         return std::unexpected(std::move(valid.error()));
     auto container = current_();
     if (!container)
@@ -875,8 +861,7 @@ FormattedJsonBuilderStream::put_string(std::span<String::Char const> s) {
 }
 
 std::expected<void, StarException> FormattedJsonBuilderStream::put_string_utf8(std::string_view s) {
-    auto valid = utf8_length(s);
-    if (!valid)
+    if (auto valid = utf8_length(s); !valid)
         return std::unexpected(std::move(valid.error()));
     return put_value_(Json(String(s)));
 }
@@ -917,8 +902,7 @@ FormattedJsonBuilderStream::put_whitespace(std::span<String::Char const> s) {
 
 std::expected<void, StarException>
 FormattedJsonBuilderStream::put_whitespace_utf8(std::string_view s) {
-    auto valid = utf8_length(s);
-    if (!valid)
+    if (auto valid = utf8_length(s); !valid)
         return std::unexpected(std::move(valid.error()));
     if (stack_.empty())
         return {};
@@ -998,9 +982,8 @@ JsonStreamer<FormattedJson>::to_json_stream(FormattedJson const& val, JsonStream
         }
         return JsonStreamer<Json>::to_json_stream(val.to_json(), stream, sort);
     }
-    auto begun = object ? stream.begin_object() : stream.begin_array();
-    if (!begun)
-        return std::unexpected(std::move(begun.error()));
+    if (auto begun = object ? stream.begin_object() : stream.begin_array(); !begun)
+        return begun;
     for (auto const& elem : val.elements()) {
         std::expected<void, StarException> written;
         if (std::holds_alternative<ObjectKeyElement>(elem)) {

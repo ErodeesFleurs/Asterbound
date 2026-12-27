@@ -86,32 +86,34 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
         return std::unexpected(std::move(loader.error()));
     auto& rootLoader = *loader;
     rootLoader.set_summary("Generate a WorldTemplate and output the data in it to an image");
-    auto coordinateParameter =
-        rootLoader.add_parameter("coordinate", "coordinate", OptionParser::Optional,
-                                 "coordinate for the celestial world");
-    if (!coordinateParameter)
-        return std::unexpected(std::move(coordinateParameter.error()));
-    auto seedParameter =
-        rootLoader.add_parameter("coordseed", "seed", OptionParser::Optional,
-                                 "seed to use when selecting a random celestial world coordinate");
-    if (!seedParameter)
-        return std::unexpected(std::move(seedParameter.error()));
-    auto sizeParameter = rootLoader.add_parameter("size", "size", OptionParser::Optional,
-                                                  "x,y size of the region to be rendered");
-    if (!sizeParameter)
-        return std::unexpected(std::move(sizeParameter.error()));
-    auto weightingSwitch =
-        rootLoader.add_switch("weighting", "Output instead the region weighting at each point");
-    if (!weightingSwitch)
-        return std::unexpected(std::move(weightingSwitch.error()));
-    auto noiseSwitch =
-        rootLoader.add_switch("weightingblocknoise",
-                              "apply layout block noise before outputting weighting");
-    if (!noiseSwitch)
-        return std::unexpected(std::move(noiseSwitch.error()));
-    auto transitionSwitch = rootLoader.add_switch("transition", "show biome transition regions");
-    if (!transitionSwitch)
-        return std::unexpected(std::move(transitionSwitch.error()));
+    if (auto coordinateParameter =
+            rootLoader.add_parameter("coordinate", "coordinate", OptionParser::Optional,
+                                     "coordinate for the celestial world");
+        !coordinateParameter)
+        return coordinateParameter;
+    if (auto seedParameter =
+            rootLoader
+                .add_parameter("coordseed", "seed", OptionParser::Optional,
+                               "seed to use when selecting a random celestial world coordinate");
+        !seedParameter)
+        return seedParameter;
+    if (auto sizeParameter = rootLoader.add_parameter("size", "size", OptionParser::Optional,
+                                                      "x,y size of the region to be rendered");
+        !sizeParameter)
+        return sizeParameter;
+    if (auto weightingSwitch =
+            rootLoader.add_switch("weighting", "Output instead the region weighting at each point");
+        !weightingSwitch)
+        return weightingSwitch;
+    if (auto noiseSwitch =
+            rootLoader.add_switch("weightingblocknoise",
+                                  "apply layout block noise before outputting weighting");
+        !noiseSwitch)
+        return noiseSwitch;
+    if (auto transitionSwitch =
+            rootLoader.add_switch("transition", "show biome transition regions");
+        !transitionSwitch)
+        return transitionSwitch;
 
     auto initialized = rootLoader.command_init_or_die(argv);
     if (!initialized)
@@ -144,7 +146,7 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
         return std::unexpected(StarException("Could not find world to generate, try again"));
 
     if (auto written = Star::print("Generating world with coordinate {}\n", *coordinate); !written)
-        return std::unexpected(std::move(written.error()));
+        return written;
     auto createdTemplate = WorldTemplate::create(*root, *coordinate, *celestialDatabase);
     if (!createdTemplate)
         return std::unexpected(std::move(createdTemplate.error()));
@@ -175,7 +177,7 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
     if (auto written = Star::print("Generating {} size image for world of type '{}'\n", size,
                                    worldTemplate.world_parameters()->typeName);
         !written)
-        return std::unexpected(std::move(written.error()));
+        return written;
     auto outputImage = std::make_shared<Image>(size, PixelFormat::RGB24);
 
     Color groundColor = Color::rgb(255, 0, 0);
@@ -208,9 +210,8 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
                     color =
                         Color::rgba_f(color.to_rgba_f() + mixColor.to_rgba_f() * weighting.weight);
                 }
-                auto written = outputImage->set(x, y, color.to_rgb());
-                if (!written)
-                    return std::unexpected(std::move(written.error()));
+                if (auto written = outputImage->set(x, y, color.to_rgb()); !written)
+                    return written;
             } else if (drawTransition) {
                 auto block = worldTemplate.block_info(x, y);
                 if (!block)
@@ -219,19 +220,16 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
                 if (is_real_material(blockInfo.foreground)) {
                     Color color = groundColor;
                     color.set_hue(blockInfo.biomeTransition ? 0 : 0.5f);
-                    auto written = outputImage->set(x, y, color.to_rgb());
-                    if (!written)
-                        return std::unexpected(std::move(written.error()));
+                    if (auto written = outputImage->set(x, y, color.to_rgb()); !written)
+                        return written;
                 } else if (is_real_material(blockInfo.background)) {
                     Color color = caveColor;
                     color.set_hue(blockInfo.biomeTransition ? 0 : 0.5f);
-                    auto written = outputImage->set(x, y, color.to_rgb());
-                    if (!written)
-                        return std::unexpected(std::move(written.error()));
+                    if (auto written = outputImage->set(x, y, color.to_rgb()); !written)
+                        return written;
                 } else {
-                    auto written = outputImage->set(x, y, blankColor.to_rgb());
-                    if (!written)
-                        return std::unexpected(std::move(written.error()));
+                    if (auto written = outputImage->set(x, y, blankColor.to_rgb()); !written)
+                        return written;
                 }
             } else {
                 // Image y = 0 is the top, so reverse it for the world tile
@@ -243,20 +241,17 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
                     Color color = groundColor;
                     color.set_hue(static_random_float(blockInfo.foreground));
                     color.set_saturation(static_random_float(blockInfo.foregroundMod));
-                    auto written = outputImage->set(x, y, color.to_rgb());
-                    if (!written)
-                        return std::unexpected(std::move(written.error()));
+                    if (auto written = outputImage->set(x, y, color.to_rgb()); !written)
+                        return written;
                 } else if (is_real_material(blockInfo.background)) {
                     Color color = caveColor;
                     color.set_hue(static_random_float(blockInfo.background));
                     color.set_saturation(static_random_float(blockInfo.backgroundMod));
-                    auto written = outputImage->set(x, y, color.to_rgb());
-                    if (!written)
-                        return std::unexpected(std::move(written.error()));
+                    if (auto written = outputImage->set(x, y, color.to_rgb()); !written)
+                        return written;
                 } else {
-                    auto written = outputImage->set(x, y, blankColor.to_rgb());
-                    if (!written)
-                        return std::unexpected(std::move(written.error()));
+                    if (auto written = outputImage->set(x, y, blankColor.to_rgb()); !written)
+                        return written;
                 }
             }
         }
@@ -264,10 +259,9 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
 
     File outputFile("mapgen.png");
     if (auto opened = outputFile.open(IOMode::Write); !opened)
-        return std::unexpected(std::move(opened.error()));
-    auto written = outputImage->write_png(root->logger(), outputFile);
-    if (!written)
-        return std::unexpected(std::move(written.error()));
+        return opened;
+    if (auto written = outputImage->write_png(root->logger(), outputFile); !written)
+        return written;
     return outputFile.close();
 }
 

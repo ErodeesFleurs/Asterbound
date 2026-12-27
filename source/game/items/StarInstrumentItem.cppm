@@ -142,8 +142,7 @@ namespace Star {
 std::expected<std::shared_ptr<InstrumentItem>, StarException>
 InstrumentItem::create(Root& root, Json const& config, String const& directory, Json const& data) {
     auto item = std::shared_ptr<InstrumentItem>(new InstrumentItem(root));
-    auto initialized = item->initialize(config, directory, data);
-    if (!initialized)
+    if (auto initialized = item->initialize(config, directory, data); !initialized)
         return std::unexpected(std::move(initialized.error()));
     item->activeCooldown_ = 0;
     auto metadata = root.content().get<ImageMetadataDatabase>();
@@ -241,9 +240,8 @@ std::expected<void, StarException> InstrumentItem::update(float, FireMode, bool,
             return std::unexpected(std::move(isActive.error()));
         if (*isActive) {
             activeCooldown_--;
-            auto emitted = itemOwner->get().add_effect_emitters({"music"});
-            if (!emitted)
-                return std::unexpected(std::move(emitted.error()));
+            if (auto emitted = itemOwner->get().add_effect_emitters({"music"}); !emitted)
+                return emitted;
         }
     }
     return itemOwner->get().instrument_equipped(kind_);

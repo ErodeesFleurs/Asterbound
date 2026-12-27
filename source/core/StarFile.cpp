@@ -75,8 +75,7 @@ concept whole_file_buffer =
 template <whole_file_buffer Buffer>
 std::expected<Buffer, StarException> read_file_contents(String const& filename) {
     File file(filename);
-    auto opened = file.open(IOMode::Read);
-    if (!opened)
+    if (auto opened = file.open(IOMode::Read); !opened)
         return std::unexpected(std::move(opened.error()));
 
     auto readAll = [&]() -> std::expected<Buffer, StarException> {
@@ -122,8 +121,7 @@ std::expected<Buffer, StarException> read_file_contents(String const& filename) 
                 if (reservation > offset + amount)
                     buffer.reserve(reservation);
             }
-            auto count = read_file_tail(file, buffer, amount, first);
-            if (!count)
+            if (auto count = read_file_tail(file, buffer, amount, first); !count)
                 return std::unexpected(std::move(count.error()));
             amount = std::clamp(buffer.size(), CHUNK_SIZE, MAXIMUM_CHUNK);
         }
@@ -280,8 +278,7 @@ std::expected<std::unique_ptr<File>, StarException> File::ephemeral_file(RandomS
 std::expected<std::unique_ptr<File>, StarException> File::open(String const& filename,
                                                                IOMode mode) {
     auto file = std::make_unique<File>(filename);
-    auto opened = file->open(mode);
-    if (!opened)
+    if (auto opened = file->open(mode); !opened)
         return std::unexpected(std::move(opened.error()));
     return file;
 }
@@ -310,12 +307,10 @@ std::expected<String, StarException> File::read_file_string(String const& filena
 std::expected<void, StarException> File::write_file(std::span<char const> data,
                                                     String const& filename) {
     File file(filename);
-    auto opened = file.open(IOMode::Write | IOMode::Truncate);
-    if (!opened)
-        return std::unexpected(std::move(opened.error()));
-    auto written = file.write_full(data);
-    if (!written)
-        return std::unexpected(std::move(written.error()));
+    if (auto opened = file.open(IOMode::Write | IOMode::Truncate); !opened)
+        return opened;
+    if (auto written = file.write_full(data); !written)
+        return written;
     return file.close();
 }
 
@@ -366,18 +361,14 @@ std::expected<void, StarException> File::write_file_with_rename(
                 std::_Exit(1);
         }
     });
-    auto written = produce(staging);
-    if (!written)
-        return std::unexpected(std::move(written.error()));
-    auto synced = staging.sync();
-    if (!synced)
-        return std::unexpected(std::move(synced.error()));
-    auto closed = staging.close();
-    if (!closed)
-        return std::unexpected(std::move(closed.error()));
-    auto replaced = rename(newFile, filename);
-    if (!replaced)
-        return std::unexpected(std::move(replaced.error()));
+    if (auto written = produce(staging); !written)
+        return written;
+    if (auto synced = staging.sync(); !synced)
+        return synced;
+    if (auto closed = staging.close(); !closed)
+        return closed;
+    if (auto replaced = rename(newFile, filename); !replaced)
+        return replaced;
     ownsStage = false;
 #ifdef STAR_SYSTEM_FAMILY_WINDOWS
     // Native rename requests write-through; Windows has no directory-fsync equivalent.
@@ -415,8 +406,7 @@ File::backup_file_in_sequence(String const& initialFile, String const& targetFil
         return {};
     };
     for (unsigned index = maximumBackups; index > 1; --index) {
-        auto copied = copyExisting(backupPath(index - 1), index);
-        if (!copied)
+        if (auto copied = copyExisting(backupPath(index - 1), index); !copied)
             return copied;
     }
     if (maximumBackups)
@@ -544,9 +534,8 @@ std::expected<void, StarException> File::set_filename(String filename) {
 }
 
 std::expected<void, StarException> File::remove() {
-    auto closed = close();
-    if (!closed)
-        return std::unexpected(std::move(closed.error()));
+    if (auto closed = close(); !closed)
+        return closed;
     if (filename_.empty())
         return std::unexpected(IOException("Cannot remove file, no filename set"));
     return remove(filename_);
@@ -573,9 +562,8 @@ std::expected<void, StarException> File::sync() {
 }
 
 std::expected<void, StarException> File::open(IOMode mode) {
-    auto closed = close();
-    if (!closed)
-        return std::unexpected(std::move(closed.error()));
+    if (auto closed = close(); !closed)
+        return closed;
     if (filename_.empty())
         return std::unexpected(IOException("Cannot open file, no filename set"));
     auto opened = NativeFileHandle::open(filename_, mode);
@@ -625,8 +613,7 @@ std::expected<std::unique_ptr<IODevice>, StarException> File::clone() {
 #endif
         if (!position)
             return std::unexpected(std::move(position.error()));
-        auto moved = cloned->file_.seek(*position, IOSeek::Absolute);
-        if (!moved)
+        if (auto moved = cloned->file_.seek(*position, IOSeek::Absolute); !moved)
             return std::unexpected(std::move(moved.error()));
     }
     return cloned;

@@ -157,27 +157,22 @@ std::expected<std::shared_ptr<FarmableObject>, StarException>
 FarmableObject::create(Root& rootContext, std::shared_ptr<ObjectConfig const> config,
                        Json const& parameters) {
     auto object = std::make_shared<FarmableObject>(ConstructionKey{}, rootContext);
-    auto operation1 = object->initialize(std::move(config), parameters);
-    if (!operation1)
-        return std::unexpected(std::move(operation1.error()));
+    if (auto initialized = object->initialize(std::move(config), parameters); !initialized)
+        return std::unexpected(std::move(initialized.error()));
     auto stagesConfigResult = object->config_value("stages", JsonArray{JsonObject()});
     if (!stagesConfigResult)
         return std::unexpected(std::move(stagesConfigResult.error()));
-    auto stagesConfig = std::move(*stagesConfigResult);
-    auto stagesResult = stagesConfig.as<JsonArray>();
+    auto stagesResult = stagesConfigResult->as<JsonArray>();
     if (!stagesResult)
         return std::unexpected(std::move(stagesResult.error()));
-    auto stages = std::move(*stagesResult);
-    object->stages_ = std::move(stages);
+    object->stages_ = std::move(*stagesResult);
     auto startingStageConfigResult = object->config_value("startingStage", 0);
     if (!startingStageConfigResult)
         return std::unexpected(std::move(startingStageConfigResult.error()));
-    auto startingStageConfig = std::move(*startingStageConfigResult);
-    auto startingStageResult = startingStageConfig.as<std::int64_t>();
+    auto startingStageResult = startingStageConfigResult->as<std::int64_t>();
     if (!startingStageResult)
         return std::unexpected(std::move(startingStageResult.error()));
-    auto startingStage = std::move(*startingStageResult);
-    object->stage_ = std::move(startingStage);
+    object->stage_ = std::move(*startingStageResult);
     auto minImmersion = object->config_value("minImmersion", 0).and_then(&Json::as<float>);
     if (!minImmersion)
         return std::unexpected(std::move(minImmersion.error()));
@@ -191,12 +186,10 @@ FarmableObject::create(Root& rootContext, std::shared_ptr<ObjectConfig const> co
     auto consumeSoilMoistureConfigResult = object->config_value("consumeSoilMoisture", true);
     if (!consumeSoilMoistureConfigResult)
         return std::unexpected(std::move(consumeSoilMoistureConfigResult.error()));
-    auto consumeSoilMoistureConfig = std::move(*consumeSoilMoistureConfigResult);
-    auto consumeSoilMoistureResult = consumeSoilMoistureConfig.as<bool>();
+    auto consumeSoilMoistureResult = consumeSoilMoistureConfigResult->as<bool>();
     if (!consumeSoilMoistureResult)
         return std::unexpected(std::move(consumeSoilMoistureResult.error()));
-    auto consumeSoilMoisture = std::move(*consumeSoilMoistureResult);
-    object->consumeSoilMoisture_ = std::move(consumeSoilMoisture);
+    object->consumeSoilMoisture_ = std::move(*consumeSoilMoistureResult);
     auto assets = rootContext.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
@@ -223,9 +216,8 @@ FarmableObject::create(Root& rootContext, std::shared_ptr<ObjectConfig const> co
 }
 
 std::expected<void, StarException> FarmableObject::update(float dt, std::uint64_t currentStep) {
-    auto operation2 = Object::update(dt, currentStep);
-    if (!operation2)
-        return std::unexpected(std::move(operation2.error()));
+    if (auto updated = Object::update(dt, currentStep); !updated)
+        return updated;
     if (is_master()) {
         auto currentWorldResult = world();
         if (!currentWorldResult)
@@ -233,26 +225,22 @@ std::expected<void, StarException> FarmableObject::update(float dt, std::uint64_
         auto currentWorld = std::move(*currentWorldResult);
         if (nextStageTime_ == 0) {
             nextStageTime_ = currentWorld.get().epoch_time();
-            auto operation3 = enter_stage_(stage_);
-            if (!operation3)
-                return std::unexpected(std::move(operation3.error()));
+            if (auto result = enter_stage_(stage_); !result)
+                return result;
         }
         while (!finalStage_ && currentWorld.get().epoch_time() >= nextStageTime_) {
             int lastStage = stage_;
-            auto operation4 = enter_stage_(stage_ + 1);
-            if (!operation4)
-                return std::unexpected(std::move(operation4.error()));
+            if (auto result = enter_stage_(stage_ + 1); !result)
+                return result;
             if (stage_ == lastStage)
                 break;
         }
-        auto sampled = immersion_->update(dt, [this] { return liquid_fill_level(); });
-        if (!sampled)
-            return std::unexpected(std::move(sampled.error()));
+        if (auto sampled = immersion_->update(dt, [this] { return liquid_fill_level(); }); !sampled)
+            return sampled;
         auto average = immersion_->average();
         if (average > maxImmersion_ || average < minImmersion_) {
-            auto operation6 = break_object(false);
-            if (!operation6)
-                return std::unexpected(std::move(operation6.error()));
+            if (auto result = break_object(false); !result)
+                return result;
         }
     }
     return {};
@@ -266,7 +254,7 @@ std::expected<bool, StarException> FarmableObject::damage_tiles(List<Vec2I> cons
         return Object::damage_tiles(position, sourcePosition, tileDamage);
     auto harvestedResult = harvest();
     if (!harvestedResult)
-        return std::unexpected(std::move(harvestedResult.error()));
+        return harvestedResult;
     auto harvested = std::move(*harvestedResult);
     if (!harvested)
         return Object::damage_tiles(position, sourcePosition, tileDamage);
@@ -274,9 +262,8 @@ std::expected<bool, StarException> FarmableObject::damage_tiles(List<Vec2I> cons
 }
 
 std::expected<InteractAction, StarException> FarmableObject::interact(InteractRequest const&) {
-    auto operation7 = harvest();
-    if (!operation7)
-        return std::unexpected(std::move(operation7.error()));
+    if (auto checked = harvest(); !checked)
+        return std::unexpected(std::move(checked.error()));
     return InteractAction();
 }
 
@@ -286,7 +273,7 @@ std::expected<bool, StarException> FarmableObject::harvest() {
     auto stage = stages_.get(stage_);
     auto harvestableResult = stage.contains("harvestPool");
     if (!harvestableResult)
-        return std::unexpected(std::move(harvestableResult.error()));
+        return harvestableResult;
     auto harvestable = std::move(*harvestableResult);
     if (!harvestable)
         return false;
@@ -310,8 +297,7 @@ std::expected<bool, StarException> FarmableObject::harvest() {
         auto levelResult = currentWorld.get().threat_level();
         if (!levelResult)
             return std::unexpected(std::move(levelResult.error()));
-        auto level = std::move(*levelResult);
-        auto itemsResult = treasure->create_treasure(pool, level);
+        auto itemsResult = treasure->create_treasure(pool, *levelResult);
         if (!itemsResult)
             return std::unexpected(std::move(itemsResult.error()));
         auto items = std::move(*itemsResult);
@@ -320,9 +306,8 @@ std::expected<bool, StarException> FarmableObject::harvest() {
             if (!dropResult)
                 return std::unexpected(std::move(dropResult.error()));
             auto drop = std::move(*dropResult);
-            auto operation8 = currentWorld.get().add_entity(drop);
-            if (!operation8)
-                return std::unexpected(std::move(operation8.error()));
+            if (auto added = currentWorld.get().add_entity(drop); !added)
+                return added;
         }
         return {};
     }();
@@ -331,32 +316,29 @@ std::expected<bool, StarException> FarmableObject::harvest() {
         if (!objectNameResult)
             return std::unexpected(std::move(objectNameResult.error()));
         auto objectName = std::move(*objectNameResult);
-        auto operation9 =
-            root()
-                .logger()
-                .warn_exception(Star::format("Failed to create treasure for farmable object '{}'",
-                                             objectName),
-                                ExceptionDiagnostic(dropped.error()));
-        if (!operation9)
-            return std::unexpected(std::move(operation9.error()));
+        if (auto logged =
+                root()
+                    .logger()
+                    .warn_exception(Star::
+                                        format("Failed to create treasure for farmable object '{}'",
+                                               objectName),
+                                    ExceptionDiagnostic(dropped.error()));
+            !logged)
+            return std::unexpected(std::move(logged.error()));
     }
     auto resetResult = stage.contains("resetToStage");
     if (!resetResult)
-        return std::unexpected(std::move(resetResult.error()));
-    auto reset = std::move(*resetResult);
-    if (reset) {
+        return resetResult;
+    if (*resetResult) {
         nextStageTime_ = currentWorld.get().epoch_time();
         auto resetStageResult = stage.get<std::int64_t>("resetToStage");
         if (!resetStageResult)
             return std::unexpected(std::move(resetStageResult.error()));
-        auto resetStage = std::move(*resetStageResult);
-        auto operation10 = enter_stage_(resetStage);
-        if (!operation10)
-            return std::unexpected(std::move(operation10.error()));
+        if (auto result = enter_stage_(*resetStageResult); !result)
+            return std::unexpected(std::move(result.error()));
     } else {
-        auto operation11 = break_object(true);
-        if (!operation11)
-            return std::unexpected(std::move(operation11.error()));
+        if (auto result = break_object(true); !result)
+            return std::unexpected(std::move(result.error()));
     }
     return true;
 }
@@ -399,21 +381,20 @@ std::expected<void, StarException> FarmableObject::enter_stage_(int newStage) {
                     auto mod = materials.mod_id(**newMod);
                     if (!mod)
                         return std::unexpected(std::move(mod.error()));
-                    auto operation12 =
-                        currentWorld.get().modify_tile(pos,
-                                                       PlaceMod{.layer = anchor.layer,
-                                                                .mod = *mod,
-                                                                .modHueShift = MaterialHue()},
-                                                       true);
-                    if (!operation12)
-                        return std::unexpected(std::move(operation12.error()));
+                    if (auto applied =
+                            currentWorld.get().modify_tile(pos,
+                                                           PlaceMod{.layer = anchor.layer,
+                                                                    .mod = *mod,
+                                                                    .modHueShift = MaterialHue()},
+                                                           true);
+                        !applied)
+                        return std::unexpected(std::move(applied.error()));
                 } else {
                     auto stage = stages_.get(stage_);
                     auto durationConfigResult = stage.get("duration", JsonArray{0, 0});
                     if (!durationConfigResult)
                         return std::unexpected(std::move(durationConfigResult.error()));
-                    auto durationConfig = std::move(*durationConfigResult);
-                    auto durationResult = durationConfig.as<Vec2F>();
+                    auto durationResult = durationConfigResult->as<Vec2F>();
                     if (!durationResult)
                         return std::unexpected(std::move(durationResult.error()));
                     auto duration = std::move(*durationResult);
@@ -431,8 +412,7 @@ std::expected<void, StarException> FarmableObject::enter_stage_(int newStage) {
     auto treeResult = nextStage.get<bool>("tree", false);
     if (!treeResult)
         return std::unexpected(std::move(treeResult.error()));
-    auto tree = std::move(*treeResult);
-    if (tree) {
+    if (*treeResult) {
         auto stemName = config_value("stemName").and_then(&Json::as<String>);
         if (!stemName)
             return std::unexpected(std::move(stemName.error()));
@@ -460,7 +440,7 @@ std::expected<void, StarException> FarmableObject::enter_stage_(int newStage) {
             return std::unexpected(std::move(created.error()));
         auto plant = std::move(*created);
         if (auto positioned = plant->set_tile_position(plantPosition); !positioned)
-            return std::unexpected(std::move(positioned.error()));
+            return positioned;
         auto occupiedResult = any_spaces_occupied(plant->spaces());
         if (!occupiedResult)
             return std::unexpected(std::move(occupiedResult.error()));
@@ -470,8 +450,7 @@ std::expected<void, StarException> FarmableObject::enter_stage_(int newStage) {
             auto rootsOccupiedResult = all_spaces_occupied(plant->roots());
             if (!rootsOccupiedResult)
                 return std::unexpected(std::move(rootsOccupiedResult.error()));
-            auto rootsOccupied = std::move(*rootsOccupiedResult);
-            rooted = rootsOccupied;
+            rooted = *rootsOccupiedResult;
         }
         if (occupied || !rooted) {
             newStage = 0;
@@ -493,22 +472,19 @@ std::expected<void, StarException> FarmableObject::enter_stage_(int newStage) {
         auto durationConfigResult = stage.get("duration", JsonArray{0, 0});
         if (!durationConfigResult)
             return std::unexpected(std::move(durationConfigResult.error()));
-        auto durationConfig = std::move(*durationConfigResult);
-        auto durationResult = durationConfig.as<Vec2F>();
+        auto durationResult = durationConfigResult->as<Vec2F>();
         if (!durationResult)
             return std::unexpected(std::move(durationResult.error()));
         auto duration = std::move(*durationResult);
         auto intervalResult = root().random().uniform_float(duration[0], duration[1]);
         if (!intervalResult)
             return std::unexpected(std::move(intervalResult.error()));
-        auto interval = std::move(*intervalResult);
-        nextStageTime_ += interval;
+        nextStageTime_ += *intervalResult;
     }
     auto harvestableResult = stage.contains("harvestPool");
     if (!harvestableResult)
         return std::unexpected(std::move(harvestableResult.error()));
-    auto harvestable = std::move(*harvestableResult);
-    interactive.set(harvestable);
+    interactive.set(*harvestableResult);
     // Keep the variant when adjacent stages have equal alternative counts.
     bool chooseAlt = stageAlt_ == -1;
     if (!chooseAlt) {
@@ -520,8 +496,7 @@ std::expected<void, StarException> FarmableObject::enter_stage_(int newStage) {
         auto previousAltsResult = previousStage.get<std::int64_t>("alts", 1);
         if (!previousAltsResult)
             return std::unexpected(std::move(previousAltsResult.error()));
-        auto previousAlts = std::move(*previousAltsResult);
-        chooseAlt = nextAlts != previousAlts;
+        chooseAlt = nextAlts != *previousAltsResult;
     }
     if (chooseAlt) {
         auto altsResult = stage.get<std::int64_t>("alts", 1);
@@ -540,9 +515,8 @@ std::expected<void, StarException> FarmableObject::enter_stage_(int newStage) {
 }
 
 std::expected<void, StarException> FarmableObject::read_stored_data(Json const& diskStore) {
-    auto operation14 = Object::read_stored_data(diskStore);
-    if (!operation14)
-        return std::unexpected(std::move(operation14.error()));
+    if (auto read = Object::read_stored_data(diskStore); !read)
+        return read;
     auto stageResult = diskStore.get<std::int64_t>("stage");
     if (!stageResult)
         return std::unexpected(std::move(stageResult.error()));
@@ -551,18 +525,15 @@ std::expected<void, StarException> FarmableObject::read_stored_data(Json const& 
     auto stageAltResult = diskStore.get<std::int64_t>("stageAlt");
     if (!stageAltResult)
         return std::unexpected(std::move(stageAltResult.error()));
-    auto stageAlt = std::move(*stageAltResult);
-    stageAlt_ = stageAlt;
+    stageAlt_ = *stageAltResult;
     auto stageEnterTimeResult = diskStore.get<double>("stageEnterTime");
     if (!stageEnterTimeResult)
         return std::unexpected(std::move(stageEnterTimeResult.error()));
-    auto stageEnterTime = std::move(*stageEnterTimeResult);
-    stageEnterTime_ = stageEnterTime;
+    stageEnterTime_ = *stageEnterTimeResult;
     auto nextStageTimeResult = diskStore.get<double>("nextStageTime");
     if (!nextStageTimeResult)
         return std::unexpected(std::move(nextStageTimeResult.error()));
-    auto nextStageTime = std::move(*nextStageTimeResult);
-    nextStageTime_ = nextStageTime;
+    nextStageTime_ = *nextStageTimeResult;
     finalStage_ = (stage_ == static_cast<int>(stages_.size()) - 1);
     set_image_key("stage", Star::to_string(stage_));
     set_image_key("alt", Star::to_string(stageAlt_));
@@ -572,12 +543,11 @@ std::expected<void, StarException> FarmableObject::read_stored_data(Json const& 
 std::expected<Json, StarException> FarmableObject::write_stored_data() const {
     auto storedResult = Object::write_stored_data();
     if (!storedResult)
-        return std::unexpected(std::move(storedResult.error()));
-    auto stored = std::move(*storedResult);
-    return stored.set_all({{"stage", stage_},
-                           {"stageAlt", stageAlt_},
-                           {"stageEnterTime", stageEnterTime_},
-                           {"nextStageTime", nextStageTime_}});
+        return storedResult;
+    return storedResult->set_all({{"stage", stage_},
+                                  {"stageAlt", stageAlt_},
+                                  {"stageEnterTime", stageEnterTime_},
+                                  {"nextStageTime", nextStageTime_}});
 }
 
 }  // namespace Star

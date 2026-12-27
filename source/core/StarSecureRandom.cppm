@@ -63,7 +63,7 @@ std::expected<void, StarException> secure_random_fill(std::span<char> bytes) {
 #else
     File file("/dev/urandom");
     if (auto opened = file.open(IOMode::Read); !opened)
-        return std::unexpected(std::move(opened.error()));
+        return opened;
     // File::read already retries EINTR and bounds native read lengths.
     while (!bytes.empty()) {
         auto count = file.read(bytes);
@@ -80,8 +80,7 @@ std::expected<void, StarException> secure_random_fill(std::span<char> bytes) {
 std::expected<ByteArray, StarException> secure_random_bytes(std::size_t size) {
     ByteArray bytes;
     bytes.resize(size);
-    auto filled = secure_random_fill(bytes.span());
-    if (!filled)
+    if (auto filled = secure_random_fill(bytes.span()); !filled)
         return std::unexpected(std::move(filled.error()));
     return bytes;
 }

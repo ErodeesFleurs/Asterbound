@@ -161,8 +161,7 @@ std::expected<void, StarException> compress(std::span<char const> input, ByteArr
 std::expected<ByteArray, StarException> compress(std::span<char const> input,
                                                  CompressionLevel level) {
     ByteArray output;
-    auto result = compress(input, output, level);
-    if (!result)
+    if (auto result = compress(input, output, level); !result)
         return std::unexpected(std::move(result.error()));
     compact_result(output);
     return output;
@@ -175,8 +174,7 @@ std::expected<void, StarException> decompress(std::span<char const> input, ByteA
 
 std::expected<ByteArray, StarException> decompress(std::span<char const> input, std::size_t limit) {
     ByteArray output;
-    auto result = decompress(input, output, limit);
-    if (!result)
+    if (auto result = decompress(input, output, limit); !result)
         return std::unexpected(std::move(result.error()));
     compact_result(output);
     return output;
@@ -190,8 +188,7 @@ std::expected<void, StarException> decompress_gzip(std::span<char const> input, 
 std::expected<ByteArray, StarException> decompress_gzip(std::span<char const> input,
                                                         std::size_t limit) {
     ByteArray output;
-    auto result = decompress_gzip(input, output, limit);
-    if (!result)
+    if (auto result = decompress_gzip(input, output, limit); !result)
         return std::unexpected(std::move(result.error()));
     compact_result(output);
     return output;

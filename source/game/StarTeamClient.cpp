@@ -292,9 +292,8 @@ List<std::variant<std::pair<String, bool>, StringList>> TeamClient::pull_invite_
 }
 
 std::expected<void, StarException> TeamClient::update() {
-    auto responses = handle_rpc_responses_();
-    if (!responses)
-        return std::unexpected(std::move(responses.error()));
+    if (auto responses = handle_rpc_responses_(); !responses)
+        return responses;
     auto assets = root_.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
@@ -334,28 +333,28 @@ std::expected<void, StarException> TeamClient::update() {
                 std::chrono::steady_clock::now());
             JsonObject request;
             request["playerUuid"] = clientContext_->player_uuid().hex();
-            auto invoked = invoke_remote_(
-                "team.pollInvitation", std::move(request),
-                [&self = *this](Json const& response) -> std::expected<void, StarException> {
-                    if (response.is_null() || self.hasPendingInvitation_)
+            if (auto invoked = invoke_remote_(
+                    "team.pollInvitation", std::move(request),
+                    [&self = *this](Json const& response) -> std::expected<void, StarException> {
+                        if (response.is_null() || self.hasPendingInvitation_)
+                            return {};
+                        auto uuidText = response.get<String>("inviterUuid");
+                        if (!uuidText)
+                            return std::unexpected(std::move(uuidText.error()));
+                        auto uuid = Uuid::from_hex((*uuidText).utf8());
+                        if (!uuid)
+                            return std::unexpected(std::move(uuid.error()));
+                        auto name = response.get<String>("inviterName");
+                        if (!name)
+                            return std::unexpected(std::move(name.error()));
+                        // Older servers can forward arbitrary inviter-supplied markup.
+                        self.pendingInvitation_ = {*uuid, team_invitation_name(*name, *uuid)};
+                        self.hasPendingInvitation_ = true;
                         return {};
-                    auto uuidText = response.get<String>("inviterUuid");
-                    if (!uuidText)
-                        return std::unexpected(std::move(uuidText.error()));
-                    auto uuid = Uuid::from_hex((*uuidText).utf8());
-                    if (!uuid)
-                        return std::unexpected(std::move(uuid.error()));
-                    auto name = response.get<String>("inviterName");
-                    if (!name)
-                        return std::unexpected(std::move(name.error()));
-                    // Older servers can forward arbitrary inviter-supplied markup.
-                    self.pendingInvitation_ = {*uuid, team_invitation_name(*name, *uuid)};
-                    self.hasPendingInvitation_ = true;
-                    return {};
-                },
-                RpcPoll::Invitation);
-            if (!invoked)
-                return std::unexpected(std::move(invoked.error()));
+                    },
+                    RpcPoll::Invitation);
+                !invoked)
+                return invoked;
         }
     }
     if (!fullUpdateRunning_) {
@@ -368,9 +367,8 @@ std::expected<void, StarException> TeamClient::update() {
             std::chrono::duration<double>(*interval)) {
             fullUpdateTimer_ = std::chrono::time_point_cast<std::chrono::duration<double>>(
                 std::chrono::steady_clock::now());
-            auto update = pull_full_update();
-            if (!update)
-                return std::unexpected(std::move(update.error()));
+            if (auto update = pull_full_update(); !update)
+                return update;
         }
     }
     if (!statusUpdateRunning_) {
@@ -383,9 +381,8 @@ std::expected<void, StarException> TeamClient::update() {
             std::chrono::duration<double>(*interval)) {
             statusUpdateTimer_ = std::chrono::time_point_cast<std::chrono::duration<double>>(
                 std::chrono::steady_clock::now());
-            auto update = status_update();
-            if (!update)
-                return std::unexpected(std::move(update.error()));
+            if (auto update = status_update(); !update)
+                return update;
         }
     }
     return {};
@@ -544,13 +541,12 @@ std::expected<void, StarException> TeamClient::status_update() {
                      appearanceRevision != sentAppearanceRevision_ ||
                      now - *lastFullStatusUpdate_ >= std::chrono::duration<double>(10.0);
     JsonObject request;
-    auto written = write_player_data_(request, mainPlayer_, fullWrite);
-    if (!written)
-        return std::unexpected(std::move(written.error()));
-    auto invoked =
-        invoke_remote_("team.updateStatus", std::move(request), {}, RpcPoll::StatusUpdate);
-    if (!invoked)
-        return std::unexpected(std::move(invoked.error()));
+    if (auto written = write_player_data_(request, mainPlayer_, fullWrite); !written)
+        return written;
+    if (auto invoked =
+            invoke_remote_("team.updateStatus", std::move(request), {}, RpcPoll::StatusUpdate);
+        !invoked)
+        return invoked;
     if (fullWrite) {
         // Legacy RPC maps remote failures to null too; only local submission is
         // distinguishable. Do not advance this state on encoding/enqueue failure.
@@ -691,8 +687,7 @@ std::expected<void, StarException> TeamClient::handle_rpc_responses_() {
             if (!handler.callback)
                 continue;
             if (auto reply = handler.reply.get()) {
-                auto handled = handler.callback(reply->get());
-                if (!handled)
+                if (auto handled = handler.callback(reply->get()); !handled)
                     return std::unexpected(std::move(handled.error()));
             }
         }

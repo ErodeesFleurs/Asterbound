@@ -207,9 +207,8 @@ private:
 };
 
 std::expected<void, StarException> Pane::displayed() {
-    auto shown = show();
-    if (!shown)
-        return std::unexpected(std::move(shown.error()));
+    if (auto shown = show(); !shown)
+        return shown;
     paneDismissed = false;
     hasDisplayed = true;
     return {};

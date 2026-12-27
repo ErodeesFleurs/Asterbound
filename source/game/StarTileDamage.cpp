@@ -89,24 +89,12 @@ TileDamage::TileDamage(TileDamageType type, float amount, unsigned harvestLevel)
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator>>(DataStream& ds, TileDamage& tileDamage) {
-    if (auto r = ds.read(tileDamage.type); !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = ds.read(tileDamage.amount); !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = ds.read(tileDamage.harvestLevel); !r)
-        return std::unexpected(std::move(r.error()));
-    return std::ref(ds);
+    return ds >> tileDamage.type >> tileDamage.amount >> tileDamage.harvestLevel;
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator<<(DataStream& ds, TileDamage const& tileDamage) {
-    if (auto r = ds.write(tileDamage.type); !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = ds.write(tileDamage.amount); !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = ds.write(tileDamage.harvestLevel); !r)
-        return std::unexpected(std::move(r.error()));
-    return std::ref(ds);
+    return ds << tileDamage.type << tileDamage.amount << tileDamage.harvestLevel;
 }
 
 TileDamageParameters::TileDamageParameters()
@@ -274,30 +262,16 @@ std::expected<std::reference_wrapper<DataStream>, StarException>
 operator>>(DataStream& ds, TileDamageParameters& tileDamage) {
     if (auto r = ds.read_map_container(tileDamage.damages_); !r)
         return std::unexpected(std::move(r.error()));
-    if (auto r = ds.read(tileDamage.damageRecoveryPerSecond_); !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = ds.read(tileDamage.requiredHarvestLevel_); !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = ds.read(tileDamage.maximumEffectTime_); !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = ds.read(tileDamage.totalHealth_); !r)
-        return std::unexpected(std::move(r.error()));
-    return std::ref(ds);
+    return ds >> tileDamage.damageRecoveryPerSecond_ >> tileDamage.requiredHarvestLevel_ >>
+           tileDamage.maximumEffectTime_ >> tileDamage.totalHealth_;
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator<<(DataStream& ds, TileDamageParameters const& tileDamage) {
     if (auto r = ds.write_map_container(tileDamage.damages_); !r)
         return std::unexpected(std::move(r.error()));
-    if (auto r = ds.write(tileDamage.damageRecoveryPerSecond_); !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = ds.write(tileDamage.requiredHarvestLevel_); !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = ds.write(tileDamage.maximumEffectTime_); !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = ds.write(tileDamage.totalHealth_); !r)
-        return std::unexpected(std::move(r.error()));
-    return std::ref(ds);
+    return ds << tileDamage.damageRecoveryPerSecond_ << tileDamage.requiredHarvestLevel_
+              << tileDamage.maximumEffectTime_ << tileDamage.totalHealth_;
 }
 
 TileDamageStatus::TileDamageStatus() {
@@ -412,14 +386,11 @@ EntityTileDamageStatus::EntityTileDamageStatus(ConstructionKey) {
 std::expected<std::shared_ptr<EntityTileDamageStatus>, StarException>
 EntityTileDamageStatus::create() {
     auto status = std::make_shared<EntityTileDamageStatus>(ConstructionKey{});
-    if (auto result = status->add_net_element(status->damagePercentage_); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = status->add_net_element(status->damageEffectTimeFactor_); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = status->add_net_element(status->damageHarvested_); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = status->add_net_element(status->damageType_); !result)
-        return std::unexpected(std::move(result.error()));
+    if (auto added =
+            status->add_net_elements({status->damagePercentage_, status->damageEffectTimeFactor_,
+                                      status->damageHarvested_, status->damageType_});
+        !added)
+        return std::unexpected(std::move(added.error()));
     return status;
 }
 

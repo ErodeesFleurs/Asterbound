@@ -24,7 +24,7 @@ SpinnerButtons::attach(Widget& container, ButtonWidget::Defaults& defaults, int 
         -> std::expected<std::shared_ptr<ButtonWidget>, StarException> {
         auto button = ButtonWidget::create(container.context(), defaults);
         if (!button)
-            return std::unexpected(std::move(button.error()));
+            return button;
         if (auto set = (*button)->set_images(std::move(images), {}, defaults); !set)
             return std::unexpected(std::move(set.error()));
         (*button)->set_callback(std::move(callback));

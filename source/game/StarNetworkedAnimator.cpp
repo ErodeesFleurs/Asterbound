@@ -84,10 +84,7 @@ auto gProcessTransforms = [](Mat3F mat, Json const& transforms,
         // The property must be an array even when the action supplies its own center.
         if (auto array = configured->array_ref(); !array)
             return std::unexpected(std::move(array.error()));
-        auto center = action.get(2, *configured);
-        if (!center)
-            return std::unexpected(std::move(center.error()));
-        return center->as<Vec2F>();
+        return action.get(2, *configured).and_then(&Json::as<Vec2F>);
     };
     auto entries = transforms.iterate_array();
     if (!entries)
@@ -616,8 +613,7 @@ NetworkedAnimator::NetworkedAnimator(ConstructionKey, Root& root) : root_(root) 
 std::expected<std::shared_ptr<NetworkedAnimator>, StarException>
 NetworkedAnimator::create(Root& root, Json config, String relativePath) {
     auto animator = std::make_shared<NetworkedAnimator>(ConstructionKey{}, root);
-    auto loaded = animator->load_config_(std::move(config), std::move(relativePath));
-    if (!loaded)
+    if (auto loaded = animator->load_config_(std::move(config), std::move(relativePath)); !loaded)
         return std::unexpected(std::move(loaded.error()));
     return animator;
 }
@@ -784,10 +780,8 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
         if (!anchor)
             return std::unexpected(std::move(anchor.error()));
         emitter.anchorPart = std::move(*anchor);
-        auto groupsJson = particleEmitterConfig.get("transformationGroups", JsonArray());
-        if (!groupsJson)
-            return std::unexpected(std::move(groupsJson.error()));
-        auto groups = groupsJson->as<StringList>();
+        auto groups = particleEmitterConfig.get("transformationGroups", JsonArray())
+                          .and_then(&Json::as<StringList>);
         if (!groups)
             return std::unexpected(std::move(groups.error()));
         emitter.transformationGroups = std::move(*groups);
@@ -809,7 +803,7 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
             return std::unexpected(std::move(particlesJson.error()));
         auto particles = particlesJson->array_ptr();
         if (!particles)
-            return std::unexpected(std::move(particles.error()));
+            return particles;
         auto burstCount = particleEmitterConfig.get<std::uint64_t>("burstCount", 1);
         if (!burstCount)
             return std::unexpected(std::move(burstCount.error()));
@@ -930,10 +924,8 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
         if (!anchor)
             return std::unexpected(std::move(anchor.error()));
         light.anchorPart = std::move(*anchor);
-        auto groupsJson = lightConfig.get("transformationGroups", JsonArray());
-        if (!groupsJson)
-            return std::unexpected(std::move(groupsJson.error()));
-        auto groups = groupsJson->as<StringList>();
+        auto groups =
+            lightConfig.get("transformationGroups", JsonArray()).and_then(&Json::as<StringList>);
         if (!groups)
             return std::unexpected(std::move(groups.error()));
         light.transformationGroups = std::move(*groups);
@@ -1109,8 +1101,7 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
 std::expected<std::shared_ptr<NetworkedAnimator>, StarException>
 NetworkedAnimator::create(Root& root) {
     auto result = std::make_shared<NetworkedAnimator>(ConstructionKey{}, root);
-    auto registered = result->setup_net_states_();
-    if (!registered)
+    if (auto registered = result->setup_net_states_(); !registered)
         return std::unexpected(std::move(registered.error()));
     return result;
 }
@@ -1139,8 +1130,7 @@ NetworkedAnimator::create(NetworkedAnimator const& animator) {
     result->partDrawables_ = animator.partDrawables_;
     result->localTags_ = animator.localTags_;
     result->animatorVersion_ = animator.animatorVersion_;
-    auto registered = result->setup_net_states_();
-    if (!registered)
+    if (auto registered = result->setup_net_states_(); !registered)
         return std::unexpected(std::move(registered.error()));
 
     return result;
@@ -1159,7 +1149,7 @@ std::expected<bool, StarException> NetworkedAnimator::set_state(String const& st
                                                                 bool reverse) {
     auto changed = animatedParts_.set_active_state(stateType, state, startNew, reverse);
     if (!changed)
-        return std::unexpected(std::move(changed.error()));
+        return changed;
     if (*changed) {
         stateInfo_[stateType].wasUpdated = true;
         stateInfo_[stateType].startedEvent.trigger();
@@ -1176,8 +1166,7 @@ std::expected<bool, StarException> NetworkedAnimator::set_local_state(String con
 
 std::expected<void, StarException>
 NetworkedAnimator::validate_local_state(String const& type, String const& state) const {
-    auto target = animatedParts_.get_state(type, state);
-    if (!target)
+    if (auto target = animatedParts_.get_state(type, state); !target)
         return std::unexpected(std::move(target.error()));
     return {};
 }
@@ -1268,7 +1257,7 @@ std::expected<bool, StarException>
 NetworkedAnimator::has_state(String const& stateType, std::optional<String> const& state) const {
     auto contains = animatedParts_.state_types().contains(stateType);
     if (!contains)
-        return std::unexpected(std::move(contains.error()));
+        return contains;
     if (!*contains)
         return false;
     if (state) {
@@ -1372,12 +1361,12 @@ NetworkedAnimator::animation_group_transformation_(String const& name,
         if (auto transforms = active.properties.find_ref(name)) {
             auto matrix = gProcessTransforms(base, transforms->get(), active.properties);
             if (!matrix)
-                return std::unexpected(std::move(matrix.error()));
+                return matrix;
             if (group.interpolated) {
                 if (auto next = active.nextProperties.find_ref(name)) {
                     auto nextMatrix = gProcessTransforms(base, next->get(), active.nextProperties);
                     if (!nextMatrix)
-                        return std::unexpected(std::move(nextMatrix.error()));
+                        return nextMatrix;
                     return sample_affine(active.frameProgress, *matrix, *nextMatrix);
                 }
             }
@@ -1425,7 +1414,7 @@ NetworkedAnimator::query_group_transformation_(Groups const& groups, SampleView 
                         animation_group_transformation_(name, value, value.animationBaseTransform,
                                                         sample);
                     if (!sampled)
-                        return std::unexpected(std::move(sampled.error()));
+                        return sampled;
                     cache.animationTransform = *sampled;
                 }
                 cache.stateGeneration = presentation.stateGeneration;
@@ -1498,7 +1487,7 @@ std::expected<Mat3F, StarException> NetworkedAnimator::query_part_transformation
             return std::unexpected(std::move(read.error()));
         auto group = query_group_transformation_(groups, sample);
         if (!group)
-            return std::unexpected(std::move(group.error()));
+            return group;
         groupTransform = *group;
     }
     transformation = groupTransform * transformation;
@@ -1533,7 +1522,7 @@ std::expected<Mat3F, StarException> NetworkedAnimator::query_part_transformation
         AnchorPath current{partName, path};
         auto anchor = query_part_transformation_(anchorName->get(), sample, std::cref(current));
         if (!anchor)
-            return std::unexpected(std::move(anchor.error()));
+            return anchor;
         transformation = *anchor * transformation;
     }
     if (cache) {
@@ -1548,7 +1537,7 @@ NetworkedAnimator::query_final_part_transformation_(String const& partName,
                                                     SampleView sample) const {
     auto part = query_part_transformation_(partName, sample, std::nullopt);
     if (!part)
-        return std::unexpected(std::move(part.error()));
+        return part;
     return global_transformation() * *part;
 }
 
@@ -2562,8 +2551,7 @@ std::expected<void, StarException> NetworkedAnimator::collect_drawables_(
                 auto loaded = ensureMetadata();
                 if (!loaded)
                     return std::unexpected(std::move(loaded.error()));
-                auto added = imagePart.add_directives(*metadata, directives, true);
-                if (!added)
+                if (auto added = imagePart.add_directives(*metadata, directives, true); !added)
                     return std::unexpected(std::move(added.error()));
                 return {};
             };
@@ -2931,8 +2919,7 @@ NetworkedAnimator::update_independent_sounds_(DynamicTarget& target) {
         // receive() acknowledges the whole batch. Retain its uncommitted suffix
         // across an infrastructure failure and deliver it before reading newer signals.
         if (!entry.retrySignals.empty()) {
-            auto delivered = deliver(entry.retrySignals, entry.nextRetrySignal);
-            if (!delivered)
+            if (auto delivered = deliver(entry.retrySignals, entry.nextRetrySignal); !delivered)
                 return delivered;
             entry.retrySignals = {};
         }
@@ -3031,12 +3018,12 @@ std::expected<void, StarException> NetworkedAnimator::update_portrait_(Sample& s
             cache.state.timer = 0;
         }
     }
-    auto checked = animatedParts_.for_each_active_state(
-        [&](String const&, AnimatedPartSet::ActiveStateInformation const& state) {
-            return apply_state_switches(state.properties, lights_, particleEmitters_);
-        },
-        presentation.parts);
-    if (!checked)
+    if (auto checked = animatedParts_.for_each_active_state(
+            [&](String const&, AnimatedPartSet::ActiveStateInformation const& state) {
+                return apply_state_switches(state.properties, lights_, particleEmitters_);
+            },
+            presentation.parts);
+        !checked)
         return checked;
     if (version() > 0) {
         for (auto const& [name, group] : transformationGroups_) {
@@ -3082,23 +3069,22 @@ NetworkedAnimator::update(float dt,
                           std::optional<std::reference_wrapper<DynamicTarget>> dynamicTarget) {
     dt *= animationRate_.get();
 
-    auto animated = animatedParts_.update(dt);
-    if (!animated)
-        return std::unexpected(std::move(animated.error()));
+    if (auto animated = animatedParts_.update(dt); !animated)
+        return animated;
 
-    auto statesUpdated = animatedParts_.for_each_active_state(
-        [&](String const& stateType, AnimatedPartSet::ActiveStateInformation const& activeState)
-            -> std::expected<void, StarException> {
-            if (dynamicTarget) {
-                if (auto sounds =
-                        update_state_sounds_(dynamicTarget->get(), stateType, activeState);
-                    !sounds)
-                    return sounds;
-            }
+    if (auto statesUpdated = animatedParts_.for_each_active_state(
+            [&](String const& stateType, AnimatedPartSet::ActiveStateInformation const& activeState)
+                -> std::expected<void, StarException> {
+                if (dynamicTarget) {
+                    if (auto sounds =
+                            update_state_sounds_(dynamicTarget->get(), stateType, activeState);
+                        !sounds)
+                        return sounds;
+                }
 
-            return apply_state_switches(activeState.properties, lights_, particleEmitters_);
-        });
-    if (!statesUpdated)
+                return apply_state_switches(activeState.properties, lights_, particleEmitters_);
+            });
+        !statesUpdated)
         return statesUpdated;
     if (version() > 0) {
         for (auto& [name, group] : transformationGroups_) {
@@ -3328,51 +3314,35 @@ Mat3F NetworkedAnimator::TransformationGroup::animation_affine_transform() const
 std::expected<void, StarException> NetworkedAnimator::setup_net_states_() {
     clear_net_elements();
 
-    if (auto registered = add_net_element(processingDirectives_); !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered = add_net_element(zoom_); !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered = add_net_element(flipped_); !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered = add_net_element(flippedRelativeCenterLine_); !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered = add_net_element(animationRate_); !registered)
-        return std::unexpected(std::move(registered.error()));
+    if (auto added = add_net_elements(
+            {processingDirectives_, zoom_, flipped_, flippedRelativeCenterLine_, animationRate_});
+        !added)
+        return added;
     animationRate_.set_interpolator(lerp<float, float>);
 
     if (auto registered = add_net_element(globalTags_); !registered)
-        return std::unexpected(std::move(registered.error()));
+        return registered;
 
     auto partNames = animatedParts_.part_names();
     partNames.sort();
     for (auto const& part : partNames)
         if (auto registered = add_net_element(partTags_[part]); !registered)
-            return std::unexpected(std::move(registered.error()));
+            return registered;
 
     for (auto& pair : stateInfo_) {
         pair.second.reverse.set_compatibility_version(10);
-        if (auto registered = add_net_element(pair.second.reverse); !registered)
-            return std::unexpected(std::move(registered.error()));
-        if (auto registered = add_net_element(pair.second.stateIndex); !registered)
-            return std::unexpected(std::move(registered.error()));
-        if (auto registered = add_net_element(pair.second.startedEvent); !registered)
-            return std::unexpected(std::move(registered.error()));
+        if (auto added = add_net_elements(
+                {pair.second.reverse, pair.second.stateIndex, pair.second.startedEvent});
+            !added)
+            return added;
     }
 
     for (auto& pair : transformationGroups_) {
-        if (auto registered = add_net_element(pair.second.xTranslation); !registered)
-            return std::unexpected(std::move(registered.error()));
-        if (auto registered = add_net_element(pair.second.yTranslation); !registered)
-            return std::unexpected(std::move(registered.error()));
-        if (auto registered = add_net_element(pair.second.xScale); !registered)
-            return std::unexpected(std::move(registered.error()));
-        if (auto registered = add_net_element(pair.second.yScale); !registered)
-            return std::unexpected(std::move(registered.error()));
-        if (auto registered = add_net_element(pair.second.xShear); !registered)
-            return std::unexpected(std::move(registered.error()));
-        if (auto registered = add_net_element(pair.second.yShear); !registered)
-            return std::unexpected(std::move(registered.error()));
+        if (auto added = add_net_elements({pair.second.xTranslation, pair.second.yTranslation,
+                                           pair.second.xScale, pair.second.yScale,
+                                           pair.second.xShear, pair.second.yShear});
+            !added)
+            return added;
 
         if (pair.second.interpolated) {
             pair.second.xTranslation.set_interpolator(lerp<float, float>);
@@ -3385,40 +3355,27 @@ std::expected<void, StarException> NetworkedAnimator::setup_net_states_() {
     }
 
     for (auto& pair : rotationGroups_) {
-        if (auto registered = add_net_element(pair.second.targetAngle); !registered)
-            return std::unexpected(std::move(registered.error()));
-        if (auto registered = add_net_element(pair.second.netImmediateEvent); !registered)
-            return std::unexpected(std::move(registered.error()));
+        if (auto added = add_net_elements({pair.second.targetAngle, pair.second.netImmediateEvent});
+            !added)
+            return added;
     }
 
     for (auto& pair : particleEmitters_) {
-        if (auto registered = add_net_element(pair.second.emissionRate); !registered)
-            return std::unexpected(std::move(registered.error()));
-        if (auto registered = add_net_element(pair.second.burstCount); !registered)
-            return std::unexpected(std::move(registered.error()));
-        if (auto registered = add_net_element(pair.second.randomSelectCount); !registered)
-            return std::unexpected(std::move(registered.error()));
-        if (auto registered = add_net_element(pair.second.offsetRegion); !registered)
-            return std::unexpected(std::move(registered.error()));
-        if (auto registered = add_net_element(pair.second.active); !registered)
-            return std::unexpected(std::move(registered.error()));
-        if (auto registered = add_net_element(pair.second.burstEvent); !registered)
-            return std::unexpected(std::move(registered.error()));
+        if (auto added = add_net_elements({pair.second.emissionRate, pair.second.burstCount,
+                                           pair.second.randomSelectCount, pair.second.offsetRegion,
+                                           pair.second.active, pair.second.burstEvent});
+            !added)
+            return added;
 
         pair.second.burstEvent.set_ignore_occurrences_on_net_load(true);
     }
 
     for (auto& pair : lights_) {
-        if (auto registered = add_net_element(pair.second.active); !registered)
-            return std::unexpected(std::move(registered.error()));
-        if (auto registered = add_net_element(pair.second.xPosition); !registered)
-            return std::unexpected(std::move(registered.error()));
-        if (auto registered = add_net_element(pair.second.yPosition); !registered)
-            return std::unexpected(std::move(registered.error()));
-        if (auto registered = add_net_element(pair.second.color); !registered)
-            return std::unexpected(std::move(registered.error()));
-        if (auto registered = add_net_element(pair.second.pointAngle); !registered)
-            return std::unexpected(std::move(registered.error()));
+        if (auto added =
+                add_net_elements({pair.second.active, pair.second.xPosition, pair.second.yPosition,
+                                  pair.second.color, pair.second.pointAngle});
+            !added)
+            return added;
 
         pair.second.xPosition.set_fixed_point_base(0.0125f);
         pair.second.yPosition.set_fixed_point_base(0.0125f);
@@ -3430,24 +3387,13 @@ std::expected<void, StarException> NetworkedAnimator::setup_net_states_() {
     }
 
     for (auto& pair : sounds_) {
-        if (auto registered = add_net_element(pair.second.soundPool); !registered)
-            return std::unexpected(std::move(registered.error()));
-        if (auto registered = add_net_element(pair.second.xPosition); !registered)
-            return std::unexpected(std::move(registered.error()));
-        if (auto registered = add_net_element(pair.second.yPosition); !registered)
-            return std::unexpected(std::move(registered.error()));
-        if (auto registered = add_net_element(pair.second.volumeTarget); !registered)
-            return std::unexpected(std::move(registered.error()));
-        if (auto registered = add_net_element(pair.second.volumeRampTime); !registered)
-            return std::unexpected(std::move(registered.error()));
-        if (auto registered = add_net_element(pair.second.pitchMultiplierTarget); !registered)
-            return std::unexpected(std::move(registered.error()));
-        if (auto registered = add_net_element(pair.second.pitchMultiplierRampTime); !registered)
-            return std::unexpected(std::move(registered.error()));
-        if (auto registered = add_net_element(pair.second.loops); !registered)
-            return std::unexpected(std::move(registered.error()));
-        if (auto registered = add_net_element(pair.second.signals); !registered)
-            return std::unexpected(std::move(registered.error()));
+        if (auto added = add_net_elements(
+                {pair.second.soundPool, pair.second.xPosition, pair.second.yPosition,
+                 pair.second.volumeTarget, pair.second.volumeRampTime,
+                 pair.second.pitchMultiplierTarget, pair.second.pitchMultiplierRampTime,
+                 pair.second.loops, pair.second.signals});
+            !added)
+            return added;
         pair.second.retrySignals = {};
         pair.second.nextRetrySignal = 0;
 
@@ -3460,7 +3406,7 @@ std::expected<void, StarException> NetworkedAnimator::setup_net_states_() {
 
     for (auto& pair : effects_)
         if (auto registered = add_net_element(pair.second.enabled); !registered)
-            return std::unexpected(std::move(registered.error()));
+            return registered;
 
     return {};
 }
@@ -3468,10 +3414,10 @@ std::expected<void, StarException> NetworkedAnimator::setup_net_states_() {
 std::expected<void, StarException> NetworkedAnimator::net_elements_need_load(bool initial) {
     for (auto& pair : stateInfo_) {
         if (pair.second.startedEvent.pull_occurred() || initial) {
-            auto changed =
-                animatedParts_.set_active_state_index(pair.first, pair.second.stateIndex.get(),
-                                                      true, pair.second.reverse.get());
-            if (!changed)
+            if (auto changed =
+                    animatedParts_.set_active_state_index(pair.first, pair.second.stateIndex.get(),
+                                                          true, pair.second.reverse.get());
+                !changed)
                 return std::unexpected(std::move(changed.error()));
         }
     }
@@ -3527,7 +3473,7 @@ NetworkedAnimator::merge_includes_(Root& root, Json const& config, Json const& i
                                                    includeChain.join(" -> "), resolved));
         auto loaded = (*assets)->json(resolved);
         if (!loaded)
-            return std::unexpected(std::move(loaded.error()));
+            return loaded;
         auto nested = loaded->find("includes");
         if (!nested)
             return std::unexpected(std::move(nested.error()));

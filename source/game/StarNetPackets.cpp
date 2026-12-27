@@ -364,9 +364,8 @@ std::expected<void, StarException> read_message_response(DataStream& ds,
 
 std::expected<void, StarException>
 write_message_response(DataStream& ds, std::expected<Json, String> const& response) {
-    auto tag = ds.write<std::uint8_t>(response.has_value() ? 2 : 1);
-    if (!tag)
-        return std::unexpected(std::move(tag.error()));
+    if (auto tag = ds.write<std::uint8_t>(response.has_value() ? 2 : 1); !tag)
+        return tag;
     return response.has_value() ? ds.write(*response) : ds.write(response.error());
 }
 }  // namespace
@@ -381,12 +380,11 @@ create_packet(RandomService& random, PacketType type, std::optional<Json> const&
     // or a failing JSON read consume the historical draw before parsing.
     auto created = construct_packet(type, std::ref(random));
     if (!created)
-        return std::unexpected(std::move(created.error()));
+        return created;
     auto packet = std::move(*created);
 
     if (args && !args->is_null()) {
-        auto read = packet->read_json(*args);
-        if (!read)
+        if (auto read = packet->read_json(*args); !read)
             return std::unexpected(std::move(read.error()));
     }
 
@@ -414,7 +412,7 @@ ProtocolResponsePacket::ProtocolResponsePacket(bool allowed, Json info)
 
 std::expected<void, StarException> ProtocolResponsePacket::read(DataStream& ds) {
     if (auto result = ds.read(allowed); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (compression_mode() != PacketCompressionMode::Enabled)
         return {};
 
@@ -431,7 +429,7 @@ std::expected<void, StarException> ProtocolResponsePacket::read(DataStream& ds) 
 
 std::expected<void, StarException> ProtocolResponsePacket::write(DataStream& ds) const {
     if (auto result = ds.write(allowed); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (ds.stream_compatibility_version() != LEGACY_VERSION)
         return ds.write(info);
     return {};
@@ -447,13 +445,13 @@ ConnectSuccessPacket::ConnectSuccessPacket(ConnectionId clientId, Uuid serverUui
 
 std::expected<void, StarException> ConnectSuccessPacket::read(DataStream& ds) {
     if (auto result = ds.vuread(clientId); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     return read_packet_fields(ds, serverUuid, celestialInformation);
 }
 
 std::expected<void, StarException> ConnectSuccessPacket::write(DataStream& ds) const {
     if (auto result = ds.vuwrite(clientId); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     return write_packet_fields(ds, serverUuid, celestialInformation);
 }
 
@@ -509,7 +507,7 @@ std::expected<void, StarException> ChatReceivePacket::read_json(Json const& json
 std::expected<Json, StarException> ChatReceivePacket::write_json() const {
     auto encoded = receivedMessage.to_json();
     if (!encoded)
-        return std::unexpected(std::move(encoded.error()));
+        return encoded;
     return JsonObject{{"receivedMessage", std::move(*encoded)}};
 }
 
@@ -576,7 +574,7 @@ PausePacket::PausePacket(bool pause, float timescale) : pause(pause), timescale(
 
 std::expected<void, StarException> PausePacket::read(DataStream& ds) {
     if (auto result = ds.read(pause); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (ds.stream_compatibility_version() != LEGACY_VERSION)
         return ds.read(timescale);
     timescale = 1.0f;
@@ -585,7 +583,7 @@ std::expected<void, StarException> PausePacket::read(DataStream& ds) {
 
 std::expected<void, StarException> PausePacket::write(DataStream& ds) const {
     if (auto result = ds.write(pause); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (ds.stream_compatibility_version() != LEGACY_VERSION)
         return ds.write(timescale);
     return {};
@@ -643,7 +641,7 @@ std::expected<void, StarException> ClientConnectPacket::read(DataStream& ds) {
             read_packet_fields(ds, assetsDigest, allowAssetsMismatch, playerUuid, playerName,
                                shipSpecies, shipChunks, shipUpgrades, introComplete, account);
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (ds.stream_compatibility_version() != LEGACY_VERSION)
         return ds.read(info);
     return {};
@@ -654,7 +652,7 @@ std::expected<void, StarException> ClientConnectPacket::write(DataStream& ds) co
             write_packet_fields(ds, assetsDigest, allowAssetsMismatch, playerUuid, playerName,
                                 shipSpecies, shipChunks, shipUpgrades, introComplete, account);
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (ds.stream_compatibility_version() != LEGACY_VERSION)
         return ds.write(info);
     return {};
@@ -718,7 +716,7 @@ FlyShipPacket::FlyShipPacket(Vec3I system, SystemLocation location, Json setting
 
 std::expected<void, StarException> FlyShipPacket::read(DataStream& ds) {
     if (auto result = read_packet_fields(ds, system, location); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (ds.stream_compatibility_version() >= 3)
         return ds.read(settings);
     return {};
@@ -726,7 +724,7 @@ std::expected<void, StarException> FlyShipPacket::read(DataStream& ds) {
 
 std::expected<void, StarException> FlyShipPacket::write(DataStream& ds) const {
     if (auto result = write_packet_fields(ds, system, location); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (ds.stream_compatibility_version() >= 3)
         return ds.write(settings);
     return {};
@@ -748,10 +746,10 @@ std::expected<void, StarException> ChatSendPacket::read(DataStream& ds) {
     ChatSendMode decodedMode;
     JsonObject decodedData;
     if (auto result = read_packet_fields(ds, decodedText, decodedMode); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (ds.stream_compatibility_version() >= 5) {
         if (auto result = ds.read(decodedData); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     text = std::move(decodedText);
     sendMode = decodedMode;
@@ -761,7 +759,7 @@ std::expected<void, StarException> ChatSendPacket::read(DataStream& ds) {
 
 std::expected<void, StarException> ChatSendPacket::write(DataStream& ds) const {
     if (auto result = write_packet_fields(ds, text, sendMode); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (ds.stream_compatibility_version() >= 5)
         return ds.write(data);
     return {};
@@ -997,24 +995,28 @@ WorldStartPacket::legacy_entry(NetCompatibilityRules rules, std::size_t chunkByt
     std::ranges::sort(selected, {}, &PropertyRank::second);
     auto count = nulls + selected.size();
     first.reserve(initialSize());
-    auto result = write_world_start(first, *this, [&]() -> std::expected<void, StarException> {
-        if (auto header = write_properties_header(first, count); !header)
-            return header;
-        auto next = selected.begin();
-        std::size_t position = 0;
-        for (auto const& [key, value] : **properties) {
-            bool retained = next != selected.end() && next->second == position;
-            ++position;
-            if (retained)
-                ++next;
-            if (retained || value.is_null()) {
-                if (auto written = write_packet_fields(first, key, value); !written)
-                    return written;
-            }
-        }
-        return {};
-    });
-    if (!result)
+    if (auto result =
+            write_world_start(first, *this,
+                              [&]() -> std::expected<void, StarException> {
+                                  if (auto header = write_properties_header(first, count); !header)
+                                      return header;
+                                  auto next = selected.begin();
+                                  std::size_t position = 0;
+                                  for (auto const& [key, value] : **properties) {
+                                      bool retained =
+                                          next != selected.end() && next->second == position;
+                                      ++position;
+                                      if (retained)
+                                          ++next;
+                                      if (retained || value.is_null()) {
+                                          if (auto written = write_packet_fields(first, key, value);
+                                              !written)
+                                              return written;
+                                      }
+                                  }
+                                  return {};
+                              });
+        !result)
         return std::unexpected(std::move(result.error()));
 
     auto cursor = (*properties)->begin();
@@ -1077,22 +1079,21 @@ TileArrayUpdatePacket::TileArrayUpdatePacket() = default;
 
 std::expected<void, StarException> TileArrayUpdatePacket::read(DataStream& ds) {
     if (auto result = ds.viread(min[0]); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = ds.viread(min[1]); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
 
     std::size_t width, height;
     if (auto result = ds.vuread(width); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = ds.vuread(height); !result)
-        return std::unexpected(std::move(result.error()));
-    auto resized = array.set_size(width, height);
-    if (!resized)
-        return std::unexpected(std::move(resized.error()));
+        return result;
+    if (auto resized = array.set_size(width, height); !resized)
+        return resized;
     for (std::size_t y = 0; y < height; ++y) {
         for (std::size_t x = 0; x < width; ++x) {
             if (auto result = ds.read(array(x, y)); !result)
-                return std::unexpected(std::move(result.error()));
+                return result;
         }
     }
     return {};
@@ -1100,17 +1101,17 @@ std::expected<void, StarException> TileArrayUpdatePacket::read(DataStream& ds) {
 
 std::expected<void, StarException> TileArrayUpdatePacket::write(DataStream& ds) const {
     if (auto result = ds.viwrite(min[0]); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = ds.viwrite(min[1]); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = ds.vuwrite(array.extent(0)); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = ds.vuwrite(array.extent(1)); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     for (std::size_t y = 0; y < array.extent(1); ++y) {
         for (std::size_t x = 0; x < array.extent(0); ++x) {
             if (auto result = ds.write(array(x, y)); !result)
-                return std::unexpected(std::move(result.error()));
+                return result;
         }
     }
     return {};
@@ -1118,17 +1119,17 @@ std::expected<void, StarException> TileArrayUpdatePacket::write(DataStream& ds) 
 
 std::expected<void, StarException> TileUpdatePacket::read(DataStream& ds) {
     if (auto result = ds.viread(position[0]); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = ds.viread(position[1]); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     return ds.read(tile);
 }
 
 std::expected<void, StarException> TileUpdatePacket::write(DataStream& ds) const {
     if (auto result = ds.viwrite(position[0]); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = ds.viwrite(position[1]); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     return ds.write(tile);
 }
 
@@ -1140,17 +1141,17 @@ TileLiquidUpdatePacket::TileLiquidUpdatePacket(Vec2I const& position, LiquidNetU
 
 std::expected<void, StarException> TileLiquidUpdatePacket::read(DataStream& ds) {
     if (auto result = ds.viread(position[0]); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = ds.viread(position[1]); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     return read_packet_fields(ds, liquidUpdate.liquid, liquidUpdate.level);
 }
 
 std::expected<void, StarException> TileLiquidUpdatePacket::write(DataStream& ds) const {
     if (auto result = ds.viwrite(position[0]); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = ds.viwrite(position[1]); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     return write_packet_fields(ds, liquidUpdate.liquid, liquidUpdate.level);
 }
 
@@ -1233,13 +1234,13 @@ ModifyTileListPacket::ModifyTileListPacket(TileModificationList modifications,
 
 std::expected<void, StarException> ModifyTileListPacket::read(DataStream& ds) {
     if (auto result = ds.read_container(modifications); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     return ds.read(allowEntityOverlap);
 }
 
 std::expected<void, StarException> ModifyTileListPacket::write(DataStream& ds) const {
     if (auto result = ds.write_container(modifications); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     return ds.write(allowEntityOverlap);
 }
 
@@ -1253,9 +1254,9 @@ ReplaceTileListPacket::ReplaceTileListPacket(TileModificationList modifications,
 
 std::expected<void, StarException> ReplaceTileListPacket::read(DataStream& ds) {
     if (auto result = ds.read_container(modifications); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = ds.read(tileDamage); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (NetCompatibilityRules{ds.stream_compatibility_version()}.supports_tile_replacement_damage())
         return ds.read(applyDamage);
     applyDamage = false;
@@ -1264,9 +1265,9 @@ std::expected<void, StarException> ReplaceTileListPacket::read(DataStream& ds) {
 
 std::expected<void, StarException> ReplaceTileListPacket::write(DataStream& ds) const {
     if (auto result = ds.write_container(modifications); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = ds.write(tileDamage); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (NetCompatibilityRules{ds.stream_compatibility_version()}.supports_tile_replacement_damage())
         return ds.write(applyDamage);
     return {};
@@ -1285,13 +1286,13 @@ DamageTileGroupPacket::DamageTileGroupPacket(List<Vec2I> tilePositions, TileLaye
 
 std::expected<void, StarException> DamageTileGroupPacket::read(DataStream& ds) {
     if (auto result = ds.read_container(tilePositions); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     return read_packet_fields(ds, layer, sourcePosition, tileDamage, sourceEntity);
 }
 
 std::expected<void, StarException> DamageTileGroupPacket::write(DataStream& ds) const {
     if (auto result = ds.write_container(tilePositions); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     return write_packet_fields(ds, layer, sourcePosition, tileDamage, sourceEntity);
 }
 
@@ -1303,13 +1304,13 @@ CollectLiquidPacket::CollectLiquidPacket(List<Vec2I> tilePositions, LiquidId liq
 
 std::expected<void, StarException> CollectLiquidPacket::read(DataStream& ds) {
     if (auto result = ds.read_container(tilePositions); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     return ds.read(liquidId);
 }
 
 std::expected<void, StarException> CollectLiquidPacket::write(DataStream& ds) const {
     if (auto result = ds.write_container(tilePositions); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     return ds.write(liquidId);
 }
 
@@ -1416,7 +1417,7 @@ std::expected<void, StarException> ConnectWirePacket::read(DataStream& ds) {
     WireConnection output;
     WireConnection input;
     if (auto result = read_packet_fields(ds, output, input); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     outputConnection = output;
     inputConnection = input;
     return {};
@@ -1436,11 +1437,11 @@ std::expected<void, StarException> DisconnectAllWiresPacket::read(DataStream& ds
     Vec2I position;
     WireNode node;
     if (auto result = ds.viread(position[0]); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = ds.viread(position[1]); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = ds.read(node); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     entityPosition = position;
     wireNode = node;
     return {};
@@ -1448,9 +1449,9 @@ std::expected<void, StarException> DisconnectAllWiresPacket::read(DataStream& ds
 
 std::expected<void, StarException> DisconnectAllWiresPacket::write(DataStream& ds) const {
     if (auto result = ds.viwrite(entityPosition[0]); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = ds.viwrite(entityPosition[1]); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     return ds.write(wireNode);
 }
 
@@ -1514,7 +1515,7 @@ std::expected<void, StarException> PingPacket::write(DataStream& ds) const {
     if (ds.stream_compatibility_version() == LEGACY_VERSION) {
         // Packets can't be empty, write some trash data
         if (auto result = ds.write<bool>(false); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     } else {
         if (auto result = ds.write_vlq_i(time); !result)
             return std::unexpected(std::move(result.error()));
@@ -1531,13 +1532,13 @@ EntityCreatePacket::EntityCreatePacket(EntityType entityType, ByteArray storeDat
 
 std::expected<void, StarException> EntityCreatePacket::read(DataStream& ds) {
     if (auto result = read_packet_fields(ds, entityType, storeData, firstNetState); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     return ds.viread(entityId);
 }
 
 std::expected<void, StarException> EntityCreatePacket::write(DataStream& ds) const {
     if (auto result = write_packet_fields(ds, entityType, storeData, firstNetState); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     return ds.viwrite(entityId);
 }
 
@@ -1613,44 +1614,32 @@ void EntityUpdateSetPacket::prepare_snapshot(SimulationBatches const& batches) {
 std::expected<void, StarException> EntityUpdateSetPacket::read(DataStream& ds) {
     snapshot_.reset();
     {
-        auto result = ds.vuread(forConnection);
-        if (!result)
-            return std::unexpected(std::move(result.error()));
+        if (auto result = ds.vuread(forConnection); !result)
+            return result;
     }
-    auto decoded =
-        ds.read_map_container(deltas,
-                              [](DataStream& ds, EntityId& entityId,
-                                 ByteArray& delta) -> std::expected<void, StarException> {
-                                  auto id = ds.viread(entityId);
-                                  if (!id)
-                                      return std::unexpected(std::move(id.error()));
-                                  return ds.read(delta);
-                              });
-    if (!decoded)
-        return std::unexpected(std::move(decoded.error()));
-    return {};
+    return ds.read_map_container(deltas,
+                                 [](DataStream& ds, EntityId& entityId,
+                                    ByteArray& delta) -> std::expected<void, StarException> {
+                                     if (auto id = ds.viread(entityId); !id)
+                                         return id;
+                                     return ds.read(delta);
+                                 });
 }
 
 std::expected<void, StarException> EntityUpdateSetPacket::write(DataStream& ds) const {
     if (snapshot_)
         return ds.write_bytes(*snapshot_);
     {
-        auto result = ds.vuwrite(forConnection);
-        if (!result)
-            return std::unexpected(std::move(result.error()));
+        if (auto result = ds.vuwrite(forConnection); !result)
+            return result;
     }
-    auto encoded =
-        ds.write_map_container(deltas,
-                               [](DataStream& ds, EntityId const& entityId,
-                                  ByteArray const& delta) -> std::expected<void, StarException> {
-                                   auto id = ds.viwrite(entityId);
-                                   if (!id)
-                                       return std::unexpected(std::move(id.error()));
-                                   return ds.write(delta);
-                               });
-    if (!encoded)
-        return std::unexpected(std::move(encoded.error()));
-    return {};
+    return ds.write_map_container(deltas,
+                                  [](DataStream& ds, EntityId const& entityId,
+                                     ByteArray const& delta) -> std::expected<void, StarException> {
+                                      if (auto id = ds.viwrite(entityId); !id)
+                                          return id;
+                                      return ds.write(delta);
+                                  });
 }
 
 EntityDestroyPacket::EntityDestroyPacket() {
@@ -1665,13 +1654,13 @@ EntityDestroyPacket::EntityDestroyPacket(EntityId entityId, ByteArray finalNetSt
 
 std::expected<void, StarException> EntityDestroyPacket::read(DataStream& ds) {
     if (auto result = ds.viread(entityId); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     return read_packet_fields(ds, finalNetState, death);
 }
 
 std::expected<void, StarException> EntityDestroyPacket::write(DataStream& ds) const {
     if (auto result = ds.viwrite(entityId); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     return write_packet_fields(ds, finalNetState, death);
 }
 
@@ -1775,13 +1764,13 @@ EntityMessageResponsePacket::EntityMessageResponsePacket(std::expected<Json, Str
 
 std::expected<void, StarException> EntityMessageResponsePacket::read(DataStream& ds) {
     if (auto decoded = read_message_response(ds, response); !decoded)
-        return std::unexpected(std::move(decoded.error()));
+        return decoded;
     return ds.read(uuid);
 }
 
 std::expected<void, StarException> EntityMessageResponsePacket::write(DataStream& ds) const {
     if (auto encoded = write_message_response(ds, response); !encoded)
-        return std::unexpected(std::move(encoded.error()));
+        return encoded;
     return ds.write(uuid);
 }
 
@@ -1896,10 +1885,7 @@ std::expected<void, StarException> SetPlayerStartPacket::write(DataStream& ds) c
 }
 
 std::expected<void, StarException> SetPlayerStartPacket::read_json(Json const& json) {
-    auto startData = json.get("playerStart");
-    if (!startData)
-        return std::unexpected(std::move(startData.error()));
-    auto start = startData->as<Vec2F>();
+    auto start = json.get("playerStart").and_then(&Json::as<Vec2F>);
     if (!start)
         return std::unexpected(std::move(start.error()));
     playerStart = *start;
@@ -1953,7 +1939,7 @@ std::expected<void, StarException> PongPacket::write(DataStream& ds) const {
     if (ds.stream_compatibility_version() == LEGACY_VERSION) {
         // Packets can't be empty, write some trash data
         if (auto result = ds.write<bool>(false); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     } else {
         if (auto result = ds.write_vlq_i(time); !result)
             return std::unexpected(std::move(result.error()));
@@ -2188,7 +2174,7 @@ std::expected<void, StarException> ClientSubWorldPackets::read(DataStream& ds) {
         if (!packet)
             return std::unexpected(std::move(packet.error()));
         if (auto result = (*packet)->read(ds); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         decoded.push_back(std::move(*packet));
     }
     subWorldId = *decodedId;
@@ -2200,14 +2186,14 @@ std::expected<void, StarException> ClientSubWorldPackets::write(DataStream& ds) 
     if (!std::in_range<std::uint32_t>(packets.size()))
         return std::unexpected(StarPacketException("Subworld packet count exceeds wire range"));
     if (auto result = ds.write(subWorldId); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = ds.write(static_cast<std::uint32_t>(packets.size())); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     for (auto const& packet : packets) {
         if (auto result = ds.write(packet->type()); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         if (auto result = packet->write(ds); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     return {};
 }
@@ -2299,13 +2285,13 @@ UniverseMessageResponse::UniverseMessageResponse(std::expected<Json, String> res
 
 std::expected<void, StarException> UniverseMessageResponse::read(DataStream& ds) {
     if (auto decoded = read_message_response(ds, response); !decoded)
-        return std::unexpected(std::move(decoded.error()));
+        return decoded;
     return ds.read(uuid);
 }
 
 std::expected<void, StarException> UniverseMessageResponse::write(DataStream& ds) const {
     if (auto encoded = write_message_response(ds, response); !encoded)
-        return std::unexpected(std::move(encoded.error()));
+        return encoded;
     return ds.write(uuid);
 }
 

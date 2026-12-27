@@ -153,8 +153,7 @@ RectI LabelWidget::get_scissor_rect() const {
 std::expected<void, StarException> LabelWidget::render_impl() {
     if (auto result = refresh_layout(); !result)
         return result;
-    auto style = context().set_text_style(style_, scale_);
-    if (!style)
+    if (auto style = context().set_text_style(style_, scale_); !style)
         return std::unexpected(std::move(style.error()));
     if (text_.empty())
         return {};
@@ -189,8 +188,7 @@ std::expected<void, StarException> LabelWidget::measure_(String const& text, Tex
           position.charLimit != positioning_.charLimit))) {
         if (!is_finite(style.lineSpacing) || style.lineSpacing < 0)
             return std::unexpected(StarException("Invalid label line spacing"));
-        auto applied = gui.set_text_style(style, scale);
-        if (!applied)
+        if (auto applied = gui.set_text_style(style, scale); !applied)
             return std::unexpected(std::move(applied.error()));
         auto region = gui.determine_interface_text_size(text, position);
         if (!region)

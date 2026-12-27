@@ -196,9 +196,8 @@ SystemWorldServerThread::add_client(ConnectionId clientId, Uuid const& uuid, flo
 
 std::expected<void, StarException> SystemWorldServerThread::remove_client(ConnectionId clientId) {
     std::unique_lock locker(mutex_);
-    auto removed = systemWorld_->remove_client_ship(clientId);
-    if (!removed)
-        return std::unexpected(std::move(removed.error()));
+    if (auto removed = systemWorld_->remove_client_ship(clientId); !removed)
+        return removed;
     std::unique_lock queueLock(queueMutex_);
     clients_.remove(clientId);
     clientShipDestinations_.remove(clientId);
@@ -255,9 +254,8 @@ std::expected<void, StarException> SystemWorldServerThread::run_() {
             if (firstUpdate || *updated || now >= storageDeadline) {
                 firstUpdate = false;
                 storageDeadline = now + STORAGE_INTERVAL;
-                auto stored = store_(binding.snapshot());
-                if (!stored)
-                    return std::unexpected(std::move(stored.error()));
+                if (auto stored = store_(binding.snapshot()); !stored)
+                    return stored;
             }
         }
         auto sampledRate = tickApproacher.tick();
@@ -278,8 +276,7 @@ std::expected<void, StarException> SystemWorldServerThread::close() {
     runState_.store(RunState::Closing);
 
     stopSource_.request_stop();
-    auto joined = Thread::join();
-    if (!joined)
+    if (auto joined = Thread::join(); !joined)
         return std::unexpected(std::move(joined.error()));
 
     auto binding = systemWorld_->root().content().pin();
@@ -312,8 +309,8 @@ std::expected<bool, StarException> SystemWorldServerThread::update_(bool readSto
     std::unique_lock locker(mutex_);
     std::unique_lock queueLock(queueMutex_);
     for (auto const& packet : std::exchange(incomingPacketQueue_, {})) {
-        auto handled = systemWorld_->handle_incoming_packet(packet.first, packet.second);
-        if (!handled)
+        if (auto handled = systemWorld_->handle_incoming_packet(packet.first, packet.second);
+            !handled)
             return std::unexpected(std::move(handled.error()));
     }
     for (auto const& [clientId, speed] : clientShipSpeeds_) {
@@ -322,15 +319,15 @@ std::expected<bool, StarException> SystemWorldServerThread::update_(bool readSto
     }
     clientShipSpeeds_.clear();
     if (!pause_ || !*pause_) {
-        auto updated = systemWorld_->update(SYSTEM_WORLD_TIME_STEP *
-                                            systemWorld_->root().timing().time_scale());
-        if (!updated)
+        if (auto updated = systemWorld_->update(SYSTEM_WORLD_TIME_STEP *
+                                                systemWorld_->root().timing().time_scale());
+            !updated)
             return std::unexpected(std::move(updated.error()));
     }
     bool const storageTriggered = readStorageTrigger && systemWorld_->triggered_storage();
     for (auto const& destination : std::exchange(clientShipDestinations_, {})) {
-        auto set = systemWorld_->set_client_destination(destination.first, destination.second);
-        if (!set)
+        if (auto set = systemWorld_->set_client_destination(destination.first, destination.second);
+            !set)
             return std::unexpected(std::move(set.error()));
     }
     using ClientWarp = std::pair<WarpAction, WarpMode>;
@@ -464,12 +461,12 @@ std::expected<void, StarException> SystemWorldServerThread::store_(ContentSnapsh
     if (!data)
         return std::unexpected(std::move(data.error()));
     locker.unlock();
-    auto logged =
-        systemWorld_->root().logger().debug("Trigger disk storage for system world {}:{}:{}",
-                                            systemLocation_.x(), systemLocation_.y(),
-                                            systemLocation_.z());
-    if (!logged)
-        return std::unexpected(std::move(logged.error()));
+    if (auto logged =
+            systemWorld_->root().logger().debug("Trigger disk storage for system world {}:{}:{}",
+                                                systemLocation_.x(), systemLocation_.y(),
+                                                systemLocation_.z());
+        !logged)
+        return logged;
     auto versioning = content.get<VersioningDatabase>();
     if (!versioning)
         return std::unexpected(std::move(versioning.error()));

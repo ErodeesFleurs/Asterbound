@@ -60,12 +60,12 @@ AnimatedPartSet::create(Json config, std::uint8_t animatorVersion) {
             continue;
         StateType newStateType;
         using namespace json_fields;
-        auto stateType =
-            read_fields(stateTypeConfig, defaulted("priority", newStateType.priority, 0.0f),
-                        defaulted("enabled", newStateType.enabled, true),
-                        defaulted("default", newStateType.defaultState, {}),
-                        defaulted("properties", newStateType.stateTypeProperties, {}));
-        if (!stateType)
+        if (auto stateType =
+                read_fields(stateTypeConfig, defaulted("priority", newStateType.priority, 0.0f),
+                            defaulted("enabled", newStateType.enabled, true),
+                            defaulted("default", newStateType.defaultState, {}),
+                            defaulted("properties", newStateType.stateTypeProperties, {}));
+            !stateType)
             return std::unexpected(std::move(stateType.error()));
         auto states = stateTypeConfig.get("states", JsonObject());
         if (!states)
@@ -102,11 +102,11 @@ AnimatedPartSet::create(Json config, std::uint8_t animatorVersion) {
             if (!mode)
                 return std::unexpected(std::move(mode.error()));
             newState->animationMode = *mode;
-            auto properties =
-                read_fields(stateConfig, defaulted("transition", newState->transitionState, {}),
-                            defaulted("properties", newState->stateProperties, {}),
-                            defaulted("frameProperties", newState->stateFrameProperties, {}));
-            if (!properties)
+            if (auto properties =
+                    read_fields(stateConfig, defaulted("transition", newState->transitionState, {}),
+                                defaulted("properties", newState->stateProperties, {}),
+                                defaulted("frameProperties", newState->stateFrameProperties, {}));
+                !properties)
                 return std::unexpected(std::move(properties.error()));
             newStateType.states[stateName] = std::move(newState);
         }
@@ -209,8 +209,7 @@ std::expected<void, StarException> AnimatedPartSet::set_state_type_enabled(Strin
 std::expected<void, StarException>
 AnimatedPartSet::set_enabled_state_types(StringList const& names) {
     for (auto const& name : names) {
-        auto found = stateTypes_.get(name);
-        if (!found)
+        if (auto found = stateTypes_.get(name); !found)
             return std::unexpected(std::move(found.error()));
     }
     for (auto& pair : stateTypes_)
@@ -307,8 +306,7 @@ AnimatedPartSet::set_presentation_state(String const& type, String const& name, 
         return std::unexpected(std::move(entry.error()));
     auto& stateType = entry->get();
     if (!sample.logicalReset) {
-        auto fresh = freshen_active_state_(stateType, std::ref(sample));
-        if (!fresh)
+        if (auto fresh = freshen_active_state_(stateType, std::ref(sample)); !fresh)
             return std::unexpected(std::move(fresh.error()));
     }
     auto& active = sample.states[stateType.presentationIndex].state;
@@ -418,8 +416,7 @@ AnimatedPartSet::resolve_state_(StateType const& entry,
                                 std::optional<std::reference_wrapper<Sample>> sample) const {
     if (sample && entry.presentationIndex >= sample->get().states.size())
         return std::unexpected(AnimatedPartSetException("Invalid animation state index"));
-    auto fresh = freshen_active_state_(entry, sample);
-    if (!fresh)
+    if (auto fresh = freshen_active_state_(entry, sample); !fresh)
         return std::unexpected(std::move(fresh.error()));
     return std::cref(sample ? sample->get().states[entry.presentationIndex].state
                             : entry.activeState);
@@ -430,8 +427,7 @@ AnimatedPartSet::resolve_part_(Part const& entry,
                                std::optional<std::reference_wrapper<Sample>> sample) const {
     if (sample && entry.presentationIndex >= sample->get().parts.size())
         return std::unexpected(AnimatedPartSetException("Invalid animation part index"));
-    auto fresh = freshen_active_part_(entry, sample);
-    if (!fresh)
+    if (auto fresh = freshen_active_part_(entry, sample); !fresh)
         return std::unexpected(std::move(fresh.error()));
     return std::cref(sample ? sample->get().parts[entry.presentationIndex].part : entry.activePart);
 }
@@ -736,11 +732,12 @@ AnimatedPartSet::freshen_active_state_(StateType const& stateType,
         (!state.stateFrameProperties.empty() &&
          (propertyFrame != active.frame || propertyNextFrame != active.nextFrame))) {
         propertyState.reset();
-        auto result =
-            compose_frame_properties(active.properties, active.nextProperties,
-                                     stateType.stateTypeProperties, state.stateProperties,
-                                     state.stateFrameProperties, active.frame, active.nextFrame);
-        if (!result)
+        if (auto result =
+                compose_frame_properties(active.properties, active.nextProperties,
+                                         stateType.stateTypeProperties, state.stateProperties,
+                                         state.stateFrameProperties, active.frame,
+                                         active.nextFrame);
+            !result)
             return result;
         propertyState = definition;
     }
@@ -928,12 +925,12 @@ AnimatedPartSet::freshen_active_part_(Part const& part,
             cache->get().propertiesValid = false;
         if (selected) {
             active.activeState = selected->state;
-            auto result = compose_frame_properties(active.properties, active.nextProperties,
-                                                   part.partProperties,
-                                                   selected->partState.partStateProperties,
-                                                   selected->partState.partStateFrameProperties,
-                                                   frame, nextFrame);
-            if (!result)
+            if (auto result = compose_frame_properties(active.properties, active.nextProperties,
+                                                       part.partProperties,
+                                                       selected->partState.partStateProperties,
+                                                       selected->partState.partStateFrameProperties,
+                                                       frame, nextFrame);
+                !result)
                 return result;
         } else {
             active.activeState.reset();

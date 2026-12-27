@@ -173,9 +173,8 @@ std::expected<void, StarException> Widget::render_impl() {
 
 std::expected<void, StarException> Widget::draw_children(ChildTraversal& children) {
     while (auto child = children.next()) {
-        auto result = child->get().render(drawingArea);
-        if (!result)
-            return std::unexpected(std::move(result.error()));
+        if (auto result = child->get().render(drawingArea); !result)
+            return result;
     }
     return {};
 }
@@ -199,8 +198,7 @@ std::expected<bool, StarException> Widget::setup_draw_region(RectI const& region
     if (drawingArea.is_empty())
         return false;
 
-    auto scissor = widgetContext.set_interface_scissor_rect(drawingArea);
-    if (!scissor)
+    if (auto scissor = widgetContext.set_interface_scissor_rect(drawingArea); !scissor)
         return std::unexpected(std::move(scissor.error()));
     return true;
 }
@@ -366,7 +364,7 @@ std::expected<bool, StarException> Widget::send_event(InputEvent const& event) {
     while (auto child = children.next()) {
         auto handled = dispatch_child_event(child->get(), event);
         if (!handled)
-            return std::unexpected(std::move(handled.error()));
+            return handled;
         if (*handled)
             return true;
     }
@@ -723,8 +721,7 @@ std::expected<bool, StarException> Widget::set_label(String const& name, String 
     if (!child)
         return std::unexpected(std::move(child.error()));
     if (auto label = as<LabelWidget>(std::move(*child))) {
-        auto result = label->set_text(value);
-        if (!result)
+        if (auto result = label->set_text(value); !result)
             return std::unexpected(std::move(result.error()));
         return true;
     }

@@ -156,8 +156,8 @@ TreasureDatabase::create(Assets const& assets, ContentRuntime& content, RandomSe
                     auto parsed = parseEntry(poolEntry, pair.first, file);
                     if (!parsed)
                         return std::unexpected(std::move(parsed.error()));
-                    auto inserted = itemPool.pool.insert(*weight, std::move(*parsed));
-                    if (!inserted)
+                    if (auto inserted = itemPool.pool.insert(*weight, std::move(*parsed));
+                        !inserted)
                         return std::unexpected(std::move(inserted.error()));
                 }
                 auto poolRounds = config->get("poolRounds", 1);
@@ -173,8 +173,7 @@ TreasureDatabase::create(Assets const& assets, ContentRuntime& content, RandomSe
                             TreasureException::
                                 format("poolRounds outside int range in '{}' from file '{}'",
                                        pair.first, file));
-                    auto inserted = itemPool.poolRounds.insert(1.0, *count);
-                    if (!inserted)
+                    if (auto inserted = itemPool.poolRounds.insert(1.0, *count); !inserted)
                         return std::unexpected(std::move(inserted.error()));
                 } else {
                     auto rounds = poolRounds->iterate_array();
@@ -192,9 +191,9 @@ TreasureDatabase::create(Assets const& assets, ContentRuntime& content, RandomSe
                                 TreasureException::
                                     format("poolRounds outside int range in '{}' from file '{}'",
                                            pair.first, file));
-                        auto inserted =
-                            itemPool.poolRounds.insert(*weight, static_cast<int>(*count));
-                        if (!inserted)
+                        if (auto inserted =
+                                itemPool.poolRounds.insert(*weight, static_cast<int>(*count));
+                            !inserted)
                             return std::unexpected(std::move(inserted.error()));
                     }
                 }
@@ -366,9 +365,9 @@ std::expected<List<std::shared_ptr<Item>>, StarException> TreasureDatabase::crea
             auto const& poolEntry = itemPool.pool.items()[index].second;
 
             if (std::holds_alternative<String>(poolEntry)) {
-                auto added = appendPool(std::get<String>(poolEntry),
-                                        static_random_u64(seed, i, "TreasureSeedRecursion"));
-                if (!added)
+                if (auto added = appendPool(std::get<String>(poolEntry),
+                                            static_random_u64(seed, i, "TreasureSeedRecursion"));
+                    !added)
                     return std::unexpected(std::move(added.error()));
             } else {
                 auto const& roundItem = std::get<ItemDescriptor>(poolEntry);
@@ -402,7 +401,7 @@ TreasureDatabase::fill_with_treasure(std::shared_ptr<ItemBag> const& itemBag,
                                      std::uint64_t seed) const {
     auto treasure = create_treasure(treasurePool, level, seed);
     if (!treasure)
-        return std::unexpected(std::move(treasure.error()));
+        return treasure;
     List<std::shared_ptr<Item>> overflowItems;
     for (auto& item : *treasure) {
         auto overflow = itemBag->add_items(std::move(item));

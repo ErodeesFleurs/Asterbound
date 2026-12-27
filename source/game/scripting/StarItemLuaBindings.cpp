@@ -304,10 +304,7 @@ std::size_t lua_bindings::item_callbacks::price(Item& item) {
 //
 // @return an integer representing the amount of fuel in the entire stack
 std::expected<unsigned, StarException> lua_bindings::item_callbacks::fuel_amount(Item& item) {
-    auto value = item.instance_value("fuelAmount", 0);
-    if (!value)
-        return std::unexpected(std::move(value.error()));
-    auto amount = value->as<std::uint64_t>();
+    auto amount = item.instance_value("fuelAmount", 0).and_then(&Json::as<std::uint64_t>);
     if (!amount)
         return std::unexpected(std::move(amount.error()));
     return *amount;

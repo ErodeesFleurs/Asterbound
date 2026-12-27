@@ -36,8 +36,7 @@ EffectSourceDatabase::create(ResourceInputs<EffectSourceDatabase> const& inputs,
     auto files = assets.scan_extension("effectsource");
     if (!files)
         return std::unexpected(std::move(files.error()));
-    auto queued = assets.queue_jsons(files->get());
-    if (!queued)
+    if (auto queued = assets.queue_jsons(files->get()); !queued)
         return std::unexpected(std::move(queued.error()));
     result->sourceConfigs_.reserve(files->get().size());
     for (auto const& file : files->get()) {
@@ -307,7 +306,7 @@ prepare_sound(Root& root, Assets const& assets, Json const& entry, Vec2F const& 
     bool const isObject = entry.type() == Json::Type::Object;
     auto sample = isObject ? entry.get("resource").and_then(load) : load(entry);
     if (!sample)
-        return std::unexpected(std::move(sample.error()));
+        return sample;
 
     if (isObject) {
         auto loops = entry.get<std::int64_t>("loops", 0);
@@ -359,7 +358,7 @@ particles_from_definition(Root& root, Json const& config, Vec2F const& position,
         }
         auto particle = Particle::create(root, entry);
         if (!particle)
-            return std::unexpected(std::move(particle.error()));
+            return particle;
         auto varianceConfig = entry.find("variance");
         if (!varianceConfig)
             return std::unexpected(std::move(varianceConfig.error()));
@@ -371,7 +370,7 @@ particles_from_definition(Root& root, Json const& config, Vec2F const& position,
             return std::unexpected(std::move(object.error()));
         auto variance = Particle::create(root, varianceDefinition);
         if (!variance)
-            return std::unexpected(std::move(variance.error()));
+            return variance;
         particle->apply_variance(root, *variance);
         particle->position += position;
         return particle;

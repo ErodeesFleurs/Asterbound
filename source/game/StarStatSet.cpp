@@ -92,7 +92,7 @@ StatSet::add_stat_modifier_group(List<StatModifier> modifiers, SimulationBatches
     bool empty = modifiers.empty();
     auto id = statModifierGroups_.emplace(std::move(modifiers));
     if (!id)
-        return std::unexpected(std::move(id.error()));
+        return id;
     if (!empty) {
         auto changed = change_modifiers_(*id, {}, statModifierGroups_.find_ref(*id)->get(), batches);
         if (!changed) {
@@ -118,9 +118,8 @@ StatSet::stat_modifier_group(StatModifierGroupId groupId) const {
 std::expected<void, StarException> StatSet::add_stat_modifier_group(StatModifierGroupId groupId,
                                                                     List<StatModifier> modifiers) {
     bool empty = modifiers.empty();
-    auto added = statModifierGroups_.try_emplace(groupId, std::move(modifiers));
-    if (!added)
-        return std::unexpected(std::move(added.error()));
+    if (auto added = statModifierGroups_.try_emplace(groupId, std::move(modifiers)); !added)
+        return added;
     if (empty)
         return {};
     return change_modifiers_(groupId, {}, statModifierGroups_.find_ref(groupId)->get(), {});

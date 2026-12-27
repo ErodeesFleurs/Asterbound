@@ -81,10 +81,8 @@ CelestialParameters::create(Root& root, CelestialCoordinate coordinate, std::uin
             auto worldSize = sizeJson->as<String>();
             if (!worldSize)
                 return std::unexpected(std::move(worldSize.error()));
-            auto selected = result.randomize_parameter_list("terrestrialType");
-            if (!selected)
-                return std::unexpected(std::move(selected.error()));
-            auto type = selected->as<String>();
+            auto type =
+                result.randomize_parameter_list("terrestrialType").and_then(&Json::as<String>);
             if (!type)
                 return std::unexpected(std::move(type.error()));
             auto visitable = generate_terrestrial_world_parameters(root, *type, *worldSize, seed);
@@ -97,10 +95,7 @@ CelestialParameters::create(Root& root, CelestialCoordinate coordinate, std::uin
                 return std::unexpected(std::move(visitable.error()));
             result.visitableParameters_ = std::move(*visitable);
         } else if (*dungeon) {
-            auto dungeonJson = result.get_parameter("dungeonWorld");
-            if (!dungeonJson)
-                return std::unexpected(std::move(dungeonJson.error()));
-            auto dungeonName = dungeonJson->as<String>();
+            auto dungeonName = result.get_parameter("dungeonWorld").and_then(&Json::as<String>);
             if (!dungeonName)
                 return std::unexpected(std::move(dungeonName.error()));
             auto visitable = generate_floating_dungeon_world_parameters(root, *dungeonName);
@@ -115,8 +110,9 @@ CelestialParameters::create(Root& root, CelestialCoordinate coordinate, std::uin
 std::expected<CelestialParameters, StarException> CelestialParameters::create(ByteArray netStore) {
     CelestialParameters result;
     DataStreamBuffer ds(std::move(netStore));
-    auto fields = ds >> result.coordinate_ >> result.seed_ >> result.name_ >> result.parameters_;
-    if (!fields)
+    if (auto fields =
+            ds >> result.coordinate_ >> result.seed_ >> result.name_ >> result.parameters_;
+        !fields)
         return std::unexpected(std::move(fields.error()));
     auto bytes = ds.read<ByteArray>();
     if (!bytes)
@@ -162,7 +158,7 @@ std::expected<CelestialParameters, StarException> CelestialParameters::create(Js
 std::expected<Json, StarException> CelestialParameters::disk_store() const {
     auto visitable = disk_store_visitable_world_parameters(visitableParameters_);
     if (!visitable)
-        return std::unexpected(std::move(visitable.error()));
+        return visitable;
     return JsonObject{{"coordinate", coordinate_.to_json()},
                       {"seed", seed_},
                       {"name", name_},
@@ -172,14 +168,12 @@ std::expected<Json, StarException> CelestialParameters::disk_store() const {
 
 std::expected<ByteArray, StarException> CelestialParameters::net_store() const {
     DataStreamBuffer ds;
-    auto fields = ds << coordinate_ << seed_ << name_ << parameters_;
-    if (!fields)
+    if (auto fields = ds << coordinate_ << seed_ << name_ << parameters_; !fields)
         return std::unexpected(std::move(fields.error()));
     auto visitable = net_store_visitable_world_parameters(visitableParameters_);
     if (!visitable)
-        return std::unexpected(std::move(visitable.error()));
-    auto written = ds.write(*visitable);
-    if (!written)
+        return visitable;
+    if (auto written = ds.write(*visitable); !written)
         return std::unexpected(std::move(written.error()));
     return ds.take_data();
 }

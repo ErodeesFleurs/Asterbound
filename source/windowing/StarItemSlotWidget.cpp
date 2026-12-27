@@ -179,15 +179,13 @@ ItemSlotWidget::Batch::create(std::shared_ptr<Item> const& item) {
     widget->itemDraggableArea_ = itemDraggableArea_;
     widget->durabilityOffset_ = durabilityOffset_;
     widget->set_size(size_);
-    auto parsed = parser_->construct(children_, *widget);
-    if (!parsed)
+    if (auto parsed = parser_->construct(children_, *widget); !parsed)
         return std::unexpected(std::move(parsed.error()));
     auto bar = widget->require_child<ProgressWidget>("durabilityBar");
     if (!bar)
         return std::unexpected(std::move(bar.error()));
     widget->durabilityBar_ = std::move(*bar);
-    auto hidden = widget->durabilityBar_->hide();
-    if (!hidden)
+    if (auto hidden = widget->durabilityBar_->hide(); !hidden)
         return std::unexpected(std::move(hidden.error()));
     return widget;
 }
@@ -217,8 +215,7 @@ std::expected<bool, StarException> ItemSlotWidget::send_event(InputEvent const& 
                                                                          : callback_;
                     if (!callback)
                         return std::unexpected(GuiException("Item slot has no click callback"));
-                    auto result = callback(*this);
-                    if (!result)
+                    if (auto result = callback(*this); !result)
                         return std::unexpected(std::move(result.error()));
                     return true;
                 }
@@ -361,8 +358,7 @@ static std::expected<void, StarException> draw_rarity_border(Item const& item, V
             return std::unexpected(std::move(custom.error()));
         auto const& name = custom->get();
         if (!name.empty()) {
-            auto valid = name.size();
-            if (!valid)
+            if (auto valid = name.size(); !valid)
                 return std::unexpected(std::move(valid.error()));
             constexpr std::string_view PREFIX = "/interface/inventory/itemborder";
             constexpr std::string_view SUFFIX = ".png";
@@ -419,8 +415,7 @@ std::expected<void, StarException> ItemSlotWidget::draw_count_(Vec2F position) {
     if (count <= 1)
         return {};
     auto& gui = context();
-    auto style = gui.set_text_style(textStyle_);
-    if (!style)
+    if (auto style = gui.set_text_style(textStyle_); !style)
         return std::unexpected(std::move(style.error()));
     auto text =
         gui.render_interface_text(format_short_size(count), countPosition_.translated(position));

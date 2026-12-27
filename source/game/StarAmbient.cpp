@@ -189,8 +189,7 @@ AmbientManager::update_tracks_(TrackKind kind, std::span<String const> tracks, i
             if (!count)
                 break;
             while (!weather && recentTracks_.size() / 2 >= count) {
-                auto removed = recentTracks_.pop_front_checked();
-                if (!removed)
+                if (auto removed = recentTracks_.pop_front_checked(); !removed)
                     return std::unexpected(std::move(removed.error()));
             }
             auto sampled = filter ? root_.random().sample_ref(
@@ -202,8 +201,7 @@ AmbientManager::update_tracks_(TrackKind kind, std::span<String const> tracks, i
             if (track.empty())
                 break;
             if (!weather && recentTracks_.contains(track)) {
-                auto removed = recentTracks_.pop_front_checked();
-                if (!removed)
+                if (auto removed = recentTracks_.pop_front_checked(); !removed)
                     return std::unexpected(std::move(removed.error()));
                 continue;
             }
@@ -217,11 +215,11 @@ AmbientManager::update_tracks_(TrackKind kind, std::span<String const> tracks, i
                         failedIndex->get() = std::addressof(track) - tracks.data();
                     return std::unexpected(std::move(instance.error()));
                 }
-                auto recovered = recover_event_error(root_.logger(),
-                                                      weather ? "Skipping weather track"
-                                                              : "Skipping ambient track",
-                                                      std::move(instance.error()));
-                if (!recovered)
+                if (auto recovered = recover_event_error(root_.logger(),
+                                                         weather ? "Skipping weather track"
+                                                                 : "Skipping ambient track",
+                                                         std::move(instance.error()));
+                    !recovered)
                     return std::unexpected(std::move(recovered.error()));
                 failedTracks_.add(track);
                 continue;

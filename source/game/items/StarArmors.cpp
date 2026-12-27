@@ -109,15 +109,12 @@ namespace Star {
 
 std::expected<void, StarException>
 ArmorItem::initialize_armor(Json const& config, String const& directory, Json const& data) {
-    auto initialized = initialize(config, directory, data);
-    if (!initialized)
-        return std::unexpected(std::move(initialized.error()));
-    auto swingable = initialize_swingable(config);
-    if (!swingable)
-        return std::unexpected(std::move(swingable.error()));
-    auto effects = refresh_status_effects_();
-    if (!effects)
-        return std::unexpected(std::move(effects.error()));
+    if (auto initialized = initialize(config, directory, data); !initialized)
+        return initialized;
+    if (auto swingable = initialize_swingable(config); !swingable)
+        return swingable;
+    if (auto effects = refresh_status_effects_(); !effects)
+        return effects;
     auto sources = instance_value("effectSources", JsonArray()).and_then(json_decode<StringSet>);
     if (!sources)
         return std::unexpected(std::move(sources.error()));
@@ -152,9 +149,8 @@ ArmorItem::initialize_armor(Json const& config, String const& directory, Json co
             return std::unexpected(std::move(option.error()));
         directives_ = "?" + option->get();
     }
-    auto icons = refresh_icon_drawables_();
-    if (!icons)
-        return std::unexpected(std::move(icons.error()));
+    if (auto icons = refresh_icon_drawables_(); !icons)
+        return icons;
     auto flipValue = instance_value_of_type("flipDirectives", Json::Type::String);
     if (!flipValue)
         return std::unexpected(std::move(flipValue.error()));
@@ -236,7 +232,7 @@ std::expected<StringSet, StarException> ArmorItem::effect_sources() const {
 std::expected<List<Drawable>, StarException> ArmorItem::drawables() const {
     auto drawables = icon_drawables();
     if (!drawables)
-        return std::unexpected(std::move(drawables.error()));
+        return drawables;
     Drawable::scale_all(*drawables, 1.0f / TILE_PIXELS);
     Drawable::translate_all(*drawables, -hand_position() / TILE_PIXELS);
     return drawables;
@@ -302,11 +298,10 @@ std::expected<void, StarException> ArmorItem::refresh_icon_drawables_() {
             auto metadata = root().content().get<ImageMetadataDatabase>();
             if (!metadata)
                 return std::unexpected(std::move(metadata.error()));
-            auto removed = drawable.image_part().remove_directives(**metadata, true);
-            if (!removed)
+            if (auto removed = drawable.image_part().remove_directives(**metadata, true); !removed)
                 return std::unexpected(std::move(removed.error()));
-            auto added = drawable.image_part().add_directives(**metadata, directives_, true);
-            if (!added)
+            if (auto added = drawable.image_part().add_directives(**metadata, directives_, true);
+                !added)
                 return std::unexpected(std::move(added.error()));
         }
     }
@@ -391,8 +386,7 @@ std::expected<void, StarException> ArmorItem::refresh_status_effects_() {
 std::expected<std::shared_ptr<HeadArmor>, StarException>
 HeadArmor::create(Root& root, Json const& config, String const& directory, Json const& data) {
     auto item = std::shared_ptr<HeadArmor>(new HeadArmor(root));
-    auto initialized = item->initialize_armor(config, directory, data);
-    if (!initialized)
+    if (auto initialized = item->initialize_armor(config, directory, data); !initialized)
         return std::unexpected(std::move(initialized.error()));
     auto male = config.get<String>("maleFrames");
     if (!male)
@@ -454,8 +448,7 @@ HeadArmor::preview(std::optional<std::reference_wrapper<TileDrawer>>,
 std::expected<std::shared_ptr<ChestArmor>, StarException>
 ChestArmor::create(Root& root, Json const& config, String const& directory, Json const& data) {
     auto item = std::shared_ptr<ChestArmor>(new ChestArmor(root));
-    auto initialized = item->initialize_armor(config, directory, data);
-    if (!initialized)
+    if (auto initialized = item->initialize_armor(config, directory, data); !initialized)
         return std::unexpected(std::move(initialized.error()));
     auto male = config.get("maleFrames");
     if (!male)
@@ -529,8 +522,7 @@ ChestArmor::preview(std::optional<std::reference_wrapper<TileDrawer>>,
 std::expected<std::shared_ptr<LegsArmor>, StarException>
 LegsArmor::create(Root& root, Json const& config, String const& directory, Json const& data) {
     auto item = std::shared_ptr<LegsArmor>(new LegsArmor(root));
-    auto initialized = item->initialize_armor(config, directory, data);
-    if (!initialized)
+    if (auto initialized = item->initialize_armor(config, directory, data); !initialized)
         return std::unexpected(std::move(initialized.error()));
     auto male = config.get<String>("maleFrames");
     if (!male)
@@ -574,8 +566,7 @@ LegsArmor::preview(std::optional<std::reference_wrapper<TileDrawer>>,
 std::expected<std::shared_ptr<BackArmor>, StarException>
 BackArmor::create(Root& root, Json const& config, String const& directory, Json const& data) {
     auto item = std::shared_ptr<BackArmor>(new BackArmor(root));
-    auto initialized = item->initialize_armor(config, directory, data);
-    if (!initialized)
+    if (auto initialized = item->initialize_armor(config, directory, data); !initialized)
         return std::unexpected(std::move(initialized.error()));
     auto male = config.get<String>("maleFrames");
     if (!male)

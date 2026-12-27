@@ -260,8 +260,7 @@ bool Directives::operator!=(String const& string) const {
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator>>(DataStream& ds, Directives& directives) {
     String string;
-    auto read = ds.read(string);
-    if (!read)
+    if (auto read = ds.read(string); !read)
         return std::unexpected(std::move(read.error()));
     ImageScriptScope wire({});
     directives.parse_(std::move(string));
@@ -466,7 +465,7 @@ DirectivesGroup::apply_new_image(Image const& image, ImageReferenceCallback refC
                         return std::unexpected(ImageOperationBudget::error());
                     auto cropped = image.sub_image(Vec2U(min), Vec2U(crop.subset.size()));
                     if (!cropped)
-                        return std::unexpected(std::move(cropped.error()));
+                        return cropped;
                     result.emplace(std::move(*cropped));
                     if (result->bytes_per_pixel() == 3)
                         *result = result->convert(result->pixel_format() == PixelFormat::BGR24
@@ -494,9 +493,9 @@ DirectivesGroup::apply_new_image(Image const& image, ImageReferenceCallback refC
             return std::unexpected(ImageOperationBudget::error());
         result.emplace(image);
     }
-    auto applied = apply_image_sequence(owners ? *owners : directives_, operations, *result,
-                                        std::move(refCallback));
-    if (!applied)
+    if (auto applied = apply_image_sequence(owners ? *owners : directives_, operations, *result,
+                                            std::move(refCallback));
+        !applied)
         return std::unexpected(std::move(applied.error()));
     if (!collected)
         return std::unexpected(std::move(collected.error()));
@@ -511,10 +510,10 @@ DirectivesGroup::apply_existing_image(Image& image, ImageReferenceCallback refCa
     auto collected = collect_image_operations(owners ? *owners : directives_, operations);
     // A later parse error must not hide an earlier execution error or discard
     // the successfully applied prefix of an existing-image operation.
-    auto applied = apply_image_sequence(owners ? *owners : directives_, operations, image,
-                                        std::move(refCallback));
-    if (!applied)
-        return std::unexpected(std::move(applied.error()));
+    if (auto applied = apply_image_sequence(owners ? *owners : directives_, operations, image,
+                                            std::move(refCallback));
+        !applied)
+        return applied;
     return collected;
 }
 
@@ -548,8 +547,7 @@ bool operator!=(DirectivesGroup const& a, DirectivesGroup const& b) {
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator>>(DataStream& ds, DirectivesGroup& directivesGroup) {
     String string;
-    auto read = ds.read(string);
-    if (!read)
+    if (auto read = ds.read(string); !read)
         return std::unexpected(std::move(read.error()));
     ImageScriptScope wire({});
     directivesGroup = DirectivesGroup(std::move(string));
@@ -560,8 +558,7 @@ std::expected<std::reference_wrapper<DataStream>, StarException>
 operator<<(DataStream& ds, DirectivesGroup const& directivesGroup) {
     // The historical flattened string codec preserves ordinary bytes, but not
     // arbitrary child boundaries or prefixes used by structural group identity.
-    auto written = ds.write(directivesGroup.to_string());
-    if (!written)
+    if (auto written = ds.write(directivesGroup.to_string()); !written)
         return std::unexpected(std::move(written.error()));
     return std::ref(ds);
 }

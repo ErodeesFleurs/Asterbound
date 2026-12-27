@@ -578,10 +578,8 @@ lua_bindings::make_chat_callbacks(MainInterface& mainInterface, UniverseClient& 
             callbacks.register_callback("parseArguments",
                                         [](String const& args)
                                             -> std::expected<LuaVariadic<Json>, StarException> {
-                                            auto parsed = Json::parse_sequence(args);
-                                            if (!parsed)
-                                                return std::unexpected(std::move(parsed.error()));
-                                            auto values = parsed->as<JsonArray>();
+                                            auto values = Json::parse_sequence(args).and_then(
+                                                &Json::as<JsonArray>);
                                             if (!values)
                                                 return std::unexpected(std::move(values.error()));
                                             return LuaVariadic<Json>(std::move(*values));

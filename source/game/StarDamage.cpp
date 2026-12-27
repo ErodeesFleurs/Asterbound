@@ -177,7 +177,7 @@ std::expected<Json, StarException> DamageSource::to_json() const {
         return std::unexpected(std::move(typeName.error()));
     auto teamJson = team.to_json();
     if (!teamJson)
-        return std::unexpected(std::move(teamJson.error()));
+        return teamJson;
     JsonObject result{{"damageType", String(*typeName)},
                       {"damageArea", std::move(area)},
                       {"damage", damage},
@@ -378,17 +378,13 @@ std::expected<Json, StarException> DamageNotification::to_json() const {
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator<<(DataStream& ds, DamageNotification const& notification) {
-    auto source = ds.viwrite(notification.sourceEntityId);
-    if (!source)
+    if (auto source = ds.viwrite(notification.sourceEntityId); !source)
         return std::unexpected(std::move(source.error()));
-    auto target = ds.viwrite(notification.targetEntityId);
-    if (!target)
+    if (auto target = ds.viwrite(notification.targetEntityId); !target)
         return std::unexpected(std::move(target.error()));
-    auto x = ds.vfwrite(notification.position[0], 0.01f);
-    if (!x)
+    if (auto x = ds.vfwrite(notification.position[0], 0.01f); !x)
         return std::unexpected(std::move(x.error()));
-    auto y = ds.vfwrite(notification.position[1], 0.01f);
-    if (!y)
+    if (auto y = ds.vfwrite(notification.position[1], 0.01f); !y)
         return std::unexpected(std::move(y.error()));
     return ds << notification.damageDealt << notification.healthLost << notification.hitType
               << notification.damageSourceKind << notification.targetMaterialKind;
@@ -396,17 +392,13 @@ operator<<(DataStream& ds, DamageNotification const& notification) {
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator>>(DataStream& ds, DamageNotification& notification) {
-    auto source = ds.viread(notification.sourceEntityId);
-    if (!source)
+    if (auto source = ds.viread(notification.sourceEntityId); !source)
         return std::unexpected(std::move(source.error()));
-    auto target = ds.viread(notification.targetEntityId);
-    if (!target)
+    if (auto target = ds.viread(notification.targetEntityId); !target)
         return std::unexpected(std::move(target.error()));
-    auto x = ds.vfread(notification.position[0], 0.01f);
-    if (!x)
+    if (auto x = ds.vfread(notification.position[0], 0.01f); !x)
         return std::unexpected(std::move(x.error()));
-    auto y = ds.vfread(notification.position[1], 0.01f);
-    if (!y)
+    if (auto y = ds.vfread(notification.position[1], 0.01f); !y)
         return std::unexpected(std::move(y.error()));
     return ds >> notification.damageDealt >> notification.healthLost >> notification.hitType >>
            notification.damageSourceKind >> notification.targetMaterialKind;

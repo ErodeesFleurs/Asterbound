@@ -266,8 +266,8 @@ public:
                     ++position;
                 }
                 Utf32Type point;
-                auto decoded = utf8_decode_char(std::string_view(bytes, available), point);
-                if (!decoded)
+                if (auto decoded = utf8_decode_char(std::string_view(bytes, available), point);
+                    !decoded)
                     return std::unexpected(std::move(decoded.error()));
             }
         }

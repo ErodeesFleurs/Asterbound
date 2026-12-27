@@ -1089,7 +1089,7 @@ struct WorldReplayAccess {
     static std::expected<Json, StarException> metadata(WorldServer const& world) {
         auto central = world.metadata_.centralStructure.store();
         if (!central)
-            return std::unexpected(std::move(central.error()));
+            return central;
         JsonArray protectedDungeons;
         auto protectedIds = world.metadata_.protectedDungeonIds.values();
         std::sort(protectedIds.begin(), protectedIds.end());
@@ -1143,13 +1143,13 @@ struct WorldReplayAccess {
                 continue;
             auto described = describe(*domain);
             if (!described)
-                return std::unexpected(std::move(described.error()));
+                return described;
             result[name] = std::move(*described);
         }
         if (world.emptyWeather_) {
             auto described = describe(*world.emptyWeather_);
             if (!described)
-                return std::unexpected(std::move(described.error()));
+                return described;
             result[""] = std::move(*described);
         }
         return Json(result);

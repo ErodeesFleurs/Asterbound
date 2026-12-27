@@ -2245,9 +2245,9 @@ template <typename Function>
         auto key = stack_.value(cursor);
         auto value = stack_.value(cursor + 1);
         if (auto valid = key.validate(); !valid)
-            return std::unexpected(std::move(valid.error()));
+            return valid;
         if (auto valid = value.validate(); !valid)
-            return std::unexpected(std::move(valid.error()));
+            return valid;
         auto cont = lua_detail::invoke_iterator(function, key, value);
         if (!cont)
             return std::unexpected(std::move(cont.error()));
@@ -2614,7 +2614,7 @@ template <lua_detail::lua_pushable T>
     if (auto pushed = stack.push(std::forward<T>(value)); !pushed)
         return std::unexpected(std::move(pushed.error()));
     if (auto valid = stack.value(-1).validate(); !valid)
-        return std::unexpected(std::move(valid.error()));
+        return valid;
     return eng.set_context_path_(handle_index(), path);
 }
 

@@ -127,36 +127,36 @@ auto legacy_wire_fields(Layer& layer) {
 std::expected<ParallaxLayer, StarException> ParallaxLayer::create(Json const& store) {
     using namespace json_fields;
     ParallaxLayer result;
-    auto images = read_fields(store, required("textures", result.textures),
-                              required("directives", result.directives, json_decode<String>));
-    if (!images)
+    if (auto images = read_fields(store, required("textures", result.textures),
+                                  required("directives", result.directives, json_decode<String>));
+        !images)
         return std::unexpected(std::move(images.error()));
 
     // Existing saves with zero frames were rendered as static layers.
     if (auto animation = read_animation(store, result, true); !animation)
         return std::unexpected(std::move(animation.error()));
 
-    auto fields =
-        read_fields(store, optional("tileLimitTop", result.tileLimitTop),
-                    optional("tileLimitBottom", result.tileLimitBottom),
-                    required("verticalOrigin", result.verticalOrigin),
-                    required("zLevel", result.zLevel),
-                    required("timeOfDayCorrelation", result.timeOfDayCorrelation),
-                    defaulted("followsWind", result.followsWind, false),
-                    optional("windSpeedMultiplier", result.windSpeedMultiplier),
-                    required("unlit", result.unlit), required("lightMapped", result.lightMapped),
-                    required("fadePercent", result.fadePercent),
-                    required("parallaxValue", result.parallaxValue));
-    if (!fields)
+    if (auto fields = read_fields(store, optional("tileLimitTop", result.tileLimitTop),
+                                  optional("tileLimitBottom", result.tileLimitBottom),
+                                  required("verticalOrigin", result.verticalOrigin),
+                                  required("zLevel", result.zLevel),
+                                  required("timeOfDayCorrelation", result.timeOfDayCorrelation),
+                                  defaulted("followsWind", result.followsWind, false),
+                                  optional("windSpeedMultiplier", result.windSpeedMultiplier),
+                                  required("unlit", result.unlit),
+                                  required("lightMapped", result.lightMapped),
+                                  required("fadePercent", result.fadePercent),
+                                  required("parallaxValue", result.parallaxValue));
+        !fields)
         return std::unexpected(std::move(fields.error()));
     if (auto valid = validate_parallax_value(result.parallaxValue, "parallaxValue"); !valid)
         return std::unexpected(std::move(valid.error()));
 
-    auto geometry =
-        read_fields(store, required("repeat", result.repeat),
-                    required("parallaxOffset", result.parallaxOffset),
-                    required("speed", result.speed[0]), defaulted("speedY", result.speed[1], 0.0f));
-    if (!geometry)
+    if (auto geometry = read_fields(store, required("repeat", result.repeat),
+                                    required("parallaxOffset", result.parallaxOffset),
+                                    required("speed", result.speed[0]),
+                                    defaulted("speedY", result.speed[1], 0.0f));
+        !geometry)
         return std::unexpected(std::move(geometry.error()));
     if (auto valid = validate_layer_geometry(result); !valid)
         return std::unexpected(std::move(valid.error()));
@@ -237,8 +237,7 @@ std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(Data
     // The old wire has alpha but no animation. Replace the whole layer only on success.
     ParallaxLayer decoded;
     auto fields = legacy_wire_fields(decoded);
-    auto read = stream >> fields;
-    if (!read)
+    if (auto read = stream >> fields; !read)
         return read;
     layer = std::move(decoded);
     return std::ref(stream);
@@ -317,10 +316,10 @@ std::expected<std::shared_ptr<Parallax>, StarException> Parallax::create(Root& r
     std::uint64_t seed;
     float verticalOrigin;
     float hueShift;
-    auto fields =
-        read_fields(store, required("seed", seed), required("verticalOrigin", verticalOrigin),
-                    required("hueShift", hueShift));
-    if (!fields)
+    if (auto fields =
+            read_fields(store, required("seed", seed), required("verticalOrigin", verticalOrigin),
+                        required("hueShift", hueShift));
+        !fields)
         return std::unexpected(std::move(fields.error()));
     auto finite = classify_finite(verticalOrigin, hueShift);
     if (!finite[0])
@@ -364,7 +363,7 @@ std::expected<Json, StarException> Parallax::store() const {
     if (parallaxTreeVariant_) {
         auto stored = parallaxTreeVariant_->to_json();
         if (!stored)
-            return std::unexpected(std::move(stored.error()));
+            return stored;
         tree = std::move(*stored);
     }
     return JsonObject{{"seed", seed_},
@@ -378,7 +377,7 @@ std::expected<Json, StarException> Parallax::store() const {
 std::expected<void, StarException> Parallax::fade_to_sky_color(Color const& skyColor) {
     for (auto& layer : layers_) {
         if (auto faded = layer.fade_to_sky_color(skyColor); !faded)
-            return std::unexpected(std::move(faded.error()));
+            return faded;
     }
     return {};
 }
@@ -428,7 +427,7 @@ Parallax::build_layer_(Json const& settings, String const& kind,
 
     ParallaxLayer layer;
     if (auto animation = read_animation(settings, layer, false); !animation)
-        return std::unexpected(std::move(animation.error()));
+        return animation;
 
     auto baseCount = settings.get<std::int64_t>("baseCount", 1);
     if (!baseCount)
@@ -468,7 +467,7 @@ Parallax::build_layer_(Json const& settings, String const& kind,
         layer.parallaxValue = Vec2F::filled(*value);
     }
     if (auto valid = validate_parallax_value(layer.parallaxValue, "parallax"); !valid)
-        return std::unexpected(std::move(valid.error()));
+        return valid;
 
     using namespace json_fields;
     auto repeatY = settings.get<bool>("repeatY", false);
@@ -476,10 +475,10 @@ Parallax::build_layer_(Json const& settings, String const& kind,
         return std::unexpected(std::move(repeatY.error()));
     layer.repeat = {true, *repeatY};
     if (*repeatY) {
-        auto limits = read_fields(settings, optional("tileLimitTop", layer.tileLimitTop),
-                                  optional("tileLimitBottom", layer.tileLimitBottom));
-        if (!limits)
-            return std::unexpected(std::move(limits.error()));
+        if (auto limits = read_fields(settings, optional("tileLimitTop", layer.tileLimitTop),
+                                      optional("tileLimitBottom", layer.tileLimitBottom));
+            !limits)
+            return limits;
     }
 
     layer.verticalOrigin = verticalOrigin_;
@@ -489,7 +488,7 @@ Parallax::build_layer_(Json const& settings, String const& kind,
         read_fields(settings, defaulted("offset", layer.parallaxOffset, {}, read_components),
                     defaulted("noRandomOffset", noRandomOffset, false));
     if (!offset)
-        return std::unexpected(std::move(offset.error()));
+        return offset;
     if (!noRandomOffset) {
         if (!imageMetadata) {
             auto metadata = root_.content().get<ImageMetadataDatabase>();
@@ -509,7 +508,7 @@ Parallax::build_layer_(Json const& settings, String const& kind,
                     if_present("minSpeed", minSpeed, read_speed),
                     if_present("maxSpeed", maxSpeed, read_speed));
     if (!speed)
-        return std::unexpected(std::move(speed.error()));
+        return speed;
     auto speedX = random.uniform_float(minSpeed[0], maxSpeed[0]);
     if (!speedX)
         return std::unexpected(std::move(speedX.error()));
@@ -518,15 +517,15 @@ Parallax::build_layer_(Json const& settings, String const& kind,
         return std::unexpected(std::move(speedY.error()));
     layer.speed = {*speedX, *speedY};
 
-    auto appearance = read_fields(settings, defaulted("followsWind", layer.followsWind, false),
-                                  optional("windSpeedMultiplier", layer.windSpeedMultiplier),
-                                  defaulted("unlit", layer.unlit, false),
-                                  defaulted("lightMapped", layer.lightMapped, false),
-                                  defaulted("fadePercent", layer.fadePercent, 0.0f));
-    if (!appearance)
-        return std::unexpected(std::move(appearance.error()));
+    if (auto appearance = read_fields(settings, defaulted("followsWind", layer.followsWind, false),
+                                      optional("windSpeedMultiplier", layer.windSpeedMultiplier),
+                                      defaulted("unlit", layer.unlit, false),
+                                      defaulted("lightMapped", layer.lightMapped, false),
+                                      defaulted("fadePercent", layer.fadePercent, 0.0f));
+        !appearance)
+        return appearance;
     if (auto valid = validate_layer_geometry(layer, "offset"); !valid)
-        return std::unexpected(std::move(valid.error()));
+        return valid;
 
     auto directives = settings.get<String>("directives", "");
     if (!directives)

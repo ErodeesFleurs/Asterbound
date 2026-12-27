@@ -152,9 +152,8 @@ void Spawner::init(std::shared_ptr<SpawnerFacade> facade) {
 std::expected<void, StarException> Spawner::uninit() {
     for (auto it = spawnedEntities_.begin(); it != spawnedEntities_.end();) {
         if (auto entity = it->second.lock(); entity && entity == facade_->get_entity(it->first)) {
-            auto despawned = facade_->despawn_entity(it->first);
-            if (!despawned)
-                return std::unexpected(std::move(despawned.error()));
+            if (auto despawned = facade_->despawn_entity(it->first); !despawned)
+                return despawned;
         }
         it = spawnedEntities_.erase(it);
     }
@@ -231,9 +230,8 @@ std::expected<void, StarException> Spawner::visit_region_(RectF const& region, b
                 lease->second = settings_.spawnCellLifetime;
                 if (active_ &&
                     (fresh || (!pendingSpawnCells_.empty() && pendingSpawnCells_.contains(cell)))) {
-                    auto spawned = spawn_in_cell_(cell);
-                    if (!spawned)
-                        return std::unexpected(std::move(spawned.error()));
+                    if (auto spawned = spawn_in_cell_(cell); !spawned)
+                        return spawned;
                 }
             }
         }
@@ -247,9 +245,9 @@ std::expected<void, StarException> Spawner::update(float dt) {
     auto windows = facade_->client_windows();
     for (auto const& window : windows) {
         if (window != RectF()) {
-            auto activated = activate_region(window.padded(settings_.windowActivationBorder));
-            if (!activated)
-                return std::unexpected(std::move(activated.error()));
+            if (auto activated = activate_region(window.padded(settings_.windowActivationBorder));
+                !activated)
+                return activated;
         }
     }
     for (auto it = activeSpawnCells_.begin(); it != activeSpawnCells_.end();) {
@@ -270,9 +268,8 @@ std::expected<void, StarException> Spawner::update(float dt) {
                 ++it;
                 continue;
             }
-            auto despawned = facade_->despawn_entity(it->first);
-            if (!despawned)
-                return std::unexpected(std::move(despawned.error()));
+            if (auto despawned = facade_->despawn_entity(it->first); !despawned)
+                return despawned;
         }
         it = spawnedEntities_.erase(it);
     }
@@ -494,7 +491,7 @@ Spawner::adjust_spawn_region_(RectF const& spawnRegion, RectF const& boundBox,
 
         auto free = facade_->is_free_space(region);
         if (!free)
-            return std::unexpected(std::move(free.error()));
+            return free;
         if (!*free && !spawnParameters.areas.contains(Area::Solid))
             return false;
 
@@ -515,7 +512,7 @@ Spawner::adjust_spawn_region_(RectF const& spawnRegion, RectF const& boundBox,
                 "spawnProhibitedCheckPadding puts spawn bounds outside the tile coordinate range"));
         auto prohibited = facade_->spawning_prohibited(padded);
         if (!prohibited)
-            return std::unexpected(std::move(prohibited.error()));
+            return prohibited;
         if (*prohibited)
             return false;
         if (!*free || liquid || spawnParameters.areas.contains(Area::Air))
@@ -666,13 +663,14 @@ std::expected<void, StarException> Spawner::resume_spawn_in_cell_(Vec2I const& c
             -> std::expected<void, StarException> {
             if (!recoverable_actor_content_error(error))
                 return std::unexpected(std::move(error));
-            auto logged = report(
-                Star::format("Spawner: skipping monster '{}' for spawn type '{}' in cell ({}, {}) "
-                             "({})",
-                             progress.monsterType->get(), *progress.nextType, cell[0], cell[1],
-                             stage == Stage::Variant ? "variant" : "creation"),
-                error);
-            if (!logged)
+            if (auto logged =
+                    report(Star::format("Spawner: skipping monster '{}' for spawn type '{}' in "
+                                        "cell ({}, {}) "
+                                        "({})",
+                                        progress.monsterType->get(), *progress.nextType, cell[0],
+                                        cell[1], stage == Stage::Variant ? "variant" : "creation"),
+                           error);
+                !logged)
                 return logged;
 
             // Only the variant has identical inputs throughout the group. Creation merges
@@ -720,9 +718,10 @@ std::expected<void, StarException> Spawner::resume_spawn_in_cell_(Vec2I const& c
             if (!progress.position) {
                 auto const& standingPoly = progress.variant->movementSettings.standingPoly;
                 if (!standingPoly || standingPoly->empty()) {
-                    auto skipped = skipMonster(MonsterException("Monster has no standing polygon"),
-                                               Stage::Variant);
-                    if (!skipped)
+                    if (auto skipped =
+                            skipMonster(MonsterException("Monster has no standing polygon"),
+                                        Stage::Variant);
+                        !skipped)
                         return skipped;
                     continue;
                 }
@@ -820,7 +819,7 @@ std::expected<void, StarException> Spawner::debug_show_spawn_cells_(List<RectF> 
         for (auto const& window : windows) {
             auto intersects = geometry.rect_intersects_rect(window, region);
             if (!intersects)
-                return std::unexpected(std::move(intersects.error()));
+                return intersects;
             if (*intersects)
                 return true;
         }

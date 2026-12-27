@@ -440,7 +440,7 @@ lua_bindings::make_universe_server_callbacks(Root& root, UniverseServer& univers
                                                 return std::unexpected(std::move(config.error()));
                                             auto users = (*config)->get("serverUsers");
                                             if (!users)
-                                                return std::unexpected(std::move(users.error()));
+                                                return users;
                                             auto serverUsers = users->iterate_object();
                                             if (!serverUsers)
                                                 return std::unexpected(

@@ -165,17 +165,18 @@ struct LuaUserDataMethods<PerlinF> {
     [[nodiscard]] static std::expected<LuaMethods<PerlinF>, StarException> make() {
         LuaMethods<PerlinF> methods;
 
-        auto result =
-            methods.register_method("get", [](PerlinF& perlin, float x, std::optional<float> y,
-                                              std::optional<float> z) {
-                if (y && z)
-                    return perlin.get(x, *y, *z);
-                else if (y)
-                    return perlin.get(x, *y);
-                else
-                    return perlin.get(x);
-            });
-        if (!result)
+        if (auto result =
+                methods.register_method("get",
+                                        [](PerlinF& perlin, float x, std::optional<float> y,
+                                           std::optional<float> z) {
+                                            if (y && z)
+                                                return perlin.get(x, *y, *z);
+                                            else if (y)
+                                                return perlin.get(x, *y);
+                                            else
+                                                return perlin.get(x);
+                                        });
+            !result)
             return std::unexpected(std::move(result.error()));
 
         return methods;
@@ -202,7 +203,7 @@ std::expected<String, StarException> lua_bindings::format_lua(String const& form
         else if (rest.front() == 's') {
             auto text = print_lua_value(args.empty() ? LUA_NIL : args.front());
             if (!text)
-                return std::unexpected(std::move(text.error()));
+                return text;
             output.append(text->utf8());
             if (!args.empty())
                 args = args.subspan(1);

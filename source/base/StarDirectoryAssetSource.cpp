@@ -243,8 +243,7 @@ DirectoryAssetSource::scan_source_(
             break;
         }
     }
-    auto scanned = source->scan_(logger, ignorePatterns);
-    if (!scanned)
+    if (auto scanned = source->scan_(logger, ignorePatterns); !scanned)
         return std::unexpected(std::move(scanned.error()));
     if (ignorePatterns)
         source->assetPaths_.sort();
@@ -447,8 +446,7 @@ std::expected<ByteArray, StarException> DirectoryAssetSource::read_disk_(String 
             return std::unexpected(IOException::format("Not a regular file: '{}'", *filesystem));
     }
     File file(std::move(*filesystem));
-    auto opened = file.open(IOMode::Read);
-    if (!opened)
+    if (auto opened = file.open(IOMode::Read); !opened)
         return std::unexpected(std::move(opened.error()));
     std::optional<File::Revision> initial;
     if (frozen_) {
@@ -486,7 +484,7 @@ std::expected<String, StarException> DirectoryAssetSource::to_filesystem(String 
                        path));
     auto relative = path.substr(1);
     if (!relative)
-        return std::unexpected(std::move(relative.error()));
+        return relative;
     return File::relative_to(baseDirectory_, File::convert_dir_separators(*relative));
 }
 
@@ -511,13 +509,11 @@ std::expected<void, StarException> DirectoryAssetSource::set_metadata(JsonObject
         if (!filesystem)
             return std::unexpected(std::move(filesystem.error()));
         if (metadata.empty()) {
-            auto removed = File::remove(*filesystem);
-            if (!removed)
-                return std::unexpected(std::move(removed.error()));
+            if (auto removed = File::remove(*filesystem); !removed)
+                return removed;
         } else {
-            auto written = File::write_file(*printed, *filesystem);
-            if (!written)
-                return std::unexpected(std::move(written.error()));
+            if (auto written = File::write_file(*printed, *filesystem); !written)
+                return written;
         }
     }
     metadata_ = std::move(metadata);
@@ -608,8 +604,7 @@ std::expected<void, StarException> DirectoryAssetSource::scan_(
                 auto const& parent = filesystemDirectory.utf8();
                 if (assetDirectory != "/" && !parent.ends_with('/') && !parent.ends_with('\\') &&
                     !parent.ends_with('.') && bytes.find_first_of("\\:") == std::string::npos) {
-                    auto valid = name.size();
-                    if (!valid)
+                    if (auto valid = name.size(); !valid)
                         return std::unexpected(std::move(valid.error()));
                     filesystem = File::relative_to(filesystemDirectory, name);
                 } else {
@@ -628,11 +623,12 @@ std::expected<void, StarException> DirectoryAssetSource::scan_(
                 if (std::ranges::any_of(ancestors, [&](auto const& ancestor) {
                         return directory.equivalent_to(ancestor);
                     })) {
-                    auto warned = logger.warn("DirectoryAssetSource: '{}' resolves to one of its "
-                                              "own parent directories, not scanning it",
-                                              assetPath);
-                    if (!warned)
-                        return std::unexpected(std::move(warned.error()));
+                    if (auto warned =
+                            logger.warn("DirectoryAssetSource: '{}' resolves to one of its "
+                                        "own parent directories, not scanning it",
+                                        assetPath);
+                        !warned)
+                        return warned;
                     continue;
                 }
                 ancestors.push_back(std::move(directory));

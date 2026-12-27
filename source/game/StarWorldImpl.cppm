@@ -658,12 +658,12 @@ tile_damage_parameters(MaterialDatabase const& materials, MaterialId target, Mod
         return std::unexpected(std::move(breaksWithTile.error()));
     auto modDamage = materials.mod_damage_parameters(mod);
     if (!modDamage)
-        return std::unexpected(std::move(modDamage.error()));
+        return modDamage;
     if (!*breaksWithTile)
         return *modDamage;
     auto materialDamage = materials.material_damage_parameters(target);
     if (!materialDamage)
-        return std::unexpected(std::move(materialDamage.error()));
+        return materialDamage;
     auto sum = modDamage->get().sum(materialDamage->get());
     if (!sum)
         return std::unexpected(std::move(sum.error()));
@@ -919,7 +919,7 @@ breathable(World const& world, std::shared_ptr<TileSectorArray> const& tileSecto
     if (tile.get_collision() == CollisionKind::Block) {
         auto collision = world.point_collision(pos);
         if (!collision)
-            return std::unexpected(std::move(collision.error()));
+            return collision;
         foregroundBreathable = !*collision;
     }
     return environmentBreathable && foregroundBreathable && liquidBreathable;
@@ -948,8 +948,7 @@ light_level(ContentSnapshot const& content, std::shared_ptr<Tiles> const& tiles,
     if (!liquids)
         return std::unexpected(std::move(liquids.error()));
 
-    auto begun = lighting.begin(pos);
-    if (!begun)
+    if (auto begun = lighting.begin(pos); !begun)
         return std::unexpected(std::move(begun.error()));
 
     auto const region = lighting.calculation_region();
@@ -1014,7 +1013,7 @@ get_interactive_in_range(WorldGeometry const& geometry, std::shared_ptr<EntityMa
                          Vec2F const& targetPosition, Vec2F const& sourcePosition, float maxRange) {
     auto entity = entityMap->interactive_entity_near(targetPosition, maxRange);
     if (!entity)
-        return std::unexpected(std::move(entity.error()));
+        return entity;
     if (!*entity)
         return {};
     if (auto tile = as_ref<TileEntity>(**entity)) {
@@ -1075,12 +1074,12 @@ can_reach_entity(WorldGeometry const& geometry, Tiles const& tiles, EntityMap co
             interactiveEntity->get().interactive_bound_box().translated(entity->position());
         auto contains = geometry.rect_contains(entityBounds, sourcePosition);
         if (!contains)
-            return std::unexpected(std::move(contains.error()));
+            return contains;
         if (*contains)
             return true;
         auto intersects = geometry.rect_intersects_circle(entityBounds, sourcePosition, maxRange);
         if (!intersects)
-            return std::unexpected(std::move(intersects.error()));
+            return intersects;
         if (!*intersects)
             return false;
 

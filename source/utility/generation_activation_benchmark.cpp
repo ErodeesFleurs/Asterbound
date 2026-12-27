@@ -93,11 +93,11 @@ Result populate(WorldServer& world, std::uint64_t seed) {
     DungeonGeneratorWorld dungeon(world, true, DungeonGeneratorWorld::Actors::OnActivation);
     for (unsigned i = 0; i < RESIDENTS; ++i) {
         Vec2F feet{float(LEFT + 2 + 4 * i), FLOOR + 0.5f};
-        auto added = dungeon.spawn_npc(feet, JsonObject{{"kind", "npc"},
-                                                        {"typeName", "villager"},
-                                                        {"species", "human"},
-                                                        {"seed", seed + i}});
-        if (!added)
+        if (auto added = dungeon.spawn_npc(feet, JsonObject{{"kind", "npc"},
+                                                            {"typeName", "villager"},
+                                                            {"species", "human"},
+                                                            {"seed", seed + i}});
+            !added)
             return added;
     }
     if (generation::gDetails->deferredActors != RESIDENTS)
@@ -147,7 +147,7 @@ Result measure(Root& root, WorldServer& world, String const& route, std::uint64_
     if (!player)
         return std::unexpected(std::move(player.error()));
     if (auto created = (*player)->finalize_creation(); !created)
-        return std::unexpected(std::move(created.error()));
+        return created;
     auto& movement = (*player)->movement_controller();
     movement.set_position({float(start), float(y)});
     auto store = (*player)->net_store({});
@@ -310,7 +310,7 @@ Result run(std::span<String const> argv) {
           {"route", "walk (default), teleport or forest"},
           {"seed", "world and villager seed (default 1234)"}}) {
         if (auto added = loader->add_parameter(key, key, OptionParser::Optional, help); !added)
-            return std::unexpected(std::move(added.error()));
+            return added;
     }
     auto parsed = loader->command_parse_or_die(argv);
     if (!parsed)
@@ -337,12 +337,12 @@ Result run(std::span<String const> argv) {
     auto cleanup = make_scope_exit([&] { (void)File::remove_all(*temp); });
     auto overlay = File::relative_to(*temp, "assets");
     if (auto created = File::create_directory(overlay); !created)
-        return std::unexpected(std::move(created.error()));
+        return created;
     String patch = Star::format(R"({{"dungeonActorBudgetUs":{}}})", *budget);
     if (auto write =
             File::write_file(patch, File::relative_to(overlay, "worldserver.config.patch"));
         !write)
-        return std::unexpected(std::move(write.error()));
+        return write;
     settings.assetSources.push_back(std::move(overlay));
     settings.storageDirectory = File::relative_to(*temp, "storage");
     settings.includeUGC = false;
@@ -354,7 +354,7 @@ Result run(std::span<String const> argv) {
         return std::unexpected(std::move(created.error()));
     auto& root = **created;
     if (auto loaded = root.fully_load(); !loaded)
-        return std::unexpected(std::move(loaded.error()));
+        return loaded;
     auto assets = root.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));

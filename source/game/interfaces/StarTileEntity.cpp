@@ -60,9 +60,8 @@ operator<<(DataStream& ds, MaterialSpace const& materialSpace) {
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator>>(DataStream& ds, MaterialSpace& materialSpace) {
     MaterialSpace decoded;
-    auto read = ds >> decoded.space >> decoded.material;
-    if (!read)
-        return std::unexpected(std::move(read.error()));
+    if (auto read = ds >> decoded.space >> decoded.material; !read)
+        return read;
     materialSpace = decoded;
     return std::ref(ds);
 }

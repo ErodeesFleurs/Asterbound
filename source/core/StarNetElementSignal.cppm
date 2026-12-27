@@ -129,8 +129,7 @@ NetElementSignal<Signal>::write_net_delta(DataStream& ds, std::uint64_t fromVers
         return false;
 
     {
-        auto result = ds.write_vlq_u(numToWrite);
-        if (!result)
+        if (auto result = ds.write_vlq_u(numToWrite); !result)
             return std::unexpected(std::move(result.error()));
     }
 

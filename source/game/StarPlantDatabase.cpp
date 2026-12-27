@@ -150,7 +150,7 @@ std::expected<TreeVariant, StarException> TreeVariant::create(Assets const& asse
 std::expected<Json, StarException> TreeVariant::to_json() const {
     auto damage = tileDamageParameters.to_json();
     if (!damage)
-        return std::unexpected(std::move(damage.error()));
+        return damage;
     return JsonObject{
         {"stemName", stemName},
         {"foliageName", foliageName},
@@ -201,7 +201,7 @@ std::expected<GrassVariant, StarException> GrassVariant::create(Assets const& as
 std::expected<Json, StarException> GrassVariant::to_json() const {
     auto damage = tileDamageParameters.to_json();
     if (!damage)
-        return std::unexpected(std::move(damage.error()));
+        return damage;
     return JsonObject{{"name", name},
                       {"directory", directory},
                       {"images", json_from_string_list(images)},
@@ -263,7 +263,7 @@ std::expected<BushVariant, StarException> BushVariant::create(Assets const& asse
 std::expected<Json, StarException> BushVariant::to_json() const {
     auto damage = tileDamageParameters.to_json();
     if (!damage)
-        return std::unexpected(std::move(damage.error()));
+        return damage;
     return JsonObject{{"bushName", bushName},
                       {"modName", modName},
                       {"directory", directory},
@@ -301,7 +301,7 @@ PlantDatabase::create(ResourceInputs<PlantDatabase> const& inputs, Root& root) {
             return std::unexpected(std::move(bushes.error()));
         for (auto const& files : {*stems, *foliages, *grasses, *bushes})
             if (auto queued = assets.queue_jsons(files.get()); !queued)
-                return std::unexpected(std::move(queued.error()));
+                return queued;
         using Kind = PlantDefinition::Kind;
         auto read = [&](CaseInsensitiveStringSet const& files, ConfigMap& configs,
                         std::optional<Kind> kind) -> std::expected<void, StarException> {

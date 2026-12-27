@@ -326,7 +326,7 @@ std::expected<std::shared_ptr<Item>, StarException> Item::take(std::uint64_t max
         return std::shared_ptr<Item>();
     auto newItems = clone();
     if (!newItems)
-        return std::unexpected(std::move(newItems.error()));
+        return newItems;
     if (*newItems) {
         auto overflow = (*newItems)->set_count(takeCount, false);
         if (overflow == takeCount)
@@ -334,9 +334,9 @@ std::expected<std::shared_ptr<Item>, StarException> Item::take(std::uint64_t max
         count_ -= takeCount - overflow;
         return std::move(*newItems);
     }
-    auto logged = root().logger().warn("Could not clone {}, not moving {} items as requested.",
-                                       friendly_name(), takeCount);
-    if (!logged)
+    if (auto logged = root().logger().warn("Could not clone {}, not moving {} items as requested.",
+                                           friendly_name(), takeCount);
+        !logged)
         return std::unexpected(std::move(logged.error()));
     return std::shared_ptr<Item>();
 }
@@ -393,7 +393,7 @@ std::expected<List<Drawable>, StarException>
 Item::drop_drawables(std::optional<std::reference_wrapper<TileDrawer>>) const {
     auto drawables = icon_drawables();
     if (!drawables)
-        return std::unexpected(std::move(drawables.error()));
+        return drawables;
     Drawable::scale_all(*drawables, 1.0f / TILE_PIXELS);
     return drawables;
 }
@@ -532,7 +532,7 @@ std::expected<Json, StarException> Item::instance_value_of_type(String const& na
                                                                 Json const& def) const {
     auto value = instance_value(name, def);
     if (!value)
-        return std::unexpected(std::move(value.error()));
+        return value;
     if (value->is_type(type))
         return value;
     return def;
@@ -582,8 +582,7 @@ std::expected<std::shared_ptr<GenericItem>, StarException>
 GenericItem::create(Root& root, Json const& config, String const& directory,
                     Json const& parameters) {
     auto item = std::make_shared<GenericItem>(ConstructionKey{}, root);
-    auto initialized = item->initialize(config, directory, parameters);
-    if (!initialized)
+    if (auto initialized = item->initialize(config, directory, parameters); !initialized)
         return std::unexpected(std::move(initialized.error()));
     return item;
 }

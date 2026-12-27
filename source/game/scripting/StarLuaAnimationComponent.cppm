@@ -255,7 +255,7 @@ private:
                                                 return std::unexpected(std::move(source.error()));
                                             auto audio = AudioInstance::create(**source);
                                             if (!audio)
-                                                return std::unexpected(std::move(audio.error()));
+                                                return audio;
                                             (*audio)->set_loops(loops.value_or(0));
                                             (*audio)->set_volume(volume.value_or(1.0f));
                                             self.pendingAudios_.push_back(*audio);
@@ -263,7 +263,7 @@ private:
                                             return audio;
                                         });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_image_callback("spawnParticle",
                                               [&self = *this](Json const& config,
@@ -284,7 +284,7 @@ private:
                                                   return {};
                                               });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback("clearDrawables",
                                                   [&self = *this]() {
                                                       self.drawables_.clear();
@@ -292,7 +292,7 @@ private:
                                                           self.motion_->get().clear();
                                                   });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_image_callback("addDrawable",
                                               [&self = *this](LocalDrawableArgument input,
@@ -307,9 +307,9 @@ private:
                                                       layer = *parsed;
                                                   }
                                                   if (self.motion_) {
-                                                      auto tracked =
-                                                          self.motion_->get().submit(input.source);
-                                                      if (!tracked)
+                                                      if (auto tracked = self.motion_->get().submit(
+                                                              input.source);
+                                                          !tracked)
                                                           return tracked;
                                                   }
                                                   auto& drawable = input.drawable;
@@ -322,7 +322,7 @@ private:
                                                   return {};
                                               });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_image_callback("addJsonDrawable",
                                               [&self = *this](Json config,
@@ -357,12 +357,12 @@ private:
                                                   return {};
                                               });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback("clearLightSources",
                                         [&self = *this]() { self.lightSources_.clear(); });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback("addLightSource",
                                         [&self = *this](LuaTable const& table)
@@ -400,7 +400,7 @@ private:
                                             return {};
                                         });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     return host_.add_callbacks("localAnimator", std::move(callbacks));
 }
 
@@ -493,12 +493,10 @@ protected:
     using LuaBaseComponent::set_lua_root;
     [[nodiscard]] std::expected<void, StarException> context_setup() override {
         if (auto result = LuaBaseComponent::context_setup(); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         if (auto result = update_.context_setup(); !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result = animation_.context_setup(); !result)
-            return std::unexpected(std::move(result.error()));
-        return {};
+            return result;
+        return animation_.context_setup();
     }
     [[nodiscard]] std::expected<void, StarException> context_shutdown() override {
         animation_.context_shutdown();
@@ -509,7 +507,7 @@ protected:
     [[nodiscard]] std::expected<LuaCallbacks, StarException> make_threads_callbacks() override {
         auto callbacks = LuaBaseComponent::make_threads_callbacks();
         if (!callbacks)
-            return std::unexpected(std::move(callbacks.error()));
+            return callbacks;
         if (auto result = update_.add_threads_callbacks(*callbacks); !result)
             return std::unexpected(std::move(result.error()));
         return callbacks;
@@ -584,16 +582,14 @@ protected:
     using LuaBaseComponent::set_lua_root;
     [[nodiscard]] std::expected<void, StarException> context_setup() override {
         if (auto result = LuaBaseComponent::context_setup(); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         if (auto result = update_.context_setup(); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         if (auto result = storage_.context_setup(); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         if (auto result = messages_.context_setup(); !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result = animation_.context_setup(); !result)
-            return std::unexpected(std::move(result.error()));
-        return {};
+            return result;
+        return animation_.context_setup();
     }
     [[nodiscard]] std::expected<void, StarException> context_shutdown() override {
         if (dispatch_ == Dispatch::Idle)
@@ -614,7 +610,7 @@ protected:
     [[nodiscard]] std::expected<LuaCallbacks, StarException> make_threads_callbacks() override {
         auto callbacks = LuaBaseComponent::make_threads_callbacks();
         if (!callbacks)
-            return std::unexpected(std::move(callbacks.error()));
+            return callbacks;
         if (auto result = update_.add_threads_callbacks(*callbacks); !result)
             return std::unexpected(std::move(result.error()));
         return callbacks;

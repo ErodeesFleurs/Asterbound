@@ -92,9 +92,8 @@ std::size_t ValueHash<InstanceWorldId>::operator()(InstanceWorldId const& id) co
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator>>(DataStream& ds, InstanceWorldId& instanceWorldId) {
     InstanceWorldId decoded;
-    auto result = ds >> decoded.instance >> decoded.uuid >> decoded.level;
-    if (!result)
-        return std::unexpected(std::move(result.error()));
+    if (auto result = ds >> decoded.instance >> decoded.uuid >> decoded.level; !result)
+        return result;
     instanceWorldId = std::move(decoded);
     return std::ref(ds);
 }
@@ -175,8 +174,7 @@ std::expected<void, StarException> write_text(TextBuffer& output, WorldId const&
 
 std::expected<String, StarException> print_world_id(WorldId const& worldId) {
     TextBuffer output;
-    auto written = write_text(output, worldId);
-    if (!written)
+    if (auto written = write_text(output, worldId); !written)
         return std::unexpected(std::move(written.error()));
     return String(std::move(output).str());
 }
@@ -306,10 +304,7 @@ std::expected<SpawnTarget, StarException> spawn_target_from_json(Json const& v) 
             return std::unexpected(std::move(text.error()));
         return SpawnTargetUniqueEntity(std::move(*text));
     } else if (v.is_type(Json::Type::Float)) {
-        auto x = v.as<float>();
-        if (!x)
-            return std::unexpected(std::move(x.error()));
-        return SpawnTargetX(*x);
+        return v.as<float>().transform([](auto const& x) { return SpawnTargetX(x); });
     } else {
         auto position = v.as<Vec2F>();
         if (!position)
@@ -499,9 +494,8 @@ std::expected<JsonObject, StarException> warp_action_to_json(WarpAction const& w
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator>>(DataStream& ds, WarpToWorld& warpToWorld) {
     WarpToWorld decoded;
-    auto result = ds >> decoded.world >> decoded.target;
-    if (!result)
-        return std::unexpected(std::move(result.error()));
+    if (auto result = ds >> decoded.world >> decoded.target; !result)
+        return result;
     warpToWorld = std::move(decoded);
     return std::ref(ds);
 }

@@ -81,14 +81,12 @@ std::expected<Particle, StarException> Particle::create(Root& root, Json const& 
         !particle.string.utf8().starts_with('/'))
         particle.string = AssetPath::relative_to(path, particle.string);
     if (particle.type == Type::Animated) {
-        auto length = particle.string.size();
-        if (!length)
+        if (auto length = particle.string.size(); !length)
             return std::unexpected(std::move(length.error()));
     }
     particle.rebuild_payload_();
     if (particle.type == Type::Animated) {
-        auto initialized = particle.initialize_animation_(root);
-        if (!initialized)
+        if (auto initialized = particle.initialize_animation_(root); !initialized)
             return std::unexpected(std::move(initialized.error()));
     }
     auto colorConfig = config.find("color");
@@ -302,9 +300,8 @@ std::expected<void, StarException> Particle::update(Root& root, float dt, Vec2F 
     if (type == Type::Animated && !animation && !(motion.timeToLive < -destructionTime) &&
         !will_use_destruction_image_({destructionAction, destructionTime, baseSize}, destructionSet,
                                      motion.timeToLive, false)) {
-        auto initialized = initialize_animation_(root);
-        if (!initialized)
-            return std::unexpected(std::move(initialized.error()));
+        if (auto initialized = initialize_animation_(root); !initialized)
+            return initialized;
     }
     velocity = motion.velocity;
     position = motion.position;
@@ -499,18 +496,16 @@ void Particle::activate_animation_(ParticlePayload& payload, PreparedAnimation&&
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator<<(DataStream& ds, Particle const& particle) {
-    auto type = ds.viwrite(particle.type);
-    if (!type)
+    if (auto type = ds.viwrite(particle.type); !type)
         return std::unexpected(std::move(type.error()));
-    auto fields = ds << particle.size << particle.string << particle.color << particle.light
-                     << particle.fade << particle.position << particle.velocity
-                     << particle.finalVelocity << particle.approach << particle.rotation
-                     << particle.flippable << particle.flip << particle.angularVelocity
-                     << particle.length;
-    if (!fields)
-        return std::unexpected(std::move(fields.error()));
-    auto action = ds.viwrite(particle.destructionAction);
-    if (!action)
+    if (auto fields = ds << particle.size << particle.string << particle.color << particle.light
+                         << particle.fade << particle.position << particle.velocity
+                         << particle.finalVelocity << particle.approach << particle.rotation
+                         << particle.flippable << particle.flip << particle.angularVelocity
+                         << particle.length;
+        !fields)
+        return fields;
+    if (auto action = ds.viwrite(particle.destructionAction); !action)
         return std::unexpected(std::move(action.error()));
     return ds << particle.destructionImage << particle.destructionTime << particle.timeToLive
               << particle.layer << particle.collidesForeground << particle.collidesLiquid
@@ -520,17 +515,15 @@ operator<<(DataStream& ds, Particle const& particle) {
 std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds,
                                                                             Particle& particle) {
     Particle decoded;
-    auto type = ds.viread(decoded.type);
-    if (!type)
+    if (auto type = ds.viread(decoded.type); !type)
         return std::unexpected(std::move(type.error()));
     auto fields = ds >> decoded.size >> decoded.string >> decoded.color >> decoded.light >>
                   decoded.fade >> decoded.position >> decoded.velocity >> decoded.finalVelocity >>
                   decoded.approach >> decoded.rotation >> decoded.flippable >> decoded.flip >>
                   decoded.angularVelocity >> decoded.length;
     if (!fields)
-        return std::unexpected(std::move(fields.error()));
-    auto action = ds.viread(decoded.destructionAction);
-    if (!action)
+        return fields;
+    if (auto action = ds.viread(decoded.destructionAction); !action)
         return std::unexpected(std::move(action.error()));
     fields = ds >> decoded.destructionImage >> decoded.destructionTime >> decoded.timeToLive >>
              decoded.layer >> decoded.collidesForeground >> decoded.collidesLiquid >>

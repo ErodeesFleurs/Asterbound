@@ -57,15 +57,15 @@ PersistenceRuntime::read_configuration_(String const& path) const {
         return std::unexpected(std::move(contents.error()));
     auto parsed = Json::parse_json(*contents);
     if (!parsed)
-        return std::unexpected(std::move(parsed.error()));
+        return parsed;
     if (!parsed->is_type(Json::Type::Object))
         return std::unexpected(ConfigurationException("User config is not of JSON type Object"));
     auto version = parsed->get("configurationVersion", {});
     if (!version)
-        return std::unexpected(std::move(version.error()));
+        return version;
     auto defaultVersion = defaults_.get("configurationVersion", {});
     if (!defaultVersion)
-        return std::unexpected(std::move(defaultVersion.error()));
+        return defaultVersion;
     if (*version != *defaultVersion)
         return std::unexpected(
             ConfigurationException("User config version does not match default config version"));
@@ -91,19 +91,20 @@ PersistenceRuntime::load_configuration_() {
     if (!exists)
         return std::unexpected(std::move(exists.error()));
     if (!*exists) {
-        auto logged =
-            logger_.info("Root: no runtime config file, creating new default runtime config");
-        if (!logged)
+        if (auto logged =
+                logger_.info("Root: no runtime config file, creating new default runtime config");
+            !logged)
             return std::unexpected(std::move(logged.error()));
     } else {
         auto loaded = read_configuration_(path);
         if (loaded)
             return configuration_copy(std::move(*loaded));
-        auto logged = logger_.warn_exception(Star::format("Root: Failed to load user configuration "
-                                                          "file {}, resetting user config",
-                                                          path),
-                                             ExceptionDiagnostic(loaded.error()));
-        if (!logged)
+        if (auto logged =
+                logger_.warn_exception(Star::format("Root: Failed to load user configuration "
+                                                    "file {}, resetting user config",
+                                                    path),
+                                       ExceptionDiagnostic(loaded.error()));
+            !logged)
             return std::unexpected(std::move(logged.error()));
         if (auto backup = File::rename(path, path + ".old"); !backup)
             return std::unexpected(std::move(backup.error()));
@@ -144,13 +145,13 @@ std::expected<void, StarException> PersistenceRuntime::write_config_(Configurati
     if (!contents)
         return std::unexpected(std::move(contents.error()));
     if (!lastWrittenConfigText_ || *lastWrittenConfigText_ != *contents) {
-        auto logged =
-            logger_.info("Root: Writing runtime configuration to '{}'", *runtimeConfigFile_);
-        if (!logged)
-            return std::unexpected(std::move(logged.error()));
-        auto written = File::overwrite_file_with_rename(*contents, *runtimeConfigFile_);
-        if (!written)
-            return std::unexpected(std::move(written.error()));
+        if (auto logged =
+                logger_.info("Root: Writing runtime configuration to '{}'", *runtimeConfigFile_);
+            !logged)
+            return logged;
+        if (auto written = File::overwrite_file_with_rename(*contents, *runtimeConfigFile_);
+            !written)
+            return written;
         lastWrittenConfigText_ = std::move(*contents);
     }
     lastSavedConfigRoot_ = *root;

@@ -93,33 +93,35 @@ struct LuaConverter<CanvasTriangles> {
         if (!v.is<LuaTable>())
             return std::nullopt;
         CanvasTriangles result;
-        auto read = v.iterate([&](LuaStackValue key,
-                                  LuaStackValue triangle) -> std::expected<bool, StarException> {
-            if (!key.is<LuaInt>() || !triangle.is<LuaTable>())
-                return std::unexpected(GuiException("Expected triangle array"));
-            std::array<Vec2F, 3> points;
-            std::size_t count{};
-            auto vertices =
-                triangle.iterate([&](LuaStackValue index,
-                                     LuaStackValue point) -> std::expected<bool, StarException> {
-                    if (!index.is<LuaInt>() || count == points.size())
+        if (auto read =
+                v.iterate([&](LuaStackValue key,
+                              LuaStackValue triangle) -> std::expected<bool, StarException> {
+                    if (!key.is<LuaInt>() || !triangle.is<LuaTable>())
+                        return std::unexpected(GuiException("Expected triangle array"));
+                    std::array<Vec2F, 3> points;
+                    std::size_t count{};
+                    if (auto vertices = triangle.iterate(
+                            [&](LuaStackValue index,
+                                LuaStackValue point) -> std::expected<bool, StarException> {
+                                if (!index.is<LuaInt>() || count == points.size())
+                                    return std::unexpected(
+                                        GuiException("Triangle must have exactly 3 sides"));
+                                auto vertex = point.maybe_to<Vec2F>();
+                                if (!vertex)
+                                    return std::unexpected(std::move(vertex.error()));
+                                if (!*vertex)
+                                    return std::unexpected(GuiException("Invalid triangle vertex"));
+                                points[count++] = **vertex;
+                                return true;
+                            });
+                        !vertices)
+                        return std::unexpected(std::move(vertices.error()));
+                    if (count != points.size())
                         return std::unexpected(GuiException("Triangle must have exactly 3 sides"));
-                    auto vertex = point.maybe_to<Vec2F>();
-                    if (!vertex)
-                        return std::unexpected(std::move(vertex.error()));
-                    if (!*vertex)
-                        return std::unexpected(GuiException("Invalid triangle vertex"));
-                    points[count++] = **vertex;
+                    result.values.emplace_back(points[0], points[1], points[2]);
                     return true;
                 });
-            if (!vertices)
-                return std::unexpected(std::move(vertices.error()));
-            if (count != points.size())
-                return std::unexpected(GuiException("Triangle must have exactly 3 sides"));
-            result.values.emplace_back(points[0], points[1], points[2]);
-            return true;
-        });
-        if (!read)
+            !read)
             return std::unexpected(std::move(read.error()));
         return std::optional<CanvasTriangles>(std::move(result));
     }
@@ -262,8 +264,7 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
         return methods.register_method(std::move(name), std::move(guarded));
     };
     auto registerImageCommand = [&](String const& name, auto function) {
-        auto registered = registerCanvasMethod(name, std::move(function));
-        if (!registered)
+        if (auto registered = registerCanvasMethod(name, std::move(function)); !registered)
             return registered;
         return methods.track_image_call(name);
     };
@@ -519,8 +520,7 @@ make_widget_callbacks(GuiContext& context, Widget& widget, std::shared_ptr<GuiRe
         return callbacks.register_callback(std::move(name), std::move(guarded));
     };
     auto bindImage = [&](String const& name, auto action) {
-        auto registered = bindChild(name, std::move(action));
-        if (!registered)
+        if (auto registered = bindChild(name, std::move(action)); !registered)
             return registered;
         return callbacks.track_image_call(name);
     };
@@ -800,8 +800,7 @@ make_widget_callbacks(GuiContext& context, Widget& widget, std::shared_ptr<GuiRe
                           if (auto button = as_ref<ButtonWidget>(widget))
                               button->get().set_text(text);
                           else if (auto textBox = as_ref<TextBoxWidget>(widget)) {
-                              auto changed = textBox->get().set_text(text);
-                              if (!changed)
+                              if (auto changed = textBox->get().set_text(text); !changed)
                                   return std::unexpected(std::move(changed.error()));
                           }
                           return {};

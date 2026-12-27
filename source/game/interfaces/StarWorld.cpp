@@ -110,20 +110,21 @@ bool World::is_client() const {
 std::expected<List<std::shared_ptr<Entity>>, StarException>
 World::entity_query(RectF const& boundBox, EntityFilter selector) const {
     List<std::shared_ptr<Entity>> list;
-    auto scanned = for_each_entity(boundBox,
-                                   [&](std::shared_ptr<Entity> const& entity)
-                                       -> std::expected<void, StarException> {
-                                       if (selector) {
-                                           auto accepted = selector(entity);
-                                           if (!accepted)
-                                               return std::unexpected(std::move(accepted.error()));
-                                           if (!*accepted)
-                                               return {};
-                                       }
-                                       list.push_back(entity);
-                                       return {};
-                                   });
-    if (!scanned)
+    if (auto scanned =
+            for_each_entity(boundBox,
+                            [&](std::shared_ptr<Entity> const& entity)
+                                -> std::expected<void, StarException> {
+                                if (selector) {
+                                    auto accepted = selector(entity);
+                                    if (!accepted)
+                                        return std::unexpected(std::move(accepted.error()));
+                                    if (!*accepted)
+                                        return {};
+                                }
+                                list.push_back(entity);
+                                return {};
+                            });
+        !scanned)
         return std::unexpected(std::move(scanned.error()));
     return list;
 }
@@ -131,21 +132,21 @@ World::entity_query(RectF const& boundBox, EntityFilter selector) const {
 std::expected<List<std::shared_ptr<Entity>>, StarException>
 World::entity_line_query(Vec2F const& begin, Vec2F const& end, EntityFilter selector) const {
     List<std::shared_ptr<Entity>> list;
-    auto scanned =
-        for_each_entity_line(begin, end,
-                             [&](std::shared_ptr<Entity> const& entity)
-                                 -> std::expected<void, StarException> {
-                                 if (selector) {
-                                     auto accepted = selector(entity);
-                                     if (!accepted)
-                                         return std::unexpected(std::move(accepted.error()));
-                                     if (!*accepted)
-                                         return {};
-                                 }
-                                 list.push_back(entity);
-                                 return {};
-                             });
-    if (!scanned)
+    if (auto scanned =
+            for_each_entity_line(begin, end,
+                                 [&](std::shared_ptr<Entity> const& entity)
+                                     -> std::expected<void, StarException> {
+                                     if (selector) {
+                                         auto accepted = selector(entity);
+                                         if (!accepted)
+                                             return std::unexpected(std::move(accepted.error()));
+                                         if (!*accepted)
+                                             return {};
+                                     }
+                                     list.push_back(entity);
+                                     return {};
+                                 });
+        !scanned)
         return std::unexpected(std::move(scanned.error()));
     return list;
 }
@@ -153,21 +154,21 @@ World::entity_line_query(Vec2F const& begin, Vec2F const& end, EntityFilter sele
 std::expected<List<std::shared_ptr<TileEntity>>, StarException>
 World::entities_at_tile(Vec2I const& pos, EntityFilter selector) const {
     List<std::shared_ptr<TileEntity>> list;
-    auto scanned =
-        for_each_entity_at_tile(pos,
-                                [&](std::shared_ptr<TileEntity> const& entity)
-                                    -> std::expected<void, StarException> {
-                                    if (selector) {
-                                        auto accepted = selector(entity);
-                                        if (!accepted)
-                                            return std::unexpected(std::move(accepted.error()));
-                                        if (!*accepted)
-                                            return {};
-                                    }
-                                    list.push_back(entity);
-                                    return {};
-                                });
-    if (!scanned)
+    if (auto scanned =
+            for_each_entity_at_tile(pos,
+                                    [&](std::shared_ptr<TileEntity> const& entity)
+                                        -> std::expected<void, StarException> {
+                                        if (selector) {
+                                            auto accepted = selector(entity);
+                                            if (!accepted)
+                                                return std::unexpected(std::move(accepted.error()));
+                                            if (!*accepted)
+                                                return {};
+                                        }
+                                        list.push_back(entity);
+                                        return {};
+                                    });
+        !scanned)
         return std::unexpected(std::move(scanned.error()));
     return list;
 }
@@ -239,14 +240,14 @@ World::closest_entity_in_sight(Vec2F const& center, float radius, CollisionSet c
                               if (selector) {
                                   auto accepted = selector(entity);
                                   if (!accepted)
-                                      return std::unexpected(std::move(accepted.error()));
+                                      return accepted;
                                   if (!*accepted)
                                       return false;
                               }
                               auto collision =
                                   line_tile_collision(center, entity->position(), collisionSet);
                               if (!collision)
-                                  return std::unexpected(std::move(collision.error()));
+                                  return collision;
                               return !*collision;
                           });
 }
@@ -268,26 +269,27 @@ World::line_collision(Line2F const& line, CollisionSet const& collisionSet) cons
     std::optional<float> closest;
     std::optional<Vec2F> normal;
     auto region = RectI::integral(RectF::bound_box_of(line.min(), line.max()).padded(1));
-    auto scanned =
-        for_each_collision_block(region,
-                                 [&](CollisionBlock const& block)
-                                     -> std::expected<void, StarException> {
-                                     if (!block.poly.empty() && collisionSet.contains(block.kind)) {
-                                         auto start =
-                                             geometry.nearest_to(block.poly.center(), line.min());
-                                         auto hit = block.poly.line_intersection(
-                                             Line2F(start, start + delta));
-                                         if (hit && (!closest || hit->along < *closest)) {
-                                             closest = hit->along;
-                                             normal = hit->intersectedSide.transform(
-                                                 [&](std::size_t side) {
-                                                     return block.poly.normal(side);
-                                                 });
+    if (auto scanned =
+            for_each_collision_block(region,
+                                     [&](CollisionBlock const& block)
+                                         -> std::expected<void, StarException> {
+                                         if (!block.poly.empty() &&
+                                             collisionSet.contains(block.kind)) {
+                                             auto start = geometry.nearest_to(block.poly.center(),
+                                                                              line.min());
+                                             auto hit = block.poly.line_intersection(
+                                                 Line2F(start, start + delta));
+                                             if (hit && (!closest || hit->along < *closest)) {
+                                                 closest = hit->along;
+                                                 normal = hit->intersectedSide.transform(
+                                                     [&](std::size_t side) {
+                                                         return block.poly.normal(side);
+                                                     });
+                                             }
                                          }
-                                     }
-                                     return {};
-                                 });
-    if (!scanned)
+                                         return {};
+                                     });
+        !scanned)
         return std::unexpected(std::move(scanned.error()));
     if (closest)
         return std::make_pair(line.eval(*closest), normal);

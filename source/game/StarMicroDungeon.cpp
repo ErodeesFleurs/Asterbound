@@ -140,10 +140,11 @@ std::expected<std::optional<DungeonBuildResult>, StarException> MicroDungeonFact
         if (!picked)
             return std::unexpected(std::move(picked.error()));
         if (!*picked) {
-            auto logged =
-                root_.logger().debug("No valid anchor piece found for microdungeon at {}, skipping",
-                                     position);
-            if (!logged)
+            if (auto logged =
+                    root_.logger()
+                        .debug("No valid anchor piece found for microdungeon at {}, skipping",
+                               position);
+                !logged)
                 return std::unexpected(std::move(logged.error()));
             return {};
         }

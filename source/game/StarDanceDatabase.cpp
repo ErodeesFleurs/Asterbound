@@ -195,10 +195,10 @@ DanceDatabase::create(Assets const& assets, Logger& logger) {
         if (!dance) {
             auto error =
                 assets.with_asset_context(std::move(dance.error()), file.string(), "Loading dance");
-            auto logged =
-                logger.error_exception(Star::format("Error loading dance file {}", file.string()),
-                                       ExceptionDiagnostic(error));
-            if (!logged)
+            if (auto logged = logger.error_exception(Star::format("Error loading dance file {}",
+                                                                  file.string()),
+                                                     ExceptionDiagnostic(error));
+                !logged)
                 return std::unexpected(std::move(logged.error()));
             continue;
         }
@@ -211,8 +211,7 @@ std::expected<std::shared_ptr<Dance const>, StarException>
 DanceDatabase::get_dance(String const& name) const {
     if (auto dance = dances_.find_ref(name))
         return dance->get();
-    auto logged = logger_.error("Invalid dance '{}', using default", name);
-    if (!logged)
+    if (auto logged = logger_.error("Invalid dance '{}', using default", name); !logged)
         return std::unexpected(std::move(logged.error()));
     if (auto fallback = dances_.find_ref("assetmissing"))
         return fallback->get();

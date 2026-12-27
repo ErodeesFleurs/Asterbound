@@ -41,8 +41,9 @@ int main(int argc, char** argv) {
         auto versionedJson = VersionedJson::from_json(*json);
         if (!versionedJson)
             return std::unexpected(std::move(versionedJson.error()));
-        auto written = VersionedJson::write_file(*versionedJson, String(std::string_view(argv[2])));
-        if (!written)
+        if (auto written =
+                VersionedJson::write_file(*versionedJson, String(std::string_view(argv[2])));
+            !written)
             return std::unexpected(std::move(written.error()));
         return 0;
     };

@@ -35,8 +35,7 @@ AiDatabase::create(ResourceInputs<AiDatabase> const& inputs, Root& root) {
     auto missions = assets.scan_extension("aimission");
     if (!missions)
         return std::unexpected(std::move(missions.error()));
-    auto queued = assets.queue_jsons(missions->get());
-    if (!queued)
+    if (auto queued = assets.queue_jsons(missions->get()); !queued)
         return std::unexpected(std::move(queued.error()));
     for (auto const& assetFile : missions->get()) {
         auto const& file = assetFile.string();

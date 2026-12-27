@@ -175,8 +175,7 @@ struct ActorSystem::PlayerTurn : Turn {
             auto blinkIntervalResult = p.root().random().uniform_float(range[0], range[1]);
             if (!blinkIntervalResult)
                 return std::unexpected(std::move(blinkIntervalResult.error()));
-            auto blinkInterval = std::move(*blinkIntervalResult);
-            p.blinkCooldownTimer_ = GameTimer(blinkInterval);
+            p.blinkCooldownTimer_ = GameTimer(*blinkIntervalResult);
             auto loungeAnchor = as<LoungeAnchor>(movement.entity_anchor());
             if (p.emoteState_ == HumanoidEmote::Idle && (!loungeAnchor || !loungeAnchor->emote))
                 p.add_emote(HumanoidEmote::Blink);
@@ -335,7 +334,7 @@ struct ActorSystem::PlayerTurn : Turn {
             return r;
         if (!p.force_nude()) {
             if (auto r = p.armor_->effects(*p.effectEmitter_); !r)
-                return std::unexpected(std::move(r.error()));
+                return r;
         }
         return p.tools_->effects(*p.effectEmitter_);
     }

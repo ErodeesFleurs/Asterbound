@@ -119,7 +119,6 @@ import star.item_bag;
 import star.small_vector;
 
 import star.net_element_basic_fields;
-import star.net_element;
 import star.net_element_sync_group;
 
 import star.net_compatibility;
@@ -201,8 +200,7 @@ PlayerInventory::create_(Root& root, Json inventoryConfig, Json currenciesConfig
     auto inventory =
         std::make_shared<PlayerInventory>(ConstructionKey{}, root, std::move(inventoryConfig),
                                           std::move(currenciesConfig));
-    auto initialized = inventory->initialize();
-    if (!initialized)
+    if (auto initialized = inventory->initialize(); !initialized)
         return std::unexpected(std::move(initialized.error()));
     return inventory;
 }
@@ -252,51 +250,40 @@ PlayerInventory::create_(Root& root, Json inventoryConfig, Json currenciesConfig
         return std::unexpected(std::move(currencies.error()));
     for (auto const& currency : *currencies)
         currencies_[currency.first] = 0;
-    auto resized = customBar_.resize(*groups, *indexes);
-    if (!resized)
-        return std::unexpected(std::move(resized.error()));
+    if (auto resized = customBar_.resize(*groups, *indexes); !resized)
+        return resized;
 
     for (auto const& [slot, name] : EQUIPMENT_SLOT_NAMES) {
         auto& element = equipmentNetState_[slot];
         if (slot > EquipmentSlot::BackCosmetic)
             element.set_compatibility_version(9);
-        auto added = add_net_element(element);
-        if (!added)
-            return std::unexpected(std::move(added.error()));
+        if (auto added = add_net_element(element); !added)
+            return added;
     }
 
     for (auto& bag : bagsNetState_) {
         for (auto& element : bag.second) {
-            auto added = add_net_element(element);
-            if (!added)
-                return std::unexpected(std::move(added.error()));
+            if (auto added = add_net_element(element); !added)
+                return added;
         }
     }
-    for (std::reference_wrapper<NetElement> element :
-         {std::ref<NetElement>(swapSlotNetState_), std::ref<NetElement>(trashSlotNetState_),
-          std::ref<NetElement>(currenciesNetState_),
-          std::ref<NetElement>(customBarGroupNetState_)}) {
-        auto added = add_net_element(element.get());
-        if (!added)
-            return std::unexpected(std::move(added.error()));
-    }
-    auto netResized = customBarNetState_.resize(*groups, *indexes);
-    if (!netResized)
-        return std::unexpected(std::move(netResized.error()));
+    if (auto added = add_net_elements(
+            {swapSlotNetState_, trashSlotNetState_, currenciesNetState_, customBarGroupNetState_});
+        !added)
+        return added;
+    if (auto netResized = customBarNetState_.resize(*groups, *indexes); !netResized)
+        return netResized;
     for (std::size_t i = 0; i < *groups; ++i) {
         for (std::size_t j = 0; j < *indexes; ++j) {
-            auto added = add_net_element(customBarNetState_(i, j));
-            if (!added)
-                return std::unexpected(std::move(added.error()));
+            if (auto added = add_net_element(customBarNetState_(i, j)); !added)
+                return added;
         }
     }
-    auto selected = add_net_element(selectedActionBarNetState_);
-    if (!selected)
-        return std::unexpected(std::move(selected.error()));
+    if (auto selected = add_net_element(selectedActionBarNetState_); !selected)
+        return selected;
     for (auto const& [item, name] : ESSENTIAL_ITEM_NAMES) {
-        auto added = add_net_element(essentialNetState_[item]);
-        if (!added)
-            return std::unexpected(std::move(added.error()));
+        if (auto added = add_net_element(essentialNetState_[item]); !added)
+            return added;
     }
 
     return {};
@@ -320,7 +307,7 @@ PlayerInventory::stack_with(InventorySlot const& slot, std::shared_ptr<Item> con
         if (!dest && item_allowed_as_equipment(items, std::get<EquipmentSlot>(slot))) {
             auto taken = items->take(1);
             if (!taken)
-                return std::unexpected(std::move(taken.error()));
+                return taken;
             dest = std::move(*taken);
         }
     } else {
@@ -329,7 +316,7 @@ PlayerInventory::stack_with(InventorySlot const& slot, std::shared_ptr<Item> con
         } else {
             auto taken = items->take(items->count());
             if (!taken)
-                return std::unexpected(std::move(taken.error()));
+                return taken;
             dest = std::move(*taken);
         }
         normalize_item_(dest);
@@ -364,14 +351,14 @@ PlayerInventory::exchange_items(InventorySlot const& first, InventorySlot const&
     if (std::holds_alternative<BagSlot>(first)) {
         auto allowed = item_allowed_in_bag(secondItems, std::get<BagSlot>(first).bagName);
         if (!allowed)
-            return std::unexpected(std::move(allowed.error()));
+            return allowed;
         if (!*allowed)
             return false;
     }
     if (std::holds_alternative<BagSlot>(second)) {
         auto allowed = item_allowed_in_bag(firstItems, std::get<BagSlot>(second).bagName);
         if (!allowed)
-            return std::unexpected(std::move(allowed.error()));
+            return allowed;
         if (!*allowed)
             return false;
     }
@@ -396,8 +383,8 @@ PlayerInventory::set_item(InventorySlot const& slot, std::shared_ptr<Item> const
         return set_item(slot, {});
 
     if (auto currencyItem = as<CurrencyItem>(item)) {
-        auto added = add_currency(currencyItem->currency_type(), currencyItem->total_value());
-        if (!added)
+        if (auto added = add_currency(currencyItem->currency_type(), currencyItem->total_value());
+            !added)
             return std::unexpected(std::move(added.error()));
         return true;
     } else if (std::holds_alternative<EquipmentSlot>(slot)) {
@@ -415,13 +402,12 @@ PlayerInventory::set_item(InventorySlot const& slot, std::shared_ptr<Item> const
         auto const& bs = std::get<BagSlot>(slot);
         auto allowed = item_allowed_in_bag(item, bs.bagName);
         if (!allowed)
-            return std::unexpected(std::move(allowed.error()));
+            return allowed;
         if (*allowed) {
             auto bag = bags_.find_ref(bs.bagName);
             if (!bag)
                 return std::unexpected(ItemException("Invalid inventory bag"));
-            auto assigned = bag->get()->set_item(bs.index, item);
-            if (!assigned)
+            if (auto assigned = bag->get()->set_item(bs.index, item); !assigned)
                 return std::unexpected(std::move(assigned.error()));
             return true;
         }
@@ -466,8 +452,8 @@ PlayerInventory::add_items(std::shared_ptr<Item> items) {
 
     // First, add coins as monetary value.
     if (auto currencyItem = as<CurrencyItem>(items)) {
-        auto added = add_currency(currencyItem->currency_type(), currencyItem->total_value());
-        if (!added)
+        if (auto added = add_currency(currencyItem->currency_type(), currencyItem->total_value());
+            !added)
             return std::unexpected(std::move(added.error()));
         return {};
     }
@@ -478,7 +464,7 @@ PlayerInventory::add_items(std::shared_ptr<Item> items) {
         if (!items->empty() && item_allowed_as_equipment(items, slot) && !equipment(slot)) {
             auto taken = items->take(1);
             if (!taken)
-                return std::unexpected(std::move(taken.error()));
+                return taken;
             equipment_[slot] = std::move(*taken);
         }
     }
@@ -486,7 +472,7 @@ PlayerInventory::add_items(std::shared_ptr<Item> items) {
     if (is<MaterialItem>(items)) {
         auto primary = primary_held_item();
         if (!primary)
-            return std::unexpected(std::move(primary.error()));
+            return primary;
         if (*primary && *primary != items) {
             (*primary)->stack_with(optional_ref(items));
             if (items->empty())
@@ -512,9 +498,9 @@ PlayerInventory::add_to_bags(std::shared_ptr<Item> items) {
 
         auto inserted = bag->insert_items(std::move(items));
         if (inserted.insertedSlot) {
-            auto added = auto_add_to_custom_bar_(
-                BagSlot{name, static_cast<std::uint8_t>(*inserted.insertedSlot)});
-            if (!added)
+            if (auto added = auto_add_to_custom_bar_(
+                    BagSlot{name, static_cast<std::uint8_t>(*inserted.insertedSlot)});
+                !added)
                 return std::unexpected(std::move(added.error()));
         }
         items = std::move(inserted.leftover);
@@ -859,9 +845,8 @@ PlayerInventory::condense_bag_stacks(String const& bagType) {
     auto entry = bags_.find_ref(bagType);
     if (!entry)
         return std::unexpected(ItemException("Invalid inventory bag"));
-    auto condensed = entry->get()->condense_stacks();
-    if (!condensed)
-        return std::unexpected(std::move(condensed.error()));
+    if (auto condensed = entry->get()->condense_stacks(); !condensed)
+        return condensed;
     for (std::size_t i = 0; i < customBar_.extent(0); ++i) {
         for (std::size_t j = 0; j < customBar_.extent(1); ++j) {
             auto& link = customBar_(i, j);
@@ -905,8 +890,7 @@ PlayerInventory::condense_bag_stacks(String const& bagType) {
             continue;
         auto found = types.find(item->name());
         if (found == types.end()) {
-            auto length = item->name().size();
-            if (!length)
+            if (auto length = item->name().size(); !length)
                 return std::unexpected(std::move(length.error()));
             auto type = (*database)->item_type(item->name());
             if (!type)
@@ -1029,19 +1013,17 @@ PlayerInventory::shift_swap(InventorySlot const& slot) {
         if (std::holds_alternative<BagSlot>(*returnSlot)) {
             auto allowed = item_allowed_in_bag(swapSlot_, std::get<BagSlot>(*returnSlot).bagName);
             if (!allowed)
-                return std::unexpected(std::move(allowed.error()));
+                return allowed;
             returnBagAllowed = *allowed;
         }
         if (returnBagAllowed.value_or(true)) {
-            auto tried = trySlot(*returnSlot);
-            if (!tried)
+            if (auto tried = trySlot(*returnSlot); !tried)
                 return std::unexpected(std::move(tried.error()));
         }
     }
     for (auto slot :
          {EquipmentSlot::Head, EquipmentSlot::Chest, EquipmentSlot::Legs, EquipmentSlot::Back}) {
-        auto tried = trySlot(slot);
-        if (!tried)
+        if (auto tried = trySlot(slot); !tried)
             return std::unexpected(std::move(tried.error()));
     }
     for (auto const& [name, bag] : bags_) {
@@ -1055,14 +1037,13 @@ PlayerInventory::shift_swap(InventorySlot const& slot) {
         } else {
             auto allowed = item_allowed_in_bag(swapSlot_, name);
             if (!allowed)
-                return std::unexpected(std::move(allowed.error()));
+                return allowed;
             if (!*allowed)
                 continue;
         }
 
         for (std::size_t i = 0; i < bag->size() && swapSlot_; ++i) {
-            auto tried = trySlot(BagSlot{name, static_cast<std::uint8_t>(i)});
-            if (!tried)
+            if (auto tried = trySlot(BagSlot{name, static_cast<std::uint8_t>(i)}); !tried)
                 return std::unexpected(std::move(tried.error()));
         }
     }
@@ -1076,16 +1057,15 @@ std::shared_ptr<Item> PlayerInventory::swap_slot_item() const {
 [[nodiscard]] std::expected<void, StarException>
 PlayerInventory::set_swap_slot_item(std::shared_ptr<Item> const& items) {
     if (auto currencyItem = as<CurrencyItem>(items)) {
-        auto added = add_currency(currencyItem->currency_type(), currencyItem->total_value());
-        if (!added)
-            return std::unexpected(std::move(added.error()));
+        if (auto added = add_currency(currencyItem->currency_type(), currencyItem->total_value());
+            !added)
+            return added;
         swapSlot_ = {};
     } else {
         swapSlot_ = items;
         normalize_item_(swapSlot_);
-        auto added = auto_add_to_custom_bar_(SwapSlot());
-        if (!added)
-            return std::unexpected(std::move(added.error()));
+        if (auto added = auto_add_to_custom_bar_(SwapSlot()); !added)
+            return added;
     }
     return {};
 }
@@ -1207,11 +1187,11 @@ PlayerInventory::set_custom_bar_secondary_slot(std::size_t index,
 std::expected<void, StarException> PlayerInventory::link_custom_bar_swap(std::size_t index,
                                                                          bool primary) {
     if (auto item = swap_slot_item()) {
-        auto linked = primary || item->two_handed()
-                          ? set_custom_bar_primary_slot(index, InventorySlot(SwapSlot()))
-                          : set_custom_bar_secondary_slot(index, InventorySlot(SwapSlot()));
-        if (!linked)
-            return std::unexpected(std::move(linked.error()));
+        if (auto linked = primary || item->two_handed()
+                              ? set_custom_bar_primary_slot(index, InventorySlot(SwapSlot()))
+                              : set_custom_bar_secondary_slot(index, InventorySlot(SwapSlot()));
+            !linked)
+            return linked;
         return clear_swap().transform([](bool) {});
     }
     if (index >= custom_bar_indexes())
@@ -1392,9 +1372,8 @@ void PlayerInventory::set_equipment_visibility(EquipmentSlot slot, bool visible)
     };
     Map<EquipmentSlot, std::shared_ptr<Item>> equipment;
     for (auto const& [slot, name] : EQUIPMENT_SLOT_NAMES) {
-        auto loaded = loadItem(Star::format("{}Slot", name), equipment[slot], true);
-        if (!loaded)
-            return std::unexpected(std::move(loaded.error()));
+        if (auto loaded = loadItem(Star::format("{}Slot", name), equipment[slot], true); !loaded)
+            return loaded;
     }
     auto bags =
         store.get("itemBags").and_then([](Json const& value) { return value.iterate_object(); });
@@ -1421,10 +1400,9 @@ void PlayerInventory::set_equipment_visibility(EquipmentSlot slot, bool visible)
     std::shared_ptr<Item> swapItem, trashItem;
     auto swap = loadItem("swapSlot", swapItem);
     if (!swap)
-        return std::unexpected(std::move(swap.error()));
-    auto trash = loadItem("trashSlot", trashItem);
-    if (!trash)
-        return std::unexpected(std::move(trash.error()));
+        return swap;
+    if (auto trash = loadItem("trashSlot", trashItem); !trash)
+        return trash;
     auto currencies =
         store.get("currencies").and_then([](Json const& value) { return value.iterate_object(); });
     if (!currencies)
@@ -1480,9 +1458,8 @@ void PlayerInventory::set_equipment_visibility(EquipmentSlot slot, bool visible)
         action_bar_location_valid_(*location) ? *location : SelectedActionBarLocation{};
     Map<EssentialItem, std::shared_ptr<Item>> essential;
     for (auto const& [item, key] : ESSENTIAL_SAVE_KEYS) {
-        auto loaded = loadItem(key, essential[item]);
-        if (!loaded)
-            return std::unexpected(std::move(loaded.error()));
+        if (auto loaded = loadItem(key, essential[item]); !loaded)
+            return loaded;
     }
     auto visibility = store.opt<std::uint64_t>("equipmentVisibilityMask");
     if (!visibility)
@@ -1521,7 +1498,7 @@ void PlayerInventory::set_equipment_visibility(EquipmentSlot slot, bool visible)
                 if (slot) {
                     auto encoded = json_from_inventory_slot(*slot);
                     if (!encoded)
-                        return std::unexpected(std::move(encoded.error()));
+                        return encoded;
                     json = std::move(*encoded);
                 }
                 hands.push_back(std::move(json));
@@ -1534,7 +1511,7 @@ void PlayerInventory::set_equipment_visibility(EquipmentSlot slot, bool visible)
     for (auto const& bag : bags_) {
         auto encoded = bag.second->disk_store();
         if (!encoded)
-            return std::unexpected(std::move(encoded.error()));
+            return encoded;
         bags[bag.first] = std::move(*encoded);
     }
     JsonObject currencies;
@@ -1542,7 +1519,7 @@ void PlayerInventory::set_equipment_visibility(EquipmentSlot slot, bool visible)
         currencies[currency.first] = currency.second;
     auto selected = json_from_selected_action_bar_location(selectedActionBar_);
     if (!selected)
-        return std::unexpected(std::move(selected.error()));
+        return selected;
     JsonObject data{{"itemBags", std::move(bags)},
                     {"currencies", std::move(currencies)},
                     {"customBarGroup", customBarGroup_},
@@ -1557,15 +1534,12 @@ void PlayerInventory::set_equipment_visibility(EquipmentSlot slot, bool visible)
         data[key] = std::move(*encoded);
         return {};
     };
-    auto swap = saveItem("swapSlot", swapSlot_);
-    if (!swap)
+    if (auto swap = saveItem("swapSlot", swapSlot_); !swap)
         return std::unexpected(std::move(swap.error()));
-    auto trash = saveItem("trashSlot", trashSlot_);
-    if (!trash)
+    if (auto trash = saveItem("trashSlot", trashSlot_); !trash)
         return std::unexpected(std::move(trash.error()));
     for (auto const& [item, key] : ESSENTIAL_SAVE_KEYS) {
-        auto saved = saveItem(key, essential_.value(item));
-        if (!saved)
+        if (auto saved = saveItem(key, essential_.value(item)); !saved)
             return std::unexpected(std::move(saved.error()));
     }
     for (auto const& equipment : equipment_) {
@@ -1573,8 +1547,7 @@ void PlayerInventory::set_equipment_visibility(EquipmentSlot slot, bool visible)
             auto name = enum_name<EQUIPMENT_SLOT_NAMES>(equipment.first);
             if (!name)
                 return std::unexpected(std::move(name.error()));
-            auto saved = saveItem(Star::format("{}Slot", *name), equipment.second);
-            if (!saved)
+            if (auto saved = saveItem(Star::format("{}Slot", *name), equipment.second); !saved)
                 return std::unexpected(std::move(saved.error()));
         }
     }
@@ -1596,9 +1569,8 @@ void PlayerInventory::set_equipment_visibility(EquipmentSlot slot, bool visible)
         return result;
     };
     for (auto& item : equipment_) {
-        auto result = visit(item.first, item.second);
-        if (!result)
-            return std::unexpected(std::move(result.error()));
+        if (auto result = visit(item.first, item.second); !result)
+            return result;
     }
     for (auto const& bag : bags_) {
         std::optional<InventorySlot> position;
@@ -1620,9 +1592,8 @@ void PlayerInventory::set_equipment_visibility(EquipmentSlot slot, bool visible)
                 return std::unexpected(std::move(result.error()));
         }
     }
-    auto swap = visit(SwapSlot(), swapSlot_);
-    if (!swap)
-        return std::unexpected(std::move(swap.error()));
+    if (auto swap = visit(SwapSlot(), swapSlot_); !swap)
+        return swap;
     return visit(TrashSlot(), trashSlot_);
 }
 
@@ -1638,9 +1609,8 @@ void PlayerInventory::set_equipment_visibility(EquipmentSlot slot, bool visible)
         return {};
     };
     for (auto const& item : equipment_) {
-        auto result = visit(item.first, item.second);
-        if (!result)
-            return std::unexpected(std::move(result.error()));
+        if (auto result = visit(item.first, item.second); !result)
+            return result;
     }
     for (auto const& bag : bags_) {
         auto const& contents = std::as_const(*bag.second);
@@ -1656,27 +1626,24 @@ void PlayerInventory::set_equipment_visibility(EquipmentSlot slot, bool visible)
                                  static_cast<std::uint8_t>(i));
             else
                 std::get<BagSlot>(*position).index = static_cast<std::uint8_t>(i);
-            auto result = function(*position, *item);
-            if (!result)
-                return std::unexpected(std::move(result.error()));
+            if (auto result = function(*position, *item); !result)
+                return result;
         }
     }
-    auto swap = visit(SwapSlot(), swapSlot_);
-    if (!swap)
-        return std::unexpected(std::move(swap.error()));
+    if (auto swap = visit(SwapSlot(), swapSlot_); !swap)
+        return swap;
     return visit(TrashSlot(), trashSlot_);
 }
 
 [[nodiscard]] std::expected<List<std::shared_ptr<Item>>, StarException>
 PlayerInventory::all_items() const {
     List<std::shared_ptr<Item>> items;
-    auto result =
-        for_each_item([&](InventorySlot const&,
-                          std::shared_ptr<Item> const& item) -> std::expected<void, StarException> {
+    if (auto result = for_each_item([&](InventorySlot const&, std::shared_ptr<Item> const& item)
+                                        -> std::expected<void, StarException> {
             items.push_back(item);
             return {};
         });
-    if (!result)
+        !result)
         return std::unexpected(std::move(result.error()));
     return items;
 }
@@ -1922,7 +1889,7 @@ PlayerInventory::retrieve_for_mutation_(InventorySlot const& slot) {
         return std::ref(std::holds_alternative<SwapSlot>(slot) ? swapSlot_ : trashSlot_);
     }();
     if (!item)
-        return std::unexpected(std::move(item.error()));
+        return item;
     normalize_item_(item->get());
     return item;
 }
@@ -1946,10 +1913,8 @@ PlayerInventory::auto_add_to_custom_bar_(InventorySlot slot) {
     auto configuration = root_.configuration();
     if (!configuration)
         return std::unexpected(std::move(configuration.error()));
-    auto config = (*configuration)->get_path("inventory.pickupToActionBar");
-    if (!config)
-        return std::unexpected(std::move(config.error()));
-    auto enabled = config->as<bool>();
+    auto enabled =
+        (*configuration)->get_path("inventory.pickupToActionBar").and_then(&Json::as<bool>);
     if (!enabled)
         return std::unexpected(std::move(enabled.error()));
     if (!*enabled)
@@ -2005,7 +1970,7 @@ void PlayerInventory::NetItem::updated() {
         return {};
     };
     if (auto valid = validateBar(); !valid)
-        return std::unexpected(std::move(valid.error()));
+        return valid;
     auto database = root_.content().get<ItemDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
@@ -2051,33 +2016,32 @@ void PlayerInventory::NetItem::updated() {
         return {};
     };
     for (auto& [slot, state] : equipmentNetState_) {
-        auto result = load(state, [&]() -> SlotRef { return std::ref(equipment_[slot]); });
-        if (!result)
-            return std::unexpected(std::move(result.error()));
+        if (auto result = load(state, [&]() -> SlotRef { return std::ref(equipment_[slot]); });
+            !result)
+            return result;
     }
     for (auto& [name, states] : bagsNetState_) {
         auto& bag = *bags_[name];
         for (std::size_t i = 0; i < states.size(); ++i) {
-            auto result = load(states[i], [&] { return bag.at(i); });
-            if (!result)
-                return std::unexpected(std::move(result.error()));
+            if (auto result = load(states[i], [&] { return bag.at(i); }); !result)
+                return result;
         }
     }
-    auto swap = load(swapSlotNetState_, [&]() -> SlotRef { return std::ref(swapSlot_); });
-    if (!swap)
-        return std::unexpected(std::move(swap.error()));
-    auto trash = load(trashSlotNetState_, [&]() -> SlotRef { return std::ref(trashSlot_); });
-    if (!trash)
-        return std::unexpected(std::move(trash.error()));
+    if (auto swap = load(swapSlotNetState_, [&]() -> SlotRef { return std::ref(swapSlot_); });
+        !swap)
+        return swap;
+    if (auto trash = load(trashSlotNetState_, [&]() -> SlotRef { return std::ref(trashSlot_); });
+        !trash)
+        return trash;
     for (auto& [slot, state] : essentialNetState_) {
-        auto result = load(state, [&]() -> SlotRef { return std::ref(essential_[slot]); });
-        if (!result)
-            return std::unexpected(std::move(result.error()));
+        if (auto result = load(state, [&]() -> SlotRef { return std::ref(essential_[slot]); });
+            !result)
+            return result;
     }
     if (builtItem) {
         // A callback may also have updated the wire action bar after validation.
         if (auto valid = validateBar(); !valid)
-            return std::unexpected(std::move(valid.error()));
+            return valid;
     }
     currencies_ = currenciesNetState_.get();
     customBarGroup_ = static_cast<std::uint8_t>(customBarGroupNetState_.get());
@@ -2089,9 +2053,8 @@ void PlayerInventory::NetItem::updated() {
 }
 
 [[nodiscard]] std::expected<void, StarException> PlayerInventory::net_elements_need_store() {
-    auto cleaned = cleanup();
-    if (!cleaned)
-        return std::unexpected(std::move(cleaned.error()));
+    if (auto cleaned = cleanup(); !cleaned)
+        return cleaned;
     for (auto& entry : equipmentNetState_)
         entry.second.set(item_safe_descriptor(equipment_.value(entry.first)));
     for (auto& bag : bagsNetState_) {

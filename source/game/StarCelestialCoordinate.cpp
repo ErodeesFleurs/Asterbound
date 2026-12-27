@@ -253,14 +253,11 @@ void write_text(TextBuffer& buffer, CelestialCoordinate const& coord) {
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator>>(DataStream& ds, CelestialCoordinate& coordinate) {
     CelestialCoordinate decoded;
-    auto location = ds.read(decoded.location_);
-    if (!location)
+    if (auto location = ds.read(decoded.location_); !location)
         return std::unexpected(std::move(location.error()));
-    auto planet = ds.read(decoded.planetaryOrbitNumber_);
-    if (!planet)
+    if (auto planet = ds.read(decoded.planetaryOrbitNumber_); !planet)
         return std::unexpected(std::move(planet.error()));
-    auto satellite = ds.read(decoded.satelliteOrbitNumber_);
-    if (!satellite)
+    if (auto satellite = ds.read(decoded.satelliteOrbitNumber_); !satellite)
         return std::unexpected(std::move(satellite.error()));
     if (!valid_orbits(decoded.planetaryOrbitNumber_, decoded.satelliteOrbitNumber_))
         return std::unexpected(
@@ -271,14 +268,11 @@ operator>>(DataStream& ds, CelestialCoordinate& coordinate) {
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator<<(DataStream& ds, CelestialCoordinate const& coordinate) {
-    auto location = ds.write(coordinate.location_);
-    if (!location)
+    if (auto location = ds.write(coordinate.location_); !location)
         return std::unexpected(std::move(location.error()));
-    auto planet = ds.write(coordinate.planetaryOrbitNumber_);
-    if (!planet)
+    if (auto planet = ds.write(coordinate.planetaryOrbitNumber_); !planet)
         return std::unexpected(std::move(planet.error()));
-    auto satellite = ds.write(coordinate.satelliteOrbitNumber_);
-    if (!satellite)
+    if (auto satellite = ds.write(coordinate.satelliteOrbitNumber_); !satellite)
         return std::unexpected(std::move(satellite.error()));
     return std::ref(ds);
 }

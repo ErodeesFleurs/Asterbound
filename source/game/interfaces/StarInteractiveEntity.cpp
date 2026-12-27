@@ -44,7 +44,7 @@ std::expected<void, StarException> QuestOfferField::read_data(DataStream& ds,
                                                               QuestOfferSnapshot& offers) const {
     List<QuestArcDescriptor> decoded;
     if (auto loaded = ds.read_container(decoded); !loaded)
-        return std::unexpected(std::move(loaded.error()));
+        return loaded;
     offers = freeze_offers(std::move(decoded));
     return {};
 }

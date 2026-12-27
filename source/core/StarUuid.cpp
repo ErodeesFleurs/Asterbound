@@ -57,16 +57,14 @@ std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(Data
 template <>
 std::expected<Uuid, StarException> DataStream::read<Uuid>() {
     auto uuid = Uuid::nil();
-    auto result = read_data(uuid.storage_);
-    if (!result)
+    if (auto result = read_data(uuid.storage_); !result)
         return std::unexpected(std::move(result.error()));
     return uuid;
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& ds,
                                                                             Uuid const& uuid) {
-    auto result = ds.write_data(uuid.span());
-    if (!result)
+    if (auto result = ds.write_data(uuid.span()); !result)
         return std::unexpected(std::move(result.error()));
     return std::ref(ds);
 }

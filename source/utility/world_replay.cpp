@@ -47,7 +47,7 @@ std::expected<void, StarException> run(std::span<String const> argv) {
                              Parameter{"world", "read a world into memory for recording"},
                              Parameter{"steps", "number of ticks to record (default 60)"}}) {
         if (auto added = loader->add_parameter(key, key, OptionParser::Optional, help); !added)
-            return std::unexpected(std::move(added.error()));
+            return added;
     }
     auto parsed = loader->command_parse_or_die(argv);
     if (!parsed)
@@ -67,7 +67,7 @@ std::expected<void, StarException> run(std::span<String const> argv) {
         return std::unexpected(std::move(created.error()));
     auto& root = **created;
     if (auto loaded = root.fully_load(); !loaded)
-        return std::unexpected(std::move(loaded.error()));
+        return loaded;
     root.random().seed(0);
     if (replay) {
         auto recording = WorldReplayRecording::load(replay->get());
@@ -102,13 +102,13 @@ std::expected<void, StarException> run(std::span<String const> argv) {
     auto const& timing = root.timing();
     for (unsigned i = 0; i < *steps; ++i) {
         if (auto tick = recorder->update(timing.server_time_step() * timing.time_scale()); !tick)
-            return std::unexpected(std::move(tick.error()));
+            return tick;
     }
     auto recording = std::move(*recorder).finish();
     if (!recording)
         return std::unexpected(std::move(recording.error()));
     if (auto closed = (*world)->close(); !closed)
-        return std::unexpected(std::move(closed.error()));
+        return closed;
     return recording->save(record->get());
 }
 }  // namespace

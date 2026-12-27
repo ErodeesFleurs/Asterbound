@@ -129,8 +129,7 @@ struct LuaHttpSession::Impl {
             return false;
         auto updated = snapshot ? *snapshot : JsonArray{};
         updated.push_back(domain);
-        auto saved = (*config)->set_path(path, Json(std::move(updated)));
-        if (!saved)
+        if (auto saved = (*config)->set_path(path, Json(std::move(updated))); !saved)
             return std::unexpected(std::move(saved.error()));
         return true;
     }
@@ -168,7 +167,7 @@ struct LuaHttpSession::Impl {
         auto scoped = promise.with_cancellation(lifetime, "Lua session stopped",
                                                 LuaHttpProgress{std::move(owner), id});
         if (!scoped)
-            return std::unexpected(std::move(scoped.error()));
+            return scoped;
         Pending pending{id, std::move(request), std::move(keeper), *scoped, lifetime};
         std::lock_guard lock(mutex);
         if (stopped || lifetime.stop_requested()) {
@@ -377,7 +376,7 @@ struct LuaConverter<HttpResponse> {
         if (!table)
             return std::unexpected(std::move(table.error()));
         if (auto result = table->set("status", response.statusCode); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         return table->set("body", response.body);
     }
 };
@@ -397,28 +396,29 @@ apply_options(HttpRequest& request, LuaEngine& engine, LuaTable const& options) 
                 StarException("HTTP request timeout is outside the supported range"));
         request.timeout = static_cast<int>(**timeout);
         if (auto valid = validate_http_timeout(request.timeout); !valid)
-            return std::unexpected(std::move(valid.error()));
+            return valid;
     }
     auto headers = options.get("headers");
     if (!headers)
         return std::unexpected(std::move(headers.error()));
     if (std::holds_alternative<LuaTable>(*headers)) {
-        auto parsed = std::get<LuaTable>(*headers).iterate(
-            [&](LuaValue key, LuaValue value) -> std::expected<void, StarException> {
-                if (std::holds_alternative<LuaString>(key)) {
-                    auto name = std::get<LuaString>(key).to_string();
-                    if (std::holds_alternative<LuaString>(value))
-                        request.headers[std::move(name)] = std::get<LuaString>(value).to_string();
-                    else {
-                        auto text = engine.lua_to<String>(value);
-                        if (!text)
-                            return std::unexpected(std::move(text.error()));
-                        request.headers[std::move(name)] = std::move(*text);
+        if (auto parsed = std::get<LuaTable>(*headers).iterate(
+                [&](LuaValue key, LuaValue value) -> std::expected<void, StarException> {
+                    if (std::holds_alternative<LuaString>(key)) {
+                        auto name = std::get<LuaString>(key).to_string();
+                        if (std::holds_alternative<LuaString>(value))
+                            request.headers[std::move(name)] =
+                                std::get<LuaString>(value).to_string();
+                        else {
+                            auto text = engine.lua_to<String>(value);
+                            if (!text)
+                                return std::unexpected(std::move(text.error()));
+                            request.headers[std::move(name)] = std::move(*text);
+                        }
                     }
-                }
-                return {};
-            });
-        if (!parsed)
+                    return {};
+                });
+            !parsed)
             return parsed;
         if (auto valid = validate_http_headers(request.headers); !valid)
             return valid;

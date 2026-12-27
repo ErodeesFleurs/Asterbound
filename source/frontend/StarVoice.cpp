@@ -396,7 +396,7 @@ std::expected<std::shared_ptr<Voice::Speaker>, StarException> Voice::speaker(Spe
         return speaker->get();
     auto created = Speaker::create(speakerId);
     if (!created)
-        return std::unexpected(std::move(created.error()));
+        return created;
     return speakers_.emplace(speakerId, std::move(*created)).first->second;
 }
 
@@ -547,7 +547,7 @@ Voice::update(float, Mixer::PositionalAttenuationFunction positionalAttenuation)
                 std::array<float, 2> attenuation{};
                 if (auto result = positionalAttenuation(speaker->position, 1.0f, attenuation);
                     !result)
-                    return std::unexpected(std::move(result.error()));
+                    return result;
                 channelVolumes = Vec2F{1.0f - attenuation[0], 1.0f - attenuation[1]};
             }
             {
@@ -630,8 +630,7 @@ std::expected<int, StarException> Voice::send(DataStreamBuffer& out, std::size_t
     lastSentTime_ = std::chrono::time_point_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() + std::chrono::microseconds(500));
     if (loopback_) {
-        auto received = receive(clientSpeaker_, std::string_view(out.span()));
-        if (!received)
+        if (auto received = receive(clientSpeaker_, std::string_view(out.span())); !received)
             return std::unexpected(std::move(received.error()));
     }
     return 1;
@@ -644,10 +643,10 @@ std::expected<bool, StarException> Voice::receive(std::shared_ptr<Speaker> speak
 
     auto decoded = decode_(speaker, view);
     if (!decoded) {
-        auto logged =
-            root_.logger().error("Voice: Error receiving voice data for speaker #{} ('{}'): {}",
-                                 speaker->speakerId, speaker->name, decoded.error().what());
-        if (!logged)
+        if (auto logged =
+                root_.logger().error("Voice: Error receiving voice data for speaker #{} ('{}'): {}",
+                                     speaker->speakerId, speaker->name, decoded.error().what());
+            !logged)
             return std::unexpected(std::move(logged.error()));
         return false;
     }
@@ -666,7 +665,7 @@ std::expected<bool, StarException> Voice::decode_(std::shared_ptr<Speaker> const
     while (true) {
         auto atEnd = reader.at_end();
         if (!atEnd)
-            return std::unexpected(std::move(atEnd.error()));
+            return atEnd;
         if (*atEnd)
             break;
         auto opusLength = reader.read<std::uint32_t>();
@@ -707,12 +706,12 @@ std::expected<bool, StarException> Voice::decode_(std::shared_ptr<Speaker> const
                 VoiceException::format("Decoder error: {}", opus_strerror(decodedSamples)));
         if (!decodedSamples)
             return true;
-        auto resampled =
-            speaker->audioStream->resample(std::span<std::int16_t const>(decodeBuffer_)
-                                               .first(static_cast<std::size_t>(decodedSamples) *
-                                                      channels),
-                                           resampleBuffer_, mono);
-        if (!resampled)
+        if (auto resampled =
+                speaker->audioStream->resample(std::span<std::int16_t const>(decodeBuffer_)
+                                                   .first(static_cast<std::size_t>(decodedSamples) *
+                                                          channels),
+                                               resampleBuffer_, mono);
+            !resampled)
             return std::unexpected(std::move(resampled.error()));
 
         {
@@ -908,10 +907,10 @@ std::expected<void, StarException> Voice::run_capture_thread_(std::stop_token st
                     }
 
                 } else if (encodedSize < 0) {
-                    auto logged = root_.logger().error("Voice: Opus encode error {}",
-                                                       opus_strerror(encodedSize));
-                    if (!logged)
-                        return std::unexpected(std::move(logged.error()));
+                    if (auto logged = root_.logger().error("Voice: Opus encode error {}",
+                                                           opus_strerror(encodedSize));
+                        !logged)
+                        return logged;
                 }
             }
         }

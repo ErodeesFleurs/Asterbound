@@ -454,9 +454,9 @@ struct WorldStorage::SaveState {
                         !stored)
                         return std::unexpected(std::move(stored.error()));
                     if (record.type == StoreType::EntitySector) {
-                        auto updated =
-                            owner.update_sector_uniques_(record.sector, record.image.uniques);
-                        if (!updated)
+                        if (auto updated =
+                                owner.update_sector_uniques_(record.sector, record.image.uniques);
+                            !updated)
                             return std::unexpected(std::move(updated.error()));
                     }
                 }
@@ -506,21 +506,18 @@ std::expected<void, StarException>
 WorldStorage::apply_world_chunks_update_to_file(Logger& logger, String const& file,
                                                 WorldChunks const& update) {
     BTreeDatabase db(logger);
-    auto operationResult1 = File::open(file, IOMode::ReadWrite);
-    if (!operationResult1)
-        return std::unexpected(std::move(operationResult1.error()));
-    auto operationResult2 = open_database_(db, std::move(*operationResult1));
-    if (!operationResult2)
-        return std::unexpected(std::move(operationResult2.error()));
+    auto opened = File::open(file, IOMode::ReadWrite);
+    if (!opened)
+        return std::unexpected(std::move(opened.error()));
+    if (auto openedResult = open_database_(db, std::move(*opened)); !openedResult)
+        return openedResult;
     for (auto const& pair : update) {
         if (pair.second) {
-            auto operationResult1 = db.insert(pair.first, *pair.second);
-            if (!operationResult1)
-                return std::unexpected(std::move(operationResult1.error()));
+            if (auto stored = db.insert(pair.first, *pair.second); !stored)
+                return std::unexpected(std::move(stored.error()));
         } else {
-            auto operationResult1 = db.erase(pair.first);
-            if (!operationResult1)
-                return std::unexpected(std::move(operationResult1.error()));
+            if (auto checked = db.erase(pair.first); !checked)
+                return std::unexpected(std::move(checked.error()));
         }
     }
     return db.close(true);
@@ -529,24 +526,23 @@ WorldStorage::apply_world_chunks_update_to_file(Logger& logger, String const& fi
 std::expected<WorldChunks, StarException>
 WorldStorage::get_world_chunks_from_file(Logger& logger, String const& file) {
     BTreeDatabase db(logger);
-    auto operationResult1 = File::open(file, IOMode::Read);
-    if (!operationResult1)
-        return std::unexpected(std::move(operationResult1.error()));
-    auto operationResult2 = open_database_(db, std::move(*operationResult1));
-    if (!operationResult2)
-        return std::unexpected(std::move(operationResult2.error()));
+    auto opened = File::open(file, IOMode::Read);
+    if (!opened)
+        return std::unexpected(std::move(opened.error()));
+    if (auto openedResult = open_database_(db, std::move(*opened)); !openedResult)
+        return std::unexpected(std::move(openedResult.error()));
     WorldChunks chunks;
-    auto read = db.for_all([&chunks](ByteArray const& key,
-                                     ByteArray const& value) -> std::expected<void, StarException> {
-        auto added = chunks.add(key, value);
-        if (!added)
-            return std::unexpected(std::move(added.error()));
-        return {};
-    });
-    if (!read)
+    if (auto read =
+            db.for_all([&chunks](ByteArray const& key,
+                                 ByteArray const& value) -> std::expected<void, StarException> {
+                auto added = chunks.add(key, value);
+                if (!added)
+                    return std::unexpected(std::move(added.error()));
+                return {};
+            });
+        !read)
         return std::unexpected(std::move(read.error()));
-    auto closed = db.close(true);
-    if (!closed)
+    if (auto closed = db.close(true); !closed)
         return std::unexpected(std::move(closed.error()));
     return chunks;
 }
@@ -556,8 +552,7 @@ WorldStorage::create(WorldServices const& services, Vec2U const& worldSize,
                      std::unique_ptr<IODevice> device,
                      std::shared_ptr<WorldGeneratorFacade> const& generatorFacade) {
     auto result = std::unique_ptr<WorldStorage>(new WorldStorage(services));
-    auto initialized = result->initialize_();
-    if (!initialized)
+    if (auto initialized = result->initialize_(); !initialized)
         return std::unexpected(std::move(initialized.error()));
     auto& db = result->db_;
     result->tileArray_ = std::make_shared<ServerTileSectorArray>(worldSize);
@@ -569,14 +564,12 @@ WorldStorage::create(WorldServices const& services, Vec2U const& worldSize,
         if (!device)
             return std::unexpected(
                 WorldStorageException("Cannot create a world without a storage device"));
-        auto operationResult1 = device->resize(0);
-        if (!operationResult1)
-            return std::unexpected(std::move(operationResult1.error()));
+        if (auto result = device->resize(0); !result)
+            return std::unexpected(std::move(result.error()));
     }
     {
-        auto operationResult1 = open_database_(db, std::move(device));
-        if (!operationResult1)
-            return std::unexpected(std::move(operationResult1.error()));
+        if (auto opened = open_database_(db, std::move(device)); !opened)
+            return std::unexpected(std::move(opened.error()));
     }
     {
         auto metadataRecordKey = metadata_key_();
@@ -586,14 +579,13 @@ WorldStorage::create(WorldServices const& services, Vec2U const& worldSize,
             WorldMetadataStore{.worldSize = worldSize, .userMetadata = VersionedJson()});
         if (!serializedMetadata)
             return std::unexpected(std::move(serializedMetadata.error()));
-        auto metadataInserted = db.insert((*metadataRecordKey), (*serializedMetadata));
-        if (!metadataInserted)
+        if (auto metadataInserted = db.insert((*metadataRecordKey), (*serializedMetadata));
+            !metadataInserted)
             return std::unexpected(std::move(metadataInserted.error()));
     }
     {
-        auto operationResult1 = db.commit();
-        if (!operationResult1)
-            return std::unexpected(std::move(operationResult1.error()));
+        if (auto stored = db.commit(); !stored)
+            return std::unexpected(std::move(stored.error()));
     }
     return result;
 }
@@ -602,31 +594,28 @@ std::expected<std::unique_ptr<WorldStorage>, StarException>
 WorldStorage::create(WorldServices const& services, std::unique_ptr<IODevice> device,
                      std::shared_ptr<WorldGeneratorFacade> const& generatorFacade) {
     auto result = std::unique_ptr<WorldStorage>(new WorldStorage(services));
-    auto initialized = result->initialize_();
-    if (!initialized)
+    if (auto initialized = result->initialize_(); !initialized)
         return std::unexpected(std::move(initialized.error()));
     auto& db = result->db_;
     result->generatorFacade_ = generatorFacade;
     result->floatingDungeonWorld_ = false;
     {
-        auto operationResult1 = open_database_(db, std::move(device));
-        if (!operationResult1)
-            return std::unexpected(std::move(operationResult1.error()));
+        if (auto opened = open_database_(db, std::move(device)); !opened)
+            return std::unexpected(std::move(opened.error()));
     }
-    auto autofoundResult1 = metadata_key_();
-    if (!autofoundResult1)
-        return std::unexpected(std::move(autofoundResult1.error()));
-    auto autofoundResult2 = db.find((*autofoundResult1));
-    if (!autofoundResult2)
-        return std::unexpected(std::move(autofoundResult2.error()));
-    auto found = std::move((*autofoundResult2));
+    auto metadataKey = metadata_key_();
+    if (!metadataKey)
+        return std::unexpected(std::move(metadataKey.error()));
+    auto record = db.find((*metadataKey));
+    if (!record)
+        return std::unexpected(std::move(record.error()));
+    auto found = std::move((*record));
     if (!found)
         return std::unexpected(WorldStorageException("World storage metadata is missing"));
-    auto autometadataResult1 = read_world_metadata_(*found);
-    if (!autometadataResult1)
-        return std::unexpected(std::move(autometadataResult1.error()));
-    auto metadata = std::move((*autometadataResult1));
-    auto worldSize = metadata.worldSize;
+    auto decodedMetadata = read_world_metadata_(*found);
+    if (!decodedMetadata)
+        return std::unexpected(std::move(decodedMetadata.error()));
+    auto worldSize = decodedMetadata->worldSize;
     result->tileArray_ = std::make_shared<ServerTileSectorArray>(worldSize);
     result->entityMap_ =
         std::make_shared<EntityMap>(worldSize, MIN_SERVER_ENTITY_ID, MAX_SERVER_ENTITY_ID);
@@ -637,8 +626,7 @@ std::expected<std::unique_ptr<WorldStorage>, StarException>
 WorldStorage::create(WorldServices const& services, WorldChunks const& chunks,
                      std::shared_ptr<WorldGeneratorFacade> const& generatorFacade) {
     auto result = std::unique_ptr<WorldStorage>(new WorldStorage(services));
-    auto initialized = result->initialize_();
-    if (!initialized)
+    if (auto initialized = result->initialize_(); !initialized)
         return std::unexpected(std::move(initialized.error()));
     auto& db = result->db_;
     result->generatorFacade_ = generatorFacade;
@@ -647,33 +635,30 @@ WorldStorage::create(WorldServices const& services, WorldChunks const& chunks,
         auto storageFile = File::ephemeral_file(services.random);
         if (!storageFile)
             return std::unexpected(std::move(storageFile.error()));
-        auto databaseOpened = open_database_(db, std::move(*storageFile));
-        if (!databaseOpened)
+        if (auto databaseOpened = open_database_(db, std::move(*storageFile)); !databaseOpened)
             return std::unexpected(std::move(databaseOpened.error()));
     }
     for (auto const& pair : chunks) {
         if (pair.second) {
             {
-                auto operationResult1 = db.insert(pair.first, *pair.second);
-                if (!operationResult1)
-                    return std::unexpected(std::move(operationResult1.error()));
+                if (auto stored = db.insert(pair.first, *pair.second); !stored)
+                    return std::unexpected(std::move(stored.error()));
             }
         }
     }
-    auto autofoundResult1 = metadata_key_();
-    if (!autofoundResult1)
-        return std::unexpected(std::move(autofoundResult1.error()));
-    auto autofoundResult2 = db.find((*autofoundResult1));
-    if (!autofoundResult2)
-        return std::unexpected(std::move(autofoundResult2.error()));
-    auto found = std::move((*autofoundResult2));
+    auto metadataKey = metadata_key_();
+    if (!metadataKey)
+        return std::unexpected(std::move(metadataKey.error()));
+    auto record = db.find((*metadataKey));
+    if (!record)
+        return std::unexpected(std::move(record.error()));
+    auto found = std::move((*record));
     if (!found)
         return std::unexpected(WorldStorageException("World storage metadata is missing"));
-    auto autometadataResult1 = read_world_metadata_(*found);
-    if (!autometadataResult1)
-        return std::unexpected(std::move(autometadataResult1.error()));
-    auto metadata = std::move((*autometadataResult1));
-    auto worldSize = metadata.worldSize;
+    auto decodedMetadata = read_world_metadata_(*found);
+    if (!decodedMetadata)
+        return std::unexpected(std::move(decodedMetadata.error()));
+    auto worldSize = decodedMetadata->worldSize;
     result->tileArray_ = std::make_shared<ServerTileSectorArray>(worldSize);
     result->entityMap_ =
         std::make_shared<EntityMap>(worldSize, MIN_SERVER_ENTITY_ID, MAX_SERVER_ENTITY_ID);
@@ -702,9 +687,8 @@ std::expected<void, StarException> WorldStorage::close() {
         if (auto flushed = flush_pending_saves_(); !flushed)
             return std::unexpected(
                 invalidate_(std::move(flushed.error()), "WorldStorage flush failed before close"));
-        auto unloaded = unload_all(true);
-        if (!unloaded)
-            return std::unexpected(std::move(unloaded.error()));
+        if (auto unloaded = unload_all(true); !unloaded)
+            return unloaded;
         if (auto flushed = flush_pending_saves_(); !flushed)
             return std::unexpected(
                 invalidate_(std::move(flushed.error()), "WorldStorage flush failed after unload"));
@@ -719,20 +703,19 @@ std::expected<VersionedJson, StarException> WorldStorage::world_metadata() {
     if (auto drained = await_save_(); !drained)
         return std::unexpected(
             invalidate_(std::move(drained.error()), "Autosave before metadata read"));
-    auto autofoundResult1 = metadata_key_();
-    if (!autofoundResult1)
-        return std::unexpected(std::move(autofoundResult1.error()));
-    auto autofoundResult2 = db_.find((*autofoundResult1));
-    if (!autofoundResult2)
-        return std::unexpected(std::move(autofoundResult2.error()));
-    auto found = std::move((*autofoundResult2));
+    auto metadataKey = metadata_key_();
+    if (!metadataKey)
+        return std::unexpected(std::move(metadataKey.error()));
+    auto record = db_.find((*metadataKey));
+    if (!record)
+        return std::unexpected(std::move(record.error()));
+    auto found = std::move((*record));
     if (!found)
         return std::unexpected(WorldStorageException("World storage metadata is missing"));
-    auto autometadataResult1 = read_world_metadata_(*found);
-    if (!autometadataResult1)
-        return std::unexpected(std::move(autometadataResult1.error()));
-    auto metadata = std::move((*autometadataResult1));
-    return std::move(metadata.userMetadata);
+    auto decodedMetadata = read_world_metadata_(*found);
+    if (!decodedMetadata)
+        return std::unexpected(std::move(decodedMetadata.error()));
+    return std::move(decodedMetadata->userMetadata);
 }
 
 namespace {
@@ -809,7 +792,7 @@ std::expected<void, StarException> WorldStorage::set_mod_data(String const& key,
                                    return bytes.size();
                                });
     if (auto written = writer.write(Json(std::move(entries))); !written)
-        return std::unexpected(std::move(written.error()));
+        return written;
     auto compressed = compress(raw.span());
     if (!compressed)
         return std::unexpected(std::move(compressed.error()));
@@ -1038,16 +1021,14 @@ std::expected<void, StarException> WorldStorage::load_sector(Sector sector) {
     SectorResources resources{binding.snapshot()};
     auto result = [&]() -> std::expected<void, StarException> {
         {
-            auto operationResult1 =
-                load_sector_to_level_(resources, sector, SectorLoadLevel::Loaded);
-            if (!operationResult1)
-                return std::unexpected(std::move(operationResult1.error()));
+            if (auto loaded = load_sector_to_level_(resources, sector, SectorLoadLevel::Loaded);
+                !loaded)
+                return loaded;
         }
-        auto autottlResult1 = randomized_sector_ttl_();
-        if (!autottlResult1)
-            return std::unexpected(std::move(autottlResult1.error()));
-        auto ttl = std::move((*autottlResult1));
-        set_sector_time_to_live(sector, ttl);
+        auto lifetime = randomized_sector_ttl_();
+        if (!lifetime)
+            return std::unexpected(std::move(lifetime.error()));
+        set_sector_time_to_live(sector, *lifetime);
         return {};
     }();
     if (!result)
@@ -1061,19 +1042,18 @@ std::expected<void, StarException> WorldStorage::activate_sector(Sector sector) 
     SectorResources resources{binding.snapshot()};
     auto result = [&]() -> std::expected<void, StarException> {
         {
-            auto operationResult1 =
+            auto generated =
                 generate_sector_to_level_(resources, sector, SectorGenerationLevel::Complete);
-            if (!operationResult1)
-                return std::unexpected(std::move(operationResult1.error()));
-            if (operationResult1->first && generatorFacade_->population_pending(sector))
+            if (!generated)
+                return std::unexpected(std::move(generated.error()));
+            if (generated->first && generatorFacade_->population_pending(sector))
                 if (auto populated = generatorFacade_->populate_sector(sector); !populated)
                     return populated;
         }
-        auto autottlResult1 = randomized_sector_ttl_();
-        if (!autottlResult1)
-            return std::unexpected(std::move(autottlResult1.error()));
-        auto ttl = std::move((*autottlResult1));
-        set_sector_time_to_live(sector, ttl);
+        auto lifetime = randomized_sector_ttl_();
+        if (!lifetime)
+            return std::unexpected(std::move(lifetime.error()));
+        set_sector_time_to_live(sector, *lifetime);
         return {};
     }();
     if (!result)
@@ -1087,10 +1067,10 @@ std::expected<void, StarException> WorldStorage::queue_sector_activation(Sector 
     if (!tileArray_->sector_valid(sector))
         return {};
     if (auto p = sectorMetadata_.find_ref(sector)) {
-        auto ptimeToLiveResult1 = randomized_sector_ttl_();
-        if (!ptimeToLiveResult1)
-            return std::unexpected(std::move(ptimeToLiveResult1.error()));
-        p->get().timeToLive = std::move((*ptimeToLiveResult1));
+        auto lifetime = randomized_sector_ttl_();
+        if (!lifetime)
+            return std::unexpected(std::move(lifetime.error()));
+        p->get().timeToLive = std::move((*lifetime));
         // A partially populated save has complete terrain. A synchronous
         // generate_queue must still see its outstanding activation request.
         if (p->get().loadLevel == SectorLoadLevel::Loaded &&
@@ -1110,17 +1090,16 @@ std::expected<void, StarException> WorldStorage::trigger_terraform_sector(Sector
     SectorResources resources{binding.snapshot()};
     auto result = [&]() -> std::expected<void, StarException> {
         {
-            auto operationResult1 =
-                load_sector_to_level_(resources, sector, SectorLoadLevel::Loaded);
-            if (!operationResult1)
-                return std::unexpected(std::move(operationResult1.error()));
+            if (auto loaded = load_sector_to_level_(resources, sector, SectorLoadLevel::Loaded);
+                !loaded)
+                return loaded;
         }
         if (auto p = sectorMetadata_.find_ref(sector)) {
             if (p->get().generationLevel < SectorGenerationLevel::Complete) {
-                auto operationResult1 =
+                auto generated =
                     generate_sector_to_level_(resources, sector, SectorGenerationLevel::Complete);
-                if (!operationResult1)
-                    return std::unexpected(std::move(operationResult1.error()));
+                if (!generated)
+                    return std::unexpected(std::move(generated.error()));
             }
 
             if (generatorFacade_->population_pending(sector))
@@ -1189,8 +1168,7 @@ std::expected<EntityId, StarException> WorldStorage::load_unique_entity(String c
     if (!index)
         return std::unexpected(std::move(index.error()));
     if (auto const& sectorAndPosition = *index) {
-        auto loaded = load_sector(sectorAndPosition->first);
-        if (!loaded)
+        if (auto loaded = load_sector(sectorAndPosition->first); !loaded)
             return std::unexpected(std::move(loaded.error()));
         return entityMap_->unique_entity_id(uniqueId);
     }
@@ -1285,12 +1263,12 @@ std::expected<void, StarException> WorldStorage::generate_queue(
                 return std::unexpected(std::move(first.error()));
             // Generation callbacks can reorder the queue.
             auto sector = first->get();
-            auto autopResult1 =
+            auto generated =
                 generate_sector_to_level_(resources, sector, SectorGenerationLevel::Complete,
                                           sectorGenerationLevelLimit.value_or(npos));
-            if (!autopResult1)
-                return std::unexpected(std::move(autopResult1.error()));
-            auto p = std::move((*autopResult1));
+            if (!generated)
+                return std::unexpected(std::move(generated.error()));
+            auto p = std::move((*generated));
 
             if (p.first) {
                 if (!deferPopulation && generatorFacade_->population_pending(sector))
@@ -1362,7 +1340,7 @@ WorldStorage::tick(float dt, std::optional<std::reference_wrapper<String const>>
         };
         candidates.sort([&](auto const& a, auto const& b) { return sectorLess(a.first, b.first); });
         if (auto loaded = resources.load_factory(); !loaded)
-            return std::unexpected(std::move(loaded.error()));
+            return loaded;
         unsigned unloaded = 0, skipped = 0;
         for (auto const& [sector, metadata] : candidates) {
             bool const needsUnload = metadata.timeToLive <= 0.0f;
@@ -1389,24 +1367,23 @@ WorldStorage::tick(float dt, std::optional<std::reference_wrapper<String const>>
             };
             // The synchronous scan borrows the closure, including for empty
             // sectors. Owning its captures allocates once per candidate.
-            auto scanned = entityMap_->for_each_live_in(RectF(tileArray_->sector_region(sector)),
-                                                        std::ref(inspect));
-            if (!scanned)
-                return std::unexpected(std::move(scanned.error()));
+            if (auto scanned =
+                    entityMap_->for_each_live_in(RectF(tileArray_->sector_region(sector)),
+                                                 std::ref(inspect));
+                !scanned)
+                return scanned;
 
             if (keepAlive) {
-                auto autottlResult1 = randomized_sector_ttl_();
-                if (!autottlResult1)
-                    return std::unexpected(std::move(autottlResult1.error()));
-                auto ttl = std::move((*autottlResult1));
-                set_sector_time_to_live(sector, ttl);
+                auto lifetime = randomized_sector_ttl_();
+                if (!lifetime)
+                    return std::unexpected(std::move(lifetime.error()));
+                set_sector_time_to_live(sector, *lifetime);
             } else if (needsUnload) {
-                auto autodidUnloadResult1 =
+                auto unloadedResult =
                     unload_sector_to_level_(resources, sector, SectorLoadLevel::None);
-                if (!autodidUnloadResult1)
-                    return std::unexpected(std::move(autodidUnloadResult1.error()));
-                auto didUnload = std::move((*autodidUnloadResult1));
-                (didUnload ? unloaded : skipped)++;
+                if (!unloadedResult)
+                    return std::unexpected(std::move(unloadedResult.error()));
+                (*unloadedResult ? unloaded : skipped)++;
             } else if (!zombieEntities.empty()) {
                 List<EntityHandle> zombiesToStore;
                 List<EntityHandle> zombiesToRemove;
@@ -1430,21 +1407,21 @@ WorldStorage::tick(float dt, std::optional<std::reference_wrapper<String const>>
 
                 if (!zombiesToStore.empty()) {
                     if (auto drained = await_save_(); !drained)
-                        return std::unexpected(std::move(drained.error()));
+                        return drained;
                     EntitySectorStore sectorStore;
-                    auto autofoundResult1 = entity_sector_key_(sector);
-                    if (!autofoundResult1)
-                        return std::unexpected(std::move(autofoundResult1.error()));
-                    saves_->forget(*autofoundResult1);
-                    auto autofoundResult2 = db_.find((*autofoundResult1));
-                    if (!autofoundResult2)
-                        return std::unexpected(std::move(autofoundResult2.error()));
-                    auto found = std::move((*autofoundResult2));
+                    auto sectorKey = entity_sector_key_(sector);
+                    if (!sectorKey)
+                        return std::unexpected(std::move(sectorKey.error()));
+                    saves_->forget(*sectorKey);
+                    auto record = db_.find((*sectorKey));
+                    if (!record)
+                        return std::unexpected(std::move(record.error()));
+                    auto found = std::move((*record));
                     if (found) {
-                        auto sectorStoreResult1 = read_entity_sector_(*found);
-                        if (!sectorStoreResult1)
-                            return std::unexpected(std::move(sectorStoreResult1.error()));
-                        sectorStore = std::move((*sectorStoreResult1));
+                        auto decodedSector = read_entity_sector_(*found);
+                        if (!decodedSector)
+                            return std::unexpected(std::move(decodedSector.error()));
+                        sectorStore = std::move((*decodedSector));
                     }
 
                     UniqueIndexStore storedUniques;
@@ -1466,22 +1443,20 @@ WorldStorage::tick(float dt, std::optional<std::reference_wrapper<String const>>
                         sectorStore.push_back(std::move(*stored));
                     }
                     {
-                        auto operationResult1 = entity_sector_key_(sector);
-                        if (!operationResult1)
-                            return std::unexpected(std::move(operationResult1.error()));
-                        auto operationResult2 = write_entity_sector_(sectorStore);
-                        if (!operationResult2)
-                            return std::unexpected(std::move(operationResult2.error()));
-                        auto operationResult3 =
-                            write_changed_(StoreType::EntitySector, *operationResult1,
-                                           *operationResult2);
-                        if (!operationResult3)
-                            return std::unexpected(std::move(operationResult3.error()));
+                        auto sectorKeyResult = entity_sector_key_(sector);
+                        if (!sectorKeyResult)
+                            return std::unexpected(std::move(sectorKeyResult.error()));
+                        auto encodedSector = write_entity_sector_(sectorStore);
+                        if (!encodedSector)
+                            return std::unexpected(std::move(encodedSector.error()));
+                        if (auto written = write_changed_(StoreType::EntitySector, *sectorKeyResult,
+                                                          *encodedSector);
+                            !written)
+                            return written;
                     }
                     {
-                        auto operationResult1 = merge_sector_uniques_(sector, storedUniques);
-                        if (!operationResult1)
-                            return std::unexpected(std::move(operationResult1.error()));
+                        if (auto result = merge_sector_uniques_(sector, storedUniques); !result)
+                            return result;
                     }
                 }
             }
@@ -1506,13 +1481,13 @@ std::expected<void, StarException> WorldStorage::unload_all(bool force) {
     auto binding = services_.content.pin();
     SectorResources resources{binding.snapshot()};
     auto result = [&]() -> std::expected<void, StarException> {
-        auto autostorageConfigResult1 = resources.content.get<Assets>();
-        if (!autostorageConfigResult1)
-            return std::unexpected(std::move(autostorageConfigResult1.error()));
-        auto autostorageConfigResult2 = (*autostorageConfigResult1)->json("/worldstorage.config");
-        if (!autostorageConfigResult2)
-            return std::unexpected(std::move(autostorageConfigResult2.error()));
-        auto storageConfig = std::move((*autostorageConfigResult2));
+        auto assets = resources.content.get<Assets>();
+        if (!assets)
+            return std::unexpected(std::move(assets.error()));
+        auto config = (*assets)->json("/worldstorage.config");
+        if (!config)
+            return std::unexpected(std::move(config.error()));
+        auto storageConfig = std::move((*config));
         auto sectors = sectorMetadata_.keys();
         sectors.sort([](Sector const& a, Sector const& b) {
             if (a[0] != b[0])
@@ -1526,17 +1501,16 @@ std::expected<void, StarException> WorldStorage::unload_all(bool force) {
         // of tries to completely uninit and store all entities before giving up
         // and just letting some entities not be stored.
         if (entityMap_) {
-            auto unsignedforceUnloadTriesResult1 =
-                storageConfig.get<std::uint64_t>("forceUnloadTries");
-            if (!unsignedforceUnloadTriesResult1)
-                return std::unexpected(std::move(unsignedforceUnloadTriesResult1.error()));
-            unsigned forceUnloadTries = std::move((*unsignedforceUnloadTriesResult1));
+            auto unloadTries = storageConfig.get<std::uint64_t>("forceUnloadTries");
+            if (!unloadTries)
+                return std::unexpected(std::move(unloadTries.error()));
+            unsigned forceUnloadTries = std::move((*unloadTries));
             for (unsigned i = 0; i < forceUnloadTries; ++i) {
                 for (auto& sector : sectors) {
-                    auto operationResult1 =
-                        unload_sector_to_level_(resources, sector, SectorLoadLevel::Tiles, force);
-                    if (!operationResult1)
-                        return std::unexpected(std::move(operationResult1.error()));
+                    if (auto unloaded = unload_sector_to_level_(resources, sector,
+                                                                SectorLoadLevel::Tiles, force);
+                        !unloaded)
+                        return std::unexpected(std::move(unloaded.error()));
                 }
 
                 if (!force || entityMap_->size() == 0)
@@ -1544,10 +1518,10 @@ std::expected<void, StarException> WorldStorage::unload_all(bool force) {
             }
         }
         for (auto& sector : sectors) {
-            auto operationResult1 =
-                unload_sector_to_level_(resources, sector, SectorLoadLevel::None, force);
-            if (!operationResult1)
-                return std::unexpected(std::move(operationResult1.error()));
+            if (auto unloaded =
+                    unload_sector_to_level_(resources, sector, SectorLoadLevel::None, force);
+                !unloaded)
+                return std::unexpected(std::move(unloaded.error()));
         }
 
         return {};
@@ -1734,21 +1708,20 @@ std::expected<WorldChunks, StarException> WorldStorage::read_chunks() {
         // Export stages a complete view but does not commit. A previously
         // coalesced periodic request still owes the caller a durable save.
         bool again = saves_->again;
-        auto synced = sync_sectors_(false, std::nullopt);
-        if (!synced)
+        if (auto synced = sync_sectors_(false, std::nullopt); !synced)
             return std::unexpected(std::move(synced.error()));
         saves_->again = again;
 
         WorldChunks chunks;
-        auto read =
-            db_.for_all([&chunks](ByteArray const& k,
-                                  ByteArray const& v) -> std::expected<void, StarException> {
-                auto added = chunks.add(k, v);
-                if (!added)
-                    return std::unexpected(std::move(added.error()));
-                return {};
-            });
-        if (!read)
+        if (auto read =
+                db_.for_all([&chunks](ByteArray const& k,
+                                      ByteArray const& v) -> std::expected<void, StarException> {
+                    auto added = chunks.add(k, v);
+                    if (!added)
+                        return std::unexpected(std::move(added.error()));
+                    return {};
+                });
+            !read)
             return std::unexpected(std::move(read.error()));
 
         return chunks;
@@ -1766,10 +1739,8 @@ std::expected<ByteArray, StarException> WorldStorage::capture_replay_state() con
             return std::unexpected(
                 WorldStorageException("Sector coordinates exceed replay checkpoint range"));
         if (auto written = ds.write(static_cast<std::uint32_t>(sector[0])); !written)
-            return std::unexpected(std::move(written.error()));
-        if (auto written = ds.write(static_cast<std::uint32_t>(sector[1])); !written)
-            return std::unexpected(std::move(written.error()));
-        return {};
+            return written;
+        return ds.write(static_cast<std::uint32_t>(sector[1]));
     };
     auto metadata = sectorMetadata_.pairs();
     std::sort(metadata.begin(), metadata.end(),
@@ -1839,9 +1810,9 @@ std::expected<void, StarException> WorldStorage::restore_replay_state(ByteArray 
                 WorldStorageException("Replay storage metadata names an invalid sector"));
         std::uint8_t loadLevel = 0, generationLevel = 0;
         if (auto read = ds.read(loadLevel); !read)
-            return std::unexpected(std::move(read.error()));
+            return read;
         if (auto read = ds.read(generationLevel); !read)
-            return std::unexpected(std::move(read.error()));
+            return read;
         if (loadLevel > static_cast<std::uint8_t>(SectorLoadLevel::Loaded) ||
             generationLevel > static_cast<std::uint8_t>(SectorGenerationLevel::Terraform))
             return std::unexpected(
@@ -1850,7 +1821,7 @@ std::expected<void, StarException> WorldStorage::restore_replay_state(ByteArray 
         entry.loadLevel = static_cast<SectorLoadLevel>(loadLevel);
         entry.generationLevel = static_cast<SectorGenerationLevel>(generationLevel);
         if (auto read = ds.read(entry.timeToLive); !read)
-            return std::unexpected(std::move(read.error()));
+            return read;
         auto inserted = metadata.insert(*sector, entry);
         if (!inserted.second)
             return std::unexpected(
@@ -1871,9 +1842,9 @@ std::expected<void, StarException> WorldStorage::restore_replay_state(ByteArray 
                 WorldStorageException("Replay generation queue names an invalid sector"));
         GenerationQueueEntry entry;
         if (auto read = ds.read(entry.timeToLive); !read)
-            return std::unexpected(std::move(read.error()));
+            return read;
         if (auto read = ds.read(entry.sortKey); !read)
-            return std::unexpected(std::move(read.error()));
+            return read;
         auto inserted = queue.insert(*sector, entry);
         if (!inserted.second)
             return std::unexpected(
@@ -1881,15 +1852,15 @@ std::expected<void, StarException> WorldStorage::restore_replay_state(ByteArray 
     }
     bool floatingDungeon = false;
     if (auto read = ds.read(floatingDungeon); !read)
-        return std::unexpected(std::move(read.error()));
+        return read;
     Vec2F sectorTtl;
     if (auto read = ds.read(sectorTtl[0]); !read)
-        return std::unexpected(std::move(read.error()));
+        return read;
     if (auto read = ds.read(sectorTtl[1]); !read)
-        return std::unexpected(std::move(read.error()));
+        return read;
     float queueTtl = 0.0f;
     if (auto read = ds.read(queueTtl); !read)
-        return std::unexpected(std::move(read.error()));
+        return read;
     auto ended = ds.at_end();
     if (!ended)
         return std::unexpected(std::move(ended.error()));
@@ -1954,36 +1925,31 @@ WorldStorage::SectorMetadata::SectorMetadata()
 std::expected<ByteArray, StarException> WorldStorage::metadata_key_() {
     DataStreamBuffer metadata(5);
     {
-        auto operationResult1 = metadata.write(StoreType::Metadata);
-        if (!operationResult1)
-            return std::unexpected(std::move(operationResult1.error()));
+        if (auto written = metadata.write(StoreType::Metadata); !written)
+            return std::unexpected(std::move(written.error()));
     }
     return metadata.take_data();
 }
 
 std::expected<WorldStorage::WorldMetadataStore, StarException>
 WorldStorage::read_world_metadata_(ByteArray const& data) {
-    auto autouncompressedResult1 = decompress(data);
-    if (!autouncompressedResult1)
-        return std::unexpected(std::move(autouncompressedResult1.error()));
-    auto uncompressed = std::move((*autouncompressedResult1));
-    DataStreamBuffer ds(std::move(uncompressed));
+    auto decompressed = decompress(data);
+    if (!decompressed)
+        return std::unexpected(std::move(decompressed.error()));
+    DataStreamBuffer ds(std::move(*decompressed));
 
     WorldMetadataStore metadata;
     {
-        auto operationResult1 = ds.read(metadata.worldSize);
-        if (!operationResult1)
-            return std::unexpected(std::move(operationResult1.error()));
+        if (auto read = ds.read(metadata.worldSize); !read)
+            return std::unexpected(std::move(read.error()));
     }
     {
-        auto operationResult1 = ds.read(metadata.userMetadata);
-        if (!operationResult1)
-            return std::unexpected(std::move(operationResult1.error()));
+        if (auto read = ds.read(metadata.userMetadata); !read)
+            return std::unexpected(std::move(read.error()));
     }
     {
-        auto operationResult1 = VersionedJson::read_sub_versioning(ds, metadata.userMetadata);
-        if (!operationResult1)
-            return std::unexpected(std::move(operationResult1.error()));
+        if (auto read = VersionedJson::read_sub_versioning(ds, metadata.userMetadata); !read)
+            return std::unexpected(std::move(read.error()));
     }
     return metadata;
 }
@@ -1992,7 +1958,7 @@ std::expected<ByteArray, StarException>
 WorldStorage::write_world_metadata_(WorldMetadataStore const& metadata) {
     auto bytes = serialize_metadata_(metadata);
     if (!bytes)
-        return std::unexpected(std::move(bytes.error()));
+        return bytes;
     return compress(*bytes);
 }
 
@@ -2000,19 +1966,16 @@ std::expected<ByteArray, StarException>
 WorldStorage::serialize_metadata_(WorldMetadataStore const& metadata) {
     DataStreamBuffer ds;
     {
-        auto operationResult1 = ds.write(metadata.worldSize);
-        if (!operationResult1)
-            return std::unexpected(std::move(operationResult1.error()));
+        if (auto written = ds.write(metadata.worldSize); !written)
+            return std::unexpected(std::move(written.error()));
     }
     {
-        auto operationResult1 = ds.write(metadata.userMetadata);
-        if (!operationResult1)
-            return std::unexpected(std::move(operationResult1.error()));
+        if (auto written = ds.write(metadata.userMetadata); !written)
+            return std::unexpected(std::move(written.error()));
     }
     {
-        auto operationResult1 = VersionedJson::write_sub_versioning(ds, metadata.userMetadata);
-        if (!operationResult1)
-            return std::unexpected(std::move(operationResult1.error()));
+        if (auto written = VersionedJson::write_sub_versioning(ds, metadata.userMetadata); !written)
+            return std::unexpected(std::move(written.error()));
     }
     return ds.take_data();
 }
@@ -2020,39 +1983,34 @@ WorldStorage::serialize_metadata_(WorldMetadataStore const& metadata) {
 std::expected<ByteArray, StarException> WorldStorage::entity_sector_key_(Sector const& sector) {
     DataStreamBuffer ds(5);
     {
-        auto operationResult1 = ds.write(StoreType::EntitySector);
-        if (!operationResult1)
-            return std::unexpected(std::move(operationResult1.error()));
+        if (auto written = ds.write(StoreType::EntitySector); !written)
+            return std::unexpected(std::move(written.error()));
     }
     {
-        auto operationResult1 = ds.cwrite<std::uint16_t>(sector[0]);
-        if (!operationResult1)
-            return std::unexpected(std::move(operationResult1.error()));
+        if (auto written = ds.cwrite<std::uint16_t>(sector[0]); !written)
+            return std::unexpected(std::move(written.error()));
     }
     {
-        auto operationResult1 = ds.cwrite<std::uint16_t>(sector[1]);
-        if (!operationResult1)
-            return std::unexpected(std::move(operationResult1.error()));
+        if (auto written = ds.cwrite<std::uint16_t>(sector[1]); !written)
+            return std::unexpected(std::move(written.error()));
     }
     return ds.take_data();
 }
 
 std::expected<WorldStorage::EntitySectorStore, StarException>
 WorldStorage::read_entity_sector_(ByteArray const& data) {
-    auto autouncompressedResult1 = decompress(data);
-    if (!autouncompressedResult1)
-        return std::unexpected(std::move(autouncompressedResult1.error()));
-    auto uncompressed = std::move((*autouncompressedResult1));
-    DataStreamBuffer ds(std::move(uncompressed));
-    auto autostoreResult1 = ds.read<EntitySectorStore>();
-    if (!autostoreResult1)
-        return std::unexpected(std::move(autostoreResult1.error()));
-    auto store = std::move((*autostoreResult1));
+    auto decompressed = decompress(data);
+    if (!decompressed)
+        return std::unexpected(std::move(decompressed.error()));
+    DataStreamBuffer ds(std::move(*decompressed));
+    auto decodedSector = ds.read<EntitySectorStore>();
+    if (!decodedSector)
+        return decodedSector;
+    auto store = std::move((*decodedSector));
     for (auto& entity : store) {
         {
-            auto operationResult1 = VersionedJson::read_sub_versioning(ds, entity);
-            if (!operationResult1)
-                return std::unexpected(std::move(operationResult1.error()));
+            if (auto read = VersionedJson::read_sub_versioning(ds, entity); !read)
+                return std::unexpected(std::move(read.error()));
         }
     }
     return store;
@@ -2062,7 +2020,7 @@ std::expected<ByteArray, StarException>
 WorldStorage::write_entity_sector_(EntitySectorStore const& store) {
     auto bytes = serialize_entities_(store);
     if (!bytes)
-        return std::unexpected(std::move(bytes.error()));
+        return bytes;
     return compress(*bytes);
 }
 
@@ -2070,15 +2028,13 @@ std::expected<ByteArray, StarException>
 WorldStorage::serialize_entities_(EntitySectorStore const& store) {
     DataStreamBuffer ds;
     {
-        auto operationResult1 = ds.write(store);
-        if (!operationResult1)
-            return std::unexpected(std::move(operationResult1.error()));
+        if (auto written = ds.write(store); !written)
+            return std::unexpected(std::move(written.error()));
     }
     for (auto& entity : store) {
         {
-            auto operationResult1 = VersionedJson::write_sub_versioning(ds, entity);
-            if (!operationResult1)
-                return std::unexpected(std::move(operationResult1.error()));
+            if (auto written = VersionedJson::write_sub_versioning(ds, entity); !written)
+                return std::unexpected(std::move(written.error()));
         }
     }
     return ds.take_data();
@@ -2087,19 +2043,16 @@ WorldStorage::serialize_entities_(EntitySectorStore const& store) {
 std::expected<ByteArray, StarException> WorldStorage::tile_sector_key_(Sector const& sector) {
     DataStreamBuffer ds(5);
     {
-        auto operationResult1 = ds.write(StoreType::TileSector);
-        if (!operationResult1)
-            return std::unexpected(std::move(operationResult1.error()));
+        if (auto written = ds.write(StoreType::TileSector); !written)
+            return std::unexpected(std::move(written.error()));
     }
     {
-        auto operationResult1 = ds.cwrite<std::uint16_t>(sector[0]);
-        if (!operationResult1)
-            return std::unexpected(std::move(operationResult1.error()));
+        if (auto written = ds.cwrite<std::uint16_t>(sector[0]); !written)
+            return std::unexpected(std::move(written.error()));
     }
     {
-        auto operationResult1 = ds.cwrite<std::uint16_t>(sector[1]);
-        if (!operationResult1)
-            return std::unexpected(std::move(operationResult1.error()));
+        if (auto written = ds.cwrite<std::uint16_t>(sector[1]); !written)
+            return std::unexpected(std::move(written.error()));
     }
     return ds.take_data();
 }
@@ -2121,21 +2074,18 @@ WorldStorage::read_tile_sector_(SectorResources& resources, ByteArray const& dat
         return std::unexpected(std::move(config.error()));
     auto const& storageConfig = *config;
 
-    auto autouncompressedResult1 = decompress(data);
-    if (!autouncompressedResult1)
-        return std::unexpected(std::move(autouncompressedResult1.error()));
-    auto uncompressed = std::move((*autouncompressedResult1));
-    DataStreamBuffer ds(std::move(uncompressed));
+    auto decompressed = decompress(data);
+    if (!decompressed)
+        return std::unexpected(std::move(decompressed.error()));
+    DataStreamBuffer ds(std::move(*decompressed));
     TileSectorStore store;
     {
-        auto operationResult1 = ds.vuread(store.generationLevel);
-        if (!operationResult1)
-            return std::unexpected(std::move(operationResult1.error()));
+        if (auto read = ds.vuread(store.generationLevel); !read)
+            return std::unexpected(std::move(read.error()));
     }
     {
-        auto operationResult1 = ds.vuread(store.tileSerializationVersion);
-        if (!operationResult1)
-            return std::unexpected(std::move(operationResult1.error()));
+        if (auto read = ds.vuread(store.tileSerializationVersion); !read)
+            return std::unexpected(std::move(read.error()));
     }
 
     store.tiles = std::make_unique<TileArray>();
@@ -2146,32 +2096,30 @@ WorldStorage::read_tile_sector_(SectorResources& resources, ByteArray const& dat
                 return std::unexpected(std::move(read.error()));
 
             if (!matDatabase.is_valid_material_id(tile.foreground)) {
-                auto tileforegroundResult1 =
+                auto replacementMaterial =
                     storageConfig.get<std::uint64_t>("replacementMaterialId");
-                if (!tileforegroundResult1)
-                    return std::unexpected(std::move(tileforegroundResult1.error()));
-                tile.foreground = std::move((*tileforegroundResult1));
+                if (!replacementMaterial)
+                    return std::unexpected(std::move(replacementMaterial.error()));
+                tile.foreground = std::move((*replacementMaterial));
             }
             if (!matDatabase.is_valid_material_id(tile.background)) {
-                auto tilebackgroundResult1 =
+                auto replacementMaterial =
                     storageConfig.get<std::uint64_t>("replacementMaterialId");
-                if (!tilebackgroundResult1)
-                    return std::unexpected(std::move(tilebackgroundResult1.error()));
-                tile.background = std::move((*tilebackgroundResult1));
+                if (!replacementMaterial)
+                    return std::unexpected(std::move(replacementMaterial.error()));
+                tile.background = std::move((*replacementMaterial));
             }
             if (!matDatabase.is_valid_mod_id(tile.foregroundMod)) {
-                auto tileforegroundModResult1 =
-                    storageConfig.get<std::uint64_t>("replacementModId");
-                if (!tileforegroundModResult1)
-                    return std::unexpected(std::move(tileforegroundModResult1.error()));
-                tile.foregroundMod = std::move((*tileforegroundModResult1));
+                auto replacementMod = storageConfig.get<std::uint64_t>("replacementModId");
+                if (!replacementMod)
+                    return std::unexpected(std::move(replacementMod.error()));
+                tile.foregroundMod = std::move((*replacementMod));
             }
             if (!matDatabase.is_valid_mod_id(tile.backgroundMod)) {
-                auto tilebackgroundModResult1 =
-                    storageConfig.get<std::uint64_t>("replacementModId");
-                if (!tilebackgroundModResult1)
-                    return std::unexpected(std::move(tilebackgroundModResult1.error()));
-                tile.backgroundMod = std::move((*tilebackgroundModResult1));
+                auto replacementMod = storageConfig.get<std::uint64_t>("replacementModId");
+                if (!replacementMod)
+                    return std::unexpected(std::move(replacementMod.error()));
+                tile.backgroundMod = std::move((*replacementMod));
             }
             if (!liquidsDatabase.is_valid_liquid_id(tile.liquid.liquid)) {
                 auto replacementLiquidId = storageConfig.get<std::uint64_t>("replacementLiquidId");
@@ -2209,7 +2157,7 @@ WorldStorage::store_tile_sector_(Sector const& sector, SectorGenerationLevel gen
          (tileArray_->loaded_sector_count() + pendingTileSaves_.size() + 1) * sizeof(TileArray) >
              prefetch_->residentBudget)) {
         if (auto flushed = flush_pending_saves_(); !flushed)
-            return std::unexpected(std::move(flushed.error()));
+            return flushed;
     }
 
     auto scheduler = services_.execution.scheduler();
@@ -2245,13 +2193,11 @@ WorldStorage::store_tile_sector_(Sector const& sector, SectorGenerationLevel gen
 std::expected<ByteArray, StarException> WorldStorage::unique_index_key_(String const& uniqueId) {
     DataStreamBuffer ds(5);
     {
-        auto operationResult1 = ds.write(StoreType::UniqueIndex);
-        if (!operationResult1)
-            return std::unexpected(std::move(operationResult1.error()));
+        if (auto written = ds.write(StoreType::UniqueIndex); !written)
+            return std::unexpected(std::move(written.error()));
     }
     {
-        auto indexWritten = ds.write(xx_hash32(uniqueId));
-        if (!indexWritten)
+        if (auto indexWritten = ds.write(xx_hash32(uniqueId)); !indexWritten)
             return std::unexpected(std::move(indexWritten.error()));
     }
     return ds.take_data();
@@ -2259,23 +2205,20 @@ std::expected<ByteArray, StarException> WorldStorage::unique_index_key_(String c
 
 std::expected<WorldStorage::UniqueIndexStore, StarException>
 WorldStorage::read_unique_index_store_(ByteArray const& data) {
-    auto autouncompressedResult1 = decompress(data);
-    if (!autouncompressedResult1)
-        return std::unexpected(std::move(autouncompressedResult1.error()));
-    auto uncompressed = std::move((*autouncompressedResult1));
+    auto decompressed = decompress(data);
+    if (!decompressed)
+        return std::unexpected(std::move(decompressed.error()));
     return DataStreamBuffer::deserialize_map_container<
-        UniqueIndexStore>(uncompressed.span(),
+        UniqueIndexStore>(decompressed->span(),
                           [](DataStream& ds, String& key,
                              SectorAndPosition& value) -> std::expected<void, StarException> {
                               if (auto keyRead = ds.read(key); !keyRead)
-                                  return std::unexpected(std::move(keyRead.error()));
+                                  return keyRead;
                               if (auto xRead = ds.cread<std::uint16_t>(value.first[0]); !xRead)
-                                  return std::unexpected(std::move(xRead.error()));
+                                  return xRead;
                               if (auto yRead = ds.cread<std::uint16_t>(value.first[1]); !yRead)
-                                  return std::unexpected(std::move(yRead.error()));
-                              if (auto positionRead = ds.read(value.second); !positionRead)
-                                  return std::unexpected(std::move(positionRead.error()));
-                              return {};
+                                  return yRead;
+                              return ds.read(value.second);
                           });
 }
 
@@ -2287,92 +2230,79 @@ WorldStorage::write_unique_index_store_(UniqueIndexStore const& store) {
                                    SectorAndPosition const& value)
                                     -> std::expected<void, StarException> {
                                     if (auto keyWritten = ds.write(key); !keyWritten)
-                                        return std::unexpected(std::move(keyWritten.error()));
+                                        return keyWritten;
                                     if (auto xWritten = ds.cwrite<std::uint16_t>(value.first[0]);
                                         !xWritten)
-                                        return std::unexpected(std::move(xWritten.error()));
+                                        return xWritten;
                                     if (auto yWritten = ds.cwrite<std::uint16_t>(value.first[1]);
                                         !yWritten)
-                                        return std::unexpected(std::move(yWritten.error()));
-                                    if (auto positionWritten = ds.write(value.second);
-                                        !positionWritten)
-                                        return std::unexpected(std::move(positionWritten.error()));
-                                    return {};
+                                        return yWritten;
+                                    return ds.write(value.second);
                                 });
     if (!serialized)
-        return std::unexpected(std::move(serialized.error()));
+        return serialized;
     return compress(*serialized);
 }
 
 std::expected<ByteArray, StarException> WorldStorage::sector_unique_key_(Sector const& sector) {
     DataStreamBuffer ds(5);
     {
-        auto operationResult1 = ds.write(StoreType::SectorUniques);
-        if (!operationResult1)
-            return std::unexpected(std::move(operationResult1.error()));
+        if (auto written = ds.write(StoreType::SectorUniques); !written)
+            return std::unexpected(std::move(written.error()));
     }
     {
-        auto operationResult1 = ds.cwrite<std::uint16_t>(sector[0]);
-        if (!operationResult1)
-            return std::unexpected(std::move(operationResult1.error()));
+        if (auto written = ds.cwrite<std::uint16_t>(sector[0]); !written)
+            return std::unexpected(std::move(written.error()));
     }
     {
-        auto operationResult1 = ds.cwrite<std::uint16_t>(sector[1]);
-        if (!operationResult1)
-            return std::unexpected(std::move(operationResult1.error()));
+        if (auto written = ds.cwrite<std::uint16_t>(sector[1]); !written)
+            return std::unexpected(std::move(written.error()));
     }
     return ds.take_data();
 }
 
 std::expected<WorldStorage::SectorUniqueStore, StarException>
 WorldStorage::read_sector_unique_store_(ByteArray const& data) {
-    auto autouncompressedResult1 = decompress(data);
-    if (!autouncompressedResult1)
-        return std::unexpected(std::move(autouncompressedResult1.error()));
-    auto uncompressed = std::move((*autouncompressedResult1));
-    return DataStreamBuffer::deserialize<SectorUniqueStore>(uncompressed.span());
+    auto decompressed = decompress(data);
+    if (!decompressed)
+        return std::unexpected(std::move(decompressed.error()));
+    return DataStreamBuffer::deserialize<SectorUniqueStore>(decompressed->span());
 }
 
 std::expected<ByteArray, StarException>
 WorldStorage::write_sector_unique_store_(SectorUniqueStore const& store) {
-    auto autoserializedResult1 = DataStreamBuffer::serialize(store);
-    if (!autoserializedResult1)
-        return std::unexpected(std::move(autoserializedResult1.error()));
-    auto serialized = std::move((*autoserializedResult1));
+    auto encodedStore = DataStreamBuffer::serialize(store);
+    if (!encodedStore)
+        return encodedStore;
+    auto serialized = std::move((*encodedStore));
     return compress(serialized);
 }
 
 std::expected<void, StarException> WorldStorage::open_database_(BTreeDatabase& db,
                                                                 std::unique_ptr<IODevice> device) {
     {
-        auto operationResult1 = db.set_content_identifier("World4");
-        if (!operationResult1)
-            return std::unexpected(std::move(operationResult1.error()));
+        if (auto updated = db.set_content_identifier("World4"); !updated)
+            return updated;
     }
     {
-        auto operationResult1 = db.set_key_size(5);
-        if (!operationResult1)
-            return std::unexpected(std::move(operationResult1.error()));
+        if (auto updated = db.set_key_size(5); !updated)
+            return updated;
     }
     {
-        auto operationResult1 = db.set_io_device(std::move(device));
-        if (!operationResult1)
-            return std::unexpected(std::move(operationResult1.error()));
+        if (auto updated = db.set_io_device(std::move(device)); !updated)
+            return updated;
     }
     {
-        auto operationResult1 = db.set_block_size(2048);
-        if (!operationResult1)
-            return std::unexpected(std::move(operationResult1.error()));
+        if (auto updated = db.set_block_size(2048); !updated)
+            return updated;
     }
     {
-        auto operationResult1 = db.set_auto_commit(false);
-        if (!operationResult1)
-            return std::unexpected(std::move(operationResult1.error()));
+        if (auto updated = db.set_auto_commit(false); !updated)
+            return updated;
     }
     {
-        auto operationResult1 = db.open();
-        if (!operationResult1)
-            return std::unexpected(std::move(operationResult1.error()));
+        if (auto opened = db.open(); !opened)
+            return std::unexpected(std::move(opened.error()));
     }
 
     if (db.content_identifier() != "World4" || db.key_size() != 5)
@@ -2467,13 +2397,13 @@ WorldStorage::generate_sector_to_level_(SectorResources& resources, Sector const
     while (depth) {
         auto& step = stack[depth - 1];
         if (step.pending == Level::None) {
-            auto loaded = load_sector_to_level_(resources, step.sector, SectorLoadLevel::Loaded);
-            if (!loaded)
+            if (auto loaded =
+                    load_sector_to_level_(resources, step.sector, SectorLoadLevel::Loaded);
+                !loaded)
                 return std::unexpected(std::move(loaded.error()));
             auto level = sectorMetadata_[step.sector].generationLevel;
             if (step.target == Level::Complete && level == Level::Terraform) {
-                auto done = generatorFacade_->terraform_sector(*this, step.sector);
-                if (!done)
+                if (auto done = generatorFacade_->terraform_sector(*this, step.sector); !done)
                     return std::unexpected(std::move(done.error()));
                 sectorMetadata_[step.sector].generationLevel = Level::Complete;
                 auto ttl = randomized_sector_ttl_();
@@ -2567,8 +2497,8 @@ WorldStorage::generate_sector_to_level_(SectorResources& resources, Sector const
             step.cursor = 0;
             continue;
         }
-        auto done = generatorFacade_->generate_sector_level(*this, step.sector, step.pending);
-        if (!done)
+        if (auto done = generatorFacade_->generate_sector_level(*this, step.sector, step.pending);
+            !done)
             return std::unexpected(std::move(done.error()));
         sectorMetadata_[step.sector].generationLevel = step.pending;
         if (step.pending == step.target)
@@ -2597,27 +2527,27 @@ WorldStorage::load_sector_to_level_(SectorResources& resources, Sector const& se
     if (auto flushed = flush_pending_saves_(); !flushed)
         return flushed;
     if (auto loaded = resources.load_factory(); !loaded)
-        return std::unexpected(std::move(loaded.error()));
+        return loaded;
     performance::Span activation(performance::Metric::SectorActivation);
-    auto metadatatimeToLiveResult1 = randomized_sector_ttl_();
-    if (!metadatatimeToLiveResult1)
-        return std::unexpected(std::move(metadatatimeToLiveResult1.error()));
-    metadata.timeToLive = std::move((*metadatatimeToLiveResult1));
+    auto lifetime = randomized_sector_ttl_();
+    if (!lifetime)
+        return std::unexpected(std::move(lifetime.error()));
+    metadata.timeToLive = std::move((*lifetime));
     for (std::uint8_t i = static_cast<std::uint8_t>(metadata.loadLevel) + 1;
          i <= static_cast<std::uint8_t>(targetLoadLevel); ++i) {
         auto currentLoad = static_cast<SectorLoadLevel>(i);
         auto stepDownLoad = static_cast<SectorLoadLevel>(i - 1);
         if (stepDownLoad != SectorLoadLevel::None) {
-            auto autoadjacentResult1 = adjacent_sectors_(sector);
-            if (!autoadjacentResult1)
-                return std::unexpected(std::move(autoadjacentResult1.error()));
-            auto adjacent = std::move((*autoadjacentResult1));
+            auto neighbors = adjacent_sectors_(sector);
+            if (!neighbors)
+                return std::unexpected(std::move(neighbors.error()));
+            auto adjacent = std::move((*neighbors));
             for (auto adjacentSector : adjacent) {
                 {
-                    auto operationResult1 =
-                        load_sector_to_level_(resources, adjacentSector, stepDownLoad);
-                    if (!operationResult1)
-                        return std::unexpected(std::move(operationResult1.error()));
+                    if (auto loaded =
+                            load_sector_to_level_(resources, adjacentSector, stepDownLoad);
+                        !loaded)
+                        return loaded;
                 }
             }
         }
@@ -2633,18 +2563,18 @@ WorldStorage::load_sector_to_level_(SectorResources& resources, Sector const& se
                                                        tileArray_->sector_region(sector));
                 metadata.generationLevel = prefetched->generationLevel;
             } else {
-                auto autofoundResult1 = tile_sector_key_(sector);
-                if (!autofoundResult1)
-                    return std::unexpected(std::move(autofoundResult1.error()));
-                auto autofoundResult2 = db_.find((*autofoundResult1));
-                if (!autofoundResult2)
-                    return std::unexpected(std::move(autofoundResult2.error()));
-                auto found = std::move((*autofoundResult2));
+                auto tileKey = tile_sector_key_(sector);
+                if (!tileKey)
+                    return std::unexpected(std::move(tileKey.error()));
+                auto tileRecord = db_.find((*tileKey));
+                if (!tileRecord)
+                    return std::unexpected(std::move(tileRecord.error()));
+                auto found = std::move((*tileRecord));
                 if (found) {
-                    auto autosectorStoreResult1 = read_tile_sector_(resources, *found);
-                    if (!autosectorStoreResult1)
-                        return std::unexpected(std::move(autosectorStoreResult1.error()));
-                    auto sectorStore = std::move((*autosectorStoreResult1));
+                    auto decodedTiles = read_tile_sector_(resources, *found);
+                    if (!decodedTiles)
+                        return std::unexpected(std::move(decodedTiles.error()));
+                    auto sectorStore = std::move((*decodedTiles));
                     tileArray_->load_sector(sector, std::move(sectorStore.tiles));
                     world_impl::invalidate_collision_cache(*tileArray_,
                                                            tileArray_->sector_region(sector));
@@ -2659,44 +2589,44 @@ WorldStorage::load_sector_to_level_(SectorResources& resources, Sector const& se
                                sizeof(TileArray));
             metadata.loadLevel = currentLoad;
             {
-                auto operationResult1 =
-                    generatorFacade_->sector_load_level_changed(*this, sector, currentLoad);
-                if (!operationResult1)
-                    return std::unexpected(std::move(operationResult1.error()));
+                if (auto changed =
+                        generatorFacade_->sector_load_level_changed(*this, sector, currentLoad);
+                    !changed)
+                    return changed;
             }
         } else if (currentLoad == SectorLoadLevel::Entities) {
             List<std::shared_ptr<Entity>> addedEntities;
-            auto autofoundResult1 = entity_sector_key_(sector);
-            if (!autofoundResult1)
-                return std::unexpected(std::move(autofoundResult1.error()));
-            auto autofoundResult2 = db_.find((*autofoundResult1));
-            if (!autofoundResult2)
-                return std::unexpected(std::move(autofoundResult2.error()));
-            auto found = std::move((*autofoundResult2));
+            auto entityKey = entity_sector_key_(sector);
+            if (!entityKey)
+                return std::unexpected(std::move(entityKey.error()));
+            auto entityRecord = db_.find((*entityKey));
+            if (!entityRecord)
+                return std::unexpected(std::move(entityRecord.error()));
+            auto found = std::move((*entityRecord));
             if (found) {
-                auto autosectorStoreResult1 = read_entity_sector_(*found);
-                if (!autosectorStoreResult1)
-                    return std::unexpected(std::move(autosectorStoreResult1.error()));
-                auto sectorStore = std::move((*autosectorStoreResult1));
+                auto decodedEntities = read_entity_sector_(*found);
+                if (!decodedEntities)
+                    return std::unexpected(std::move(decodedEntities.error()));
+                auto sectorStore = std::move((*decodedEntities));
                 for (auto const& entityStore : sectorStore) {
                     auto entity = resources.factory->load_versioned_entity(entityStore);
                     if (entity) {
                         addedEntities.push_back(std::move(*entity));
                     } else {
-                        auto logged =
-                            services_.logger.warn_exception(Star::format("Failed to deserialize "
-                                                                         "entity in sector {}",
-                                                                         sector),
-                                                            ExceptionDiagnostic(entity.error()));
-                        if (!logged)
-                            return std::unexpected(std::move(logged.error()));
+                        if (auto logged = services_.logger
+                                              .warn_exception(Star::format("Failed to deserialize "
+                                                                           "entity in sector {}",
+                                                                           sector),
+                                                              ExceptionDiagnostic(entity.error()));
+                            !logged)
+                            return logged;
                         if (services_.logger.loggable(LogLevel::Debug)) {
                             auto stored = entityStore.to_json().repr();
                             if (!stored)
                                 return std::unexpected(std::move(stored.error()));
                             if (auto details = services_.logger.debug("Stored entity: {}", *stored);
                                 !details)
-                                return std::unexpected(std::move(details.error()));
+                                return details;
                         }
                     }
                 }
@@ -2704,15 +2634,14 @@ WorldStorage::load_sector_to_level_(SectorResources& resources, Sector const& se
             UniqueIndexStore readUniques;
             for (auto const& entity : addedEntities) {
                 {
-                    auto operationResult1 = entityMap_->reserve_entity_id();
-                    if (!operationResult1)
-                        return std::unexpected(
-                            with_entity_context(std::move(operationResult1.error()), *entity,
-                                                "reserveId"));
-                    auto operationResult2 =
-                        generatorFacade_->init_entity(*this, (*operationResult1), entity);
-                    if (!operationResult2)
-                        return std::unexpected(std::move(operationResult2.error()));
+                    auto reservedId = entityMap_->reserve_entity_id();
+                    if (!reservedId)
+                        return std::unexpected(with_entity_context(std::move(reservedId.error()),
+                                                                   *entity, "reserveId"));
+                    if (auto initialized =
+                            generatorFacade_->init_entity(*this, (*reservedId), entity);
+                        !initialized)
+                        return initialized;
                 }
                 {
                     auto indexed = entityMap_->add_entity(entity);
@@ -2738,16 +2667,15 @@ WorldStorage::load_sector_to_level_(SectorResources& resources, Sector const& se
                 }
             }
             {
-                auto operationResult1 = update_sector_uniques_(sector, readUniques);
-                if (!operationResult1)
-                    return std::unexpected(std::move(operationResult1.error()));
+                if (auto updated = update_sector_uniques_(sector, readUniques); !updated)
+                    return updated;
             }
             metadata.loadLevel = currentLoad;
             {
-                auto operationResult1 =
-                    generatorFacade_->sector_load_level_changed(*this, sector, currentLoad);
-                if (!operationResult1)
-                    return std::unexpected(std::move(operationResult1.error()));
+                if (auto changed =
+                        generatorFacade_->sector_load_level_changed(*this, sector, currentLoad);
+                    !changed)
+                    return changed;
             }
         }
     }
@@ -2805,9 +2733,9 @@ WorldStorage::unload_sector_to_level_(SectorResources& resources, Sector const& 
             (*persistent ? entitiesToStore : entitiesToRemove).push_back(handle);
             return {};
         };
-        auto scanned = entityMap_->for_each_live_in(RectF(tileArray_->sector_region(sector)),
-                                                    std::ref(inspect));
-        if (!scanned)
+        if (auto scanned = entityMap_->for_each_live_in(RectF(tileArray_->sector_region(sector)),
+                                                        std::ref(inspect));
+            !scanned)
             return std::unexpected(std::move(scanned.error()));
         if (pinned)
             return false;
@@ -2861,26 +2789,24 @@ WorldStorage::unload_sector_to_level_(SectorResources& resources, Sector const& 
                 sectorStore.push_back(std::move(*stored));
             }
             {
-                auto operationResult1 = entity_sector_key_(sector);
-                if (!operationResult1)
-                    return std::unexpected(std::move(operationResult1.error()));
-                auto operationResult2 = write_entity_sector_(sectorStore);
-                if (!operationResult2)
-                    return std::unexpected(std::move(operationResult2.error()));
-                saves_->forget(*operationResult1);
-                auto operationResult3 =
-                    write_changed_(StoreType::EntitySector, *operationResult1, *operationResult2);
-                if (!operationResult3)
-                    return std::unexpected(std::move(operationResult3.error()));
+                auto sectorKey = entity_sector_key_(sector);
+                if (!sectorKey)
+                    return std::unexpected(std::move(sectorKey.error()));
+                auto encodedSector = write_entity_sector_(sectorStore);
+                if (!encodedSector)
+                    return std::unexpected(std::move(encodedSector.error()));
+                saves_->forget(*sectorKey);
+                if (auto written =
+                        write_changed_(StoreType::EntitySector, *sectorKey, *encodedSector);
+                    !written)
+                    return std::unexpected(std::move(written.error()));
             }
             if (metadata.loadLevel < SectorLoadLevel::Entities) {
-                auto operationResult1 = merge_sector_uniques_(sector, storedUniques);
-                if (!operationResult1)
-                    return std::unexpected(std::move(operationResult1.error()));
+                if (auto result = merge_sector_uniques_(sector, storedUniques); !result)
+                    return std::unexpected(std::move(result.error()));
             } else {
-                auto operationResult1 = update_sector_uniques_(sector, storedUniques);
-                if (!operationResult1)
-                    return std::unexpected(std::move(operationResult1.error()));
+                if (auto updated = update_sector_uniques_(sector, storedUniques); !updated)
+                    return std::unexpected(std::move(updated.error()));
             }
 
             if (metadata.loadLevel == SectorLoadLevel::Entities) {
@@ -2904,11 +2830,11 @@ WorldStorage::unload_sector_to_level_(SectorResources& resources, Sector const& 
                                                      });
                 }
                 {
-                    auto operationResult1 =
-                        generatorFacade_->sector_load_level_changed(*this, sector,
-                                                                    SectorLoadLevel::Tiles);
-                    if (!operationResult1)
-                        return std::unexpected(std::move(operationResult1.error()));
+                    if (auto changed =
+                            generatorFacade_->sector_load_level_changed(*this, sector,
+                                                                        SectorLoadLevel::Tiles);
+                        !changed)
+                        return std::unexpected(std::move(changed.error()));
                 }
             }
         }
@@ -2920,17 +2846,18 @@ WorldStorage::unload_sector_to_level_(SectorResources& resources, Sector const& 
             world_impl::invalidate_collision_cache(*tileArray_, tileArray_->sector_region(sector));
             if constexpr (Star::DEBUG_ENABLED)
                 Star::star_assert_failed(tiles);
-            auto stored = store_tile_sector_(sector, metadata.generationLevel, std::move(tiles));
-            if (!stored)
+            if (auto stored =
+                    store_tile_sector_(sector, metadata.generationLevel, std::move(tiles));
+                !stored)
                 return std::unexpected(std::move(stored.error()));
             sectorMetadata_.remove(sector);
             saves_->orderInvalidated = true;
             {
-                auto operationResult1 =
-                    generatorFacade_->sector_load_level_changed(*this, sector,
-                                                                SectorLoadLevel::None);
-                if (!operationResult1)
-                    return std::unexpected(std::move(operationResult1.error()));
+                if (auto changed =
+                        generatorFacade_->sector_load_level_changed(*this, sector,
+                                                                    SectorLoadLevel::None);
+                    !changed)
+                    return std::unexpected(std::move(changed.error()));
             }
             return true;
         }
@@ -2944,7 +2871,7 @@ std::expected<void, StarException> WorldStorage::sync_sector_(SectorResources& r
     if (!tileArray_->sector_valid(sector))
         return {};
     if (auto loaded = resources.load_factory(); !loaded)
-        return std::unexpected(std::move(loaded.error()));
+        return loaded;
     auto& metadata = sectorMetadata_[sector];
 
     // Only sync the levels that we know are loaded.  It is possible that this
@@ -2955,20 +2882,18 @@ std::expected<void, StarException> WorldStorage::sync_sector_(SectorResources& r
     if (metadata.loadLevel >= SectorLoadLevel::Entities) {
         EntitySectorStore sectorStore;
         UniqueIndexStore storedUniques;
-        auto autosectorEntitiesResult1 =
-            entityMap_->entity_query(RectF(tileArray_->sector_region(sector)));
-        if (!autosectorEntitiesResult1)
-            return std::unexpected(std::move(autosectorEntitiesResult1.error()));
-        auto sectorEntities = std::move((*autosectorEntitiesResult1));
+        auto entities = entityMap_->entity_query(RectF(tileArray_->sector_region(sector)));
+        if (!entities)
+            return std::unexpected(std::move(entities.error()));
+        auto sectorEntities = std::move((*entities));
         for (auto const& entity : sectorEntities) {
             if (!belongs_in_sector_(sector, entity->position()))
                 continue;
-            auto autopersistentResult1 = generatorFacade_->entity_persistent(*this, entity);
-            if (!autopersistentResult1)
-                return std::unexpected(std::move(autopersistentResult1.error()));
-            auto persistent = std::move((*autopersistentResult1));
+            auto persistentResult = generatorFacade_->entity_persistent(*this, entity);
+            if (!persistentResult)
+                return std::unexpected(std::move(persistentResult.error()));
 
-            if (persistent) {
+            if (*persistentResult) {
                 if (auto uniqueId = entity->unique_id()) {
                     auto added = storedUniques.add(*uniqueId, {sector, entity->position()});
                     if (!added)
@@ -3027,7 +2952,7 @@ WorldStorage::update_sector_uniques_(Sector const& sector, UniqueIndexStore cons
         for (auto const& uniqueId : *previous) {
             if (!sectorUniques.contains(uniqueId)) {
                 if (auto removed = remove_unique_index_entry_(uniqueId, sector); !removed)
-                    return std::unexpected(std::move(removed.error()));
+                    return removed;
                 membershipChanged = true;
             }
         }
@@ -3092,19 +3017,18 @@ WorldStorage::get_unique_index_entry_(String const& uniqueId) {
     if (auto drained = await_save_(); !drained)
         return std::unexpected(
             invalidate_(std::move(drained.error()), "Autosave before index read"));
-    auto autofoundResult1 = unique_index_key_(uniqueId);
-    if (!autofoundResult1)
-        return std::unexpected(std::move(autofoundResult1.error()));
-    auto autofoundResult2 = db_.find((*autofoundResult1));
-    if (!autofoundResult2)
-        return std::unexpected(std::move(autofoundResult2.error()));
-    auto found = std::move((*autofoundResult2));
+    auto indexKey = unique_index_key_(uniqueId);
+    if (!indexKey)
+        return std::unexpected(std::move(indexKey.error()));
+    auto record = db_.find((*indexKey));
+    if (!record)
+        return std::unexpected(std::move(record.error()));
+    auto found = std::move((*record));
     if (found) {
-        auto autoindexResult1 = read_unique_index_store_(*found);
-        if (!autoindexResult1)
-            return std::unexpected(std::move(autoindexResult1.error()));
-        auto index = std::move((*autoindexResult1));
-        return index.maybe(uniqueId);
+        auto decodedIndex = read_unique_index_store_(*found);
+        if (!decodedIndex)
+            return std::unexpected(std::move(decodedIndex.error()));
+        return decodedIndex->maybe(uniqueId);
     }
     return {};
 }

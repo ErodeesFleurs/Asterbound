@@ -148,9 +148,8 @@ ServerWeather::write_update(std::uint64_t fromVersion, NetCompatibilityRules rul
 }
 
 std::expected<void, StarException> ServerWeather::update(double dt) {
-    auto spawned = spawn_weather_projectiles_(dt);
-    if (!spawned)
-        return std::unexpected(std::move(spawned.error()));
+    if (auto spawned = spawn_weather_projectiles_(dt); !spawned)
+        return spawned;
     if (referenceClock_) {
         double clockTime = referenceClock_->time();
         if (!clockTrackingTime_)
@@ -170,16 +169,10 @@ std::expected<void, StarException> ServerWeather::update(double dt) {
         auto const epoch = (*assets)->reload_epoch();
         if (!timing_ || timing_->epoch != epoch || timing_->assets.owner_before(*assets) ||
             (*assets).owner_before(timing_->assets)) {
-            auto cooldownConfig = (*assets)->json("/weather.config:weatherCooldownTime");
-            if (!cooldownConfig)
-                return std::unexpected(std::move(cooldownConfig.error()));
-            auto cooldown = cooldownConfig->as<double>();
+            auto cooldown = (*assets)->json_as<double>("/weather.config:weatherCooldownTime");
             if (!cooldown)
                 return std::unexpected(std::move(cooldown.error()));
-            auto warmupConfig = (*assets)->json("/weather.config:weatherWarmupTime");
-            if (!warmupConfig)
-                return std::unexpected(std::move(warmupConfig.error()));
-            auto warmup = warmupConfig->as<double>();
+            auto warmup = (*assets)->json_as<double>("/weather.config:weatherWarmupTime");
             if (!warmup)
                 return std::unexpected(std::move(warmup.error()));
             timing_.emplace(*assets, epoch, *cooldown, *warmup);
@@ -437,10 +430,10 @@ std::expected<void, StarException> ServerWeather::spawn_weather_projectiles_(flo
     for (auto const& projectileConfig : currentWeatherType_->projectiles) {
         if (coverage.revision != regionRevision_ ||
             coverage.coveredPad != projectileConfig.spawnHorizontalPad) {
-            auto gathered = coverage.gather(worldGeometry_, clientVisibleRegions_,
-                                            projectileConfig.spawnHorizontalPad);
-            if (!gathered)
-                return std::unexpected(std::move(gathered.error()));
+            if (auto gathered = coverage.gather(worldGeometry_, clientVisibleRegions_,
+                                                projectileConfig.spawnHorizontalPad);
+                !gathered)
+                return gathered;
             coverage.revision = regionRevision_;
             coverage.coveredPad = projectileConfig.spawnHorizontalPad;
         }
@@ -527,9 +520,8 @@ void ClientWeather::setup(WorldGeometry worldGeometry,
 std::expected<void, StarException> ClientWeather::read_update(ByteArray const& data,
                                                               NetCompatibilityRules rules) {
     if (!data.empty()) {
-        auto read = net_.group.read_net_state(data, 0.0f, rules);
-        if (!read)
-            return std::unexpected(std::move(read.error()));
+        if (auto read = net_.group.read_net_state(data, 0.0f, rules); !read)
+            return read;
         return get_net_states_();
     }
     return {};

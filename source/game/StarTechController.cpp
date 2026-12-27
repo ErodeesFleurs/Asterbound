@@ -135,18 +135,12 @@ TechController::TechController(Root& root)
 
 std::expected<std::shared_ptr<TechController>, StarException> TechController::create(Root& root) {
     auto controller = std::shared_ptr<TechController>(new TechController(root));
-    for (std::reference_wrapper<NetElement> element :
-         {std::ref<NetElement>(controller->techAnimators_),
-          std::ref<NetElement>(controller->parentState_),
-          std::ref<NetElement>(controller->parentDirectives_),
-          std::ref<NetElement>(controller->xParentOffset_),
-          std::ref<NetElement>(controller->yParentOffset_),
-          std::ref<NetElement>(controller->parentHidden_),
-          std::ref<NetElement>(controller->toolUsageSuppressed_)}) {
-        auto added = controller->add_net_element(element.get());
-        if (!added)
-            return std::unexpected(std::move(added.error()));
-    }
+    if (auto added = controller->add_net_elements(
+            {controller->techAnimators_, controller->parentState_, controller->parentDirectives_,
+             controller->xParentOffset_, controller->yParentOffset_, controller->parentHidden_,
+             controller->toolUsageSuppressed_});
+        !added)
+        return std::unexpected(std::move(added.error()));
     return controller;
 }
 
@@ -299,9 +293,8 @@ std::expected<void, StarException> TechController::clear_override_tech() {
     if (switchingTech_)
         return std::unexpected(tech_switch_in_progress());
     if (overriddenTech_) {
-        auto loaded = load_tech_names_(*overriddenTech_);
-        if (!loaded)
-            return std::unexpected(std::move(loaded.error()));
+        if (auto loaded = load_tech_names_(*overriddenTech_); !loaded)
+            return loaded;
         overriddenTech_.reset();
     }
     return {};
@@ -462,15 +455,15 @@ bool TechController::parent_hidden() const {
 std::expected<NetworkedAnimator::LayeredDrawables, StarException>
 TechController::layered_drawables(float interpolation) const {
     NetworkedAnimator::LayeredDrawables drawables;
-    auto visited = techAnimators_.try_for_each_net_element(
-        [&](TechAnimator const& animator) -> std::expected<void, StarException> {
-            if (!animator.is_visible())
-                return {};
-            auto sample = animator.animator->sample(interpolation);
-            return sample.append_layered_drawables(drawables, movementController_->get().position(),
-                                                   true);
-        });
-    if (!visited)
+    if (auto visited = techAnimators_.try_for_each_net_element(
+            [&](TechAnimator const& animator) -> std::expected<void, StarException> {
+                if (!animator.is_visible())
+                    return {};
+                auto sample = animator.animator->sample(interpolation);
+                return sample.append_layered_drawables(drawables,
+                                                       movementController_->get().position(), true);
+            });
+        !visited)
         return std::unexpected(std::move(visited.error()));
     return drawables;
 }
@@ -479,14 +472,14 @@ std::expected<void, StarException> TechController::append_light_sources(List<Lig
                                                                         float interpolation) const {
     auto firstLight = lights.size();
     auto rollback = make_scope_exit([&] { lights.resize(firstLight); });
-    auto appended = techAnimators_.try_for_each_net_element(
-        [&](TechAnimator const& animator) -> std::expected<void, StarException> {
-            if (!animator.is_visible())
-                return {};
-            auto sample = animator.animator->sample(interpolation);
-            return sample.append_light_sources(lights, movementController_->get().position());
-        });
-    if (!appended)
+    if (auto appended = techAnimators_.try_for_each_net_element(
+            [&](TechAnimator const& animator) -> std::expected<void, StarException> {
+                if (!animator.is_visible())
+                    return {};
+                auto sample = animator.animator->sample(interpolation);
+                return sample.append_light_sources(lights, movementController_->get().position());
+            });
+        !appended)
         return appended;
     rollback.release();
     return {};
@@ -540,9 +533,8 @@ TechController::TechAnimator::create(Root& root, std::optional<String> config) {
         return std::unexpected(std::move(animator.error()));
     result->animationConfig = std::move(config);
     result->animator = std::move(*animator);
-    if (auto added = result->netGroup.add_net_element(*result->animator); !added)
-        return std::unexpected(std::move(added.error()));
-    if (auto added = result->netGroup.add_net_element(result->visible); !added)
+    if (auto added = result->netGroup.add_net_elements({*result->animator, result->visible});
+        !added)
         return std::unexpected(std::move(added.error()));
     return result;
 }
@@ -556,8 +548,7 @@ std::expected<void, StarException>
 TechController::TechAnimator::net_store(DataStream& ds, NetCompatibilityRules rules) const {
     if (!check_with_rules(rules))
         return {};
-    auto written = ds << animationConfig;
-    if (!written)
+    if (auto written = ds << animationConfig; !written)
         return std::unexpected(std::move(written.error()));
     return netGroup.net_store(ds, rules);
 }
@@ -567,8 +558,7 @@ TechController::TechAnimator::net_load(DataStream& ds, NetCompatibilityRules rul
     if (!check_with_rules(rules))
         return {};
     std::optional<String> config;
-    auto read = ds >> config;
-    if (!read)
+    if (auto read = ds >> config; !read)
         return std::unexpected(std::move(read.error()));
     auto created =
         config ? NetworkedAnimator::create(root, *config) : NetworkedAnimator::create(root);
@@ -577,10 +567,8 @@ TechController::TechAnimator::net_load(DataStream& ds, NetCompatibilityRules rul
     netGroup.clear_net_elements();
     animationConfig = std::move(config);
     animator = std::move(*created);
-    if (auto added = netGroup.add_net_element(*animator); !added)
-        return std::unexpected(std::move(added.error()));
-    if (auto added = netGroup.add_net_element(visible); !added)
-        return std::unexpected(std::move(added.error()));
+    if (auto added = netGroup.add_net_elements({*animator, visible}); !added)
+        return added;
     return netGroup.net_load(ds, rules);
 }
 
@@ -752,45 +740,45 @@ std::expected<void, StarException> TechController::initialize_modules_() {
                 return module.scriptComponent.add_callbacks(std::move(name), std::move(*callbacks));
             };
             if (auto result = add("tech", make_tech_callbacks_(module)); !result)
-                return std::unexpected(std::move(result.error()));
+                return result;
             if (auto result = add("config", lua_bindings::make_config_callbacks(
                                                 [&module](String const& name, Json const& def) {
                                                     return module.parameters.query(name, def);
                                                 }));
                 !result)
-                return std::unexpected(std::move(result.error()));
+                return result;
             if (auto result =
                     add("entity", lua_bindings::make_entity_callbacks(parentEntity_->get()));
                 !result)
-                return std::unexpected(std::move(result.error()));
+                return result;
             auto animator = techAnimators_.get_net_element(module.animatorId);
             if (!animator)
                 return std::unexpected(std::move(animator.error()));
             if (auto result = add("animator", lua_bindings::make_networked_animator_callbacks(
                                                   *(*animator)->animator));
                 !result)
-                return std::unexpected(std::move(result.error()));
+                return result;
             if (auto result = add("status", lua_bindings::make_status_controller_callbacks(
                                                 statusController_->get()));
                 !result)
-                return std::unexpected(std::move(result.error()));
+                return result;
             if (auto player = as_ref<Player>(parentEntity_->get())) {
                 if (auto result =
                         add("player", lua_bindings::make_player_callbacks(root_, player->get()));
                     !result)
-                    return std::unexpected(std::move(result.error()));
+                    return result;
             }
             if (auto added =
                     module.scriptComponent.add_actor_movement_callbacks(movementController_->get());
                 !added)
-                return std::unexpected(std::move(added.error()));
+                return added;
             auto world = parentEntity_->get().world();
             if (!world)
                 return std::unexpected(std::move(world.error()));
             if (auto result = recover_lua_script_error(
                     module.scriptComponent.init(world->get(), parentEntity_->get()));
                 !result)
-                return std::unexpected(std::move(result.error()));
+                return result;
         }
         return {};
     }();

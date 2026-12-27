@@ -68,8 +68,7 @@ JoinRequestDialog::JoinRequestDialog(GuiContext& guiContext) : Pane(guiContext),
 std::expected<std::shared_ptr<JoinRequestDialog>, StarException>
 JoinRequestDialog::create(GuiContext& guiContext) {
     auto pane = std::shared_ptr<JoinRequestDialog>(new JoinRequestDialog(guiContext));
-    auto initialized = pane->initialize_pane();
-    if (!initialized)
+    if (auto initialized = pane->initialize_pane(); !initialized)
         return std::unexpected(std::move(initialized.error()));
     return pane;
 }
@@ -97,9 +96,8 @@ std::expected<void, StarException> JoinRequestDialog::display_request(
     auto layout = config->get("paneLayout");
     if (!layout)
         return std::unexpected(std::move(layout.error()));
-    auto constructed = reader.construct(*layout, *this);
-    if (!constructed)
-        return std::unexpected(std::move(constructed.error()));
+    if (auto constructed = reader.construct(*layout, *this); !constructed)
+        return constructed;
     auto message = config->get<String>("joinMessage");
     if (!message)
         return std::unexpected(std::move(message.error()));
@@ -108,19 +106,18 @@ std::expected<void, StarException> JoinRequestDialog::display_request(
         return std::unexpected(std::move(label.error()));
     if (!*label)
         return std::unexpected(GUIBuilderException("Missing join request message label"));
-    auto text =
-        (*label)->set_text(message->replace_tags(StringMap<String>{{"username", userName}}));
-    if (!text)
-        return std::unexpected(std::move(text.error()));
+    if (auto text =
+            (*label)->set_text(message->replace_tags(StringMap<String>{{"username", userName}}));
+        !text)
+        return text;
     return show();
 }
 
 std::expected<void, StarException> JoinRequestDialog::reply_(P2PJoinRequestReply reply) {
     if (!callback_)
         return std::unexpected(StarException("Join request has no reply callback"));
-    auto replied = callback_(reply);
-    if (!replied)
-        return std::unexpected(std::move(replied.error()));
+    if (auto replied = callback_(reply); !replied)
+        return replied;
     confirmed_ = true;
     dismiss();
     return {};

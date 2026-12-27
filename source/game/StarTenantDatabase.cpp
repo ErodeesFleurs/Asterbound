@@ -59,28 +59,27 @@ TenantDatabase::create(ResourceInputs<TenantDatabase> const& inputs, Logger& log
     auto files = assets.scan_extension("tenant");
     if (!files)
         return std::unexpected(std::move(files.error()));
-    auto queued = assets.queue_jsons(files->get());
-    if (!queued)
+    if (auto queued = assets.queue_jsons(files->get()); !queued)
         return std::unexpected(std::move(queued.error()));
     for (auto const& assetFile : files->get()) {
         auto const& file = assetFile.string();
         auto name = assets.json(file).and_then(
             [](Json const& config) { return config.get<String>("name"); });
         if (!name) {
-            auto logged =
-                logger.error_exception(Star::format("Error loading tenant file {}", file),
-                                       ExceptionDiagnostic(
-                                           assets.with_asset_context(std::move(name.error()), file,
-                                                                     "Loading tenant")));
-            if (!logged)
+            if (auto logged =
+                    logger.error_exception(Star::format("Error loading tenant file {}", file),
+                                           ExceptionDiagnostic(
+                                               assets.with_asset_context(std::move(name.error()),
+                                                                         file, "Loading tenant")));
+                !logged)
                 return std::unexpected(std::move(logged.error()));
             continue;
         }
         auto [entry, inserted] = result->paths_.try_emplace(std::move(*name), file);
         if (!inserted) {
-            auto logged =
-                logger.error("Tenant {} defined twice, second time from {}", entry->first, file);
-            if (!logged)
+            if (auto logged = logger.error("Tenant {} defined twice, second time from {}",
+                                           entry->first, file);
+                !logged)
                 return std::unexpected(std::move(logged.error()));
         }
     }

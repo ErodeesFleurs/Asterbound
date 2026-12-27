@@ -369,10 +369,10 @@ WorldServer::weather_for_domain_(std::optional<String> const& domain) const {
 
 std::expected<std::shared_ptr<ServerWeather>, StarException>
 WorldServer::weather_at_(Vec2F const& position) const {
-    auto result4 = worldState_.worldTemplate->weather_layer_at(Vec2I::floor(position));
-    if (!result4)
-        return std::unexpected(std::move(result4.error()));
-    if (auto layer = std::move(*result4))
+    auto weatherLayer = worldState_.worldTemplate->weather_layer_at(Vec2I::floor(position));
+    if (!weatherLayer)
+        return std::unexpected(std::move(weatherLayer.error()));
+    if (auto layer = std::move(*weatherLayer))
         return weather_for_domain_(layer->get().domain);
     return emptyWeather_;
 }
@@ -390,24 +390,23 @@ void WorldServer::set_pause(bool pause) {
 
 std::expected<void, StarException> WorldServer::init_lua(UniverseServer& universe) {
     auto binding = services().content.pin();
-    auto result5 = lua_bindings::make_universe_server_callbacks(this->root(), universe);
-    if (!result5)
-        return std::unexpected(std::move(result5.error()));
-    scripts_.callbacks["universe"] = std::move(*result5);
-    auto result6 = lua_bindings::make_celestial_callbacks(this->root(), universe);
-    if (!result6)
-        return std::unexpected(std::move(result6.error()));
-    scripts_.callbacks["celestial"] = std::move(*result6);
+    auto universeCallbacks = lua_bindings::make_universe_server_callbacks(this->root(), universe);
+    if (!universeCallbacks)
+        return std::unexpected(std::move(universeCallbacks.error()));
+    scripts_.callbacks["universe"] = std::move(*universeCallbacks);
+    auto celestialCallbacks = lua_bindings::make_celestial_callbacks(this->root(), universe);
+    if (!celestialCallbacks)
+        return std::unexpected(std::move(celestialCallbacks.error()));
+    scripts_.callbacks["celestial"] = std::move(*celestialCallbacks);
     scripts_.lua->add_callbacks("universe", scripts_.callbacks["universe"]);
     scripts_.lua->add_callbacks("celestial", scripts_.callbacks["celestial"]);
-    auto result7 = binding.snapshot().get<Assets>();
-    if (!result7)
-        return std::unexpected(std::move(result7.error()));
-    auto assets = std::move(*result7);
-    auto result8 = assets->json("/worldserver.config:scriptContexts");
-    if (!result8)
-        return std::unexpected(std::move(result8.error()));
-    auto contexts = result8->iterate_object();
+    auto assetsResult = binding.snapshot().get<Assets>();
+    if (!assetsResult)
+        return std::unexpected(std::move(assetsResult.error()));
+    auto scriptContextsResult = (*assetsResult)->json("/worldserver.config:scriptContexts");
+    if (!scriptContextsResult)
+        return std::unexpected(std::move(scriptContextsResult.error()));
+    auto contexts = scriptContextsResult->iterate_object();
     if (!contexts)
         return std::unexpected(std::move(contexts.error()));
     for (auto const& [name, scripts] : *contexts) {
@@ -416,12 +415,11 @@ std::expected<void, StarException> WorldServer::init_lua(UniverseServer& univers
         if (!paths)
             return std::unexpected(std::move(paths.error()));
         if (auto set = scriptComponent->set_scripts(std::move(*paths)); !set)
-            return std::unexpected(std::move(set.error()));
+            return set;
 
         scripts_.contexts.set(name, scriptComponent);
-        auto result13 = recover_lua_script_error(scriptComponent->init(*this));
-        if (!result13)
-            return std::unexpected(std::move(result13.error()));
+        if (auto invoked = recover_lua_script_error(scriptComponent->init(*this)); !invoked)
+            return invoked;
     }
     return {};
 }
@@ -438,31 +436,31 @@ WorldServer::set_central_structure(WorldStructure centralStructure) {
     Vec2F const playerStart = Vec2F(spawn->get()) + Vec2F(0, 1);
 
     if (auto removed = remove_central_structure(); !removed)
-        return std::unexpected(std::move(removed.error()));
+        return removed;
 
     metadata_.centralStructure = std::move(centralStructure);
     metadata_.playerStart = playerStart;
     metadata_.adjustPlayerStart = false;
 
-    auto result16 = binding.snapshot().get<MaterialDatabase>();
-    if (!result16)
-        return std::unexpected(std::move(result16.error()));
-    auto materialDatabase = std::move(*result16);
+    auto materialDatabaseResult = binding.snapshot().get<MaterialDatabase>();
+    if (!materialDatabaseResult)
+        return std::unexpected(std::move(materialDatabaseResult.error()));
+    auto materialDatabase = std::move(*materialDatabaseResult);
     for (auto const& foregroundBlock : metadata_.centralStructure.foreground_blocks()) {
-        auto result17 = generate_region(RectI::with_size(foregroundBlock.position, {1, 1}));
-        if (!result17)
-            return std::unexpected(std::move(result17.error()));
+        if (auto generated = generate_region(RectI::with_size(foregroundBlock.position, {1, 1}));
+            !generated)
+            return generated;
         if (auto tile = worldState_.tiles->modify_tile(foregroundBlock.position)) {
             if (tile->get().foreground == EMPTY_MATERIAL_ID) {
                 tile->get().foreground = foregroundBlock.materialId;
                 tile->get().foregroundColorVariant = foregroundBlock.materialColor;
                 tile->get().foregroundHueShift = foregroundBlock.materialHue;
                 tile->get().foregroundMod = foregroundBlock.materialMod;
-                auto result18 =
+                auto collisionKind =
                     materialDatabase->material_collision_kind(foregroundBlock.materialId);
-                if (!result18)
-                    return std::unexpected(std::move(result18.error()));
-                if (tile->get().update_collision(*result18))
+                if (!collisionKind)
+                    return std::unexpected(std::move(collisionKind.error()));
+                if (tile->get().update_collision(*collisionKind))
                     world_impl::invalidate_collision_cache(*worldState_.tiles,
                                                            RectI::with_size(foregroundBlock
                                                                                 .position,
@@ -473,9 +471,9 @@ WorldServer::set_central_structure(WorldStructure centralStructure) {
     }
 
     for (auto const& backgroundBlock : metadata_.centralStructure.background_blocks()) {
-        auto result21 = generate_region(RectI::with_size(backgroundBlock.position, {1, 1}));
-        if (!result21)
-            return std::unexpected(std::move(result21.error()));
+        if (auto generated = generate_region(RectI::with_size(backgroundBlock.position, {1, 1}));
+            !generated)
+            return generated;
         if (auto tile = worldState_.tiles->modify_tile(backgroundBlock.position)) {
             if (tile->get().background == EMPTY_MATERIAL_ID) {
                 tile->get().background = backgroundBlock.materialId;
@@ -487,26 +485,25 @@ WorldServer::set_central_structure(WorldStructure centralStructure) {
         }
     }
 
-    auto result23 = binding.snapshot().get<ObjectDatabase>();
-    if (!result23)
-        return std::unexpected(std::move(result23.error()));
-    auto objectDatabase = std::move(*result23);
+    auto objectDatabaseResult = binding.snapshot().get<ObjectDatabase>();
+    if (!objectDatabaseResult)
+        return std::unexpected(std::move(objectDatabaseResult.error()));
+    auto objectDatabase = std::move(*objectDatabaseResult);
     // Object initialization can run Lua, but neither placement nor its callbacks
     // can replace the central structure; only the universe's ship setup does.
     for (auto const& structureObject : metadata_.centralStructure.objects()) {
-        auto result24 = generate_region(RectI::with_size(structureObject.position, {1, 1}));
-        if (!result24)
-            return std::unexpected(std::move(result24.error()));
-        auto result25 = objectDatabase->create_for_placement(*this, structureObject.name,
-                                                             structureObject.position,
-                                                             structureObject.direction,
-                                                             structureObject.parameters);
-        if (!result25)
-            return std::unexpected(std::move(result25.error()));
-        if (auto object = std::move(*result25)) {
-            auto result26 = add_entity(object);
-            if (!result26)
-                return std::unexpected(std::move(result26.error()));
+        if (auto generated = generate_region(RectI::with_size(structureObject.position, {1, 1}));
+            !generated)
+            return generated;
+        auto placedObject = objectDatabase->create_for_placement(*this, structureObject.name,
+                                                                 structureObject.position,
+                                                                 structureObject.direction,
+                                                                 structureObject.parameters);
+        if (!placedObject)
+            return std::unexpected(std::move(placedObject.error()));
+        if (auto object = std::move(*placedObject)) {
+            if (auto added = add_entity(object); !added)
+                return added;
         }
     }
 
@@ -533,25 +530,26 @@ std::expected<void, StarException> WorldServer::remove_central_structure() {
     auto binding = services().content.pin();
     for (auto const& structureObject : metadata_.centralStructure.objects()) {
         if (!structureObject.residual) {
-            auto result28 = generate_region(RectI::with_size(structureObject.position, {1, 1}));
-            if (!result28)
-                return std::unexpected(std::move(result28.error()));
-            auto result29 = at_tile<Object>(structureObject.position);
-            if (!result29)
-                return std::unexpected(std::move(result29.error()));
-            for (auto const& objectEntity : std::move(*result29)) {
-                bool condition31 =
+            if (auto generated =
+                    generate_region(RectI::with_size(structureObject.position, {1, 1}));
+                !generated)
+                return generated;
+            auto objects = at_tile<Object>(structureObject.position);
+            if (!objects)
+                return std::unexpected(std::move(objects.error()));
+            for (auto const& objectEntity : std::move(*objects)) {
+                bool matchesStructure =
                     static_cast<bool>(objectEntity->tile_position() == structureObject.position);
-                if (condition31) {
-                    auto result30 = objectEntity->name();
-                    if (!result30)
-                        return std::unexpected(std::move(result30.error()));
-                    condition31 = static_cast<bool>(std::move(*result30) == structureObject.name);
+                if (matchesStructure) {
+                    auto objectName = objectEntity->name();
+                    if (!objectName)
+                        return std::unexpected(std::move(objectName.error()));
+                    matchesStructure =
+                        static_cast<bool>(std::move(*objectName) == structureObject.name);
                 }
-                if (condition31) {
-                    auto result32 = remove_entity(objectEntity->entity_id(), false);
-                    if (!result32)
-                        return std::unexpected(std::move(result32.error()));
+                if (matchesStructure) {
+                    if (auto removed = remove_entity(objectEntity->entity_id(), false); !removed)
+                        return removed;
                 }
             }
         }
@@ -559,9 +557,10 @@ std::expected<void, StarException> WorldServer::remove_central_structure() {
 
     for (auto const& backgroundBlock : metadata_.centralStructure.background_blocks()) {
         if (!backgroundBlock.residual) {
-            auto result33 = generate_region(RectI::with_size(backgroundBlock.position, {1, 1}));
-            if (!result33)
-                return std::unexpected(std::move(result33.error()));
+            if (auto generated =
+                    generate_region(RectI::with_size(backgroundBlock.position, {1, 1}));
+                !generated)
+                return generated;
             if (auto tile = worldState_.tiles->modify_tile(backgroundBlock.position)) {
                 if (tile->get().background == backgroundBlock.materialId) {
                     tile->get().background = EMPTY_MATERIAL_ID;
@@ -574,9 +573,10 @@ std::expected<void, StarException> WorldServer::remove_central_structure() {
 
     for (auto const& foregroundBlock : metadata_.centralStructure.foreground_blocks()) {
         if (!foregroundBlock.residual) {
-            auto result35 = generate_region(RectI::with_size(foregroundBlock.position, {1, 1}));
-            if (!result35)
-                return std::unexpected(std::move(result35.error()));
+            if (auto generated =
+                    generate_region(RectI::with_size(foregroundBlock.position, {1, 1}));
+                !generated)
+                return generated;
             if (auto tile = worldState_.tiles->modify_tile(foregroundBlock.position)) {
                 if (tile->get().foreground == foregroundBlock.materialId) {
                     tile->get().foreground = EMPTY_MATERIAL_ID;
@@ -597,11 +597,12 @@ std::expected<void, StarException> WorldServer::remove_central_structure() {
 std::expected<bool, StarException>
 WorldServer::spawn_target_valid(SpawnTarget const& spawnTarget) const {
     if (std::holds_alternative<SpawnTargetUniqueEntity>(spawnTarget)) {
-        auto result38 = persistence_.storage->load_unique_entity(
+        auto uniqueTarget = persistence_.storage->load_unique_entity(
             std::get<SpawnTargetUniqueEntity>(spawnTarget));
-        if (!result38)
-            return std::unexpected(std::move(result38.error()));
-        return static_cast<bool>(worldState_.entities->get<WarpTargetEntity>(std::move(*result38)));
+        if (!uniqueTarget)
+            return std::unexpected(std::move(uniqueTarget.error()));
+        return static_cast<bool>(
+            worldState_.entities->get<WarpTargetEntity>(std::move(*uniqueTarget)));
     }
     return true;
 }
@@ -628,40 +629,39 @@ WorldServer::add_client_(ConnectionId clientId, SpawnTarget const& spawnTarget, 
         playerStart = std::get<SpawnTargetPosition>(spawnTarget);
     } else if (std::holds_alternative<SpawnTargetX>(spawnTarget)) {
         auto targetX = std::get<SpawnTargetX>(spawnTarget).value;
-        auto result39 = find_player_space_start_(targetX);
-        if (!result39)
-            return std::unexpected(std::move(result39.error()));
-        playerStart = std::move(*result39);
+        auto spaceStart = find_player_space_start_(targetX);
+        if (!spaceStart)
+            return std::unexpected(std::move(spaceStart.error()));
+        playerStart = std::move(*spaceStart);
     } else if (std::holds_alternative<SpawnTargetUniqueEntity>(spawnTarget)) {
-        auto result40 = persistence_.storage->load_unique_entity(
+        auto uniqueTarget = persistence_.storage->load_unique_entity(
             std::get<SpawnTargetUniqueEntity>(spawnTarget));
-        if (!result40)
-            return std::unexpected(std::move(result40.error()));
-        if (auto target = worldState_.entities->get<WarpTargetEntity>(std::move(*result40))) {
-            auto result41 = target->foot_position();
-            if (!result41)
-                return std::unexpected(std::move(result41.error()));
-            playerStart = target->position() + std::move(*result41);
+        if (!uniqueTarget)
+            return std::unexpected(std::move(uniqueTarget.error()));
+        if (auto target = worldState_.entities->get<WarpTargetEntity>(std::move(*uniqueTarget))) {
+            auto footPosition = target->foot_position();
+            if (!footPosition)
+                return std::unexpected(std::move(footPosition.error()));
+            playerStart = target->position() + std::move(*footPosition);
         } else {
             return false;
         }
     } else {
         playerStart = metadata_.playerStart;
         if (metadata_.adjustPlayerStart) {
-            auto result42 = find_player_start_(metadata_.playerStart);
-            if (!result42)
-                return std::unexpected(std::move(result42.error()));
-            metadata_.playerStart = std::move(*result42);
+            auto spawnPoint = find_player_start_(metadata_.playerStart);
+            if (!spawnPoint)
+                return std::unexpected(std::move(spawnPoint.error()));
+            metadata_.playerStart = std::move(*spawnPoint);
             playerStart = metadata_.playerStart;
         }
     }
-    auto result43 = serverConfig_.get<std::int64_t>("playerStartInitialGenRadius");
-    if (!result43)
-        return std::unexpected(std::move(result43.error()));
-    RectF spawnRegion = RectF(playerStart, playerStart).padded(std::move(*result43));
-    auto result44 = generate_region(RectI::integral(spawnRegion));
-    if (!result44)
-        return std::unexpected(std::move(result44.error()));
+    auto generationRadius = serverConfig_.get<std::int64_t>("playerStartInitialGenRadius");
+    if (!generationRadius)
+        return std::unexpected(std::move(generationRadius.error()));
+    RectF spawnRegion = RectF(playerStart, playerStart).padded(std::move(*generationRadius));
+    if (auto generated = generate_region(RectI::integral(spawnRegion)); !generated)
+        return std::unexpected(std::move(generated.error()));
     if (auto result = spawner_->activate_empty_region(spawnRegion); !result)
         return std::unexpected(std::move(result.error()));
 
@@ -673,27 +673,27 @@ std::expected<List<std::shared_ptr<Packet>>, StarException>
 WorldServer::remove_client(ConnectionId clientId) {
     OperationScope departure(*this, {});
     auto binding = services().content.pin();
-    auto result63 = replication_.clients.get(clientId);
-    if (!result63)
-        return std::unexpected(std::move(result63.error()));
-    auto info = result63->get();
+    auto clientEntry = replication_.clients.get(clientId);
+    if (!clientEntry)
+        return std::unexpected(std::move(clientEntry.error()));
+    auto info = clientEntry->get();
 
     for (auto&& p : scripts_.contexts) {
-        auto result64 = recover_lua_script_error(p.second->invoke("removeClient", clientId));
-        if (!result64)
-            return std::unexpected(std::move(result64.error()));
+        auto invoked = recover_lua_script_error(p.second->invoke("removeClient", clientId));
+        if (!invoked)
+            return std::unexpected(std::move(invoked.error()));
         if (info->detached)
             return List<std::shared_ptr<Packet>>{};
     }
 
     // An uninit hook can retire another registration or replace the admission.
-    auto removed = worldState_.entities->for_each_live(
-        [&](EntityHandle handle, auto const&) -> std::expected<void, StarException> {
-            if (info->detached || connection_for_entity(handle.id) != clientId)
-                return {};
-            return commit_removal_(handle, false);
-        });
-    if (!removed)
+    if (auto removed = worldState_.entities->for_each_live(
+            [&](EntityHandle handle, auto const&) -> std::expected<void, StarException> {
+                if (info->detached || connection_for_entity(handle.id) != clientId)
+                    return {};
+                return commit_removal_(handle, false);
+            });
+        !removed)
         return std::unexpected(std::move(removed.error()));
     if (info->detached)
         return List<std::shared_ptr<Packet>>{};
@@ -816,10 +816,10 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
         failure = kind;
         return std::unexpected(std::move(error));
     };
-    auto result66 = replication_.clients.get(clientId);
-    if (!result66)
-        return std::unexpected(std::move(result66.error()));
-    std::shared_ptr<WorldReplication::ClientInfo> clientInfo = result66->get();
+    auto clientEntry = replication_.clients.get(clientId);
+    if (!clientEntry)
+        return std::unexpected(std::move(clientEntry.error()));
+    std::shared_ptr<WorldReplication::ClientInfo> clientInfo = clientEntry->get();
     if (clientInfo->invalidPlayer)
         return fail(PacketFailure::Peer, WorldServerException("Player replica was retired"));
     auto& root = this->root();
@@ -881,12 +881,10 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
                     accepted.insert(accepted.end(), edits.begin(), it);
                 rejected.push_back(*it);
                 if (logRejected) {
-                    auto logged =
-                        services()
-                            .logger
-                            .warn("WorldServer: dropped tile mod with invalid id from client {}",
-                                  clientId);
-                    if (!logged)
+                    if (auto logged = services().logger.warn("WorldServer: dropped tile mod with "
+                                                             "invalid id from client {}",
+                                                             clientId);
+                        !logged)
                         return logged;
                 }
             }
@@ -952,13 +950,13 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
                     return materials->is_valid_mod_id(mod->mod);
                 return true;
             };
-            auto applied = submitTileEdits(
-                mtpacket->modifications, validId,
-                [&](auto const& edits) {
-                    return apply_tile_modifications(edits, mtpacket->allowEntityOverlap);
-                },
-                true);
-            if (!applied)
+            if (auto applied = submitTileEdits(
+                    mtpacket->modifications, validId,
+                    [&](auto const& edits) {
+                        return apply_tile_modifications(edits, mtpacket->allowEntityOverlap);
+                    },
+                    true);
+                !applied)
                 return applied;
         } else if (auto rtpacket = as<ReplaceTileListPacket>(packet)) {
             if (auto loaded = acquire(materials); !loaded)
@@ -967,36 +965,36 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
                 auto material = std::get_if<PlaceMaterial>(&edit);
                 return !material || materials->is_valid_material_id(material->material);
             };
-            auto applied = submitTileEdits(
-                rtpacket->modifications, validId,
-                [&](auto const& edits) {
-                    return replace_tiles(edits, rtpacket->tileDamage, rtpacket->applyDamage);
-                },
-                false);
-            if (!applied)
+            if (auto applied = submitTileEdits(
+                    rtpacket->modifications, validId,
+                    [&](auto const& edits) {
+                        return replace_tiles(edits, rtpacket->tileDamage, rtpacket->applyDamage);
+                    },
+                    false);
+                !applied)
                 return applied;
         } else if (auto dtgpacket = as<DamageTileGroupPacket>(packet)) {
-            auto result78 =
+            auto applied =
                 damage_tiles(dtgpacket->tilePositions, dtgpacket->layer, dtgpacket->sourcePosition,
                              dtgpacket->tileDamage, dtgpacket->sourceEntity);
-            if (!result78)
-                return std::unexpected(std::move(result78.error()));
+            if (!applied)
+                return std::unexpected(std::move(applied.error()));
         } else if (auto clpacket = as<CollectLiquidPacket>(packet)) {
             if (auto loaded = acquire(liquids); !loaded)
                 return loaded;
             if (!liquids->is_valid_liquid_id(clpacket->liquidId)) {
-                auto result80 =
-                    services().logger.warn("WorldServer: dropped CollectLiquid with invalid "
-                                           "liquid id {} from client {}",
-                                           clpacket->liquidId, clientId);
-                if (!result80)
-                    return std::unexpected(std::move(result80.error()));
+                if (auto logged =
+                        services().logger.warn("WorldServer: dropped CollectLiquid with invalid "
+                                               "liquid id {} from client {}",
+                                               clpacket->liquidId, clientId);
+                    !logged)
+                    return logged;
                 continue;
             }
-            auto result81 = collect_liquid(clpacket->tilePositions, clpacket->liquidId);
-            if (!result81)
-                return std::unexpected(std::move(result81.error()));
-            if (auto item = std::move(*result81))
+            auto collectedLiquid = collect_liquid(clpacket->tilePositions, clpacket->liquidId);
+            if (!collectedLiquid)
+                return std::unexpected(std::move(collectedLiquid.error()));
+            if (auto item = std::move(*collectedLiquid))
                 clientInfo->outgoingPackets.push_back(std::make_shared<GiveItemPacket>(item));
         } else if (spawn) {
             // A spawn carries no proof of item consumption. Never turn an
@@ -1004,7 +1002,7 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
             if (deniedPlacement(spawn->entityType))
                 continue;
             if (auto acquired = acquire(entityFactory); !acquired)
-                return std::unexpected(std::move(acquired.error()));
+                return acquired;
             auto acceptEntity = [&, &world = *this]() -> std::expected<void, StarException> {
                 auto const rules = clientInfo->clientState->net_compatibility_rules();
                 EntityDiagnosticBinding binding{std::ref(world), NULL_ENTITY_ID,
@@ -1052,9 +1050,9 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
                 return std::unexpected(
                     WorldServerException("Hit request has no owning connection"));
             if (*owner == SERVER_CONNECTION_ID) {
-                auto result86 = damageManager_->push_remote_hit_request(hit->remoteHitRequest);
-                if (!result86)
-                    return std::unexpected(std::move(result86.error()));
+                if (auto submitted = damageManager_->push_remote_hit_request(hit->remoteHitRequest);
+                    !submitted)
+                    return submitted;
             } else {
                 auto destination = replication_.clients.get(*owner);
                 if (!destination)
@@ -1071,10 +1069,10 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
                 return std::unexpected(
                     WorldServerException("Damage request has no owning connection"));
             if (*owner == SERVER_CONNECTION_ID) {
-                auto result87 =
-                    damageManager_->push_remote_damage_request(damage->remoteDamageRequest);
-                if (!result87)
-                    return std::unexpected(std::move(result87.error()));
+                if (auto submitted =
+                        damageManager_->push_remote_damage_request(damage->remoteDamageRequest);
+                    !submitted)
+                    return submitted;
             } else {
                 auto destination = replication_.clients.get(*owner);
                 if (!destination)
@@ -1083,10 +1081,10 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
                     std::make_shared<DamageRequestPacket>(damage->remoteDamageRequest));
             }
         } else if (auto damage = as<DamageNotificationPacket>(packet)) {
-            auto result88 =
-                damageManager_->push_remote_damage_notification(damage->remoteDamageNotification);
-            if (!result88)
-                return std::unexpected(std::move(result88.error()));
+            if (auto submitted = damageManager_->push_remote_damage_notification(
+                    damage->remoteDamageNotification);
+                !submitted)
+                return submitted;
             for (auto const& pair : replication_.clients) {
                 if (pair.first != clientId &&
                     pair.second->needs_damage_notification(damage->remoteDamageNotification))
@@ -1100,18 +1098,18 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
                 return std::unexpected(
                     WorldServerException("Interaction target has no owning connection"));
             if (*targetOwner == SERVER_CONNECTION_ID) {
-                auto result89 = interact(entityInteract->interactRequest);
-                if (!result89)
-                    return std::unexpected(std::move(result89.error()));
-                auto result90 = std::move(*result89).result();
-                if (!result90)
-                    return std::unexpected(std::move(result90.error()));
-                auto interactResult = std::move(*result90);
-                auto result91 = take_optional(interactResult);
-                if (!result91)
-                    return std::unexpected(std::move(result91.error()));
+                auto interaction = interact(entityInteract->interactRequest);
+                if (!interaction)
+                    return std::unexpected(std::move(interaction.error()));
+                auto reply = std::move(*interaction).result();
+                if (!reply)
+                    return std::unexpected(std::move(reply.error()));
+                auto interactResult = std::move(*reply);
+                auto action = take_optional(interactResult);
+                if (!action)
+                    return std::unexpected(std::move(action.error()));
                 clientInfo->outgoingPackets.push_back(
-                    std::make_shared<EntityInteractResultPacket>(std::move(*result91),
+                    std::make_shared<EntityInteractResultPacket>(std::move(*action),
                                                                  entityInteract->requestId,
                                                                  entityInteract->interactRequest
                                                                      .sourceId));
@@ -1125,10 +1123,10 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
                                                                          .sourceId));
                     continue;
                 }
-                auto result92 = replication_.clients.get(*targetOwner);
-                if (!result92)
-                    return std::unexpected(std::move(result92.error()));
-                auto const& forwardClientInfo = result92->get();
+                auto targetClient = replication_.clients.get(*targetOwner);
+                if (!targetClient)
+                    return std::unexpected(std::move(targetClient.error()));
+                auto const& forwardClientInfo = targetClient->get();
                 forwardClientInfo->outgoingPackets.push_back(entityInteract);
             }
         } else if (auto interactResult = as<EntityInteractResultPacket>(packet)) {
@@ -1136,10 +1134,10 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
             if (!sourceOwner)
                 return std::unexpected(
                     WorldServerException("Interaction source has no owning connection"));
-            auto result93 = replication_.clients.get(*sourceOwner);
-            if (!result93)
-                return std::unexpected(std::move(result93.error()));
-            auto const& forwardClientInfo = result93->get();
+            auto sourceClient = replication_.clients.get(*sourceOwner);
+            if (!sourceClient)
+                return std::unexpected(std::move(sourceClient.error()));
+            auto const& forwardClientInfo = sourceClient->get();
             forwardClientInfo->outgoingPackets.push_back(interactResult);
         } else if (entityCreate) {
             if (deniedPlacement(entityCreate->entityType))
@@ -1187,7 +1185,7 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
                         continue;
                 }
                 if (auto acquired = acquire(entityFactory); !acquired)
-                    return std::unexpected(std::move(acquired.error()));
+                    return acquired;
                 auto previous = worldState_.entities->entity(entityCreate->entityId);
                 if (previous && deniedPlacement(previous->entity_type()))
                     continue;
@@ -1271,20 +1269,22 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
             auto const& deltas = entityUpdateSet->deltas;
             bool const canBuild = has_world_permission(WorldPermissionType::Build);
             ByteArray const emptyDelta;
-            auto applied = worldState_.entities->for_each_live(
-                [&](EntityHandle handle, auto const& entity) -> std::expected<void, StarException> {
-                    if (clientInfo->detached || connection_for_entity(handle.id) != clientId ||
-                        !entity->is_slave() || (!canBuild && as_ref<TileEntity>(*entity)))
+            if (auto applied = worldState_.entities->for_each_live(
+                    [&](EntityHandle handle,
+                        auto const& entity) -> std::expected<void, StarException> {
+                        if (clientInfo->detached || connection_for_entity(handle.id) != clientId ||
+                            !entity->is_slave() || (!canBuild && as_ref<TileEntity>(*entity)))
+                            return {};
+                        auto const delta = deltas.find_ref(handle.id);
+                        auto state = entity->read_net_state(delta ? delta->get() : emptyDelta,
+                                                            interpolationLeadTime, rules);
+                        if (!state)
+                            return discardState(handle, *entity, std::move(state.error()),
+                                                "readNetState");
                         return {};
-                    auto const delta = deltas.find_ref(handle.id);
-                    auto state = entity->read_net_state(delta ? delta->get() : emptyDelta,
-                                                        interpolationLeadTime, rules);
-                    if (!state)
-                        return discardState(handle, *entity, std::move(state.error()), "readNetState");
-                    return {};
-                });
-            if (!applied)
-                return std::unexpected(std::move(applied.error()));
+                    });
+                !applied)
+                return applied;
             clientInfo->pendingForward = true;
         } else if (auto entityDestroy = as<EntityDestroyPacket>(packet)) {
             if (auto entity = worldState_.entities->entity(entityDestroy->entityId)) {
@@ -1294,14 +1294,15 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
                     !entity->is_slave() || deniedPlacement(entity->entity_type()))
                     continue;
                 auto handle = worldState_.entities->handle(entityDestroy->entityId);
-                auto result103 =
+                auto finalState =
                     entity
                         ->read_net_state(entityDestroy->finalNetState,
                                          clientInfo->interpolationTracker.interpolation_lead_time(),
                                          clientInfo->clientState->net_compatibility_rules());
-                if (!result103) {
-                    if (auto dropped = discardState(handle, *entity, std::move(result103.error()),
-                                                    "finalNetState"); !dropped)
+                if (!finalState) {
+                    if (auto dropped = discardState(handle, *entity, std::move(finalState.error()),
+                                                    "finalNetState");
+                        !dropped)
                         return dropped;
                     continue;
                 }
@@ -1319,36 +1320,30 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
         } else if (auto disconnectWires = as<DisconnectAllWiresPacket>(packet)) {
             if (!has_world_permission(WorldPermissionType::Build))
                 continue;
-            auto result106 = at_tile<WireEntity>(disconnectWires->entityPosition);
-            if (!result106)
-                return std::unexpected(std::move(result106.error()));
-            for (auto const& wireEntity : std::move(*result106)) {
-                auto result107 = wireEntity->connections_for_node(disconnectWires->wireNode);
-                if (!result107)
-                    return std::unexpected(std::move(result107.error()));
-                for (auto connection : std::move(*result107)) {
-                    auto result108 =
-                        wireEntity->remove_node_connection(disconnectWires->wireNode, connection);
-                    if (!result108)
-                        return std::unexpected(std::move(result108.error()));
-                    auto result109 = at_tile<WireEntity>(connection.entityLocation);
-                    if (!result109)
-                        return std::unexpected(std::move(result109.error()));
-                    for (auto const& connectedEntity : std::move(*result109)) {
-                        auto result110 =
-                            connectedEntity
-                                ->remove_node_connection({.direction = other_wire_direction(
-                                                              disconnectWires->wireNode.direction),
-                                                          .nodeIndex = connection.nodeIndex},
-                                                         WireConnection{.entityLocation =
-                                                                            disconnectWires
-                                                                                ->entityPosition,
-                                                                        .nodeIndex =
-                                                                            disconnectWires
-                                                                                ->wireNode
-                                                                                .nodeIndex});
-                        if (!result110)
-                            return std::unexpected(std::move(result110.error()));
+            auto wireEntities = at_tile<WireEntity>(disconnectWires->entityPosition);
+            if (!wireEntities)
+                return std::unexpected(std::move(wireEntities.error()));
+            for (auto const& wireEntity : std::move(*wireEntities)) {
+                auto connections = wireEntity->connections_for_node(disconnectWires->wireNode);
+                if (!connections)
+                    return std::unexpected(std::move(connections.error()));
+                for (auto connection : std::move(*connections)) {
+                    if (auto removed = wireEntity->remove_node_connection(disconnectWires->wireNode,
+                                                                          connection);
+                        !removed)
+                        return removed;
+                    auto neighbors = at_tile<WireEntity>(connection.entityLocation);
+                    if (!neighbors)
+                        return std::unexpected(std::move(neighbors.error()));
+                    for (auto const& connectedEntity : std::move(*neighbors)) {
+                        if (auto removed = connectedEntity->remove_node_connection(
+                                {.direction =
+                                     other_wire_direction(disconnectWires->wireNode.direction),
+                                 .nodeIndex = connection.nodeIndex},
+                                WireConnection{.entityLocation = disconnectWires->entityPosition,
+                                               .nodeIndex = disconnectWires->wireNode.nodeIndex});
+                            !removed)
+                            return removed;
                     }
                 }
             }
@@ -1360,13 +1355,13 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
                 !connected)
                 return connected;
         } else if (auto findUniqueEntity = as<FindUniqueEntityPacket>(packet)) {
-            auto result115 =
+            auto location =
                 persistence_.storage->find_unique_entity(findUniqueEntity->uniqueEntityId);
-            if (!result115)
-                return std::unexpected(std::move(result115.error()));
+            if (!location)
+                return std::unexpected(std::move(location.error()));
             clientInfo->outgoingPackets.push_back(
                 std::make_shared<FindUniqueEntityResponsePacket>(findUniqueEntity->uniqueEntityId,
-                                                                 std::move(*result115)));
+                                                                 std::move(*location)));
         } else if (auto entityMessagePacket = as<EntityMessagePacket>(packet)) {
             auto rejectMessage = [&](String const& reason) -> std::expected<void, StarException> {
                 auto logged =
@@ -1389,9 +1384,8 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
                 if (!checked)
                     return fail(PacketFailure::World, std::move(checked.error()));
                 if (*checked) {
-                    auto rejected = rejectMessage(**checked);
-                    if (!rejected)
-                        return std::unexpected(std::move(rejected.error()));
+                    if (auto rejected = rejectMessage(**checked); !rejected)
+                        return rejected;
                     continue;
                 }
             } else if (entityMessagePacket->message == "warp" &&
@@ -1406,18 +1400,18 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
                     if (warpAction)
                         valid = true;
                     else {
-                        auto result133 =
-                            rejectMessage(Star::format("invalid warp action '{}': {}", *warpString,
-                                                       warpAction.error().what()));
-                        if (!result133)
-                            return std::unexpected(std::move(result133.error()));
+                        if (auto result =
+                                rejectMessage(Star::format("invalid warp action '{}': {}",
+                                                           *warpString, warpAction.error().what()));
+                            !result)
+                            return result;
                     }
                 } else {
-                    auto result134 =
-                        rejectMessage(Star::format("non-string warp argument of type {}",
-                                                   static_cast<int>(warpArg.type())));
-                    if (!result134)
-                        return std::unexpected(std::move(result134.error()));
+                    if (auto result =
+                            rejectMessage(Star::format("non-string warp argument of type {}",
+                                                       static_cast<int>(warpArg.type())));
+                        !result)
+                        return result;
                 }
                 if (!valid)
                     messageRejected = true;
@@ -1428,10 +1422,10 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
                 auto validated =
                     radioDatabase->validate_radio_message(entityMessagePacket->args[0]);
                 if (!validated) {
-                    auto rejected = rejectMessage(
-                        Star::format("invalid radio message: {}", validated.error().what()));
-                    if (!rejected)
-                        return std::unexpected(std::move(rejected.error()));
+                    if (auto rejected = rejectMessage(
+                            Star::format("invalid radio message: {}", validated.error().what()));
+                        !rejected)
+                        return rejected;
                     continue;
                 }
             }
@@ -1582,27 +1576,28 @@ WorldServer::handle_incoming_packets(ConnectionId clientId,
             if (!clientInfo->admin || !has_world_permission(WorldPermissionType::Build))
                 continue;
 
-            auto result143 = WorldTemplate::create(this->root(), updateWorldTemplate->templateData);
-            if (!result143)
-                return std::unexpected(std::move(result143.error()));
-            auto newWorldTemplate = std::move(*result143);
-            auto result144 = set_template(newWorldTemplate);
-            if (!result144)
-                return std::unexpected(std::move(result144.error()));
+            auto templateUpdate =
+                WorldTemplate::create(this->root(), updateWorldTemplate->templateData);
+            if (!templateUpdate)
+                return std::unexpected(std::move(templateUpdate.error()));
+            auto newWorldTemplate = std::move(*templateUpdate);
+            if (auto configured = set_template(newWorldTemplate); !configured)
+                return configured;
             // setTemplate re-adds all clients currently, update clientInfo
-            auto result145 = replication_.clients.get(clientId);
-            if (!result145)
-                return std::unexpected(std::move(result145.error()));
-            clientInfo = result145->get();
+            auto clientEntryResult = replication_.clients.get(clientId);
+            if (!clientEntryResult)
+                return std::unexpected(std::move(clientEntryResult.error()));
+            clientInfo = clientEntryResult->get();
         } else {
             auto typeName = packet_type_name(packet->type());
             if (!typeName)
                 return std::unexpected(std::move(typeName.error()));
-            auto result147 =
-                services().logger.warn("UniverseServer: Dropping unexpected {} packet from client",
-                                       *typeName);
-            if (!result147)
-                return std::unexpected(std::move(result147.error()));
+            if (auto logged =
+                    services()
+                        .logger.warn("UniverseServer: Dropping unexpected {} packet from client",
+                                     *typeName);
+                !logged)
+                return logged;
         }
     }
     return {};
@@ -1652,18 +1647,18 @@ std::expected<void, StarException> WorldServer::set_fidelity(WorldServerFidelity
         processingLimits_ = {};
     }
     fidelity_ = fidelity;
-    auto result150 = serverConfig_.get("fidelitySettings");
-    if (!result150)
-        return std::unexpected(std::move(result150.error()));
-    auto result151 = enum_name<WORLD_SERVER_FIDELITY_NAMES>(fidelity_);
-    if (!result151)
-        return std::unexpected(std::move(result151.error()));
-    auto result152 = std::move(*result150).get(*result151);
-    if (!result152)
-        return std::unexpected(std::move(result152.error()));
+    auto fidelityTable = serverConfig_.get("fidelitySettings");
+    if (!fidelityTable)
+        return std::unexpected(std::move(fidelityTable.error()));
+    auto fidelityName = enum_name<WORLD_SERVER_FIDELITY_NAMES>(fidelity_);
+    if (!fidelityName)
+        return std::unexpected(std::move(fidelityName.error()));
+    auto settings = std::move(*fidelityTable).get(*fidelityName);
+    if (!settings)
+        return std::unexpected(std::move(settings.error()));
     std::optional<std::reference_wrapper<JsonObject const>> identity;
-    if (result152->type() == Json::Type::Object) {
-        auto object = result152->object_ptr();
+    if (settings->type() == Json::Type::Object) {
+        auto object = settings->object_ptr();
         if (!object)
             return std::unexpected(std::move(object.error()));
         identity = std::cref(**object);
@@ -1674,7 +1669,7 @@ std::expected<void, StarException> WorldServer::set_fidelity(WorldServerFidelity
         processingLimits_ = {};
     }
     fidelityConfigIdentity_ = identity;
-    fidelityConfig_ = std::move(*result152);
+    fidelityConfig_ = std::move(*settings);
     return {};
 }
 
@@ -1839,9 +1834,8 @@ WorldServer::update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove
                 windows.emplace_back(region);
         navigation_->advance(motionBatches_, windows);
     }
-    auto result154 = spawner_->update(dt);
-    if (!result154)
-        return std::unexpected(std::move(result154.error()));
+    if (auto updated = spawner_->update(dt); !updated)
+        return updated;
 
     bool const doBreakChecks =
         tileEntityBreakCheckTimer_.wrap_tick(dt) && std::exchange(needsGlobalBreakCheck_, false);
@@ -1853,7 +1847,7 @@ WorldServer::update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove
         Vec2I gravityTile;
         Vec2I liquidTile;
     } point;
-    auto result162 = worldState_.entities->update_by_type(
+    return worldState_.entities->update_by_type(
         [&, &world = *this](EntityHandle handle, std::shared_ptr<Entity> const& entity)
             -> std::expected<void, StarException> {
             auto& registry = world.worldState_.entities->registry();
@@ -1915,8 +1909,7 @@ WorldServer::update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove
                     if (!active)
                         return std::unexpected(std::move(active.error()));
                     if (*active) {
-                        auto broken = tile.check_broken();
-                        if (!broken)
+                        if (auto broken = tile.check_broken(); !broken)
                             return std::unexpected(std::move(broken.error()));
                     }
                     // Break checks can spawn drops and repack the dense pool.
@@ -1940,11 +1933,11 @@ WorldServer::update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove
                     return plant->get().Plant::should_destroy();
                 return entity->should_destroy();
             };
-            auto result161 = destroy();
-            if (!result161)
+            auto destroyed = destroy();
+            if (!destroyed)
                 return std::unexpected(
-                    with_entity_context(std::move(result161.error()), *entity, "shouldDestroy"));
-            if (std::move(*result161) && entity->entity_mode() == EntityMode::Master)
+                    with_entity_context(std::move(destroyed.error()), *entity, "shouldDestroy"));
+            if (std::move(*destroyed) && entity->entity_mode() == EntityMode::Master)
                 toRemove.push_back(handle);
             return {};
         },
@@ -1982,10 +1975,6 @@ WorldServer::update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove
                                     return value;
                                 },
                                 std::ref(toRemove)});
-    if (!result162)
-        return std::unexpected(std::move(result162.error()));
-
-    return {};
 }
 
 std::expected<void, StarException> WorldServer::update_damage_and_wiring_(float dt) {
@@ -2002,9 +1991,8 @@ std::expected<void, StarException> WorldServer::update_damage_and_wiring_(float 
 }
 
 std::expected<void, StarException> WorldServer::update_environment_(float dt) {
-    auto result167 = worldState_.sky->update(dt);
-    if (!result167)
-        return std::unexpected(std::move(result167.error()));
+    if (auto updated = worldState_.sky->update(dt); !updated)
+        return updated;
 
     // On a cache miss, preserve the pre-weather region collection and defer
     // fallible timing configuration to its original position after weather.
@@ -2017,11 +2005,11 @@ std::expected<void, StarException> WorldServer::update_environment_(float dt) {
     for (auto const& pair : replication_.clients) {
         auto window = pair.second->clientState->window();
         if (!window.is_empty()) {
-            auto result168 = worldState_.worldTemplate->weather_layer_at(
+            auto weatherLayer = worldState_.worldTemplate->weather_layer_at(
                 Vec2I::floor(pair.second->clientState->window_center()));
-            if (!result168)
-                return std::unexpected(std::move(result168.error()));
-            if (auto layer = std::move(*result168)) {
+            if (!weatherLayer)
+                return std::unexpected(std::move(weatherLayer.error()));
+            if (auto layer = std::move(*weatherLayer)) {
                 if (layer->get().domain) {
                     auto clippedWindow =
                         RectI(window.x_min(), std::max(window.y_min(), layer->get().minHeight),
@@ -2035,10 +2023,10 @@ std::expected<void, StarException> WorldServer::update_environment_(float dt) {
             continue;
         for (auto const& region :
              pair.second->clientState->monitoring_regions(*worldState_.entities)) {
-            auto result170 = worldState_.geometry().split_rect(region);
-            if (!result170)
-                return std::unexpected(std::move(result170.error()));
-            clientMonitoringRegions.append_range(std::move(*result170));
+            auto regions = worldState_.geometry().split_rect(region);
+            if (!regions)
+                return std::unexpected(std::move(regions.error()));
+            clientMonitoringRegions.append_range(std::move(*regions));
         }
     }
 
@@ -2046,9 +2034,8 @@ std::expected<void, StarException> WorldServer::update_environment_(float dt) {
         auto windows = weatherClientWindows.find(pair.first);
         pair.second->set_client_visible_regions(
             windows == weatherClientWindows.end() ? List<RectI>{} : std::move(windows->second));
-        auto result171 = pair.second->update(dt);
-        if (!result171)
-            return std::unexpected(std::move(result171.error()));
+        if (auto updated = pair.second->update(dt); !updated)
+            return updated;
         if (auto added = EntityCommands::create_batch(pair.second->pull_new_projectiles(),
                                                       [&](auto const& projectile) {
                                                           return add_entity(projectile);
@@ -2058,16 +2045,16 @@ std::expected<void, StarException> WorldServer::update_environment_(float dt) {
     }
 
     if (!liquidTimingCached) {
-        auto result173 = should_run_this_step_(UpdateTiming::Liquid);
-        if (!result173)
-            return std::unexpected(std::move(result173.error()));
-        runLiquid = result173->has_value();
+        auto runLiquidResult = should_run_this_step_(UpdateTiming::Liquid);
+        if (!runLiquidResult)
+            return std::unexpected(std::move(runLiquidResult.error()));
+        runLiquid = runLiquidResult->has_value();
     }
     if (runLiquid) {
-        auto result174 = processing_limit_(ProcessingLimit::Liquid);
-        if (!result174)
-            return std::unexpected(std::move(result174.error()));
-        liquidEngine_->set_processing_limit(std::move(*result174));
+        auto liquidLimit = processing_limit_(ProcessingLimit::Liquid);
+        if (!liquidLimit)
+            return std::unexpected(std::move(liquidLimit.error()));
+        liquidEngine_->set_processing_limit(std::move(*liquidLimit));
         liquidEngine_->set_no_processing_limit_regions(std::move(clientMonitoringRegions));
         // update() pins content and refreshes physics before advancing the
         // world. Read live tiles after flow callbacks, caching only material
@@ -2096,10 +2083,10 @@ std::expected<void, StarException> WorldServer::update_environment_(float dt) {
                 return tile.liquid.liquid;
             }
         };
-        auto result175 =
-            liquidEngine_->update_with_activation(ActivationReader{*this, worldState_.geometry()});
-        if (!result175)
-            return std::unexpected(std::move(result175.error()));
+        if (auto updated = liquidEngine_->update_with_activation(
+                ActivationReader{*this, worldState_.geometry()});
+            !updated)
+            return updated;
     }
 
     return {};
@@ -2107,22 +2094,20 @@ std::expected<void, StarException> WorldServer::update_environment_(float dt) {
 
 std::expected<void, StarException> WorldServer::update_blocks_(ContentSnapshot const& content,
                                                                float dt) {
-    auto result176 = should_run_this_step_(UpdateTiming::FallingBlocks);
-    if (!result176)
-        return std::unexpected(std::move(result176.error()));
-    if (std::move(*result176)) {
-        auto updated = fallingBlocksAgent_->update();
-        if (!updated)
-            return std::unexpected(std::move(updated.error()));
+    auto runFallingBlocks = should_run_this_step_(UpdateTiming::FallingBlocks);
+    if (!runFallingBlocks)
+        return std::unexpected(std::move(runFallingBlocks.error()));
+    if (std::move(*runFallingBlocks)) {
+        if (auto updated = fallingBlocksAgent_->update(); !updated)
+            return updated;
     }
 
-    auto result178 = should_run_this_step_(UpdateTiming::BlockDamage);
-    if (!result178)
-        return std::unexpected(std::move(result178.error()));
-    if (auto delta = std::move(*result178)) {
-        auto result179 = update_damaged_blocks_(content, *delta * dt);
-        if (!result179)
-            return std::unexpected(std::move(result179.error()));
+    auto runBlockDamage = should_run_this_step_(UpdateTiming::BlockDamage);
+    if (!runBlockDamage)
+        return std::unexpected(std::move(runBlockDamage.error()));
+    if (auto delta = std::move(*runBlockDamage)) {
+        if (auto updated = update_damaged_blocks_(content, *delta * dt); !updated)
+            return updated;
     }
 
     return {};
@@ -2224,25 +2209,16 @@ std::expected<void, StarException> WorldServer::add_entity(std::shared_ptr<Entit
 
 std::expected<std::shared_ptr<Entity>, StarException>
 WorldServer::closest_entity(Vec2F const& center, float radius, EntityFilter selector) const {
-    auto result200 = worldState_.entities->closest_entity(center, radius, selector);
-    if (!result200)
-        return std::unexpected(std::move(result200.error()));
-    return std::move(*result200);
+    return worldState_.entities->closest_entity(center, radius, selector);
 }
 
 std::expected<void, StarException> WorldServer::for_all_entities(EntityCallback callback) const {
-    auto result201 = worldState_.entities->for_all_entities(callback);
-    if (!result201)
-        return std::unexpected(std::move(result201.error()));
-    return {};
+    return worldState_.entities->for_all_entities(callback);
 }
 
 std::expected<void, StarException> WorldServer::for_each_entity(RectF const& boundBox,
                                                                 EntityCallback callback) const {
-    auto result202 = worldState_.entities->for_each_entity(boundBox, callback);
-    if (!result202)
-        return std::unexpected(std::move(result202.error()));
-    return {};
+    return worldState_.entities->for_each_entity(boundBox, callback);
 }
 
 std::expected<void, StarException>
@@ -2254,54 +2230,36 @@ WorldServer::for_each_status_source(RectF const& bounds, EntityCallback callback
 std::expected<void, StarException>
 WorldServer::for_each_entity_line(Vec2F const& begin, Vec2F const& end,
                                   EntityCallback callback) const {
-    auto result203 = worldState_.entities->for_each_entity_line(begin, end, callback);
-    if (!result203)
-        return std::unexpected(std::move(result203.error()));
-    return {};
+    return worldState_.entities->for_each_entity_line(begin, end, callback);
 }
 
 std::expected<void, StarException>
 WorldServer::for_each_entity_at_tile(Vec2I const& pos,
                                      EntityCallbackOf<TileEntity> callback) const {
-    auto result204 = worldState_.entities->for_each_entity_at_tile(pos, callback);
-    if (!result204)
-        return std::unexpected(std::move(result204.error()));
-    return {};
+    return worldState_.entities->for_each_entity_at_tile(pos, callback);
 }
 
 std::expected<std::shared_ptr<Entity>, StarException>
 WorldServer::find_entity(RectF const& boundBox, EntityFilter entityFilter) const {
-    auto result205 = worldState_.entities->find_entity(boundBox, entityFilter);
-    if (!result205)
-        return std::unexpected(std::move(result205.error()));
-    return std::move(*result205);
+    return worldState_.entities->find_entity(boundBox, entityFilter);
 }
 
 std::expected<std::shared_ptr<Entity>, StarException>
 WorldServer::find_entity_line(Vec2F const& begin, Vec2F const& end,
                               EntityFilter entityFilter) const {
-    auto result206 = worldState_.entities->find_entity_line(begin, end, entityFilter);
-    if (!result206)
-        return std::unexpected(std::move(result206.error()));
-    return std::move(*result206);
+    return worldState_.entities->find_entity_line(begin, end, entityFilter);
 }
 
 std::expected<std::shared_ptr<Entity>, StarException>
 WorldServer::find_entity_at_tile(Vec2I const& pos, EntityFilterOf<TileEntity> entityFilter) const {
-    auto result207 = worldState_.entities->find_entity_at_tile(pos, entityFilter);
-    if (!result207)
-        return std::unexpected(std::move(result207.error()));
-    return std::move(*result207);
+    return worldState_.entities->find_entity_at_tile(pos, entityFilter);
 }
 
 std::expected<bool, StarException> WorldServer::tile_is_occupied(Vec2I const& pos, TileLayer layer,
                                                                  bool includeEphemeral,
                                                                  bool checkCollision) const {
-    auto result208 = world_impl::tile_is_occupied(worldState_.tiles, worldState_.entities, pos,
-                                                  layer, includeEphemeral, checkCollision);
-    if (!result208)
-        return std::unexpected(std::move(result208.error()));
-    return std::move(*result208);
+    return world_impl::tile_is_occupied(worldState_.tiles, worldState_.entities, pos, layer,
+                                        includeEphemeral, checkCollision);
 }
 
 std::expected<CollisionKind, StarException>
@@ -2360,10 +2318,7 @@ WorldServer::colliding_tiles_along_line(Vec2F const& begin, Vec2F const& end,
 
 std::expected<bool, StarException>
 WorldServer::rect_tile_collision(RectI const& region, CollisionSet const& collisionSet) const {
-    auto result215 = world_impl::rect_tile_collision(worldState_.tiles, region, collisionSet);
-    if (!result215)
-        return std::unexpected(std::move(result215.error()));
-    return std::move(*result215);
+    return world_impl::rect_tile_collision(worldState_.tiles, region, collisionSet);
 }
 
 LiquidLevel WorldServer::liquid_level(Vec2I const& pos) const {
@@ -2428,31 +2383,24 @@ std::expected<TileModificationList, StarException>
 WorldServer::apply_tile_modifications(TileModificationList const& modificationList,
                                       bool allowEntityOverlap) {
     auto binding = services().content.pin();
-    auto result219 =
-        do_apply_tile_modifications_(binding.snapshot(), modificationList, allowEntityOverlap);
-    if (!result219)
-        return std::unexpected(std::move(result219.error()));
-    return std::move(*result219);
+    return do_apply_tile_modifications_(binding.snapshot(), modificationList, allowEntityOverlap);
 }
 
 std::expected<bool, StarException>
 WorldServer::force_modify_tile(Vec2I const& pos, TileModification const& modification,
                                bool allowEntityOverlap) {
-    auto result220 = force_apply_tile_modifications({{pos, modification}}, allowEntityOverlap);
-    if (!result220)
-        return std::unexpected(std::move(result220.error()));
-    return std::move(*result220).empty();
+    auto applied = force_apply_tile_modifications({{pos, modification}}, allowEntityOverlap);
+    if (!applied)
+        return std::unexpected(std::move(applied.error()));
+    return std::move(*applied).empty();
 }
 
 std::expected<TileModificationList, StarException>
 WorldServer::force_apply_tile_modifications(TileModificationList const& modificationList,
                                             bool allowEntityOverlap) {
     auto binding = services().content.pin();
-    auto result221 = do_apply_tile_modifications_(binding.snapshot(), modificationList,
-                                                  allowEntityOverlap, true);
-    if (!result221)
-        return std::unexpected(std::move(result221.error()));
-    return std::move(*result221);
+    return do_apply_tile_modifications_(binding.snapshot(), modificationList, allowEntityOverlap,
+                                        true);
 }
 
 std::expected<bool, StarException> WorldServer::replace_tile(Vec2I const& pos,
@@ -2633,11 +2581,8 @@ WorldServer::replace_tiles(TileModificationList const& modificationList,
 std::expected<bool, StarException>
 WorldServer::damage_would_destroy(Vec2I const& pos, TileLayer layer,
                                   TileDamage const& tileDamage) const {
-    auto result235 = world_impl::damage_would_destroy(services().content.capture(),
-                                                      *worldState_.tiles, pos, layer, tileDamage);
-    if (!result235)
-        return std::unexpected(std::move(result235.error()));
-    return std::move(*result235);
+    return world_impl::damage_would_destroy(services().content.capture(), *worldState_.tiles, pos,
+                                            layer, tileDamage);
 }
 
 std::expected<TileDamageResult, StarException>
@@ -2682,43 +2627,43 @@ WorldServer::damage_tiles(List<Vec2I> const& positions, TileLayer layer,
                             if (positionSet.contains(space) || extraRoot == space)
                                 entityDamagePositions.push_back(space);
                         }
-                        auto result238 =
+                        auto damage =
                             entity->damage_tiles(entityDamagePositions, sourcePosition, tileDamage);
-                        if (!result238)
-                            return std::unexpected(std::move(result238.error()));
-                        bool broken = std::move(*result238);
+                        if (!damage)
+                            return std::unexpected(std::move(damage.error()));
+                        bool broken = std::move(*damage);
                         if (sourceEntity.has_value() && broken) {
                             std::optional<String> name;
                             if (auto object = as<Object>(entity)) {
-                                auto result239 = object->name();
-                                if (!result239)
-                                    return std::unexpected(std::move(result239.error()));
-                                name = std::move(*result239);
+                                auto objectName = object->name();
+                                if (!objectName)
+                                    return std::unexpected(std::move(objectName.error()));
+                                name = std::move(*objectName);
                             }
                             auto typeName = enum_name<ENTITY_TYPE_NAMES>(entity->entity_type());
                             if (!typeName)
                                 return std::unexpected(std::move(typeName.error()));
-                            auto result241 = send_entity_message(*sourceEntity, "tileEntityBroken",
-                                                                 {
-                                                                     json_from_vec2i(pos),
-                                                                     *typeName,
-                                                                     json_from_optional(name),
-                                                                 });
-                            if (!result241)
-                                return std::unexpected(std::move(result241.error()));
+                            auto sent = send_entity_message(*sourceEntity, "tileEntityBroken",
+                                                            {
+                                                                json_from_vec2i(pos),
+                                                                *typeName,
+                                                                json_from_optional(name),
+                                                            });
+                            if (!sent)
+                                return std::unexpected(std::move(sent.error()));
                         }
 
                         if (tileDamage.type == TileDamageType::Protected)
                             tileRes = TileDamageResult::Protected;
                         else {
-                            bool condition243 = static_cast<bool>(broken);
-                            if (!condition243) {
-                                auto result242 = entity->can_be_damaged();
-                                if (!result242)
-                                    return std::unexpected(std::move(result242.error()));
-                                condition243 = static_cast<bool>(std::move(*result242));
+                            bool damaged = static_cast<bool>(broken);
+                            if (!damaged) {
+                                auto damageable = entity->can_be_damaged();
+                                if (!damageable)
+                                    return std::unexpected(std::move(damageable.error()));
+                                damaged = static_cast<bool>(std::move(*damageable));
                             }
-                            if (condition243) {
+                            if (damaged) {
                                 tileRes = TileDamageResult::Normal;
                                 damagedEntities.add(entity);
                             }
@@ -2788,16 +2733,13 @@ DungeonId WorldServer::dungeon_id(Vec2I const& pos) const {
 }
 
 std::expected<bool, StarException> WorldServer::is_player_modified(RectI const& region) const {
-    auto result253 =
-        worldState_.tiles->tile_satisfies(region,
-                                          [](Vec2I const&, ServerTile const& tile)
-                                              -> std::expected<bool, StarException> {
-                                              return tile.dungeonId == CONSTRUCTION_DUNGEON_ID ||
-                                                     tile.dungeonId == DESTROYED_BLOCK_DUNGEON_ID;
-                                          });
-    if (!result253)
-        return std::unexpected(std::move(result253.error()));
-    return std::move(*result253);
+    return worldState_.tiles->tile_satisfies(region,
+                                             [](Vec2I const&, ServerTile const& tile)
+                                                 -> std::expected<bool, StarException> {
+                                                 return tile.dungeonId == CONSTRUCTION_DUNGEON_ID ||
+                                                        tile.dungeonId ==
+                                                            DESTROYED_BLOCK_DUNGEON_ID;
+                                             });
 }
 
 std::expected<ItemDescriptor, StarException>
@@ -2919,8 +2861,7 @@ std::expected<bool, StarException> WorldServer::place_dungeon(String const& dung
         if (!tile)
             return std::unexpected(std::move(tile.error()));
         if (*tile) {
-            auto replaced = worldGenerator.replace_biome_blocks((*tile)->get());
-            if (!replaced)
+            if (auto replaced = worldGenerator.replace_biome_blocks((*tile)->get()); !replaced)
                 return std::unexpected(std::move(replaced.error()));
         }
     }
@@ -2935,8 +2876,7 @@ WorldServer::trigger_terraform_regions_(List<RectI> const& regions) {
         if (!sectors)
             return std::unexpected(std::move(sectors.error()));
         for (auto sector : *sectors) {
-            auto marked = persistence_.storage->trigger_terraform_sector(sector);
-            if (!marked)
+            if (auto marked = persistence_.storage->trigger_terraform_sector(sector); !marked)
                 return marked;
         }
     }
@@ -2998,9 +2938,8 @@ std::expected<bool, StarException> WorldServer::pregenerate_expand_biome(Vec2I c
 std::expected<void, StarException> WorldServer::set_layer_environment_biome(Vec2I const& position) {
     if (!has_world_permission(WorldPermissionType::Build))
         return {};
-    auto changed = worldState_.worldTemplate->set_layer_environment_biome(position);
-    if (!changed)
-        return std::unexpected(std::move(changed.error()));
+    if (auto changed = worldState_.worldTemplate->set_layer_environment_biome(position); !changed)
+        return changed;
 
     auto layout = worldState_.worldTemplate->world_layout()->to_json();
     if (!layout)
@@ -3091,32 +3030,23 @@ std::expected<void, StarException> WorldServer::set_weather_index(std::size_t we
                                                                   bool force) {
     if (!has_world_permission(WorldPermissionType::Build))
         return {};
-    auto result292 = surface_weather_()->set_weather_index(weatherIndex, force);
-    if (!result292)
-        return std::unexpected(std::move(result292.error()));
-    return {};
+    return surface_weather_()->set_weather_index(weatherIndex, force);
 }
 
 std::expected<void, StarException> WorldServer::set_weather(String const& weatherName, bool force) {
     if (!has_world_permission(WorldPermissionType::Build))
         return {};
-    auto result293 = surface_weather_()->set_weather(weatherName, force);
-    if (!result293)
-        return std::unexpected(std::move(result293.error()));
-    return {};
+    return surface_weather_()->set_weather(weatherName, force);
 }
 
 std::expected<void, StarException> WorldServer::set_weather(Vec2F const& position,
                                                             String const& weatherName, bool force) {
     if (!has_world_permission(WorldPermissionType::Build))
         return {};
-    auto result294 = weather_at_(position);
-    if (!result294)
-        return std::unexpected(std::move(result294.error()));
-    auto result295 = std::move(*result294)->set_weather(weatherName, force);
-    if (!result295)
-        return std::unexpected(std::move(result295.error()));
-    return {};
+    auto weather = weather_at_(position);
+    if (!weather)
+        return std::unexpected(std::move(weather.error()));
+    return (*weather)->set_weather(weatherName, force);
 }
 
 std::expected<StringList, StarException> WorldServer::weather_list() const {
@@ -3124,10 +3054,10 @@ std::expected<StringList, StarException> WorldServer::weather_list() const {
 }
 
 std::expected<StringList, StarException> WorldServer::weather_list(Vec2F const& position) const {
-    auto result296 = weather_at_(position);
-    if (!result296)
-        return std::unexpected(std::move(result296.error()));
-    return std::move(*result296)->weather_list();
+    auto weather = weather_at_(position);
+    if (!weather)
+        return std::unexpected(std::move(weather.error()));
+    return (*weather)->weather_list();
 }
 
 std::optional<std::pair<String, String>> WorldServer::pull_new_planet_type() {
@@ -3163,10 +3093,10 @@ std::expected<void, StarException> WorldServer::set_tile_protection(DungeonId du
             if (!client->masks_protection(dungeonId))
                 client->outgoingPackets.push_back(packet);
 
-        auto result297 = services().logger.info("Protected dungeonIds for world set to {}",
-                                                metadata_.protectedDungeonIds);
-        if (!result297)
-            return std::unexpected(std::move(result297.error()));
+        if (auto logged = services().logger.info("Protected dungeonIds for world set to {}",
+                                                 metadata_.protectedDungeonIds);
+            !logged)
+            return logged;
     }
     return {};
 }
@@ -3192,10 +3122,10 @@ WorldServer::set_tile_protection(List<DungeonId> const& dungeonIds, bool isProte
 
     auto newDungeonIds = metadata_.protectedDungeonIds.values();
     std::sort(newDungeonIds.begin(), newDungeonIds.end(), std::less<DungeonId>());
-    auto result298 =
-        services().logger.info("Protected dungeonIds for world set to {}", newDungeonIds);
-    if (!result298)
-        return std::unexpected(std::move(result298.error()));
+    if (auto logged =
+            services().logger.info("Protected dungeonIds for world set to {}", newDungeonIds);
+        !logged)
+        return std::unexpected(std::move(logged.error()));
     return updates.size();
 }
 
@@ -3239,17 +3169,14 @@ std::expected<void, StarException> WorldServer::set_dungeon_gravity(DungeonId du
 }
 
 std::expected<float, StarException> WorldServer::gravity(Vec2F const& pos) const {
-    auto result300 = gravity_from_tile_(worldState_.tiles->tile(Vec2I::round(pos)));
-    if (!result300)
-        return std::unexpected(std::move(result300.error()));
-    return std::move(*result300);
+    return gravity_from_tile_(worldState_.tiles->tile(Vec2I::round(pos)));
 }
 
 std::expected<float, StarException> WorldServer::gravity_from_tile_(ServerTile const& tile) const {
-    auto result301 = worldState_.worldTemplate->gravity();
-    if (!result301)
-        return std::unexpected(std::move(result301.error()));
-    return metadata_.dungeonIdGravity.maybe(tile.dungeonId).value_or(std::move(*result301));
+    auto gravity = worldState_.worldTemplate->gravity();
+    if (!gravity)
+        return gravity;
+    return metadata_.dungeonIdGravity.maybe(tile.dungeonId).value_or(std::move(*gravity));
 }
 
 bool WorldServer::is_floating_dungeon_world_() const {
@@ -3261,17 +3188,17 @@ bool WorldServer::is_floating_dungeon_world_() const {
 std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& content,
                                                       bool firstTime) {
     auto& root = this->root();
-    auto result302 = content.get<Assets>();
-    if (!result302)
-        return std::unexpected(std::move(result302.error()));
-    auto assets = std::move(*result302);
+    auto assetsResult = content.get<Assets>();
+    if (!assetsResult)
+        return std::unexpected(std::move(assetsResult.error()));
+    auto assets = std::move(*assetsResult);
     if (auto refreshed = refresh_physics_(); !refreshed)
         return refreshed;
 
-    auto result304 = assets->json("/worldserver.config");
-    if (!result304)
-        return std::unexpected(std::move(result304.error()));
-    serverConfig_ = std::move(*result304);
+    auto serverConfig = assets->json("/worldserver.config");
+    if (!serverConfig)
+        return std::unexpected(std::move(serverConfig.error()));
+    serverConfig_ = std::move(*serverConfig);
     auto actorBudget = serverConfig_.get<std::int64_t>("dungeonActorBudgetUs", 2000);
     if (!actorBudget)
         return std::unexpected(std::move(actorBudget.error()));
@@ -3287,9 +3214,8 @@ std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& con
         navigation_.emplace(static_cast<unsigned>(*navigationBudget));
     else
         navigation_.reset();
-    auto result305 = set_fidelity(WorldServerFidelity::Medium);
-    if (!result305)
-        return std::unexpected(std::move(result305.error()));
+    if (auto configured = set_fidelity(WorldServerFidelity::Medium); !configured)
+        return configured;
 
     persistence_.storage->set_floating_dungeon_world(is_floating_dungeon_world_());
 
@@ -3306,29 +3232,29 @@ std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& con
     damageManager_ =
         std::make_shared<DamageManager>(*this, *worldState_.entities, SERVER_CONNECTION_ID,
                                         DamageManager::Presentation::None);
-    auto result306 = LuaRoot::create(this->root());
-    if (!result306)
-        return std::unexpected(std::move(result306.error()));
-    scripts_.lua = std::move(*result306);
-    auto result307 = serverConfig_.get<float>("luaGcPause");
-    if (!result307)
-        return std::unexpected(std::move(result307.error()));
-    auto result308 = serverConfig_.get<float>("luaGcStepMultiplier");
-    if (!result308)
-        return std::unexpected(std::move(result308.error()));
-    scripts_.lua->tune_auto_garbage_collection(std::move(*result307), std::move(*result308));
+    auto luaRoot = LuaRoot::create(this->root());
+    if (!luaRoot)
+        return std::unexpected(std::move(luaRoot.error()));
+    scripts_.lua = std::move(*luaRoot);
+    auto gcPause = serverConfig_.get<float>("luaGcPause");
+    if (!gcPause)
+        return std::unexpected(std::move(gcPause.error()));
+    auto gcMultiplier = serverConfig_.get<float>("luaGcStepMultiplier");
+    if (!gcMultiplier)
+        return std::unexpected(std::move(gcMultiplier.error()));
+    scripts_.lua->tune_auto_garbage_collection(std::move(*gcPause), std::move(*gcMultiplier));
 
-    auto result309 = Sky::create(this->root(), worldState_.worldTemplate->sky_parameters(), false);
-    if (!result309)
-        return std::unexpected(std::move(result309.error()));
-    worldState_.sky = std::move(*result309);
+    auto sky = Sky::create(this->root(), worldState_.worldTemplate->sky_parameters(), false);
+    if (!sky)
+        return std::unexpected(std::move(sky.error()));
+    worldState_.sky = std::move(*sky);
 
-    auto result310 = assets->json("/lighting.config:intensity");
-    if (!result310)
-        return std::unexpected(std::move(result310.error()));
-    auto result311 = lightIntensityCalculator_.set_parameters(std::move(*result310));
-    if (!result311)
-        return std::unexpected(std::move(result311.error()));
+    auto intensityResult = assets->json("/lighting.config:intensity");
+    if (!intensityResult)
+        return std::unexpected(std::move(intensityResult.error()));
+    if (auto configured = lightIntensityCalculator_.set_parameters(std::move(*intensityResult));
+        !configured)
+        return configured;
 
     replication_.replies.clear();
     replication_.promises.clear();
@@ -3378,11 +3304,10 @@ std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& con
     commit_weather_domains_(std::move(*weather));
 
     if (auto result = setup_force_regions_(); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
 
-    auto result318 = set_tile_protection(PROTECTED_ZERO_G_DUNGEON_ID, true);
-    if (!result318)
-        return std::unexpected(std::move(result318.error()));
+    if (auto updated = set_tile_protection(PROTECTED_ZERO_G_DUNGEON_ID, true); !updated)
+        return updated;
 
     auto initialize = [&, &world = *this]() -> std::expected<void, StarException> {
         world.spawner_->init(std::make_shared<SpawnerWorld>(world));
@@ -3397,26 +3322,26 @@ std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& con
             bool terrestrial =
                 parameters && parameters->type() == WorldParametersType::TerrestrialWorldParameters;
 
-            auto result320 = world.worldState_.worldTemplate->dungeons();
-            if (!result320)
-                return std::unexpected(std::move(result320.error()));
-            for (auto const& dungeon : std::move(*result320)) {
-                auto result321 =
-                    world.services().logger.info("Placing dungeon {}", dungeon.dungeon);
-                if (!result321)
-                    return std::unexpected(std::move(result321.error()));
-                auto result322 = world.serverConfig_.get<std::int64_t>("spawnDungeonRetries");
-                if (!result322)
-                    return std::unexpected(std::move(result322.error()));
-                int retryCounter = std::move(*result322);
+            auto dungeons = world.worldState_.worldTemplate->dungeons();
+            if (!dungeons)
+                return std::unexpected(std::move(dungeons.error()));
+            for (auto const& dungeon : std::move(*dungeons)) {
+                if (auto logged =
+                        world.services().logger.info("Placing dungeon {}", dungeon.dungeon);
+                    !logged)
+                    return logged;
+                auto retries = world.serverConfig_.get<std::int64_t>("spawnDungeonRetries");
+                if (!retries)
+                    return std::unexpected(std::move(retries.error()));
+                int retryCounter = std::move(*retries);
                 while (retryCounter > 0) {
                     --retryCounter;
                     if (generation::gProfile)
                         ++generation::gProfile->attempts;
-                    auto result323 = rnd.uniform_int(0, dungeon.xVariance);
-                    if (!result323)
-                        return std::unexpected(std::move(result323.error()));
-                    Vec2I position = Vec2I((dungeon.baseX + std::move(*result323)) %
+                    auto variance = rnd.uniform_int(0, dungeon.xVariance);
+                    if (!variance)
+                        return std::unexpected(std::move(variance.error()));
+                    Vec2I position = Vec2I((dungeon.baseX + std::move(*variance)) %
                                                world.worldState_.geometry().width(),
                                            dungeon.baseHeight);
                     auto dungeonGenerator =
@@ -3447,9 +3372,9 @@ std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& con
                         if (generation::gProfile)
                             ++generation::gProfile->placed;
                         if (definition.is_protected()) {
-                            auto result326 = world.set_tile_protection(currentDungeonId, true);
-                            if (!result326)
-                                return std::unexpected(std::move(result326.error()));
+                            if (auto updated = world.set_tile_protection(currentDungeonId, true);
+                                !updated)
+                                return updated;
                         }
 
                         if (auto gravity = definition.gravity())
@@ -3464,9 +3389,8 @@ std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& con
                         // bottlenecking "generation" of empty generation levels during loading
                         if (world.is_floating_dungeon_world_()) {
                             for (auto const& region : result->bounds) {
-                                auto result327 = world.generate_region(region);
-                                if (!result327)
-                                    return std::unexpected(std::move(result327.error()));
+                                if (auto generated = world.generate_region(region); !generated)
+                                    return generated;
                             }
                         }
 
@@ -3483,29 +3407,25 @@ std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& con
 
         if (world.metadata_.adjustPlayerStart) {
             generation::Scope profile(generation::Stage::SpawnSearch);
-            auto result328 = world.find_player_start_(firstTime ? std::optional<Vec2F>()
-                                                                : world.metadata_.playerStart);
-            if (!result328)
-                return std::unexpected(std::move(result328.error()));
-            world.metadata_.playerStart = std::move(*result328);
+            auto spawnPoint = world.find_player_start_(firstTime ? std::optional<Vec2F>()
+                                                                 : world.metadata_.playerStart);
+            if (!spawnPoint)
+                return std::unexpected(std::move(spawnPoint.error()));
+            world.metadata_.playerStart = std::move(*spawnPoint);
         }
 
-        auto result329 = world.serverConfig_.get<std::int64_t>("playerStartInitialGenRadius");
-        if (!result329)
-            return std::unexpected(std::move(result329.error()));
+        auto initialRadius = world.serverConfig_.get<std::int64_t>("playerStartInitialGenRadius");
+        if (!initialRadius)
+            return std::unexpected(std::move(initialRadius.error()));
         generation::Scope profile(generation::Stage::SpawnRegion);
-        auto result330 = world.generate_region(
+        return world.generate_region(
             RectI::integral(RectF(world.metadata_.playerStart, world.metadata_.playerStart))
-                .padded(std::move(*result329)));
-        if (!result330)
-            return std::unexpected(std::move(result330.error()));
-        return {};
+                .padded(std::move(*initialRadius)));
     };
     auto initialized = initialize();
     if (!initialized) {
-        auto unloaded = persistence_.storage->unload_all(true);
-        if (!unloaded)
-            return std::unexpected(std::move(unloaded.error()));
+        if (auto unloaded = persistence_.storage->unload_all(true); !unloaded)
+            return unloaded;
         return std::unexpected(
             WorldServerException("Exception encountered initializing world", initialized.error()));
     }
@@ -3545,7 +3465,7 @@ WorldServer::processing_limit_(ProcessingLimit limitConfiguration) {
             NAMES{"liquidEngineBackgroundProcessingLimit", "worldStorageGenerationLevelLimit"};
         auto configured = fidelityConfig_.opt<std::uint64_t>(NAMES[index]);
         if (!configured)
-            return std::unexpected(std::move(configured.error()));
+            return configured;
         cached.emplace(std::move(*configured));
     }
     return *cached;
@@ -3635,7 +3555,7 @@ std::expected<TileModificationList, StarException> WorldServer::do_apply_tile_mo
                                                placement.material, allowEntityOverlap,
                                                allowTileOverlap, tileGetterFunction_);
             if (!allowed)
-                return std::unexpected(std::move(allowed.error()));
+                return allowed;
             if (!*allowed)
                 return false;
 
@@ -3648,8 +3568,8 @@ std::expected<TileModificationList, StarException> WorldServer::do_apply_tile_mo
             install_material_(tile->get(), pos, placement, *prepared);
 
             if (updateNeighbors) {
-                auto checked = check_entity_breaks_(RectF::with_size(Vec2F(pos), Vec2F(1, 1)));
-                if (!checked)
+                if (auto checked = check_entity_breaks_(RectF::with_size(Vec2F(pos), Vec2F(1, 1)));
+                    !checked)
                     return std::unexpected(std::move(checked.error()));
                 liquidEngine_->visit_location(pos);
                 fallingBlocksAgent_->visit_location(pos);
@@ -3659,7 +3579,7 @@ std::expected<TileModificationList, StarException> WorldServer::do_apply_tile_mo
             auto allowed = world_impl::can_place_mod(content, pos, placement.layer, placement.mod,
                                                      tileGetterFunction_);
             if (!allowed)
-                return std::unexpected(std::move(allowed.error()));
+                return allowed;
             if (!*allowed)
                 return false;
 
@@ -3700,7 +3620,7 @@ std::expected<TileModificationList, StarException> WorldServer::do_apply_tile_mo
                 return false;
             auto multiColor = (*materials)->is_multi_color(target.material(placement.layer));
             if (!multiColor)
-                return std::unexpected(std::move(multiColor.error()));
+                return multiColor;
             if (hue == 0 && !*multiColor)
                 return false;
             hue = 0;
@@ -3712,11 +3632,11 @@ std::expected<TileModificationList, StarException> WorldServer::do_apply_tile_mo
             if (!liquids)
                 return std::unexpected(std::move(liquids.error()));
             if (!(*liquids)->is_valid_liquid_id(placement.liquid)) {
-                auto warned =
-                    services().logger.warn("WorldServer: rejected PlaceLiquid with invalid "
-                                           "liquid id {} at ({}, {})",
-                                           static_cast<int>(placement.liquid), pos[0], pos[1]);
-                if (!warned)
+                if (auto warned =
+                        services().logger.warn("WorldServer: rejected PlaceLiquid with invalid "
+                                               "liquid id {} at ({}, {})",
+                                               static_cast<int>(placement.liquid), pos[0], pos[1]);
+                    !warned)
                     return std::unexpected(std::move(warned.error()));
                 return false;
             }
@@ -3856,10 +3776,10 @@ WorldServer::update_tile_entity_tiles(TileEntity& entity, bool removing, bool ch
         applied.reset();
     });
 
-    auto result355 = services().content.get<MaterialDatabase>();
-    if (!result355)
-        return std::unexpected(std::move(result355.error()));
-    auto materialDatabase = std::move(*result355);
+    auto materialDatabaseResult = services().content.get<MaterialDatabase>();
+    if (!materialDatabaseResult)
+        return std::unexpected(std::move(materialDatabaseResult.error()));
+    auto materialDatabase = std::move(*materialDatabaseResult);
 
     // remove all old roots
     for (auto const& rootPos : spaces.roots) {
@@ -3956,10 +3876,10 @@ WorldServer::update_tile_entity_tiles(TileEntity& entity, bool removing, bool ch
 
     // check whether we've broken any other nearby entities
     if (checkBreaks) {
-        auto result361 =
-            check_entity_breaks_(entity.meta_bound_box().translated(entity.position()));
-        if (!result361)
-            return std::unexpected(std::move(result361.error()));
+        if (auto result =
+                check_entity_breaks_(entity.meta_bound_box().translated(entity.position()));
+            !result)
+            return result;
     }
     if (!removing && complete && activity)
         if (auto current = map.registry().get<TileEntity::Activity>(handle))
@@ -4001,9 +3921,8 @@ WorldServer::enqueue_placement(List<BiomeItemDistribution> distributions,
 std::expected<std::reference_wrapper<ServerTile const>, StarException>
 WorldServer::get_server_tile(Vec2I const& position, bool withSignal) {
     if (withSignal) {
-        auto result368 = signal_region(RectI::with_size(position, {1, 1}));
-        if (!result368)
-            return std::unexpected(std::move(result368.error()));
+        if (auto checked = signal_region(RectI::with_size(position, {1, 1})); !checked)
+            return std::unexpected(std::move(checked.error()));
     }
 
     return std::cref(worldState_.tiles->tile(position));
@@ -4014,9 +3933,8 @@ WorldServer::modify_server_tile(Vec2I const& position, bool withSignal) {
     if (!has_world_permission(WorldPermissionType::Build))
         return std::nullopt;
     if (withSignal) {
-        auto result369 = signal_region(RectI::with_size(position, {1, 1}));
-        if (!result369)
-            return std::unexpected(std::move(result369.error()));
+        if (auto checked = signal_region(RectI::with_size(position, {1, 1})); !checked)
+            return std::unexpected(std::move(checked.error()));
     }
 
     auto tile = worldState_.tiles->modify_tile(position);
@@ -4031,10 +3949,7 @@ WorldServer::modify_server_tile(Vec2I const& position, bool withSignal) {
 }
 
 std::expected<EntityId, StarException> WorldServer::load_unique_entity(String const& uniqueId) {
-    auto result372 = persistence_.storage->load_unique_entity(uniqueId);
-    if (!result372)
-        return std::unexpected(std::move(result372.error()));
-    return std::move(*result372);
+    return persistence_.storage->load_unique_entity(uniqueId);
 }
 
 std::shared_ptr<WorldTemplate> WorldServer::world_template() const {
@@ -4103,10 +4018,10 @@ WorldServer::destroy_block(TileLayer layer, Vec2I const& pos, bool genItems, boo
                            bool updateNeighbors) {
     if (!has_world_permission(WorldPermissionType::Build))
         return {};
-    auto result378 = services().content.get<MaterialDatabase>();
-    if (!result378)
-        return std::unexpected(std::move(result378.error()));
-    auto materialDatabase = std::move(*result378);
+    auto materialDatabaseResult = services().content.get<MaterialDatabase>();
+    if (!materialDatabaseResult)
+        return std::unexpected(std::move(materialDatabaseResult.error()));
+    auto materialDatabase = std::move(*materialDatabaseResult);
 
     auto tile = worldState_.tiles->modify_tile(pos);
     if (!tile)
@@ -4115,34 +4030,34 @@ WorldServer::destroy_block(TileLayer layer, Vec2I const& pos, bool genItems, boo
     List<ItemDescriptor> drops;
 
     if (layer == TileLayer::Background) {
-        bool condition380 =
+        bool removeModOnly =
             static_cast<bool>(is_real_mod(tile->get().backgroundMod) && destroyModFirst);
-        if (condition380) {
-            auto result379 = materialDatabase->mod_breaks_with_tile(tile->get().backgroundMod);
-            if (!result379)
-                return std::unexpected(std::move(result379.error()));
-            condition380 = static_cast<bool>(!std::move(*result379));
+        if (removeModOnly) {
+            auto breaksWithTile = materialDatabase->mod_breaks_with_tile(tile->get().backgroundMod);
+            if (!breaksWithTile)
+                return std::unexpected(std::move(breaksWithTile.error()));
+            removeModOnly = static_cast<bool>(!std::move(*breaksWithTile));
         }
-        if (condition380) {
+        if (removeModOnly) {
             if (genItems) {
-                auto result381 = materialDatabase->mod_item_drop(tile->get().backgroundMod);
-                if (!result381)
-                    return std::unexpected(std::move(result381.error()));
-                if (auto drop = std::move(*result381))
+                auto modDrop = materialDatabase->mod_item_drop(tile->get().backgroundMod);
+                if (!modDrop)
+                    return std::unexpected(std::move(modDrop.error()));
+                if (auto drop = std::move(*modDrop))
                     drops.push_back(drop);
             }
             tile->get().backgroundMod = NO_MOD_ID;
         } else {
             if (genItems) {
-                auto result382 = materialDatabase->material_item_drop(tile->get().background);
-                if (!result382)
-                    return std::unexpected(std::move(result382.error()));
-                if (auto drop = std::move(*result382))
+                auto materialDrop = materialDatabase->material_item_drop(tile->get().background);
+                if (!materialDrop)
+                    return std::unexpected(std::move(materialDrop.error()));
+                if (auto drop = std::move(*materialDrop))
                     drops.push_back(drop);
-                auto result383 = materialDatabase->mod_item_drop(tile->get().backgroundMod);
-                if (!result383)
-                    return std::unexpected(std::move(result383.error()));
-                if (auto drop = std::move(*result383))
+                auto modDrop = materialDatabase->mod_item_drop(tile->get().backgroundMod);
+                if (!modDrop)
+                    return std::unexpected(std::move(modDrop.error()));
+                if (auto drop = std::move(*modDrop))
                     drops.push_back(drop);
             }
             tile->get().background = EMPTY_MATERIAL_ID;
@@ -4153,34 +4068,34 @@ WorldServer::destroy_block(TileLayer layer, Vec2I const& pos, bool genItems, boo
 
         tile->get().backgroundDamage.reset();
     } else {
-        bool condition385 =
+        bool removeModOnly =
             static_cast<bool>(is_real_mod(tile->get().foregroundMod) && destroyModFirst);
-        if (condition385) {
-            auto result384 = materialDatabase->mod_breaks_with_tile(tile->get().foregroundMod);
-            if (!result384)
-                return std::unexpected(std::move(result384.error()));
-            condition385 = static_cast<bool>(!std::move(*result384));
+        if (removeModOnly) {
+            auto breaksWithTile = materialDatabase->mod_breaks_with_tile(tile->get().foregroundMod);
+            if (!breaksWithTile)
+                return std::unexpected(std::move(breaksWithTile.error()));
+            removeModOnly = static_cast<bool>(!std::move(*breaksWithTile));
         }
-        if (condition385) {
+        if (removeModOnly) {
             if (genItems) {
-                auto result386 = materialDatabase->mod_item_drop(tile->get().foregroundMod);
-                if (!result386)
-                    return std::unexpected(std::move(result386.error()));
-                if (auto drop = std::move(*result386))
+                auto modDrop = materialDatabase->mod_item_drop(tile->get().foregroundMod);
+                if (!modDrop)
+                    return std::unexpected(std::move(modDrop.error()));
+                if (auto drop = std::move(*modDrop))
                     drops.push_back(drop);
             }
             tile->get().foregroundMod = NO_MOD_ID;
         } else {
             if (genItems) {
-                auto result387 = materialDatabase->material_item_drop(tile->get().foreground);
-                if (!result387)
-                    return std::unexpected(std::move(result387.error()));
-                if (auto drop = std::move(*result387))
+                auto materialDrop = materialDatabase->material_item_drop(tile->get().foreground);
+                if (!materialDrop)
+                    return std::unexpected(std::move(materialDrop.error()));
+                if (auto drop = std::move(*materialDrop))
                     drops.push_back(drop);
-                auto result388 = materialDatabase->mod_item_drop(tile->get().foregroundMod);
-                if (!result388)
-                    return std::unexpected(std::move(result388.error()));
-                if (auto drop = std::move(*result388))
+                auto modDrop = materialDatabase->mod_item_drop(tile->get().foregroundMod);
+                if (!modDrop)
+                    return std::unexpected(std::move(modDrop.error()));
+                if (auto drop = std::move(*modDrop))
                     drops.push_back(drop);
             }
             tile->get().foreground = EMPTY_MATERIAL_ID;
@@ -4199,10 +4114,10 @@ WorldServer::destroy_block(TileLayer layer, Vec2I const& pos, bool genItems, boo
 
     if (tile->get().background == EMPTY_MATERIAL_ID &&
         tile->get().foreground == EMPTY_MATERIAL_ID) {
-        auto result390 = worldState_.worldTemplate->block_info(pos[0], pos[1]);
-        if (!result390)
-            return std::unexpected(std::move(result390.error()));
-        auto blockInfo = std::move(*result390);
+        auto blockInfoResult = worldState_.worldTemplate->block_info(pos[0], pos[1]);
+        if (!blockInfoResult)
+            return std::unexpected(std::move(blockInfoResult.error()));
+        auto blockInfo = std::move(*blockInfoResult);
         if (blockInfo.oceanLiquid != EMPTY_LIQUID_ID && !blockInfo.encloseLiquids &&
             pos[1] < blockInfo.oceanLiquidLevel)
             tile->get().liquid =
@@ -4212,9 +4127,8 @@ WorldServer::destroy_block(TileLayer layer, Vec2I const& pos, bool genItems, boo
     tile->get().dungeonId = DESTROYED_BLOCK_DUNGEON_ID;
 
     if (updateNeighbors) {
-        auto result391 = check_entity_breaks_(RectF::with_size(Vec2F(pos), Vec2F(1, 1)));
-        if (!result391)
-            return std::unexpected(std::move(result391.error()));
+        if (auto result = check_entity_breaks_(RectF::with_size(Vec2F(pos), Vec2F(1, 1))); !result)
+            return std::unexpected(std::move(result.error()));
         liquidEngine_->visit_location(pos);
         fallingBlocksAgent_->visit_location(pos);
     }
@@ -4351,9 +4265,8 @@ WorldServer::update_damaged_blocks_(ContentSnapshot const& content, float dt) {
                     auto item = ItemDrop::create_randomized_drop(root(), drop, dropPosition);
                     if (!item)
                         return std::unexpected(std::move(item.error()));
-                    auto added = add_entity(std::move(*item), NULL_ENTITY_ID);
-                    if (!added)
-                        return std::unexpected(std::move(added.error()));
+                    if (auto added = add_entity(std::move(*item), NULL_ENTITY_ID); !added)
+                        return added;
                 }
             } else if (damage.damaged()) {
                 if (cursor < repairs.size()) {
@@ -4377,14 +4290,14 @@ WorldServer::update_damaged_blocks_(ContentSnapshot const& content, float dt) {
 }
 
 std::expected<void, StarException> WorldServer::check_entity_breaks_(RectF const& rect) {
-    auto result437 = worldState_.entities->query<TileEntity>(rect);
-    if (!result437)
-        return std::unexpected(std::move(result437.error()));
-    for (auto const& tileEntity : std::move(*result437)) {
-        auto result438 = tileEntity->check_broken();
-        if (!result438)
+    auto tileEntities = worldState_.entities->query<TileEntity>(rect);
+    if (!tileEntities)
+        return std::unexpected(std::move(tileEntities.error()));
+    for (auto const& tileEntity : std::move(*tileEntities)) {
+        auto broken = tileEntity->check_broken();
+        if (!broken)
             return std::unexpected(
-                with_entity_context(std::move(result438.error()), *tileEntity, "checkBroken"));
+                with_entity_context(std::move(broken.error()), *tileEntity, "checkBroken"));
     }
     return {};
 }
@@ -4455,10 +4368,10 @@ std::expected<void, StarException> WorldServer::commit_removal_(EntityHandle han
 }
 
 std::expected<float, StarException> WorldServer::wind_level(Vec2F const& pos) const {
-    auto result444 = weather_at_(pos);
-    if (!result444)
-        return std::unexpected(std::move(result444.error()));
-    return world_impl::wind_level(worldState_.tiles, pos, std::move(*result444)->wind());
+    auto weather = weather_at_(pos);
+    if (!weather)
+        return std::unexpected(std::move(weather.error()));
+    return world_impl::wind_level(worldState_.tiles, pos, (*weather)->wind());
 }
 
 std::expected<float, StarException> WorldServer::light_level(Vec2F const& pos) const {
@@ -4504,15 +4417,15 @@ WorldServer::environment_status_effects(Vec2F const& pos) const {
 
 std::expected<StringList, StarException>
 WorldServer::weather_status_effects(Vec2F const& pos) const {
-    auto result447 = weather_at_(pos);
-    if (!result447)
-        return std::unexpected(std::move(result447.error()));
-    auto weather = std::move(*result447);
+    auto weatherResult = weather_at_(pos);
+    if (!weatherResult)
+        return std::unexpected(std::move(weatherResult.error()));
+    auto weather = std::move(*weatherResult);
     if (!weather->status_effects().empty()) {
-        auto result448 = exposed_to_weather(pos);
-        if (!result448)
-            return std::unexpected(std::move(result448.error()));
-        if (std::move(*result448))
+        auto exposed = exposed_to_weather(pos);
+        if (!exposed)
+            return std::unexpected(std::move(exposed.error()));
+        if (std::move(*exposed))
             return weather->status_effects();
     }
 
@@ -4520,45 +4433,40 @@ WorldServer::weather_status_effects(Vec2F const& pos) const {
 }
 
 std::expected<bool, StarException> WorldServer::exposed_to_weather(Vec2F const& pos) const {
-    auto result449 = worldState_.worldTemplate->weather_layer_at(Vec2I::floor(pos));
-    if (!result449)
-        return std::unexpected(std::move(result449.error()));
-    auto layer = std::move(*result449);
+    auto weatherLayer = worldState_.worldTemplate->weather_layer_at(Vec2I::floor(pos));
+    if (!weatherLayer)
+        return std::unexpected(std::move(weatherLayer.error()));
+    auto layer = std::move(*weatherLayer);
     std::optional<std::reference_wrapper<WorldTemplate::WeatherDomain const>> domain;
     if (layer && layer->get().domain) {
-        auto result450 = worldState_.worldTemplate->weather_domain(*layer->get().domain);
-        if (!result450)
-            return std::unexpected(std::move(result450.error()));
-        domain = std::move(*result450);
+        auto domainResult = worldState_.worldTemplate->weather_domain(*layer->get().domain);
+        if (!domainResult)
+            return std::unexpected(std::move(domainResult.error()));
+        domain = std::move(*domainResult);
     }
     if (domain && pos[1] > domain->get().effectsMinHeight &&
         liquid_level(Vec2I::floor(pos)).liquid == EMPTY_LIQUID_ID) {
-        auto result451 = services().content.get<Assets>();
-        if (!result451)
-            return std::unexpected(std::move(result451.error()));
-        auto assets = std::move(*result451);
-        auto result452 = assets->json("/weather.config:weatherRayCheckDistance");
-        if (!result452)
-            return std::unexpected(std::move(result452.error()));
-        auto result453 = std::move(*result452).as<float>();
-        if (!result453)
-            return std::unexpected(std::move(result453.error()));
-        float weatherRayCheckDistance = std::move(*result453);
-        auto result454 = assets->json("/weather.config:weatherRayCheckWindInfluence");
-        if (!result454)
-            return std::unexpected(std::move(result454.error()));
-        auto result455 = std::move(*result454).as<float>();
-        if (!result455)
-            return std::unexpected(std::move(result455.error()));
-        float weatherRayCheckWindInfluence = std::move(*result455);
+        auto assetsResult = services().content.get<Assets>();
+        if (!assetsResult)
+            return std::unexpected(std::move(assetsResult.error()));
+        auto assets = std::move(*assetsResult);
+        auto rayDistance = assets->json_as<float>("/weather.config:weatherRayCheckDistance");
+        if (!rayDistance)
+            return std::unexpected(std::move(rayDistance.error()));
+        float weatherRayCheckDistance = *rayDistance;
+        auto rayWindInfluence =
+            assets->json_as<float>("/weather.config:weatherRayCheckWindInfluence");
+        if (!rayWindInfluence)
+            return std::unexpected(std::move(rayWindInfluence.error()));
+        float weatherRayCheckWindInfluence = *rayWindInfluence;
 
-        auto result456 = weather_at_(pos);
-        if (!result456)
-            return std::unexpected(std::move(result456.error()));
-        auto offset = Vec2F(-std::move(*result456)->wind() * weatherRayCheckWindInfluence,
-                            weatherRayCheckDistance)
-                          .normalized() *
-                      weatherRayCheckDistance;
+        auto weatherResult = weather_at_(pos);
+        if (!weatherResult)
+            return std::unexpected(std::move(weatherResult.error()));
+        auto offset =
+            Vec2F(-(*weatherResult)->wind() * weatherRayCheckWindInfluence, weatherRayCheckDistance)
+                .normalized() *
+            weatherRayCheckDistance;
 
         return !line_collision({pos, pos + offset});
     }
@@ -4568,11 +4476,10 @@ std::expected<bool, StarException> WorldServer::exposed_to_weather(Vec2F const& 
 
 std::expected<std::optional<String>, StarException>
 WorldServer::active_weather(Vec2F const& pos) const {
-    auto result457 = weather_at_(pos);
-    if (!result457)
-        return std::unexpected(std::move(result457.error()));
-    auto weather = std::move(*result457);
-    return weather->active_weather();
+    auto weatherResult = weather_at_(pos);
+    if (!weatherResult)
+        return std::unexpected(std::move(weatherResult.error()));
+    return (*weatherResult)->active_weather();
 }
 
 std::expected<bool, StarException> WorldServer::is_underground(Vec2F const& pos) const {
@@ -4622,9 +4529,8 @@ std::expected<void, StarException> WorldServer::set_property(String const& prope
     if (listener != worldPropertyListeners_.end()) {
         if (!listener->second)
             return std::unexpected(WorldServerException("Empty world property listener"));
-        auto result458 = listener->second(property);
-        if (!result458)
-            return std::unexpected(std::move(result458.error()));
+        if (auto result = listener->second(property); !result)
+            return result;
     }
     return {};
 }
@@ -4636,8 +4542,7 @@ std::expected<Json, StarException> WorldServer::mod_data(String const& key, Json
 std::expected<bool, StarException> WorldServer::set_mod_data(String const& key, Json const& value) {
     if (!has_world_permission(WorldPermissionType::Build))
         return false;
-    auto stored = persistence_.storage->set_mod_data(key, value);
-    if (!stored)
+    if (auto stored = persistence_.storage->set_mod_data(key, value); !stored)
         return std::unexpected(std::move(stored.error()));
     return true;
 }
@@ -4650,20 +4555,15 @@ std::expected<void, StarException> WorldServer::start_flying_sky(bool enterHyper
                                                                  bool startInWarp, Json settings) {
     if (!has_world_permission(WorldPermissionType::Build))
         return {};
-    auto result459 =
-        worldState_.sky->start_flying(enterHyperspace, startInWarp, std::move(settings));
-    if (!result459)
-        return std::unexpected(std::move(result459.error()));
-    return {};
+    return worldState_.sky->start_flying(enterHyperspace, startInWarp, std::move(settings));
 }
 
 std::expected<void, StarException>
 WorldServer::stop_flying_sky_at(SkyParameters const& destination) {
     if (!has_world_permission(WorldPermissionType::Build))
         return {};
-    auto result460 = worldState_.sky->stop_flying_at(destination);
-    if (!result460)
-        return std::unexpected(std::move(result460.error()));
+    if (auto result = worldState_.sky->stop_flying_at(destination); !result)
+        return result;
     worldState_.sky->set_type(SkyType::Orbital);
     return {};
 }
@@ -4671,9 +4571,8 @@ WorldServer::stop_flying_sky_at(SkyParameters const& destination) {
 std::expected<void, StarException> WorldServer::set_orbital_sky(SkyParameters const& destination) {
     if (!has_world_permission(WorldPermissionType::Build))
         return {};
-    auto result461 = worldState_.sky->jump_to(destination);
-    if (!result461)
-        return std::unexpected(std::move(result461.error()));
+    if (auto result = worldState_.sky->jump_to(destination); !result)
+        return result;
     worldState_.sky->set_type(SkyType::Orbital);
     return {};
 }
@@ -4704,10 +4603,10 @@ std::expected<StringMap<LuaCallbacks>, StarException> WorldServer::lua_thread_ca
 
 std::expected<RpcPromise<Vec2F>, StarException>
 WorldServer::find_unique_entity(String const& uniqueId) {
-    auto result462 = persistence_.storage->find_unique_entity(uniqueId);
-    if (!result462)
-        return std::unexpected(std::move(result462.error()));
-    if (auto pos = std::move(*result462))
+    auto location = persistence_.storage->find_unique_entity(uniqueId);
+    if (!location)
+        return std::unexpected(std::move(location.error()));
+    if (auto pos = std::move(*location))
         return RpcPromise<Vec2F>::make_fulfilled(*pos);
     else {
         return RpcPromise<Vec2F>::make_failed("Unknown entity");
@@ -4767,18 +4666,18 @@ void WorldServer::set_player_start(Vec2F const& startPosition, bool respawnInWor
 }
 
 std::expected<Vec2F, StarException> WorldServer::find_player_start_(std::optional<Vec2F> firstTry) {
-    auto result466 = serverConfig_.get<Vec2F>("playerStartRegionSize");
-    if (!result466)
-        return std::unexpected(std::move(result466.error()));
-    Vec2F spawnRectSize = std::move(*result466);
-    auto result467 = serverConfig_.get<std::int64_t>("playerStartRegionMaximumVerticalSearch");
-    if (!result467)
-        return std::unexpected(std::move(result467.error()));
-    auto maximumVerticalSearch = std::move(*result467);
-    auto result468 = serverConfig_.get<std::int64_t>("playerStartRegionMaximumTries");
-    if (!result468)
-        return std::unexpected(std::move(result468.error()));
-    auto maximumTries = std::move(*result468);
+    auto regionSize = serverConfig_.get<Vec2F>("playerStartRegionSize");
+    if (!regionSize)
+        return regionSize;
+    Vec2F spawnRectSize = std::move(*regionSize);
+    auto maxVertical = serverConfig_.get<std::int64_t>("playerStartRegionMaximumVerticalSearch");
+    if (!maxVertical)
+        return std::unexpected(std::move(maxVertical.error()));
+    auto maximumVerticalSearch = std::move(*maxVertical);
+    auto maxTries = serverConfig_.get<std::int64_t>("playerStartRegionMaximumTries");
+    if (!maxTries)
+        return std::unexpected(std::move(maxTries.error()));
+    auto maximumTries = std::move(*maxTries);
 
     static const Set<DungeonId> allowedSpawnDungeonIds = {NO_DUNGEON_ID, SPAWN_DUNGEON_ID,
                                                           CONSTRUCTION_DUNGEON_ID,
@@ -4788,11 +4687,11 @@ std::expected<Vec2F, StarException> WorldServer::find_player_start_(std::optiona
     if (firstTry)
         pos = *firstTry;
     else {
-        auto result469 = worldState_.worldTemplate->find_sensible_player_start();
-        if (!result469)
-            return std::unexpected(std::move(result469.error()));
-        pos = Vec2F(
-            std::move(*result469).value_or(Vec2I(0, worldState_.worldTemplate->surface_level())));
+        auto sensibleStart = worldState_.worldTemplate->find_sensible_player_start();
+        if (!sensibleStart)
+            return std::unexpected(std::move(sensibleStart.error()));
+        pos = Vec2F(std::move(*sensibleStart)
+                        .value_or(Vec2I(0, worldState_.worldTemplate->surface_level())));
     }
 
     CollisionSet collideWithAnything{CollisionKind::Null, CollisionKind::Block,
@@ -4804,13 +4703,12 @@ std::expected<Vec2F, StarException> WorldServer::find_player_start_(std::optiona
         for (int i = 0; i < maximumVerticalSearch; ++i) {
             RectF spawnRect = RectF(pos[0] - spawnRectSize[0] / 2, pos[1],
                                     pos[0] + spawnRectSize[0] / 2, pos[1] + spawnRectSize[1]);
-            auto result470 = generate_region(RectI::integral(spawnRect));
-            if (!result470)
-                return std::unexpected(std::move(result470.error()));
-            auto result471 = rect_tile_collision(RectI::integral(spawnRect), collideWithAnything);
-            if (!result471)
-                return std::unexpected(std::move(result471.error()));
-            if (std::move(*result471)) {
+            if (auto generated = generate_region(RectI::integral(spawnRect)); !generated)
+                return std::unexpected(std::move(generated.error()));
+            auto collision = rect_tile_collision(RectI::integral(spawnRect), collideWithAnything);
+            if (!collision)
+                return std::unexpected(std::move(collision.error()));
+            if (std::move(*collision)) {
                 foundGround = true;
                 break;
             }
@@ -4828,52 +4726,51 @@ std::expected<Vec2F, StarException> WorldServer::find_player_start_(std::optiona
                 RectF spawnRect = RectF(pos[0] - spawnRectSize[0] / 2, pos[1],
                                         pos[0] + spawnRectSize[0] / 2, pos[1] + spawnRectSize[1]);
 
-                auto result472 = generate_region(RectI::integral(spawnRect));
-                if (!result472)
-                    return std::unexpected(std::move(result472.error()));
+                if (auto generated = generate_region(RectI::integral(spawnRect)); !generated)
+                    return std::unexpected(std::move(generated.error()));
 
-                auto result473 = get_server_tile(Vec2I::floor(pos), false);
-                if (!result473)
-                    return std::unexpected(std::move(result473.error()));
-                auto tileDungeonId = result473->get().dungeonId;
+                auto tile = get_server_tile(Vec2I::floor(pos), false);
+                if (!tile)
+                    return std::unexpected(std::move(tile.error()));
+                auto tileDungeonId = tile->get().dungeonId;
 
                 if (!allowedSpawnDungeonIds.contains(tileDungeonId))
                     break;
 
-                auto result475 =
+                auto collision =
                     rect_tile_collision(RectI::integral(spawnRect), collideWithAnything);
-                if (!result475)
-                    return std::unexpected(std::move(result475.error()));
-                if (!std::move(*result475) && spawnRect.y_max() < worldState_.geometry().height())
+                if (!collision)
+                    return std::unexpected(std::move(collision.error()));
+                if (!std::move(*collision) && spawnRect.y_max() < worldState_.geometry().height())
                     return pos;
 
                 ++pos[1];
             }
         }
 
-        auto result476 = worldState_.worldTemplate->find_sensible_player_start();
-        if (!result476)
-            return std::unexpected(std::move(result476.error()));
-        pos = Vec2F(
-            std::move(*result476).value_or(Vec2I(0, worldState_.worldTemplate->surface_level())));
+        auto sensibleStart = worldState_.worldTemplate->find_sensible_player_start();
+        if (!sensibleStart)
+            return std::unexpected(std::move(sensibleStart.error()));
+        pos = Vec2F(std::move(*sensibleStart)
+                        .value_or(Vec2I(0, worldState_.worldTemplate->surface_level())));
     }
 
     return pos;
 }
 
 std::expected<Vec2F, StarException> WorldServer::find_player_space_start_(float targetX) {
-    auto result478 = serverConfig_.get<Vec2F>("playerSpaceStartRegionSize");
-    if (!result478)
-        return std::unexpected(std::move(result478.error()));
-    Vec2F testRectSize = std::move(*result478);
-    auto result479 = serverConfig_.get<float>("playerSpaceStartDistanceIncrement");
-    if (!result479)
-        return std::unexpected(std::move(result479.error()));
-    auto distanceIncrement = std::move(*result479);
-    auto result480 = serverConfig_.get<std::int64_t>("playerSpaceStartMaximumTries");
-    if (!result480)
-        return std::unexpected(std::move(result480.error()));
-    auto maximumTries = std::move(*result480);
+    auto regionSize = serverConfig_.get<Vec2F>("playerSpaceStartRegionSize");
+    if (!regionSize)
+        return regionSize;
+    Vec2F testRectSize = std::move(*regionSize);
+    auto increment = serverConfig_.get<float>("playerSpaceStartDistanceIncrement");
+    if (!increment)
+        return std::unexpected(std::move(increment.error()));
+    auto distanceIncrement = std::move(*increment);
+    auto maxTries = serverConfig_.get<std::int64_t>("playerSpaceStartMaximumTries");
+    if (!maxTries)
+        return std::unexpected(std::move(maxTries.error()));
+    auto maximumTries = std::move(*maxTries);
 
     Vec2F basePos = Vec2F(targetX, worldState_.geometry().height() * 0.5);
 
@@ -4885,13 +4782,12 @@ std::expected<Vec2F, StarException> WorldServer::find_player_space_start_(float 
             basePos + Vec2F::with_angle(services().random.uniform_float() * 2 * std::numbers::pi,
                                         t * distanceIncrement));
         RectF testRect = RectF::with_center(testPos, testRectSize);
-        auto result481 = generate_region(RectI::integral(testRect));
-        if (!result481)
-            return std::unexpected(std::move(result481.error()));
-        auto result482 = rect_tile_collision(RectI::integral(testRect), collideWithAnything);
-        if (!result482)
-            return std::unexpected(std::move(result482.error()));
-        if (!std::move(*result482))
+        if (auto generated = generate_region(RectI::integral(testRect)); !generated)
+            return std::unexpected(std::move(generated.error()));
+        auto collision = rect_tile_collision(RectI::integral(testRect), collideWithAnything);
+        if (!collision)
+            return std::unexpected(std::move(collision.error()));
+        if (!std::move(*collision))
             return testPos;
     }
 
@@ -4902,11 +4798,11 @@ std::expected<bool, StarException> WorldServer::is_visible_to_player(RectF const
     for (auto const& p : replication_.clients) {
         for (auto const& playerRegion :
              p.second->clientState->monitoring_regions(*worldState_.entities)) {
-            auto result511 =
+            auto intersects =
                 worldState_.geometry().rect_intersects_rect(RectF(playerRegion), region);
-            if (!result511)
-                return std::unexpected(std::move(result511.error()));
-            if (std::move(*result511))
+            if (!intersects)
+                return intersects;
+            if (std::move(*intersects))
                 return true;
         }
     }
@@ -4998,10 +4894,10 @@ WorldServer::set_template(std::shared_ptr<WorldTemplate> newTemplate) {
         return {};
     worldState_.worldTemplate = std::move(newTemplate);
     for (auto& client : client_ids()) {
-        auto result517 = replication_.clients.get(client);
-        if (!result517)
-            return std::unexpected(std::move(result517.error()));
-        auto& info = result517->get();
+        auto clientEntry = replication_.clients.get(client);
+        if (!clientEntry)
+            return std::unexpected(std::move(clientEntry.error()));
+        auto& info = clientEntry->get();
         bool local = info->local;
         bool isAdmin = info->admin;
         auto permissions = info->permissions;
@@ -5014,13 +4910,13 @@ WorldServer::set_template(std::shared_ptr<WorldTemplate> newTemplate) {
                 return std::unexpected(std::move(feetOffset.error()));
             spawnTarget = SpawnTargetPosition(player->position() + *feetOffset);
         }
-        auto result518 = remove_client(client);
-        if (!result518)
-            return std::unexpected(std::move(result518.error()));
-        auto result519 =
-            add_client_(client, spawnTarget, local, isAdmin, netRules, subWorldId, permissions);
-        if (!result519)
-            return std::unexpected(std::move(result519.error()));
+        auto removed = remove_client(client);
+        if (!removed)
+            return std::unexpected(std::move(removed.error()));
+        if (auto checked =
+                add_client_(client, spawnTarget, local, isAdmin, netRules, subWorldId, permissions);
+            !checked)
+            return std::unexpected(std::move(checked.error()));
     }
     return {};
 }

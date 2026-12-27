@@ -144,11 +144,9 @@ namespace Star {
 std::expected<std::shared_ptr<ConsumableItem>, StarException>
 ConsumableItem::create(Root& root, Json const& config, String const& directory, Json const& data) {
     auto item = std::shared_ptr<ConsumableItem>(new ConsumableItem(root));
-    auto initialized = item->initialize(config, directory, data);
-    if (!initialized)
+    if (auto initialized = item->initialize(config, directory, data); !initialized)
         return std::unexpected(std::move(initialized.error()));
-    auto swingable = item->initialize_swingable(config);
-    if (!swingable)
+    if (auto swingable = item->initialize_swingable(config); !swingable)
         return std::unexpected(std::move(swingable.error()));
     item->set_windup_time(0);
     item->set_cooldown_time(0.25f);
@@ -200,7 +198,7 @@ std::expected<std::shared_ptr<Item>, StarException> ConsumableItem::clone() cons
 std::expected<List<Drawable>, StarException> ConsumableItem::drawables() const {
     auto drawables = icon_drawables();
     if (!drawables)
-        return std::unexpected(std::move(drawables.error()));
+        return drawables;
     Drawable::scale_all(*drawables, 1.0f / TILE_PIXELS);
     Drawable::translate_all(*drawables, -hand_position() / TILE_PIXELS);
     return drawables;
@@ -209,9 +207,8 @@ std::expected<List<Drawable>, StarException> ConsumableItem::drawables() const {
 std::expected<void, StarException> ConsumableItem::update(float dt, FireMode fireMode,
                                                           bool shifting,
                                                           HashSet<MoveControlType> const& moves) {
-    auto updated = SwingableItem::update(dt, fireMode, shifting, moves);
-    if (!updated)
-        return std::unexpected(std::move(updated.error()));
+    if (auto updated = SwingableItem::update(dt, fireMode, shifting, moves); !updated)
+        return updated;
     auto mode = entity_mode();
     if (!mode)
         return std::unexpected(std::move(mode.error()));
@@ -220,9 +217,8 @@ std::expected<void, StarException> ConsumableItem::update(float dt, FireMode fir
             auto itemOwner = owner();
             if (!itemOwner)
                 return std::unexpected(std::move(itemOwner.error()));
-            auto emitted = itemOwner->get().add_effect_emitters(emitters_);
-            if (!emitted)
-                return std::unexpected(std::move(emitted.error()));
+            if (auto emitted = itemOwner->get().add_effect_emitters(emitters_); !emitted)
+                return emitted;
         }
         if (ready())
             return maybe_consume_();
@@ -245,9 +241,8 @@ std::expected<void, StarException> ConsumableItem::fire_triggered() {
     if (!usable)
         return std::unexpected(std::move(usable.error()));
     if (*usable) {
-        auto triggered = trigger_effects_();
-        if (!triggered)
-            return std::unexpected(std::move(triggered.error()));
+        if (auto triggered = trigger_effects_(); !triggered)
+            return triggered;
         if (consuming_)
             return FireableItem::fire_triggered();
     }
@@ -255,9 +250,8 @@ std::expected<void, StarException> ConsumableItem::fire_triggered() {
 }
 
 std::expected<void, StarException> ConsumableItem::uninit() {
-    auto consumed = maybe_consume_();
-    if (!consumed)
-        return std::unexpected(std::move(consumed.error()));
+    if (auto consumed = maybe_consume_(); !consumed)
+        return consumed;
     return FireableItem::uninit();
 }
 
@@ -298,9 +292,9 @@ std::expected<void, StarException> ConsumableItem::trigger_effects_() {
                 return reject(std::move(effect.error()));
             effects.push_back(std::move(*effect));
         }
-        auto added = itemOwner->get().status_controller().add_ephemeral_effects(effects);
-        if (!added)
-            return std::unexpected(std::move(added.error()));
+        if (auto added = itemOwner->get().status_controller().add_ephemeral_effects(effects);
+            !added)
+            return added;
     }
     if (foodValue_) {
         itemOwner->get().status_controller().give_resource("food", *foodValue_);
@@ -308,17 +302,16 @@ std::expected<void, StarException> ConsumableItem::trigger_effects_() {
         if (!percentage)
             return std::unexpected(std::move(percentage.error()));
         if (*percentage == 1.0f) {
-            auto added = itemOwner->get().status_controller().add_ephemeral_effect(
-                EphemeralStatusEffect{.uniqueEffect = UniqueStatusEffect("wellfed"),
-                                      .duration = {}});
-            if (!added)
-                return std::unexpected(std::move(added.error()));
+            if (auto added = itemOwner->get().status_controller().add_ephemeral_effect(
+                    EphemeralStatusEffect{.uniqueEffect = UniqueStatusEffect("wellfed"),
+                                          .duration = {}});
+                !added)
+                return added;
         }
     }
     if (!emote_.empty()) {
-        auto emote = itemOwner->get().request_emote(emote_);
-        if (!emote)
-            return std::unexpected(std::move(emote.error()));
+        if (auto emote = itemOwner->get().request_emote(emote_); !emote)
+            return emote;
     }
     consuming_ = true;
     return {};

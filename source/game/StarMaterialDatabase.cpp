@@ -140,7 +140,7 @@ MaterialDatabase::AssetInfo::load_media(ParticleDatabase const& particles) {
         return std::unexpected(std::move(colorConfig.error()));
     auto color = colorConfig->as<Color>();
     if (!color)
-        return std::unexpected(std::move(color.error()));
+        return color;
 
     auto particle = asset.config.opt<String>("miningParticle");
     if (!particle)
@@ -224,8 +224,7 @@ MaterialDatabase::create(Assets const& assets, ParticleDatabase const& particles
                          ImageMetadataDatabase const& imageMetadata, Logger& logger,
                          RandomService& random) {
     auto result = std::make_shared<MaterialDatabase>(ConstructionKey{}, random);
-    auto loaded = result->load_(assets, particles, imageMetadata, logger);
-    if (!loaded)
+    if (auto loaded = result->load_(assets, particles, imageMetadata, logger); !loaded)
         return std::unexpected(std::move(loaded.error()));
     return result;
 }
@@ -264,12 +263,13 @@ std::expected<void, StarException> MaterialDatabase::load_meta_materials_(Assets
         auto materialName = "metamaterial:" + *name;
         if (auto previous = metaMaterialIndex_.maybe(materialName)) {
             auto const& original = *metaMaterials_[meta_material_slot_(*previous)];
-            auto logged = logger.info("Metamaterial '{}' in {} has duplicate material name, first "
-                                      "declared in {}",
-                                      materialName, meta_declaration(sourceEntry),
-                                      meta_declaration(original.sourceEntry));
-            if (!logged)
-                return std::unexpected(std::move(logged.error()));
+            if (auto logged =
+                    logger.info("Metamaterial '{}' in {} has duplicate material name, first "
+                                "declared in {}",
+                                materialName, meta_declaration(sourceEntry),
+                                meta_declaration(original.sourceEntry));
+                !logged)
+                return logged;
             continue;
         }
         auto rawId = meta.get<double>("materialId");
@@ -277,22 +277,24 @@ std::expected<void, StarException> MaterialDatabase::load_meta_materials_(Assets
             return std::unexpected(std::move(rawId.error()));
         if (!is_finite(*rawId) || *rawId < FIRST_META_MATERIAL_ID ||
             *rawId >= FIRST_ENGINE_META_MATERIAL_ID) {
-            auto logged = logger.info("Material id {} for metamaterial '{}' in {} does not fall "
-                                      "within the valid range!",
-                                      *rawId, materialName, meta_declaration(sourceEntry));
-            if (!logged)
-                return std::unexpected(std::move(logged.error()));
+            if (auto logged =
+                    logger.info("Material id {} for metamaterial '{}' in {} does not fall "
+                                "within the valid range!",
+                                *rawId, materialName, meta_declaration(sourceEntry));
+                !logged)
+                return logged;
             continue;
         }
         auto id = static_cast<MaterialId>(*rawId);
         if (contains_meta_material_(id)) {
             auto const& original = *metaMaterials_[meta_material_slot_(id)];
-            auto logged = logger.info("Material id {} for metamaterial '{}' in {} conflicts with "
-                                      "'{}' first declared in {}",
-                                      id, materialName, meta_declaration(sourceEntry),
-                                      original.name, meta_declaration(original.sourceEntry));
-            if (!logged)
-                return std::unexpected(std::move(logged.error()));
+            if (auto logged =
+                    logger.info("Material id {} for metamaterial '{}' in {} conflicts with "
+                                "'{}' first declared in {}",
+                                id, materialName, meta_declaration(sourceEntry), original.name,
+                                meta_declaration(original.sourceEntry));
+                !logged)
+                return logged;
             continue;
         }
         auto collisionName = meta.get<String>("collisionKind");
@@ -331,12 +333,10 @@ MaterialDatabase::load_(Assets const& assets, ParticleDatabase const& particles,
     auto mods = assets.scan_extension("matmod");
     if (!mods)
         return std::unexpected(std::move(mods.error()));
-    auto queuedMaterials = assets.queue_jsons(materials->get());
-    if (!queuedMaterials)
-        return std::unexpected(std::move(queuedMaterials.error()));
-    auto queuedMods = assets.queue_jsons(mods->get());
-    if (!queuedMods)
-        return std::unexpected(std::move(queuedMods.error()));
+    if (auto queuedMaterials = assets.queue_jsons(materials->get()); !queuedMaterials)
+        return queuedMaterials;
+    if (auto queuedMods = assets.queue_jsons(mods->get()); !queuedMods)
+        return queuedMods;
 
     for (auto const& path : materials->get()) {
         auto const& file = path.string();
@@ -357,9 +357,8 @@ MaterialDatabase::load_(Assets const& assets, ParticleDatabase const& particles,
             material->asset = {file, std::move(*node)};
             auto const& config = material->asset.config;
 
-            auto descriptions = material->load_descriptions();
-            if (!descriptions)
-                return std::unexpected(std::move(descriptions.error()));
+            if (auto descriptions = material->load_descriptions(); !descriptions)
+                return descriptions;
             auto category = config.get<String>("category");
             if (!category)
                 return std::unexpected(std::move(category.error()));
@@ -391,10 +390,10 @@ MaterialDatabase::load_(Assets const& assets, ParticleDatabase const& particles,
                 material->fallingBehavior = FallingBehavior::Falling;
 
             // Materials resolve the render template relative to the declaring file.
-            auto renderAndDamage = material->load_render_and_damage(assets, imageMetadata, file,
-                                                                    "requiredHarvestLevel");
-            if (!renderAndDamage)
-                return std::unexpected(std::move(renderAndDamage.error()));
+            if (auto renderAndDamage = material->load_render_and_damage(assets, imageMetadata, file,
+                                                                        "requiredHarvestLevel");
+                !renderAndDamage)
+                return renderAndDamage;
             auto collisionName = config.get<String>("collisionKind", "block");
             if (!collisionName)
                 return std::unexpected(std::move(collisionName.error()));
@@ -418,9 +417,8 @@ MaterialDatabase::load_(Assets const& assets, ParticleDatabase const& particles,
                 return std::unexpected(std::move(blocks.error()));
             material->blocksLiquidFlow = *blocks;
 
-            auto registered = register_material_(assets, *id, std::move(material));
-            if (!registered)
-                return std::unexpected(std::move(registered.error()));
+            if (auto registered = register_material_(assets, *id, std::move(material)); !registered)
+                return registered;
             return load_liquid_interactions(config, *id, "transformMaterialId", NULL_MATERIAL_ID,
                                             liquidMaterialInteractions_);
         };
@@ -452,9 +450,8 @@ MaterialDatabase::load_(Assets const& assets, ParticleDatabase const& particles,
             mod->asset = {file, std::move(*node)};
             auto const& config = mod->asset.config;
 
-            auto descriptions = mod->load_descriptions();
-            if (!descriptions)
-                return std::unexpected(std::move(descriptions.error()));
+            if (auto descriptions = mod->load_descriptions(); !descriptions)
+                return descriptions;
             auto color = mod->load_media(particles);
             if (!color)
                 return std::unexpected(std::move(color.error()));
@@ -468,13 +465,12 @@ MaterialDatabase::load_(Assets const& assets, ParticleDatabase const& particles,
             mod->breaksWithTile = *breaksWithTile;
 
             // Matmods resolve the render template from the asset root, not the declaring file.
-            auto renderAndDamage =
-                mod->load_render_and_damage(assets, imageMetadata, "/", "harvestLevel");
-            if (!renderAndDamage)
-                return std::unexpected(std::move(renderAndDamage.error()));
-            auto registered = register_mod_(assets, *id, std::move(mod));
-            if (!registered)
-                return std::unexpected(std::move(registered.error()));
+            if (auto renderAndDamage =
+                    mod->load_render_and_damage(assets, imageMetadata, "/", "harvestLevel");
+                !renderAndDamage)
+                return renderAndDamage;
+            if (auto registered = register_mod_(assets, *id, std::move(mod)); !registered)
+                return registered;
             return load_liquid_interactions(config, *id, "transformModId", NO_MOD_ID,
                                             liquidModInteractions_);
         };
@@ -489,12 +485,7 @@ MaterialDatabase::load_(Assets const& assets, ParticleDatabase const& particles,
     }
 
     String const footstepPath = "/client.config:defaultFootstepSound";
-    auto footstepConfig = assets.json(footstepPath);
-    if (!footstepConfig)
-        return std::unexpected(assets.with_asset_context(std::move(footstepConfig.error()),
-                                                         footstepPath,
-                                                         "Loading default footstep sound"));
-    auto footstep = footstepConfig->as<String>();
+    auto footstep = assets.json_as<String>(footstepPath);
     if (!footstep)
         return std::unexpected(assets.with_asset_context(std::move(footstep.error()), footstepPath,
                                                          "Loading default footstep sound"));
@@ -527,23 +518,14 @@ bool MaterialDatabase::is_valid_material_id(MaterialId id) const {
 std::expected<MaterialId, StarException> MaterialDatabase::material_id(String const& name) const {
     if (auto id = metaMaterialIndex_.maybe(name))
         return *id;
-    auto id = materialIndex_.get(name);
-    if (!id)
-        return std::unexpected(std::move(id.error()));
-    return id->get();
+    return materialIndex_.get(name).transform([](auto const& id) { return id.get(); });
 }
 
 std::expected<String, StarException> MaterialDatabase::material_name(MaterialId id) const {
     if (is_real_material(id)) {
-        auto info = get_material_info_(id);
-        if (!info)
-            return std::unexpected(std::move(info.error()));
-        return info->get().name;
+        return get_material_info_(id).transform([](auto const& info) { return info.get().name; });
     }
-    auto info = get_meta_material_info_(id);
-    if (!info)
-        return std::unexpected(std::move(info.error()));
-    return info->get().name;
+    return get_meta_material_info_(id).transform([](auto const& info) { return info.get().name; });
 }
 
 std::expected<std::optional<std::reference_wrapper<MaterialAsset const>>, StarException>
@@ -558,32 +540,23 @@ MaterialDatabase::material_asset(MaterialId id) const {
 
 std::expected<String, StarException>
 MaterialDatabase::material_description(MaterialId id, String const& species) const {
-    auto info = get_material_info_(id);
-    if (!info)
-        return std::unexpected(std::move(info.error()));
-    return info->get().description_for(species);
+    return get_material_info_(id).and_then(
+        [&species](auto const& info) { return info.get().description_for(species); });
 }
 
 std::expected<String, StarException> MaterialDatabase::material_description(MaterialId id) const {
-    auto info = get_material_info_(id);
-    if (!info)
-        return std::unexpected(std::move(info.error()));
-    return info->get().description;
+    return get_material_info_(id).transform(
+        [](auto const& info) { return info.get().description; });
 }
 
 std::expected<String, StarException>
 MaterialDatabase::material_short_description(MaterialId id) const {
-    auto info = get_material_info_(id);
-    if (!info)
-        return std::unexpected(std::move(info.error()));
-    return info->get().shortDescription;
+    return get_material_info_(id).transform(
+        [](auto const& info) { return info.get().shortDescription; });
 }
 
 std::expected<String, StarException> MaterialDatabase::material_category(MaterialId id) const {
-    auto info = get_material_info_(id);
-    if (!info)
-        return std::unexpected(std::move(info.error()));
-    return info->get().category;
+    return get_material_info_(id).transform([](auto const& info) { return info.get().category; });
 }
 
 StringList MaterialDatabase::mod_names() const {
@@ -607,20 +580,14 @@ bool MaterialDatabase::is_valid_mod_id(ModId id) const {
 std::expected<ModId, StarException> MaterialDatabase::mod_id(String const& name) const {
     if (auto id = metaModIndex_.maybe_right(name))
         return *id;
-    auto id = modIndex_.get(name);
-    if (!id)
-        return std::unexpected(std::move(id.error()));
-    return id->get();
+    return modIndex_.get(name).transform([](auto const& id) { return id.get(); });
 }
 
 std::expected<std::reference_wrapper<String const>, StarException>
 MaterialDatabase::mod_name(ModId id) const {
     if (!is_real_mod(id))
         return metaModIndex_.get_left(id);
-    auto info = get_mod_info_(id);
-    if (!info)
-        return std::unexpected(std::move(info.error()));
-    return std::cref(info->get().name);
+    return get_mod_info_(id).transform([](auto const& info) { return std::cref(info.get().name); });
 }
 
 std::expected<std::optional<std::reference_wrapper<MaterialAsset const>>, StarException>
@@ -635,24 +602,17 @@ MaterialDatabase::mod_asset(ModId id) const {
 
 std::expected<String, StarException>
 MaterialDatabase::mod_description(ModId id, String const& species) const {
-    auto info = get_mod_info_(id);
-    if (!info)
-        return std::unexpected(std::move(info.error()));
-    return info->get().description_for(species);
+    return get_mod_info_(id).and_then(
+        [&species](auto const& info) { return info.get().description_for(species); });
 }
 
 std::expected<String, StarException> MaterialDatabase::mod_description(ModId id) const {
-    auto info = get_mod_info_(id);
-    if (!info)
-        return std::unexpected(std::move(info.error()));
-    return info->get().description;
+    return get_mod_info_(id).transform([](auto const& info) { return info.get().description; });
 }
 
 std::expected<String, StarException> MaterialDatabase::mod_short_description(ModId id) const {
-    auto info = get_mod_info_(id);
-    if (!info)
-        return std::unexpected(std::move(info.error()));
-    return info->get().shortDescription;
+    return get_mod_info_(id).transform(
+        [](auto const& info) { return info.get().shortDescription; });
 }
 
 String MaterialDatabase::default_footstep_sound() const {
@@ -663,38 +623,29 @@ std::expected<std::reference_wrapper<TileDamageParameters const>, StarException>
 MaterialDatabase::material_damage_parameters(MaterialId id) const {
     if (!is_real_material(id))
         return std::cref(default_damage_parameters());
-    auto info = get_material_info_(id);
-    if (!info)
-        return std::unexpected(std::move(info.error()));
-    return std::cref(info->get().damageParameters);
+    return get_material_info_(id).transform(
+        [](auto const& info) { return std::cref(info.get().damageParameters); });
 }
 
 std::expected<std::reference_wrapper<TileDamageParameters const>, StarException>
 MaterialDatabase::mod_damage_parameters(ModId id) const {
     if (!is_real_mod(id))
         return std::cref(default_damage_parameters());
-    auto info = get_mod_info_(id);
-    if (!info)
-        return std::unexpected(std::move(info.error()));
-    return std::cref(info->get().damageParameters);
+    return get_mod_info_(id).transform(
+        [](auto const& info) { return std::cref(info.get().damageParameters); });
 }
 
 std::expected<bool, StarException> MaterialDatabase::mod_breaks_with_tile(ModId id) const {
     if (!is_real_mod(id))
         return false;
-    auto info = get_mod_info_(id);
-    if (!info)
-        return std::unexpected(std::move(info.error()));
-    return info->get().breaksWithTile;
+    return get_mod_info_(id).transform([](auto const& info) { return info.get().breaksWithTile; });
 }
 
 std::expected<CollisionKind, StarException>
 MaterialDatabase::material_collision_kind(MaterialId id) const {
     if (is_real_material(id)) {
-        auto info = get_material_info_(id);
-        if (!info)
-            return std::unexpected(std::move(info.error()));
-        return info->get().collisionKind;
+        return get_material_info_(id).transform(
+            [](auto const& info) { return info.get().collisionKind; });
     }
     if (contains_meta_material_(id))
         return metaMaterials_[meta_material_slot_(id)]->collisionKind;
@@ -705,10 +656,8 @@ std::expected<bool, StarException> MaterialDatabase::can_place_in_layer(Material
                                                                         TileLayer layer) const {
     if (layer != TileLayer::Background)
         return true;
-    auto info = get_material_info_(id);
-    if (!info)
-        return std::unexpected(std::move(info.error()));
-    return !info->get().foregroundOnly;
+    return get_material_info_(id).transform(
+        [](auto const& info) { return !info.get().foregroundOnly; });
 }
 
 std::expected<ItemDescriptor, StarException>
@@ -761,10 +710,7 @@ MaterialDatabase::mod_color_variants(ModId id) const {
 }
 
 std::expected<bool, StarException> MaterialDatabase::is_multi_color(MaterialId id) const {
-    auto variants = material_color_variants(id);
-    if (!variants)
-        return std::unexpected(std::move(variants.error()));
-    return *variants > 0;
+    return material_color_variants(id).transform([](auto const& variants) { return variants > 0; });
 }
 
 std::expected<std::shared_ptr<ParticleConfig>, StarException>
@@ -841,38 +787,28 @@ MaterialDatabase::material_particle_color(MaterialId id, MaterialHue hueShift) c
 std::expected<bool, StarException> MaterialDatabase::is_tilled_mod(ModId id) const {
     if (!is_real_mod(id))
         return false;
-    auto info = get_mod_info_(id);
-    if (!info)
-        return std::unexpected(std::move(info.error()));
-    return info->get().tilled;
+    return get_mod_info_(id).transform([](auto const& info) { return info.get().tilled; });
 }
 
 std::expected<bool, StarException> MaterialDatabase::is_soil(MaterialId id) const {
     if (!is_real_material(id))
         return false;
-    auto info = get_material_info_(id);
-    if (!info)
-        return std::unexpected(std::move(info.error()));
-    return info->get().soil;
+    return get_material_info_(id).transform([](auto const& info) { return info.get().soil; });
 }
 
 std::expected<ModId, StarException> MaterialDatabase::tilled_mod_for(MaterialId id) const {
     if (!is_real_material(id))
         return NO_MOD_ID;
-    auto info = get_material_info_(id);
-    if (!info)
-        return std::unexpected(std::move(info.error()));
-    return info->get().tillableMod;
+    return get_material_info_(id).transform(
+        [](auto const& info) { return info.get().tillableMod; });
 }
 
 std::expected<FallingBehavior, StarException>
 MaterialDatabase::falling_behavior(MaterialId id) const {
     if (!is_real_material(id))
         return FallingBehavior::Stationary;
-    auto info = get_material_info_(id);
-    if (!info)
-        return std::unexpected(std::move(info.error()));
-    return info->get().fallingBehavior;
+    return get_material_info_(id).transform(
+        [](auto const& info) { return info.get().fallingBehavior; });
 }
 
 std::expected<bool, StarException> MaterialDatabase::supports_mod(MaterialId materialId,
@@ -881,10 +817,9 @@ std::expected<bool, StarException> MaterialDatabase::supports_mod(MaterialId mat
         return true;
     if (!is_real_material(materialId) || !is_real_mod(modId))
         return false;
-    auto info = get_material_info_(materialId);
-    if (!info)
-        return std::unexpected(std::move(info.error()));
-    return info->get().supportsMods;
+    return get_material_info_(materialId).transform([](auto const& info) {
+        return info.get().supportsMods;
+    });
 }
 
 std::size_t MaterialDatabase::meta_material_slot_(MaterialId id) {

@@ -32,10 +32,7 @@ std::expected<PlayerLog, StarException> PlayerLog::create(Json const& json) {
          {std::pair{std::string_view{"scannedObjects"}, std::ref(log.scannedObjects_)},
           std::pair{std::string_view{"radioMessages"}, std::ref(log.radioMessages_)},
           std::pair{std::string_view{"cinematics"}, std::ref(log.cinematics_)}}) {
-        auto value = json.get(field.first);
-        if (!value)
-            return std::unexpected(std::move(value.error()));
-        auto strings = value->as<StringSet>();
+        auto strings = json.get(field.first).and_then(&Json::as<StringSet>);
         if (!strings)
             return std::unexpected(std::move(strings.error()));
         field.second.get() = std::move(*strings);

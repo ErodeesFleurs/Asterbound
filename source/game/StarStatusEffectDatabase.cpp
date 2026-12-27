@@ -102,8 +102,7 @@ StatusEffectDatabase::create(Assets const& assets) {
     auto files = assets.scan_extension("statuseffect");
     if (!files)
         return std::unexpected(std::move(files.error()));
-    auto queued = assets.queue_jsons(files->get());
-    if (!queued)
+    if (auto queued = assets.queue_jsons(files->get()); !queued)
         return std::unexpected(std::move(queued.error()));
     auto database = std::make_shared<StatusEffectDatabase>(ConstructionKey{});
     database->uniqueEffects_.reserve(files->get().size());

@@ -112,8 +112,7 @@ ScrollThumb::ScrollThumb(ConstructionKey, GuiContext& context, GuiDirection dire
 std::expected<std::shared_ptr<ScrollThumb>, StarException>
 ScrollThumb::create(GuiContext& context, GuiDirection direction, Json const& images) {
     auto thumb = std::make_shared<ScrollThumb>(ConstructionKey{}, context, direction);
-    auto configured = thumb->set_images_(images);
-    if (!configured)
+    if (auto configured = thumb->set_images_(images); !configured)
         return std::unexpected(std::move(configured.error()));
     return thumb;
 }
@@ -191,7 +190,7 @@ std::expected<Vec2U, StarException> ScrollThumb::base_size() const {
     if (imageRevision_ != revision) {
         auto size = context().texture_size(baseThumb_.begin);
         if (!size)
-            return std::unexpected(std::move(size.error()));
+            return size;
         baseSize_ = *size;
         imageRevision_ = revision;
     }
@@ -222,7 +221,7 @@ ScrollBar::create(GuiContext& context, GuiDirection direction, Json const& butto
         -> std::expected<std::shared_ptr<ButtonWidget>, StarException> {
         auto button = ButtonWidget::create(context, defaults);
         if (!button)
-            return std::unexpected(std::move(button.error()));
+            return button;
         (*button)->set_callback(std::move(callback));
         (*button)->set_sustain_callback_on_down_hold(true);
         (*button)->set_pressed_offset({0, 0});
@@ -270,13 +269,13 @@ std::expected<void, StarException> ScrollBar::set_button_images_(Json const& ima
         auto pressed = state->get().get<String>("pressed");
         if (!pressed)
             return std::unexpected(std::move(pressed.error()));
-        auto configured = entry.second.get().set_images({std::move(*base),
-                                                         std::move(*hover),
-                                                         std::move(*pressed),
-                                                         {}},
-                                                        {}, defaults);
-        if (!configured)
-            return std::unexpected(std::move(configured.error()));
+        if (auto configured = entry.second.get().set_images({std::move(*base),
+                                                             std::move(*hover),
+                                                             std::move(*pressed),
+                                                             {}},
+                                                            {}, defaults);
+            !configured)
+            return configured;
     }
     return {};
 }
@@ -552,7 +551,7 @@ std::expected<bool, StarException> ScrollArea::send_event(InputEvent const& even
 
     auto handled = Widget::send_event(event);
     if (!handled)
-        return std::unexpected(std::move(handled.error()));
+        return handled;
     if (*handled)
         return true;
 
@@ -569,9 +568,8 @@ std::expected<bool, StarException> ScrollArea::send_event(InputEvent const& even
 
 std::expected<void, StarException> ScrollArea::update(float dt) {
     if (updatesChildren_) {
-        auto updated = Widget::update(dt);
-        if (!updated)
-            return std::unexpected(std::move(updated.error()));
+        if (auto updated = Widget::update(dt); !updated)
+            return updated;
     }
     if (!visible)
         return {};
@@ -610,9 +608,8 @@ std::expected<void, StarException> ScrollArea::draw_children(ChildTraversal& chi
         if (std::addressof(widget) == vBar_.get() || std::addressof(widget) == hBar_.get())
             continue;
         widget.set_drawing_offset(offset);
-        auto rendered = widget.render(innerDrawingArea);
-        if (!rendered)
-            return std::unexpected(std::move(rendered.error()));
+        if (auto rendered = widget.render(innerDrawingArea); !rendered)
+            return rendered;
     }
 
     auto attached = [&](ScrollBar const& bar) {
@@ -620,9 +617,8 @@ std::expected<void, StarException> ScrollArea::draw_children(ChildTraversal& chi
         return parent && std::addressof(parent->get()) == this && render_active();
     };
     if (horizontal_scroll() && attached(*hBar_)) {
-        auto rendered = hBar_->render(drawingArea);
-        if (!rendered)
-            return std::unexpected(std::move(rendered.error()));
+        if (auto rendered = hBar_->render(drawingArea); !rendered)
+            return rendered;
     }
     if (vertical_scroll() && attached(*vBar_))
         return vBar_->render(drawingArea);

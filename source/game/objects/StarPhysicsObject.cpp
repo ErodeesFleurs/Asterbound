@@ -88,9 +88,8 @@ std::expected<std::shared_ptr<PhysicsObject>, StarException>
 PhysicsObject::create(Root& rootContext, std::shared_ptr<ObjectConfig const> config,
                       Json const& parameters) {
     auto object = std::make_shared<PhysicsObject>(ConstructionKey{}, rootContext);
-    auto operation1 = object->initialize(std::move(config), parameters);
-    if (!operation1)
-        return std::unexpected(std::move(operation1.error()));
+    if (auto initialized = object->initialize(std::move(config), parameters); !initialized)
+        return std::unexpected(std::move(initialized.error()));
     auto configForces = object->config_value("physicsForces", JsonObject());
     if (!configForces)
         return std::unexpected(std::move(configForces.error()));
@@ -111,8 +110,7 @@ PhysicsObject::create(Root& rootContext, std::shared_ptr<ObjectConfig const> con
     auto collisionsConfigResult = object->config_value("physicsCollisions", JsonObject());
     if (!collisionsConfigResult)
         return std::unexpected(std::move(collisionsConfigResult.error()));
-    auto collisionsConfig = std::move(*collisionsConfigResult);
-    auto collisionsResult = collisionsConfig.as<JsonObject>();
+    auto collisionsResult = collisionsConfigResult->as<JsonObject>();
     if (!collisionsResult)
         return std::unexpected(std::move(collisionsResult.error()));
     auto collisions = std::move(*collisionsResult);
@@ -133,23 +131,19 @@ PhysicsObject::create(Root& rootContext, std::shared_ptr<ObjectConfig const> con
     }
     object->physicsForces_.sort_by_key();
     for (auto& pair : object->physicsForces_) {
-        auto operation2 = object->netGroup.add_net_element(pair.second.enabled);
-        if (!operation2)
-            return std::unexpected(std::move(operation2.error()));
+        if (auto added = object->netGroup.add_net_element(pair.second.enabled); !added)
+            return std::unexpected(std::move(added.error()));
     }
     object->physicsCollisions_.sort_by_key();
     for (auto& pair : object->physicsCollisions_) {
-        auto operation3 = object->netGroup.add_net_element(pair.second.xPosition);
-        if (!operation3)
-            return std::unexpected(std::move(operation3.error()));
-        auto operation4 = object->netGroup.add_net_element(pair.second.yPosition);
-        if (!operation4)
-            return std::unexpected(std::move(operation4.error()));
+        if (auto added =
+                object->netGroup.add_net_elements({pair.second.xPosition, pair.second.yPosition});
+            !added)
+            return std::unexpected(std::move(added.error()));
         pair.second.xPosition.set_interpolator(lerp<float, float>);
         pair.second.yPosition.set_interpolator(lerp<float, float>);
-        auto operation5 = object->netGroup.add_net_element(pair.second.enabled);
-        if (!operation5)
-            return std::unexpected(std::move(operation5.error()));
+        if (auto added = object->netGroup.add_net_element(pair.second.enabled); !added)
+            return std::unexpected(std::move(added.error()));
     }
     return object;
 }
@@ -166,52 +160,54 @@ std::expected<void, StarException> PhysicsObject::init(World& world, EntityId en
                                                        EntityMode mode) {
     if (mode == EntityMode::Master) {
         LuaCallbacks callbacks;
-        auto operation6 =
-            callbacks.register_callback("setForceEnabled",
-                                        [this](String const& force,
-                                               bool enabled) -> std::expected<void, StarException> {
-                                            auto configResult = physicsForces_.get(force);
-                                            if (!configResult)
-                                                return std::unexpected(
-                                                    std::move(configResult.error()));
-                                            auto& config = configResult->get();
-                                            config.enabled.set(enabled);
-                                            return {};
-                                        });
-        if (!operation6)
-            return std::unexpected(std::move(operation6.error()));
-        auto operation7 =
-            callbacks.register_callback("setCollisionPosition",
-                                        [this](String const& collision, Vec2F const& pos)
-                                            -> std::expected<void, StarException> {
-                                            auto configResult = physicsCollisions_.get(collision);
-                                            if (!configResult)
-                                                return std::unexpected(
-                                                    std::move(configResult.error()));
-                                            auto& config = configResult->get();
-                                            config.xPosition.set(pos[0]);
-                                            config.yPosition.set(pos[1]);
-                                            return {};
-                                        });
-        if (!operation7)
-            return std::unexpected(std::move(operation7.error()));
-        auto operation8 =
-            callbacks.register_callback("setCollisionEnabled",
-                                        [this](String const& collision,
-                                               bool enabled) -> std::expected<void, StarException> {
-                                            auto configResult = physicsCollisions_.get(collision);
-                                            if (!configResult)
-                                                return std::unexpected(
-                                                    std::move(configResult.error()));
-                                            auto& config = configResult->get();
-                                            config.enabled.set(enabled);
-                                            return {};
-                                        });
-        if (!operation8)
-            return std::unexpected(std::move(operation8.error()));
-        auto operation9 = scriptComponent.add_callbacks("physics", std::move(callbacks));
-        if (!operation9)
-            return std::unexpected(std::move(operation9.error()));
+        if (auto registered =
+                callbacks.register_callback("setForceEnabled",
+                                            [this](String const& force, bool enabled)
+                                                -> std::expected<void, StarException> {
+                                                auto configResult = physicsForces_.get(force);
+                                                if (!configResult)
+                                                    return std::unexpected(
+                                                        std::move(configResult.error()));
+                                                auto& config = configResult->get();
+                                                config.enabled.set(enabled);
+                                                return {};
+                                            });
+            !registered)
+            return registered;
+        if (auto registered =
+                callbacks.register_callback("setCollisionPosition",
+                                            [this](String const& collision, Vec2F const& pos)
+                                                -> std::expected<void, StarException> {
+                                                auto configResult =
+                                                    physicsCollisions_.get(collision);
+                                                if (!configResult)
+                                                    return std::unexpected(
+                                                        std::move(configResult.error()));
+                                                auto& config = configResult->get();
+                                                config.xPosition.set(pos[0]);
+                                                config.yPosition.set(pos[1]);
+                                                return {};
+                                            });
+            !registered)
+            return registered;
+        if (auto registered =
+                callbacks.register_callback("setCollisionEnabled",
+                                            [this](String const& collision, bool enabled)
+                                                -> std::expected<void, StarException> {
+                                                auto configResult =
+                                                    physicsCollisions_.get(collision);
+                                                if (!configResult)
+                                                    return std::unexpected(
+                                                        std::move(configResult.error()));
+                                                auto& config = configResult->get();
+                                                config.enabled.set(enabled);
+                                                return {};
+                                            });
+            !registered)
+            return registered;
+        if (auto installed = scriptComponent.add_callbacks("physics", std::move(callbacks));
+            !installed)
+            return installed;
     }
     auto initialized = Object::init(world, entityId, mode);
     if (!initialized) {
@@ -239,9 +235,8 @@ std::expected<void, StarException> PhysicsObject::uninit() {
 }
 
 std::expected<void, StarException> PhysicsObject::update(float dt, std::uint64_t currentStep) {
-    auto operation10 = Object::update(dt, currentStep);
-    if (!operation10)
-        return std::unexpected(std::move(operation10.error()));
+    if (auto updated = Object::update(dt, currentStep); !updated)
+        return updated;
     if (is_slave())
         return netGroup.tick_net_interpolation(dt);
     return {};

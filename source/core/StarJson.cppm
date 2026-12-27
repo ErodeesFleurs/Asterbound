@@ -656,7 +656,7 @@ std::expected<Json, StarException> json_merge_query_impl(String const& key, Json
         return std::move(*value);
     auto baseValue = base.query(key, {});
     if (!baseValue)
-        return std::unexpected(std::move(baseValue.error()));
+        return baseValue;
     return json_merge(*baseValue, *value);
 }
 

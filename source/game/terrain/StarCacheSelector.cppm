@@ -77,7 +77,7 @@ std::expected<float, StarException> CacheSelector::get(int x, int y) const {
 
     auto value = source->get(x, y);
     if (!value)
-        return std::unexpected(std::move(value.error()));
+        return value;
     {
         // The source value is pure; publish it after computing without holding lock.
         std::lock_guard lock(cacheMutex);

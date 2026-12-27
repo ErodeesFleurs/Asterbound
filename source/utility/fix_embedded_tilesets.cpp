@@ -30,10 +30,10 @@ std::expected<String, StarException> create_relative_path(String fromFile, Strin
         fromFile = File::dir_name(fromFile);
     auto fromPath = File::full_path(fromFile);
     if (!fromPath)
-        return std::unexpected(std::move(fromPath.error()));
+        return fromPath;
     auto toPath = File::full_path(toFile);
     if (!toPath)
-        return std::unexpected(std::move(toPath.error()));
+        return toPath;
     auto fromParts = fromPath->split_any("/\\");
     if (!fromParts)
         return std::unexpected(std::move(fromParts.error()));
@@ -86,7 +86,7 @@ std::expected<std::optional<Json>, StarException> repair(Json mapJson, String co
     for (auto& tileset : *tilesets) {
         auto fixed = repair_tileset(tileset, mapPath, tilesetPath);
         if (!fixed)
-            return std::unexpected(std::move(fixed.error()));
+            return fixed;
         if (*fixed) {
             tileset = std::move(**fixed);
             changed = true;
@@ -115,26 +115,27 @@ std::expected<void, StarException> for_each_recursive_file_match(
             if (!symlink)
                 return std::unexpected(std::move(symlink.error()));
             if (*symlink) {
-                auto logged = logger.warn("fix_embedded_tilesets: Not descending into '{}' because "
-                                          "it is a symlink",
-                                          entryPath);
-                if (!logged)
-                    return std::unexpected(std::move(logged.error()));
+                if (auto logged =
+                        logger.warn("fix_embedded_tilesets: Not descending into '{}' because "
+                                    "it is a symlink",
+                                    entryPath);
+                    !logged)
+                    return logged;
                 continue;
             }
         }
         if (entry.second) {
-            auto visited = for_each_recursive_file_match(logger, entryPath, filenameSuffix, func);
-            if (!visited)
-                return std::unexpected(std::move(visited.error()));
+            if (auto visited =
+                    for_each_recursive_file_match(logger, entryPath, filenameSuffix, func);
+                !visited)
+                return visited;
         } else {
             auto matches = entry.first.ends_with(filenameSuffix);
             if (!matches)
                 return std::unexpected(std::move(matches.error()));
             if (*matches) {
-                auto visited = func(entryPath);
-                if (!visited)
-                    return std::unexpected(std::move(visited.error()));
+                if (auto visited = func(entryPath); !visited)
+                    return visited;
             }
         }
     }
@@ -170,10 +171,10 @@ std::expected<void, StarException> fix_embedded_tilesets(Logger& logger, String 
                                              if (!text)
                                                  return std::unexpected(std::move(text.error()));
                                              // Finish validation and serialization before replacing the original file.
-                                             auto written =
-                                                 File::overwrite_file_with_rename(*text, path);
-                                             if (!written)
-                                                 return std::unexpected(std::move(written.error()));
+                                             if (auto written =
+                                                     File::overwrite_file_with_rename(*text, path);
+                                                 !written)
+                                                 return written;
                                              return logger.info("Repaired {}", path);
                                          });
 }
@@ -195,9 +196,9 @@ int main(int argc, char* argv[]) {
         if (!initialized)
             return std::unexpected(std::move(initialized.error()));
         auto const& options = initialized->second;
-        auto fixed = fix_embedded_tilesets(initialized->first->logger(), options.arguments[0],
-                                           options.arguments[1]);
-        if (!fixed)
+        if (auto fixed = fix_embedded_tilesets(initialized->first->logger(), options.arguments[0],
+                                               options.arguments[1]);
+            !fixed)
             return std::unexpected(std::move(fixed.error()));
         return 0;
     };

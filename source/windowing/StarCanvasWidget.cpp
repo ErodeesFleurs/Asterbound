@@ -196,9 +196,9 @@ std::expected<RectF, StarException> with_canvas_text_style(GuiContext& context,
                                                            TextStyle const& style,
                                                            bool ignoreInterfaceScale,
                                                            auto&& action) {
-    auto applied =
-        context.set_text_style(style, ignoreInterfaceScale ? 1 : context.interface_scale());
-    if (!applied)
+    if (auto applied =
+            context.set_text_style(style, ignoreInterfaceScale ? 1 : context.interface_scale());
+        !applied)
         return std::unexpected(std::move(applied.error()));
     auto result = action();
     auto cleared = context.clear_text_style();

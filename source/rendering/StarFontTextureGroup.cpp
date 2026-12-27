@@ -135,7 +135,7 @@ FontTextureGroup::named_font_(std::string_view name) const {
         return defaultFont_;
     auto found = fonts_.find_(name);
     if (!found)
-        return std::unexpected(std::move(found.error()));
+        return found;
     return *found ? std::move(*found) : defaultFont_;
 }
 
@@ -215,8 +215,7 @@ FontTextureGroup::glyph_texture_(
 
 std::expected<std::reference_wrapper<FontTextureGroup::GlyphTexture const>, StarException>
 FontTextureGroup::rasterize_glyph_(GlyphLookup const& lookup) {
-    auto pixelSize = lookup.font.set_pixel_size(lookup.size);
-    if (!pixelSize)
+    if (auto pixelSize = lookup.font.set_pixel_size(lookup.size); !pixelSize)
         return std::unexpected(std::move(pixelSize.error()));
     auto rendered = lookup.font.render(lookup.c);
     if (!rendered)
@@ -228,8 +227,7 @@ FontTextureGroup::rasterize_glyph_(GlyphLookup const& lookup) {
     GlyphEntry glyphTexture;
     if (!key.directives.empty()) {
         Vec2F preSize(image.size());
-        auto applied = apply_glyph_directives_(key, *rendered);
-        if (!applied)
+        if (auto applied = apply_glyph_directives_(key, *rendered); !applied)
             return std::unexpected(std::move(applied.error()));
         glyphTexture.offset = (preSize - Vec2F(image.size())) / 2;
     }
@@ -261,13 +259,15 @@ std::expected<void, StarException> FontTextureGroup::apply_glyph_directives_(Gly
         auto const& operation = directives.entry_operation(entry);
         if (std::holds_alternative<ErrorImageOperation>(operation)) {
             auto const& error = std::get<ErrorImageOperation>(operation);
-            auto reported =
-                directives.report_error(entry, [&]() -> std::expected<void, StarException> {
-                    return root_.logger().error("Error in parsed font directives: {}",
-                                                error.cause.what());
-                });
-            if (!reported)
-                return std::unexpected(std::move(reported.error()));
+            if (auto reported =
+                    directives.report_error(entry,
+                                            [&]() -> std::expected<void, StarException> {
+                                                return root_.logger()
+                                                    .error("Error in parsed font directives: {}",
+                                                           error.cause.what());
+                                            });
+                !reported)
+                return reported;
             broken = true;
             continue;
         }
@@ -279,11 +279,11 @@ std::expected<void, StarException> FontTextureGroup::apply_glyph_directives_(Gly
             auto character = String::create(key.c);
             if (!character)
                 return std::unexpected(std::move(character.error()));
-            auto logged =
-                root_.logger().error("Exception processing font directives for {}px '{}': {}",
-                                     key.size, *character, processed.error().what());
-            if (!logged)
-                return std::unexpected(std::move(logged.error()));
+            if (auto logged =
+                    root_.logger().error("Exception processing font directives for {}px '{}': {}",
+                                         key.size, *character, processed.error().what());
+                !logged)
+                return logged;
         }
     }
     if (broken) {

@@ -31,10 +31,7 @@ SkyColoring::SkyColoring() {
 std::expected<SkyColoring, StarException> SkyColoring::create(Json const& variant) {
     SkyColoring coloring;
     auto getColor = [&](String const& key) -> std::expected<Color, StarException> {
-        auto value = variant.get(key);
-        if (!value)
-            return std::unexpected(std::move(value.error()));
-        return value->as<Color>();
+        return variant.get(key).and_then(&Json::as<Color>);
     };
     auto getColorPair =
         [&](String const& key) -> std::expected<std::pair<Color, Color>, StarException> {
@@ -113,23 +110,24 @@ Json SkyColoring::to_json() const {
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator>>(DataStream& ds, SkyColoring& skyColoring) {
     SkyColoring value;
-    auto result = ds >> value.mainColor >> value.morningColors >> value.dayColors >>
-                  value.eveningColors >> value.nightColors >> value.morningLightColor >>
-                  value.dayLightColor >> value.eveningLightColor >> value.nightLightColor;
-    if (!result)
-        return std::unexpected(std::move(result.error()));
+    if (auto result = ds >> value.mainColor >> value.morningColors >> value.dayColors >>
+                      value.eveningColors >> value.nightColors >> value.morningLightColor >>
+                      value.dayLightColor >> value.eveningLightColor >> value.nightLightColor;
+        !result)
+        return result;
     skyColoring = std::move(value);
     return std::ref(ds);
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator<<(DataStream& ds, SkyColoring const& skyColoring) {
-    auto result = ds << skyColoring.mainColor << skyColoring.morningColors << skyColoring.dayColors
-                     << skyColoring.eveningColors << skyColoring.nightColors
-                     << skyColoring.morningLightColor << skyColoring.dayLightColor
-                     << skyColoring.eveningLightColor << skyColoring.nightLightColor;
-    if (!result)
-        return std::unexpected(std::move(result.error()));
+    if (auto result = ds << skyColoring.mainColor << skyColoring.morningColors
+                         << skyColoring.dayColors << skyColoring.eveningColors
+                         << skyColoring.nightColors << skyColoring.morningLightColor
+                         << skyColoring.dayLightColor << skyColoring.eveningLightColor
+                         << skyColoring.nightLightColor;
+        !result)
+        return result;
     return std::ref(ds);
 }
 

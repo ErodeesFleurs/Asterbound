@@ -130,9 +130,9 @@ public:
         auto count = checked_size_(shape);
         if (!count)
             return std::unexpected(std::move(count.error()));
-        return resize_impl_(shape, *count, [](Storage& data, std::size_t count) {
-            data.resize(data.size() + count);
-        });
+        resize_impl_(shape, *count,
+                     [](Storage& data, std::size_t count) { data.resize(data.size() + count); });
+        return {};
     }
 
     [[nodiscard]] std::expected<void, StarException> resize(SizeArray const& shape,
@@ -142,9 +142,10 @@ public:
         auto count = checked_size_(shape);
         if (!count)
             return std::unexpected(std::move(count.error()));
-        return resize_impl_(shape, *count, [&](Storage& data, std::size_t count) {
+        resize_impl_(shape, *count, [&](Storage& data, std::size_t count) {
             data.resize(data.size() + count, value);
         });
+        return {};
     }
 
     template <typename... Dimensions>
@@ -513,14 +514,13 @@ private:
 
     template <typename Append>
     requires std::invocable<Append&, Storage&, std::size_t>
-    std::expected<void, StarException> resize_impl_(SizeArray const& shape, std::size_t count,
-                                                    Append&& append) {
+    void resize_impl_(SizeArray const& shape, std::size_t count, Append&& append) {
         if (shape == shape_)
-            return {};
+            return;
         if (count == 0) {
             data_.clear();
             shape_ = shape;
-            return {};
+            return;
         }
         bool linear = data_.empty();
         if (!linear) {
@@ -540,7 +540,7 @@ private:
                 append(data_, count - data_.size());
             }
             shape_ = shape;
-            return {};
+            return;
         }
 
         Storage data;
@@ -549,7 +549,6 @@ private:
         resize_region_impl_<0>(data, shape, sourceStrides, append, 0, true);
         data_ = std::move(data);
         shape_ = shape;
-        return {};
     }
 
     template <std::size_t dimension, typename Append>

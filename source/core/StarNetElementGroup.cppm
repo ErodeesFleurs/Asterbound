@@ -37,6 +37,11 @@ public:
     [[nodiscard]] std::expected<void, StarException>
     add_net_element(NetElement& element, bool propagateInterpolation = true);
 
+    // Register in wire order. On failure the successfully added prefix stays registered.
+    [[nodiscard]] std::expected<void, StarException>
+    add_net_elements(std::initializer_list<std::reference_wrapper<NetElement>> elements,
+                     bool propagateInterpolation = true);
+
     // Removes all previously added elements
     void clear_net_elements();
 

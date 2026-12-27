@@ -151,8 +151,7 @@ std::expected<unsigned, StarException> Font::width(String::Char c, unsigned pixe
     if (auto width = widthCache_.maybe(key))
         return *width;
 
-    auto sized = set_pixel_size(pixelSize);
-    if (!sized)
+    if (auto sized = set_pixel_size(pixelSize); !sized)
         return std::unexpected(std::move(sized.error()));
     // Without a charmap FT_Load_Char interprets the character as a glyph ID.
     auto index = face_->charmap ? glyph_index_(c) : static_cast<unsigned>(c);

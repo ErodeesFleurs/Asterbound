@@ -223,7 +223,7 @@ std::expected<void, StarException> OptionsMenu::init_(std::shared_ptr<UniverseCl
             if (!value)
                 return std::unexpected(std::move(value.error()));
             if (auto result = (*configuration)->set(key, value->get()); !result)
-                return std::unexpected(std::move(result.error()));
+                return result;
         }
         dismiss();
         return {};
@@ -261,7 +261,7 @@ std::expected<void, StarException> OptionsMenu::init_(std::shared_ptr<UniverseCl
     if (!layout)
         return std::unexpected(std::move(layout.error()));
     if (auto result = reader.construct(*layout, *this); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     for (auto const& [name, member] :
          {std::pair{std::string_view("instrumentSlider"), &OptionsMenu::instrumentSlider_},
           std::pair{std::string_view("sfxSlider"), &OptionsMenu::sfxSlider_},
@@ -296,28 +296,24 @@ std::expected<void, StarException> OptionsMenu::init_(std::shared_ptr<UniverseCl
             return std::unexpected(std::move(child.error()));
         this->*member = std::move(*child);
     }
-    auto sfxDeltaJson = (*assets)->json("/interface/optionsmenu/optionsmenu.config:sfxDelta");
-    if (!sfxDeltaJson)
-        return std::unexpected(std::move(sfxDeltaJson.error()));
-    auto sfxDelta = sfxDeltaJson->as<std::int64_t>();
+    auto sfxDelta =
+        (*assets)->json_as<std::int64_t>("/interface/optionsmenu/optionsmenu.config:sfxDelta");
     if (!sfxDelta)
         return std::unexpected(std::move(sfxDelta.error()));
     if (!std::in_range<int>(*sfxDelta))
         return std::unexpected(GuiException("Sound effect slider step out of range"));
     if (auto result = instrumentSlider_->set_range(sfxRange_, *sfxDelta); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = sfxSlider_->set_range(sfxRange_, *sfxDelta); !result)
-        return std::unexpected(std::move(result.error()));
-    auto musicDeltaJson = (*assets)->json("/interface/optionsmenu/optionsmenu.config:musicDelta");
-    if (!musicDeltaJson)
-        return std::unexpected(std::move(musicDeltaJson.error()));
-    auto musicDelta = musicDeltaJson->as<std::int64_t>();
+        return result;
+    auto musicDelta =
+        (*assets)->json_as<std::int64_t>("/interface/optionsmenu/optionsmenu.config:musicDelta");
     if (!musicDelta)
         return std::unexpected(std::move(musicDelta.error()));
     if (!std::in_range<int>(*musicDelta))
         return std::unexpected(GuiException("Music slider step out of range"));
     if (auto result = musicSlider_->set_range(musicRange_, *musicDelta); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     auto voicePath = config->get<String>("voiceSettingsPanePath",
                                          "/interface/asterbound/voicechat/voicechat.config");
     if (!voicePath)
@@ -349,15 +345,15 @@ std::expected<void, StarException> OptionsMenu::init_(std::shared_ptr<UniverseCl
 
 std::expected<void, StarException> OptionsMenu::show() {
     if (auto result = init_config_(); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = sync_gui_to_conf_(); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     return Pane::show();
 }
 
 std::expected<void, StarException> OptionsMenu::toggle_fullscreen() {
     if (auto result = graphicsMenu_->toggle_fullscreen(); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     return sync_gui_to_conf_();
 }
 
@@ -390,7 +386,7 @@ OptionsMenu::update_volume_(String const& key, SliderBarWidget& slider, LabelWid
     if (!configuration)
         return std::unexpected(std::move(configuration.error()));
     if (auto result = (*configuration)->set(key, slider.val()); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     return label.set_text(Star::to_string(slider.val()));
 }
 
@@ -428,9 +424,9 @@ std::expected<void, StarException> OptionsMenu::sync_gui_to_conf_() {
         if (!value)
             return std::unexpected(std::move(value.error()));
         if (auto result = slider.get().set_val(*value, false); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         if (auto result = label.get().set_text(Star::to_string(slider.get().val())); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     for (auto const& [key, button] :
          {std::pair{std::string_view("tutorialMessages"), std::ref(*tutorialMessagesButton_)},

@@ -80,8 +80,7 @@ ParticleDatabase::create(ResourceInputs<ParticleDatabase> const& inputs, Root& r
     auto files = assets.scan_extension("particle");
     if (!files)
         return std::unexpected(std::move(files.error()));
-    auto queued = assets.queue_jsons(files->get());
-    if (!queued)
+    if (auto queued = assets.queue_jsons(files->get()); !queued)
         return std::unexpected(std::move(queued.error()));
     for (auto const& file : files->get()) {
         auto loaded = [&]() -> std::expected<void, StarException> {

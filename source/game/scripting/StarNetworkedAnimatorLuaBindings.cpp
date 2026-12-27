@@ -78,14 +78,14 @@ lua_bindings::detail::register_animator_state_callbacks(LuaCallbacks& callbacks,
                 bool>("setLocalAnimationState", std::bind_front(&NetworkedAnimator::set_local_state,
                                                                 std::ref(networkedAnimator)));
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (order == AnimatorStateCallbackOrder::Networked) {
         if (auto result =
                 callbacks.register_callback_with_signature<
                     String, String>("animationState", std::bind_front(&NetworkedAnimator::state,
                                                                       std::ref(networkedAnimator)));
             !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     if (auto result = callbacks.register_callback_with_signature<
                       Json, String, String, std::optional<String>,
@@ -93,51 +93,51 @@ lua_bindings::detail::register_animator_state_callbacks(LuaCallbacks& callbacks,
                                           std::bind_front(&NetworkedAnimator::state_property,
                                                           std::ref(networkedAnimator)));
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       Json, String, String>("animationStateNextProperty",
                                             std::bind_front(&NetworkedAnimator::state_next_property,
                                                             std::ref(networkedAnimator)));
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (order == AnimatorStateCallbackOrder::Scripted) {
         if (auto result =
                 callbacks.register_callback_with_signature<
                     String, String>("animationState", std::bind_front(&NetworkedAnimator::state,
                                                                       std::ref(networkedAnimator)));
             !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     if (auto result =
             callbacks.register_callback_with_signature<
                 int, String>("animationStateFrame", std::bind_front(&NetworkedAnimator::state_frame,
                                                                     std::ref(networkedAnimator)));
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       int, String>("animationStateNextFrame",
                                    std::bind_front(&NetworkedAnimator::state_next_frame,
                                                    std::ref(networkedAnimator)));
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       float, String>("animationStateFrameProgress",
                                      std::bind_front(&NetworkedAnimator::state_frame_progress,
                                                      std::ref(networkedAnimator)));
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       float, String>("animationStateTimer",
                                      std::bind_front(&NetworkedAnimator::state_timer,
                                                      std::ref(networkedAnimator)));
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       bool, String>("animationStateReverse",
                                     std::bind_front(&NetworkedAnimator::state_reverse,
                                                     std::ref(networkedAnimator)));
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (order == AnimatorStateCallbackOrder::Networked) {
         if (auto result = callbacks.register_callback_with_signature<
                           bool, String,
@@ -145,7 +145,7 @@ lua_bindings::detail::register_animator_state_callbacks(LuaCallbacks& callbacks,
                                                  std::bind_front(&NetworkedAnimator::has_state,
                                                                  std::ref(networkedAnimator)));
             !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     if (auto result = callbacks.register_callback_with_signature<
                       float, String,
@@ -153,14 +153,14 @@ lua_bindings::detail::register_animator_state_callbacks(LuaCallbacks& callbacks,
                                              std::bind_front(&NetworkedAnimator::state_cycle,
                                                              std::ref(networkedAnimator)));
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       int, String,
                       std::optional<String>>("stateFrames",
                                              std::bind_front(&NetworkedAnimator::state_frames,
                                                              std::ref(networkedAnimator)));
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (order == AnimatorStateCallbackOrder::Scripted) {
         if (auto result = callbacks.register_callback_with_signature<
                           bool, String,
@@ -168,7 +168,7 @@ lua_bindings::detail::register_animator_state_callbacks(LuaCallbacks& callbacks,
                                                  std::bind_front(&NetworkedAnimator::has_state,
                                                                  std::ref(networkedAnimator)));
             !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     return {};
 }
@@ -183,7 +183,7 @@ lua_bindings::detail::register_animator_local_transformation_callbacks(
                        std::bind_front(&NetworkedAnimator::translate_local_transformation_group,
                                        std::ref(networkedAnimator)));
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks
                 .register_callback("rotateLocalTransformationGroup",
@@ -199,7 +199,7 @@ lua_bindings::detail::register_animator_local_transformation_callbacks(
                                                                                       Vec2F{}));
                                    });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks
                 .register_callback("rotateDegreesLocalTransformationGroup",
@@ -217,7 +217,7 @@ lua_bindings::detail::register_animator_local_transformation_callbacks(
                                                                                       Vec2F{}));
                                    });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback(
             "scaleLocalTransformationGroup",
             [&networkedAnimator](LuaEngine& engine, String const& transformationGroup,
@@ -240,7 +240,7 @@ lua_bindings::detail::register_animator_local_transformation_callbacks(
                                                                               Vec2F{}));
             });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback_with_signature<
                 void, String, float, float, float, float, float,
@@ -248,29 +248,25 @@ lua_bindings::detail::register_animator_local_transformation_callbacks(
                        std::bind_front(&NetworkedAnimator::transform_local_transformation_group,
                                        std::ref(networkedAnimator)));
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback_with_signature<
                 void, String>("resetLocalTransformationGroup",
                               std::bind_front(&NetworkedAnimator::reset_local_transformation_group,
                                               std::ref(networkedAnimator)));
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       void, String,
                       Mat3F>("setLocalTransformationGroup",
                              std::bind_front(&NetworkedAnimator::set_local_transformation_group,
                                              std::ref(networkedAnimator)));
         !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                Mat3F, String>("getLocalTransformationGroup",
-                               std::bind_front(&NetworkedAnimator::get_local_transformation_group,
-                                               std::ref(networkedAnimator)));
-        !result)
-        return std::unexpected(std::move(result.error()));
-    return {};
+        return result;
+    return callbacks.register_callback_with_signature<
+        Mat3F, String>("getLocalTransformationGroup",
+                       std::bind_front(&NetworkedAnimator::get_local_transformation_group,
+                                       std::ref(networkedAnimator)));
 }
 
 std::expected<void, StarException>
@@ -281,27 +277,27 @@ lua_bindings::detail::register_animator_part_query_callbacks(LuaCallbacks& callb
                       String>("partPoint", std::bind_front(&NetworkedAnimator::part_point,
                                                            std::ref(networkedAnimator)));
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback_with_signature<
                 std::optional<PolyF>, String, String>("partPoly",
                                                       std::bind_front(&NetworkedAnimator::part_poly,
                                                                       std::ref(networkedAnimator)));
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       Json, String, String, std::optional<String>, std::optional<String>,
                       std::optional<int>>("partProperty",
                                           std::bind_front(&NetworkedAnimator::part_property,
                                                           std::ref(networkedAnimator)));
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       Json, String, String>("partNextProperty",
                                             std::bind_front(&NetworkedAnimator::part_next_property,
                                                             std::ref(networkedAnimator)));
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
 
     if (auto result =
             callbacks.register_callback("transformPoint",
@@ -315,22 +311,18 @@ lua_bindings::detail::register_animator_part_query_callbacks(LuaCallbacks& callb
                                             return transformation->transform_point(point);
                                         });
         !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback("transformPoly",
-                                        [&networkedAnimator](PolyF poly, String const& part)
-                                            -> std::expected<PolyF, StarException> {
-                                            auto transformation =
-                                                networkedAnimator.part_transformation(part);
-                                            if (!transformation)
-                                                return std::unexpected(
-                                                    std::move(transformation.error()));
-                                            poly.transform(*transformation);
-                                            return poly;
-                                        });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    return {};
+        return result;
+    return callbacks.register_callback("transformPoly",
+                                       [&networkedAnimator](PolyF poly, String const& part)
+                                           -> std::expected<PolyF, StarException> {
+                                           auto transformation =
+                                               networkedAnimator.part_transformation(part);
+                                           if (!transformation)
+                                               return std::unexpected(
+                                                   std::move(transformation.error()));
+                                           poly.transform(*transformation);
+                                           return poly;
+                                       });
 }
 
 std::expected<void, StarException> lua_bindings::detail::register_animator_playback_query_callbacks(
@@ -340,21 +332,17 @@ std::expected<void, StarException> lua_bindings::detail::register_animator_playb
                                                       return networkedAnimator.flipped();
                                                   });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback("flippedRelativeCenterLine",
                                         [&networkedAnimator]() -> float {
                                             return networkedAnimator.flipped_relative_center_line();
                                         });
         !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = callbacks.register_callback("animationRate",
-                                                  [&networkedAnimator]() -> float {
-                                                      return networkedAnimator.animation_rate();
-                                                  });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    return {};
+        return result;
+    return callbacks.register_callback("animationRate", [&networkedAnimator]() -> float {
+        return networkedAnimator.animation_rate();
+    });
 }
 
 std::expected<void, StarException>
@@ -366,14 +354,14 @@ lua_bindings::detail::register_animator_drawable_callbacks(LuaCallbacks& callbac
                                       std::bind_front(&NetworkedAnimator::add_part_drawables,
                                                       std::ref(networkedAnimator)));
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_image_callback_with_signature<
                       void, String,
                       List<Drawable>>("setPartDrawables",
                                       std::bind_front(&NetworkedAnimator::set_part_drawables,
                                                       std::ref(networkedAnimator)));
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_image_callback(
             "addPartJsonDrawables",
             [&networkedAnimator](LuaEngine& engine, String const& part,
@@ -387,7 +375,7 @@ lua_bindings::detail::register_animator_drawable_callbacks(LuaCallbacks& callbac
                                                      });
             });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_image_callback(
             "setPartJsonDrawables",
             [&networkedAnimator](LuaEngine& engine, String const& part,
@@ -401,21 +389,20 @@ lua_bindings::detail::register_animator_drawable_callbacks(LuaCallbacks& callbac
                                                      });
             });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
 
     if (auto result = callbacks.register_callback_with_signature<
                       String, String, String>("applyPartTags",
                                               std::bind_front(&NetworkedAnimator::apply_part_tags,
                                                               std::ref(networkedAnimator)));
         !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = callbacks.register_image_callback(
-            "setLocalTag", [&networkedAnimator](String name, std::optional<String> value) {
-                networkedAnimator.set_local_tag(std::move(name), std::move(value));
-            });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    return {};
+        return result;
+    return callbacks.register_image_callback("setLocalTag",
+                                             [&networkedAnimator](String name,
+                                                                  std::optional<String> value) {
+                                                 networkedAnimator.set_local_tag(std::move(name),
+                                                                                 std::move(value));
+                                             });
 }
 
 std::expected<LuaCallbacks, StarException>

@@ -88,8 +88,7 @@ public:
         // descendants. Watch only the ancestors themselves, not their entries.
         for (auto parent = root.parent_path(); parent.has_relative_path();
              parent = parent.parent_path()) {
-            auto guard = watch_(parent, IN_MOVE_SELF | IN_DELETE_SELF | IN_MASK_ADD);
-            if (!guard)
+            if (auto guard = watch_(parent, IN_MOVE_SELF | IN_DELETE_SELF | IN_MASK_ADD); !guard)
                 return std::unexpected(std::move(guard.error()));
         }
         auto id = add_directory_(root, std::move(filter));
@@ -105,8 +104,7 @@ public:
                                      if (!names.empty())
                                          return std::unexpected(
                                              IOException("Watched file became a directory"));
-                                     auto added = add_directory_(path, {});
-                                     if (!added)
+                                     if (auto added = add_directory_(path, {}); !added)
                                          return std::unexpected(std::move(added.error()));
                                  }
                                  return {};
@@ -220,8 +218,7 @@ std::expected<std::unique_ptr<DirectoryWatch>, StarException> subscribe(Roots ro
             IOException::format("Cannot initialize inotify: {}", std::strerror(errno)));
     auto watch = std::make_unique<InotifyWatch>(descriptor);
     for (auto& [root, filter] : roots) {
-        auto added = watch->add(root, std::move(filter));
-        if (!added)
+        if (auto added = watch->add(root, std::move(filter)); !added)
             return std::unexpected(std::move(added.error()));
     }
     return watch;

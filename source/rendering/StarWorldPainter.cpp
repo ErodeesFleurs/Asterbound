@@ -213,8 +213,7 @@ WorldPainter::WorldPainter(ConstructionKey, Root& root) : root_(root) {
 
 std::expected<std::shared_ptr<WorldPainter>, StarException> WorldPainter::create(Root& root) {
     auto painter = std::make_shared<WorldPainter>(ConstructionKey{}, root);
-    auto initialized = painter->refresh_resources_(root.content().capture());
-    if (!initialized)
+    if (auto initialized = painter->refresh_resources_(root.content().capture()); !initialized)
         return std::unexpected(std::move(initialized.error()));
     return painter;
 }
@@ -261,28 +260,19 @@ std::expected<void, StarException> WorldPainter::initialize_(Assets const& asset
             return std::unexpected(std::move(overlay.error()));
         highlights.set(*type, {Directives(std::move(*underlay)), Directives(std::move(*overlay))});
     }
-    auto loadVector = [&assets](String const& path) -> std::expected<Vec2F, StarException> {
-        auto json = assets.json(path);
-        if (!json)
-            return std::unexpected(std::move(json.error()));
-        return json->as<Vec2F>();
-    };
-    auto offset = loadVector("/rendering.config:entityBarOffset");
+    auto offset = assets.json_as<Vec2F>("/rendering.config:entityBarOffset");
     if (!offset)
         return std::unexpected(std::move(offset.error()));
-    auto spacing = loadVector("/rendering.config:entityBarSpacing");
+    auto spacing = assets.json_as<Vec2F>("/rendering.config:entityBarSpacing");
     if (!spacing)
         return std::unexpected(std::move(spacing.error()));
-    auto size = loadVector("/rendering.config:entityBarSize");
+    auto size = assets.json_as<Vec2F>("/rendering.config:entityBarSize");
     if (!size)
         return std::unexpected(std::move(size.error()));
-    auto iconOffset = loadVector("/rendering.config:entityBarIconOffset");
+    auto iconOffset = assets.json_as<Vec2F>("/rendering.config:entityBarIconOffset");
     if (!iconOffset)
         return std::unexpected(std::move(iconOffset.error()));
-    auto preloadJson = assets.json("/rendering.config:preloadTextureChance");
-    if (!preloadJson)
-        return std::unexpected(std::move(preloadJson.error()));
-    auto preload = preloadJson->as<float>();
+    auto preload = assets.json_as<float>("/rendering.config:preloadTextureChance");
     if (!preload)
         return std::unexpected(std::move(preload.error()));
 
@@ -605,7 +595,7 @@ WorldPainter::render_(WorldRenderData const& renderData, ConfigurationSnapshot c
         imageMetadata_ = std::move(*imageMetadata);
     }
     if (auto result = tilePainter_->setup(camera_, renderData); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
 
     auto releaseTiles = make_scope_exit([&] { tilePainter_->cleanup(); });
 
@@ -633,11 +623,10 @@ WorldPainter::render_(WorldRenderData const& renderData, ConfigurationSnapshot c
                                                     starAndDebrisRatio, orbiterAndPlanetRatio,
                                                     renderData.skyRenderData, order);
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
 
     if (lightWaiter) {
-        auto waited = lightWaiter();
-        if (!waited)
+        if (auto waited = lightWaiter(); !waited)
             return std::unexpected(std::move(waited.error()));
     }
     // Replacing a shader resets its uniforms even when the asset generation is unchanged.
@@ -894,7 +883,7 @@ WorldPainter::render_layers_(WorldRenderData const& renderData, LightingPass con
                 environmentPainter_->render_parallax_layers(parallaxWorldPosition_, camera_, layers,
                                                             renderData.skyRenderData);
             !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
 
     // Main world layers
@@ -911,7 +900,7 @@ WorldPainter::render_layers_(WorldRenderData const& renderData, LightingPass con
             for (auto const& group : nextLayer->second) {
                 if (auto result = draw_entity_layer_(group.drawables.get(), group.highlightEffect);
                     !result)
-                    return std::unexpected(std::move(result.error()));
+                    return result;
             }
             ++nextLayer;
         }
@@ -920,28 +909,27 @@ WorldPainter::render_layers_(WorldRenderData const& renderData, LightingPass con
     };
 
     if (auto r = renderEntitiesUntil(RENDER_LAYER_BACKGROUND_OVERLAY); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     if (auto r = draw_drawable_set_(renderData.backgroundOverlays); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     if (auto r = renderEntitiesUntil(RENDER_LAYER_BACKGROUND_TILE); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     auto const tileTransformation = TilePainter::tile_transformation(camera_);
     if (auto r = tilePainter_->render_background(tileTransformation); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     if (auto r = renderEntitiesUntil(RENDER_LAYER_PLATFORM); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     if (auto r = tilePainter_->render_midground(tileTransformation); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     if (auto r = renderEntitiesUntil(RENDER_LAYER_BACK_PARTICLE); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
 
     if (!particleSettings_) {
-        auto asInt = [](Json const& value) { return value.as<std::int64_t>(); };
-        auto fontSize = assets_->json("/rendering.config:textParticleFontSize").and_then(asInt);
+        auto fontSize = assets_->json_as<std::int64_t>("/rendering.config:textParticleFontSize");
         if (!fontSize)
             return std::unexpected(std::move(fontSize.error()));
         auto padding =
-            assets_->json("/rendering.config:particleRenderWindowPadding").and_then(asInt);
+            assets_->json_as<std::int64_t>("/rendering.config:particleRenderWindowPadding");
         if (!padding)
             return std::unexpected(std::move(padding.error()));
         particleSettings_.emplace(static_cast<int>(*fontSize), static_cast<float>(*padding));
@@ -1012,36 +1000,36 @@ WorldPainter::render_layers_(WorldRenderData const& renderData, LightingPass con
     }
 
     if (auto r = render_particles_(renderData.particles, Particle::Layer::Back); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     if (auto r = renderEntitiesUntil(RENDER_LAYER_LIQUID); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     if (auto r = surfaceWater
                      ? render_liquid_surface_(reflection, water, tileTransformation, spriteMask)
                      : tilePainter_->render_liquid(tileTransformation);
         !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     if (auto r = renderEntitiesUntil(RENDER_LAYER_MIDDLE_PARTICLE); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     if (auto r = render_particles_(renderData.particles, Particle::Layer::Middle); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     if (auto r = renderEntitiesUntil(RENDER_LAYER_FOREGROUND_TILE); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     if (auto r = tilePainter_->render_foreground(tileTransformation); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     if (auto r = renderEntitiesUntil(RENDER_LAYER_FOREGROUND_OVERLAY); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     if (auto r = draw_drawable_set_(renderData.foregroundOverlays); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     if (auto r = renderEntitiesUntil(RENDER_LAYER_FRONT_PARTICLE); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     if (auto r = render_particles_(renderData.particles, Particle::Layer::Front); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     if (auto r = renderEntitiesUntil(RENDER_LAYER_OVERLAY); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     if (auto r = render_bars_(renderData.overheadBars); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     if (auto r = renderEntitiesUntil({}); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
 
     auto dimLevel = std::round(renderData.dimLevel * 255);
     if (dimLevel != 0)
@@ -1082,8 +1070,7 @@ std::expected<void, StarException> WorldPainter::setup_lighting_(LightingPass co
     if (!pass.enabled)
         return set_parameter_("lightMapMultiplier", 1.0f, state.multiplier);
     if (!lightMapMultiplier_) {
-        auto multiplier =
-            assets_->json("/rendering.config:lightMapMultiplier").and_then(&Json::as<float>);
+        auto multiplier = assets_->json_as<float>("/rendering.config:lightMapMultiplier");
         if (!multiplier)
             return std::unexpected(std::move(multiplier.error()));
         lightMapMultiplier_ = *multiplier;
@@ -1627,7 +1614,7 @@ std::expected<void, StarException> WorldPainter::render_bars_(std::span<Overhead
             if (!drawable)
                 return std::unexpected(std::move(drawable.error()));
             if (auto result = draw_drawable_(*drawable); !result)
-                return std::unexpected(std::move(result.error()));
+                return result;
         }
 
         if (!bar.detailOnly) {
@@ -1678,7 +1665,7 @@ WorldPainter::draw_entity_layer_(List<Drawable> const& drawables,
                     if (auto result = drawHighlight(d, camera_.world_to_screen(d.position),
                                                     underlayDirectives);
                         !result)
-                        return std::unexpected(std::move(result.error()));
+                        return result;
                 }
             }
         }
@@ -1687,10 +1674,10 @@ WorldPainter::draw_entity_layer_(List<Drawable> const& drawables,
         for (auto const& d : drawables) {
             auto position = camera_.world_to_screen(d.position);
             if (auto result = draw_projected_drawable_(d, position); !result)
-                return std::unexpected(std::move(result.error()));
+                return result;
             if (!overlayDirectives.empty() && d.is_image()) {
                 if (auto result = drawHighlight(d, position, overlayDirectives); !result)
-                    return std::unexpected(std::move(result.error()));
+                    return result;
             }
         }
     } else {
@@ -1751,7 +1738,7 @@ std::expected<RectF, StarException> WorldPainter::projected_bounds_(Drawable con
     // Adding a large world anchor and subtracting it again can erase a visible edge.
     auto bounds = drawable.local_bound_box(*imageMetadata_, false);
     if (!bounds)
-        return std::unexpected(std::move(bounds.error()));
+        return bounds;
     return RectF(bounds->min() * worldScale_ + position, bounds->max() * worldScale_ + position);
 }
 
@@ -1786,7 +1773,7 @@ std::expected<void, StarException>
 WorldPainter::draw_drawable_set_(List<Drawable> const& drawables) {
     for (Drawable const& drawable : drawables) {
         if (auto result = draw_drawable_(drawable); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     return flush_pending_();
 }

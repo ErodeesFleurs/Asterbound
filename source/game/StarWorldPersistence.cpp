@@ -126,22 +126,25 @@ std::expected<void, StarException> WorldServer::WorldPersistence::read_metadata(
 
     using namespace json_fields;
     bool spawningEnabled;
-    auto fields =
-        read_fields(*metadata, required("playerStart", state.playerStart),
-                    required("respawnInWorld", state.respawnInWorld),
-                    required("adjustPlayerStart", state.adjustPlayerStart),
-                    required("worldTemplate", loadedTemplate,
-                             [&](Json const& value) { return WorldTemplate::create(root, value); }),
-                    required("centralStructure", state.centralStructure,
-                             [](Json const& value) { return WorldStructure::create(value); }),
-                    required("protectedDungeonIds", state.protectedDungeonIds,
-                             [](Json const& value) {
-                                 return json_to_set<
-                                     StableHashSet<DungeonId>>(value, json_decode<std::uint64_t>);
-                             }),
-                    required("worldProperties", state.worldProperties),
-                    required("spawningEnabled", spawningEnabled));
-    if (!fields)
+    if (auto fields =
+            read_fields(*metadata, required("playerStart", state.playerStart),
+                        required("respawnInWorld", state.respawnInWorld),
+                        required("adjustPlayerStart", state.adjustPlayerStart),
+                        required("worldTemplate", loadedTemplate,
+                                 [&](Json const& value) {
+                                     return WorldTemplate::create(root, value);
+                                 }),
+                        required("centralStructure", state.centralStructure,
+                                 [](Json const& value) { return WorldStructure::create(value); }),
+                        required("protectedDungeonIds", state.protectedDungeonIds,
+                                 [](Json const& value) {
+                                     return json_to_set<
+                                         StableHashSet<DungeonId>>(value,
+                                                                   json_decode<std::uint64_t>);
+                                 }),
+                        required("worldProperties", state.worldProperties),
+                        required("spawningEnabled", spawningEnabled));
+        !fields)
         return fields;
     spawner.set_active(spawningEnabled);
 
@@ -202,26 +205,26 @@ std::expected<void, StarException>
 WorldServer::WorldPersistence::write_metadata(ContentSnapshot const& content, Metadata const& state,
                                               WorldTemplate const& worldTemplate,
                                               Spawner const& spawner, bool autosave) {
-    auto result504 = content.get<VersioningDatabase>();
-    if (!result504)
-        return std::unexpected(std::move(result504.error()));
-    auto versioningDatabase = std::move(*result504);
+    auto versioning = content.get<VersioningDatabase>();
+    if (!versioning)
+        return std::unexpected(std::move(versioning.error()));
+    auto versioningDatabase = std::move(*versioning);
 
-    auto result505 = worldTemplate.store();
-    if (!result505)
-        return std::unexpected(std::move(result505.error()));
-    auto result506 = state.centralStructure.store();
-    if (!result506)
-        return std::unexpected(std::move(result506.error()));
-    auto result507 = json_from_set(state.protectedDungeonIds);
-    if (!result507)
-        return std::unexpected(std::move(result507.error()));
+    auto templateData = worldTemplate.store();
+    if (!templateData)
+        return std::unexpected(std::move(templateData.error()));
+    auto structureData = state.centralStructure.store();
+    if (!structureData)
+        return std::unexpected(std::move(structureData.error()));
+    auto protectedIds = json_from_set(state.protectedDungeonIds);
+    if (!protectedIds)
+        return std::unexpected(std::move(protectedIds.error()));
     JsonObject metadata{{"playerStart", json_from_vec2f(state.playerStart)},
                         {"respawnInWorld", state.respawnInWorld},
                         {"adjustPlayerStart", state.adjustPlayerStart},
-                        {"worldTemplate", std::move(*result505)},
-                        {"centralStructure", std::move(*result506)},
-                        {"protectedDungeonIds", std::move(*result507)},
+                        {"worldTemplate", std::move(*templateData)},
+                        {"centralStructure", std::move(*structureData)},
+                        {"protectedDungeonIds", std::move(*protectedIds)},
                         {"worldProperties", state.worldProperties},
                         {"spawningEnabled", spawner.active()},
                         {"dungeonIdGravity",
@@ -243,35 +246,33 @@ WorldServer::WorldPersistence::write_metadata(ContentSnapshot const& content, Me
 
     if (!state.dungeonActors.empty())
         metadata.set("dungeonActors", state.stored_actors());
-    auto result508 =
+    auto metadataResult =
         versioningDatabase->make_current_versioned_json("WorldMetadata", Json(std::move(metadata)));
-    if (!result508)
-        return std::unexpected(std::move(result508.error()));
+    if (!metadataResult)
+        return std::unexpected(std::move(metadataResult.error()));
     if (autosave)
-        return storage->request_save(std::move(*result508));
-    return storage->set_world_metadata(*result508);
+        return storage->request_save(std::move(*metadataResult));
+    return storage->set_world_metadata(*metadataResult);
 }
 
 std::expected<bool, StarException>
 WorldServer::WorldPersistence::signal_region(RectI const& region, bool generatingDungeon) {
-    auto result362 = storage->sectors_for_region(region);
-    if (!result362)
-        return std::unexpected(std::move(result362.error()));
-    auto sectors = std::move(*result362);
+    auto sectorsResult = storage->sectors_for_region(region);
+    if (!sectorsResult)
+        return std::unexpected(std::move(sectorsResult.error()));
+    auto sectors = std::move(*sectorsResult);
     if (generatingDungeon) {
         // When generating a dungeon, all sector activations should immediately
         // load whatever is available and make the sector active for writing, but
         // should trigger no generation (for world generation speed).
         for (auto const& sector : sectors) {
-            auto result363 = storage->load_sector(sector);
-            if (!result363)
-                return std::unexpected(std::move(result363.error()));
+            if (auto loaded = storage->load_sector(sector); !loaded)
+                return std::unexpected(std::move(loaded.error()));
         }
     } else {
         for (auto const& sector : sectors) {
-            auto result364 = storage->queue_sector_activation(sector);
-            if (!result364)
-                return std::unexpected(std::move(result364.error()));
+            if (auto queued = storage->queue_sector_activation(sector); !queued)
+                return std::unexpected(std::move(queued.error()));
         }
     }
     for (auto const& sector : sectors) {
@@ -283,23 +284,22 @@ WorldServer::WorldPersistence::signal_region(RectI const& region, bool generatin
 
 std::expected<void, StarException>
 WorldServer::WorldPersistence::generate_region(RectI const& region) {
-    auto result365 = storage->sectors_for_region(region);
-    if (!result365)
-        return std::unexpected(std::move(result365.error()));
-    for (auto sector : std::move(*result365)) {
-        auto result366 = storage->activate_sector(sector);
-        if (!result366)
-            return std::unexpected(std::move(result366.error()));
+    auto sectors = storage->sectors_for_region(region);
+    if (!sectors)
+        return std::unexpected(std::move(sectors.error()));
+    for (auto sector : std::move(*sectors)) {
+        if (auto activated = storage->activate_sector(sector); !activated)
+            return activated;
     }
     return {};
 }
 
 std::expected<bool, StarException>
 WorldServer::WorldPersistence::region_active(RectI const& region) {
-    auto result367 = storage->sectors_for_region(region);
-    if (!result367)
-        return std::unexpected(std::move(result367.error()));
-    for (auto const& sector : std::move(*result367)) {
+    auto sectors = storage->sectors_for_region(region);
+    if (!sectors)
+        return std::unexpected(std::move(sectors.error()));
+    for (auto const& sector : std::move(*sectors)) {
         if (!storage->sector_active(sector))
             return false;
     }
@@ -338,9 +338,9 @@ std::expected<void, StarException> WorldServer::WorldPersistence::update(WorldSe
     if (!tick)
         return std::unexpected(std::move(tick.error()));
     if (auto delta = *tick) {
-        auto result =
-            storage->tick(*delta * world.services().timing.time_step(), std::cref(world.worldId_));
-        if (!result)
+        if (auto result = storage->tick(*delta * world.services().timing.time_step(),
+                                        std::cref(world.worldId_));
+            !result)
             return result;
     }
 
@@ -401,28 +401,28 @@ std::expected<void, StarException> WorldServer::WorldPersistence::update(WorldSe
         }
 
         WorldStorage::GenerationPriorityPositions predictions;
-        auto generated = storage->generate_queue(
-            *limit,
-            [&] {
-                WorldStorage::GenerationPriorityPositions positions;
-                for (auto const& [id, client] : world.replication_.clients) {
-                    if (auto player = world.get<Player>(client->clientState->player_id())) {
-                        auto position = player->position();
-                        positions.push_back(position);
-                        auto velocity = player->velocity();
-                        // Bias fast travel towards both the next and following sector.
-                        // Never extrapolate a teleport from position differences.
-                        if (velocity != Vec2F{}) {
-                            predictions.push_back(position + velocity * 0.5f);
-                            if (vmag_squared(velocity) >= 64.f * 64.f)
-                                predictions.push_back(position + velocity);
+        if (auto generated = storage->generate_queue(
+                *limit,
+                [&] {
+                    WorldStorage::GenerationPriorityPositions positions;
+                    for (auto const& [id, client] : world.replication_.clients) {
+                        if (auto player = world.get<Player>(client->clientState->player_id())) {
+                            auto position = player->position();
+                            positions.push_back(position);
+                            auto velocity = player->velocity();
+                            // Bias fast travel towards both the next and following sector.
+                            // Never extrapolate a teleport from position differences.
+                            if (velocity != Vec2F{}) {
+                                predictions.push_back(position + velocity * 0.5f);
+                                if (vmag_squared(velocity) >= 64.f * 64.f)
+                                    predictions.push_back(position + velocity);
+                            }
                         }
                     }
-                }
-                return positions;
-            },
-            [&] { return std::move(predictions); }, sliced);
-        if (!generated)
+                    return positions;
+                },
+                [&] { return std::move(predictions); }, sliced);
+            !generated)
             return generated;
     }
 

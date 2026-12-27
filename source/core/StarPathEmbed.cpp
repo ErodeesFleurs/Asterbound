@@ -390,8 +390,7 @@ public:
             }
             --stack[depth].remaining;
             if (stack[depth].object) {
-                auto key = string_();
-                if (!key)
+                if (auto key = string_(); !key)
                     return key;
             }
             if (input_.empty())
@@ -406,12 +405,10 @@ public:
                     return invalid("truncated binary JSON scalar");
                 input_ = input_.subspan(size);
             } else if (tag == 4) {
-                auto integer = vlq_();
-                if (!integer)
+                if (auto integer = vlq_(); !integer)
                     return std::unexpected(std::move(integer.error()));
             } else if (tag == 5) {
-                auto text = string_();
-                if (!text)
+                if (auto text = string_(); !text)
                     return text;
             } else if (tag == 6 || tag == 7) {
                 auto count = vlq_();
@@ -638,16 +635,14 @@ std::expected<Json, StarException> embedded_data_to_json(EmbeddedData const& dat
     if (data.bytes.size() > MAX_EMBEDDED_DATA_SIZE)
         return invalid("JSON payload exceeds size limit");
     if (data.type == EmbeddedAssetType::Json) {
-        auto checked = WireScanner(data.bytes.span()).scan();
-        if (!checked)
+        if (auto checked = WireScanner(data.bytes.span()).scan(); !checked)
             return std::unexpected(std::move(checked.error()));
         DataStreamReader stream(data.bytes.span());
         return stream.read<Json>();
     }
     if (data.type == EmbeddedAssetType::Image)
         return invalid("image payload is not JSON");
-    auto checked = check_text_depth(data.bytes.span());
-    if (!checked)
+    if (auto checked = check_text_depth(data.bytes.span()); !checked)
         return std::unexpected(std::move(checked.error()));
     return input_utf8_json(data.bytes.begin(), data.bytes.end(), JsonParseType::Value);
 }

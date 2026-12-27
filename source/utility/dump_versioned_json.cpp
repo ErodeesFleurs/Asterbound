@@ -39,8 +39,7 @@ int main(int argc, char** argv) {
         auto text = json.print_json(2);
         if (!text)
             return std::unexpected(std::move(text.error()));
-        auto written = File::write_file(*text, String(std::string_view(argv[2])));
-        if (!written)
+        if (auto written = File::write_file(*text, String(std::string_view(argv[2]))); !written)
             return std::unexpected(std::move(written.error()));
         return 0;
     };

@@ -120,6 +120,36 @@ TEST(NetElements, FilteredFloatDeltaLeavesValueAndCursorUntouched) {
     EXPECT_EQ(field.get(), 5.0f);
 }
 
+TEST(NetElements, BatchRegistrationCommitsOnlyTheWirePrefixBeforeInterpolationFailure) {
+    struct RejectedField : NetElementInt {
+        std::expected<void, StarException> enable_net_interpolation(float) override {
+            return std::unexpected(StarException("Field cannot interpolate"));
+        }
+    } rejected;
+    NetElementInt first, second, last;
+    first.set(7);
+    second.set(-3);
+    last.set(42);
+    NetElementGroup group;
+    ASSERT_TRUE(group.enable_net_interpolation());
+    auto added = group.add_net_elements({first, second, rejected, last});
+    ASSERT_FALSE(added);
+    EXPECT_TRUE(added.error().what().contains("Field cannot interpolate"));
+
+    DataStreamBuffer prefix, wire;
+    ASSERT_TRUE(first.net_store(prefix));
+    ASSERT_TRUE(second.net_store(prefix));
+    ASSERT_TRUE(group.net_store(wire));
+    EXPECT_TRUE(std::ranges::equal(wire.span(), prefix.span()));
+
+    ASSERT_TRUE(group.add_net_elements({rejected, last}, false));
+    ASSERT_TRUE(rejected.net_store(prefix));
+    ASSERT_TRUE(last.net_store(prefix));
+    DataStreamBuffer complete;
+    ASSERT_TRUE(group.net_store(complete));
+    EXPECT_TRUE(std::ranges::equal(complete.span(), prefix.span()));
+}
+
 TEST(NetElements, DataRounding) {
     NetElementFloat masterField1;
     NetElementFloat masterField2;

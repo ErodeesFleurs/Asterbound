@@ -259,11 +259,11 @@ lua_bindings::make_universe_client_thread_callbacks(Root& root, UniverseClient& 
                                         [&universe](String const& message, LuaVariadic<Json> args)
                                             -> std::expected<RpcPromise<Json>, StarException> {
                                             auto pair = RpcPromise<Json>::make_pair();
-                                            auto passed = universe.pass_message(
-                                                {.message = message,
-                                                 .args = JsonArray::from(std::move(args)),
-                                                 .keeper = pair.second});
-                                            if (!passed)
+                                            if (auto passed = universe.pass_message(
+                                                    {.message = message,
+                                                     .args = JsonArray::from(std::move(args)),
+                                                     .keeper = pair.second});
+                                                !passed)
                                                 return std::unexpected(std::move(passed.error()));
                                             return std::move(pair.first);
                                         });
@@ -446,7 +446,7 @@ std::expected<LuaCallbacks, StarException>
 lua_bindings::make_universe_client_callbacks(Root& root, UniverseClient& universe) {
     auto createdCallbacks = make_universe_client_thread_callbacks(root, universe);
     if (!createdCallbacks)
-        return std::unexpected(std::move(createdCallbacks.error()));
+        return createdCallbacks;
     LuaCallbacks callbacks = std::move(*createdCallbacks);
 
     if (auto registration =
@@ -483,10 +483,7 @@ lua_bindings::make_universe_client_callbacks(Root& root, UniverseClient& univers
                                             auto id = parse_world_id(worldId);
                                             if (!id)
                                                 return std::unexpected(std::move(id.error()));
-                                            auto result = universe.destroy_sub_world_on_world(*id);
-                                            if (!result)
-                                                return std::unexpected(std::move(result.error()));
-                                            return {};
+                                            return universe.destroy_sub_world_on_world(*id);
                                         });
         !registration)
         return std::unexpected(std::move(registration.error()));

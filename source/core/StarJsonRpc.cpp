@@ -119,7 +119,7 @@ std::expected<void, StarException> JsonRpc::register_handler(String const& handl
 std::expected<void, StarException> JsonRpc::register_handlers(JsonRpcHandlers const& handlers) {
     for (auto const& pair : handlers) {
         if (auto status = register_handler(pair.first, pair.second); !status)
-            return std::unexpected(std::move(status.error()));
+            return status;
     }
     return {};
 }
@@ -224,7 +224,7 @@ std::expected<void, StarException> JsonRpc::receive(std::span<char const> bytes)
     DataStreamReader buffer(bytes);
     List<Json> inbound;
     if (auto status = buffer.read_container(inbound); !status)
-        return std::unexpected(std::move(status.error()));
+        return status;
     auto end = buffer.at_end();
     if (!end)
         return std::unexpected(std::move(end.error()));

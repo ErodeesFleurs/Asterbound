@@ -124,10 +124,7 @@ SkyParameters::create(Root& root, CelestialCoordinate const& coordinate,
     sky.read_visitable_parameters(body.visitable_parameters());
     if (!*systemParameters)
         return std::unexpected(SkyException("Missing celestial system parameters"));
-    auto type = (**systemParameters).get_parameter("typeName");
-    if (!type)
-        return std::unexpected(std::move(type.error()));
-    auto sunType = type->as<String>();
+    auto sunType = (**systemParameters).get_parameter("typeName").and_then(&Json::as<String>);
     if (!sunType)
         return std::unexpected(std::move(sunType.error()));
     sky.sunType = std::move(*sunType);
@@ -347,14 +344,14 @@ std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(Data
 
 std::expected<void, StarException> SkyParameters::read(DataStream& ds) {
     SkyParameters value;
-    auto fields = ds >> value.seed >> value.dayLength >> value.nearbyPlanet >> value.nearbyMoons >>
-                  value.horizonImages >> value.horizonClouds >> value.skyType >>
-                  value.skyColoring >> value.spaceLevel >> value.surfaceLevel >> value.sunType;
-    if (!fields)
+    if (auto fields = ds >> value.seed >> value.dayLength >> value.nearbyPlanet >>
+                      value.nearbyMoons >> value.horizonImages >> value.horizonClouds >>
+                      value.skyType >> value.skyColoring >> value.spaceLevel >>
+                      value.surfaceLevel >> value.sunType;
+        !fields)
         return std::unexpected(std::move(fields.error()));
     if (ds.stream_compatibility_version() >= 3) {
-        auto settings = ds >> value.settings;
-        if (!settings)
+        if (auto settings = ds >> value.settings; !settings)
             return std::unexpected(std::move(settings.error()));
     }
     *this = std::move(value);
@@ -362,14 +359,13 @@ std::expected<void, StarException> SkyParameters::read(DataStream& ds) {
 }
 
 std::expected<void, StarException> SkyParameters::write(DataStream& ds) const {
-    auto fields = ds << seed << dayLength << nearbyPlanet << nearbyMoons << horizonImages
-                     << horizonClouds << skyType << skyColoring << spaceLevel << surfaceLevel
-                     << sunType;
-    if (!fields)
+    if (auto fields = ds << seed << dayLength << nearbyPlanet << nearbyMoons << horizonImages
+                         << horizonClouds << skyType << skyColoring << spaceLevel << surfaceLevel
+                         << sunType;
+        !fields)
         return std::unexpected(std::move(fields.error()));
     if (ds.stream_compatibility_version() >= 3) {
-        auto settingsResult = ds << settings;
-        if (!settingsResult)
+        if (auto settingsResult = ds << settings; !settingsResult)
             return std::unexpected(std::move(settingsResult.error()));
     }
     return {};
@@ -404,16 +400,14 @@ void SkyParameters::read_visitable_parameters(
 
 std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds,
                                                                             SkyParameters& sky) {
-    auto result = sky.read(ds);
-    if (!result)
+    if (auto result = sky.read(ds); !result)
         return std::unexpected(std::move(result.error()));
     return std::ref(ds);
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator<<(DataStream& ds, SkyParameters const& sky) {
-    auto result = sky.write(ds);
-    if (!result)
+    if (auto result = sky.write(ds); !result)
         return std::unexpected(std::move(result.error()));
     return std::ref(ds);
 }

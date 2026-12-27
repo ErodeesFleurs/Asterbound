@@ -83,7 +83,7 @@ Json key_mods_to_json(KeyMod mod) {
         } else {
             auto legacy = enum_value<KEY_MOD_NAMES>(*text);
             if (!legacy)
-                return std::unexpected(std::move(legacy.error()));
+                return legacy;
             bit = *legacy;
         }
         mod |= bit;
@@ -315,12 +315,13 @@ std::expected<void, StarException> load_bind_list(Root& root, JsonArray const& d
         if (!bind) {
             if (!bind.error().is<JsonException>())
                 return std::unexpected(std::move(bind.error()));
-            auto logged =
-                root.logger().error_exception(Star::format("Binds: Error loading {} bind in {}.{}",
-                                                           origin, categoryId, bindId),
-                                              ExceptionDiagnostic(bind.error()));
-            if (!logged)
-                return std::unexpected(std::move(logged.error()));
+            if (auto logged =
+                    root.logger()
+                        .error_exception(Star::format("Binds: Error loading {} bind in {}.{}",
+                                                      origin, categoryId, bindId),
+                                         ExceptionDiagnostic(bind.error()));
+                !logged)
+                return logged;
         } else {
             binds.emplace_back(std::move(*bind));
         }
@@ -398,7 +399,7 @@ std::expected<Json, StarException> serialize_binds(List<Input::Bind> const& bind
     for (auto const& bind : binds) {
         auto descriptor = Input::bind_to_json(bind);
         if (!descriptor)
-            return std::unexpected(std::move(descriptor.error()));
+            return descriptor;
         array.emplace_back(std::move(*descriptor));
     }
     return Json(std::move(array));

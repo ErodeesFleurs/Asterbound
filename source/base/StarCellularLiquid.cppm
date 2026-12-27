@@ -612,14 +612,14 @@ LiquidCellEngine<LiquidId>::restore_replay_state(ByteArray const& state) {
     RandomSourceState random;
     for (auto& word : random.data)
         if (auto read = ds.read(word); !read)
-            return std::unexpected(std::move(read.error()));
+            return read;
     if (auto read = ds.read(random.carry); !read)
-        return std::unexpected(std::move(read.error()));
+        return read;
     if (auto read = ds.read(random.index); !read)
-        return std::unexpected(std::move(read.error()));
+        return read;
     std::uint64_t step = 0;
     if (auto read = ds.read(step); !read)
-        return std::unexpected(std::move(read.error()));
+        return read;
     std::uint64_t bucketCount = 0;
     if (auto read = ds.read_vlq_u(bucketCount); !read)
         return std::unexpected(std::move(read.error()));
@@ -627,12 +627,12 @@ LiquidCellEngine<LiquidId>::restore_replay_state(ByteArray const& state) {
         return std::unexpected(StarException("Liquid checkpoint bucket count is too large"));
     bool hasLimit = false;
     if (auto read = ds.read(hasLimit); !read)
-        return std::unexpected(std::move(read.error()));
+        return read;
     std::optional<unsigned> processingLimit;
     if (hasLimit) {
         unsigned value = 0;
         if (auto read = ds.read(value); !read)
-            return std::unexpected(std::move(read.error()));
+            return read;
         processingLimit = value;
     }
     std::uint64_t regionCount = 0;
@@ -643,7 +643,7 @@ LiquidCellEngine<LiquidId>::restore_replay_state(ByteArray const& state) {
     for (std::uint64_t i = 0; i < regionCount; ++i) {
         RectI region;
         if (auto read = ds.read(region); !read)
-            return std::unexpected(std::move(read.error()));
+            return read;
         regions.push_back(region);
     }
     ActiveQueues activeCells;
@@ -662,7 +662,7 @@ LiquidCellEngine<LiquidId>::restore_replay_state(ByteArray const& state) {
             for (std::uint64_t j = 0; j < positionCount; ++j) {
                 Vec2I position;
                 if (auto read = ds.read(position); !read)
-                    return std::unexpected(std::move(read.error()));
+                    return read;
                 queue.add(position);
             }
         }
@@ -685,7 +685,7 @@ LiquidCellEngine<LiquidId>::restore_replay_state(ByteArray const& state) {
             return std::unexpected(std::move(read.error()));
         unsigned delta = 0;
         if (auto read = ds.read(delta); !read)
-            return std::unexpected(std::move(read.error()));
+            return read;
         deltas[liquid] = delta;
     }
     std::uint64_t nextCount = 0;
@@ -696,7 +696,7 @@ LiquidCellEngine<LiquidId>::restore_replay_state(ByteArray const& state) {
     for (std::uint64_t i = 0; i < nextCount; ++i) {
         Vec2I position;
         if (auto read = ds.read(position); !read)
-            return std::unexpected(std::move(read.error()));
+            return read;
         nextActive.add(position);
     }
     auto ended = ds.at_end();

@@ -129,49 +129,51 @@ auto damage_callback(Entity& entity, std::string_view stage, Callback&& callback
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator<<(DataStream& ds, RemoteHitRequest const& request) {
-    auto result = ds << request.causingEntityId << request.targetEntityId << request.damageRequest;
-    if (!result)
-        return std::unexpected(std::move(result.error()));
+    if (auto result = ds << request.causingEntityId << request.targetEntityId
+                         << request.damageRequest;
+        !result)
+        return result;
     return std::ref(ds);
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator>>(DataStream& ds, RemoteHitRequest& request) {
-    auto result = ds >> request.causingEntityId >> request.targetEntityId >> request.damageRequest;
-    if (!result)
-        return std::unexpected(std::move(result.error()));
+    if (auto result =
+            ds >> request.causingEntityId >> request.targetEntityId >> request.damageRequest;
+        !result)
+        return result;
     return std::ref(ds);
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator<<(DataStream& ds, RemoteDamageRequest const& request) {
-    auto result = ds << request.causingEntityId << request.targetEntityId << request.damageRequest;
-    if (!result)
-        return std::unexpected(std::move(result.error()));
+    if (auto result = ds << request.causingEntityId << request.targetEntityId
+                         << request.damageRequest;
+        !result)
+        return result;
     return std::ref(ds);
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator>>(DataStream& ds, RemoteDamageRequest& request) {
-    auto result = ds >> request.causingEntityId >> request.targetEntityId >> request.damageRequest;
-    if (!result)
-        return std::unexpected(std::move(result.error()));
+    if (auto result =
+            ds >> request.causingEntityId >> request.targetEntityId >> request.damageRequest;
+        !result)
+        return result;
     return std::ref(ds);
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator<<(DataStream& ds, RemoteDamageNotification const& notification) {
-    auto result = ds << notification.sourceEntityId << notification.damageNotification;
-    if (!result)
-        return std::unexpected(std::move(result.error()));
+    if (auto result = ds << notification.sourceEntityId << notification.damageNotification; !result)
+        return result;
     return std::ref(ds);
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator>>(DataStream& ds, RemoteDamageNotification& notification) {
-    auto result = ds >> notification.sourceEntityId >> notification.damageNotification;
-    if (!result)
-        return std::unexpected(std::move(result.error()));
+    if (auto result = ds >> notification.sourceEntityId >> notification.damageNotification; !result)
+        return result;
     return std::ref(ds);
 }
 
@@ -404,9 +406,8 @@ std::expected<void, StarException> DamageManager::update_entity_(EntityHandle ca
     if (!notifications)
         return std::unexpected(std::move(notifications.error()));
     for (auto& notification : *notifications) {
-        auto result = add_damage_notification_(causingId, std::move(notification));
-        if (!result)
-            return std::unexpected(std::move(result.error()));
+        if (auto result = add_damage_notification_(causingId, std::move(notification)); !result)
+            return result;
     }
     return {};
 }
@@ -512,9 +513,9 @@ std::expected<void, StarException> DamageManager::apply_damage_(Entity& targetEn
         return std::unexpected(
             with_entity_context(std::move(notifications.error()), targetEntity, "applyDamage"));
     for (auto& notification : *notifications) {
-        auto result = add_damage_notification_(request.sourceEntityId, std::move(notification));
-        if (!result)
-            return std::unexpected(std::move(result.error()));
+        if (auto result = add_damage_notification_(request.sourceEntityId, std::move(notification));
+            !result)
+            return result;
     }
     return {};
 }
@@ -536,8 +537,8 @@ DamageManager::notify_source_(EntityId sourceId, DamageNotification const& notif
 
 std::expected<void, StarException>
 DamageManager::push_remote_damage_notification(RemoteDamageNotification const& notification) {
-    auto result = notify_source_(notification.sourceEntityId, notification.damageNotification);
-    if (!result)
+    if (auto result = notify_source_(notification.sourceEntityId, notification.damageNotification);
+        !result)
         return result;
     if (presentation_ == Presentation::Local)
         pendingNotifications_.push_back(notification.damageNotification);
@@ -620,9 +621,10 @@ std::expected<void, StarException> DamageManager::select_line_(StaticList<Line2F
 
     auto& tests = buffer.tests;
     tests.reserve(count);
-    auto staged = visit(
-        [&](std::uint32_t index, auto&& boxes) { tests.emplace_back(std::move(boxes), index); });
-    if (!staged)
+    if (auto staged = visit([&](std::uint32_t index, auto&& boxes) {
+            tests.emplace_back(std::move(boxes), index);
+        });
+        !staged)
         return staged;
     auto result = select_batch<LineBatch>(
         batches, grain, tests, buffer.hitWords,
@@ -660,14 +662,14 @@ std::expected<void, StarException> DamageManager::prepare_shapes_(DamageSource c
             }
         }
         batch.reset();
-        auto result = entities.for_each_live_in(
-            bounds,
-            [&](EntityHandle handle, auto const& target) -> std::expected<void, StarException> {
-                batch.candidates.emplace_back(std::ref(*target), handle);
-                return {};
-            },
-            polygon ? EntityMap::Capability::DamageReceiver : EntityMap::Capability::Any);
-        if (!result)
+        if (auto result = entities.for_each_live_in(
+                bounds,
+                [&](EntityHandle handle, auto const& target) -> std::expected<void, StarException> {
+                    batch.candidates.emplace_back(std::ref(*target), handle);
+                    return {};
+                },
+                polygon ? EntityMap::Capability::DamageReceiver : EntityMap::Capability::Any);
+            !result)
             return result;
         batch.bounds = bounds;
         batch.revision = entities.spatial_revision();
@@ -891,10 +893,11 @@ std::expected<void, StarException> DamageManager::dispatch_hit_(Entity& causingE
     if (*hitOwner == connectionId_) {
         if constexpr (Star::DEBUG_ENABLED)
             Star::star_assert_failed(causingEntity.is_master());
-        auto result = damage_callback(
-            causingEntity, "hitOther", [&] { return causingEntity.hit_other(targetId, request); },
-            request.damageSourceKind.utf8());
-        if (!result)
+        if (auto result = damage_callback(
+                causingEntity, "hitOther",
+                [&] { return causingEntity.hit_other(targetId, request); },
+                request.damageSourceKind.utf8());
+            !result)
             return result;
         if (!hitOnly && !entities_.get().contains(hit.handle))
             return {};
@@ -924,8 +927,7 @@ std::expected<void, StarException> DamageManager::dispatch_hit_(Entity& causingE
 
 std::expected<void, StarException>
 DamageManager::add_damage_notification_(EntityId sourceId, DamageNotification notification) {
-    auto result = notify_source_(sourceId, notification);
-    if (!result)
+    if (auto result = notify_source_(sourceId, notification); !result)
         return result;
     if (presentation_ == Presentation::Local)
         pendingNotifications_.push_back(notification);

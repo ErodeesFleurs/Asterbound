@@ -203,10 +203,11 @@ std::expected<LuaMethods<Image>, StarException> LuaUserDataMethods<Image>::make(
                                              std::string text;
                                              JsonWriter<JsonUtf8StringOutputIterator, true, true>
                                                  writer{JsonUtf8StringOutputIterator(text)};
-                                             auto written =
-                                                 JsonStreamer<Json>::to_json_stream(json, writer,
-                                                                                    false);
-                                             if (!written)
+                                             if (auto written =
+                                                     JsonStreamer<Json>::to_json_stream(json,
+                                                                                        writer,
+                                                                                        false);
+                                                 !written)
                                                  return std::unexpected(std::move(written.error()));
                                              output.append(";frames;text;");
                                              if (auto escaped = append_escaped_text(output, text);

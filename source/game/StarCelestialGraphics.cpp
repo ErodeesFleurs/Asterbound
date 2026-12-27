@@ -449,10 +449,8 @@ CelestialGraphics::world_horizon_images(Root& root,
             return std::unexpected(std::move(shadow.error()));
         images.push_back(std::move(*shadow));
     } else if (*type == "Asteroids") {
-        auto image = (*assets)
-                         ->json("/celestial.config:asteroidsHorizons")
-                         .and_then(&Json::as<String>)
-                         .and_then(getLr);
+        auto image =
+            (*assets)->json_as<String>("/celestial.config:asteroidsHorizons").and_then(getLr);
         if (!image)
             return std::unexpected(std::move(image.error()));
         images.push_back(std::move(*image));
@@ -484,24 +482,20 @@ CelestialGraphics::world_radial_position(Root& root, CelestialParameters const& 
     auto positions = parameters.coordinate().is_planetary_body() ? planet_radial_positions(root)
                                                                  : satellite_radial_positions(root);
     if (!positions)
-        return std::unexpected(std::move(positions.error()));
+        return positions;
     return static_cast<int>(static_random_u32(parameters.seed(), "RadialNumber") % *positions);
 }
 
 std::expected<int, StarException> CelestialGraphics::planet_radial_positions(Root& root) {
-    return root.assets()
-        .and_then([](std::shared_ptr<Assets const> const& assets) {
-            return assets->json("/celestial.config:planetRadialSlots");
-        })
-        .and_then(&Json::as<std::int64_t>);
+    return root.assets().and_then([](std::shared_ptr<Assets const> const& assets) {
+        return assets->json_as<std::int64_t>("/celestial.config:planetRadialSlots");
+    });
 }
 
 std::expected<int, StarException> CelestialGraphics::satellite_radial_positions(Root& root) {
-    return root.assets()
-        .and_then([](std::shared_ptr<Assets const> const& assets) {
-            return assets->json("/celestial.config:satelliteRadialSlots");
-        })
-        .and_then(&Json::as<std::int64_t>);
+    return root.assets().and_then([](std::shared_ptr<Assets const> const& assets) {
+        return assets->json_as<std::int64_t>("/celestial.config:satelliteRadialSlots");
+    });
 }
 
 #pragma float_control(precise, on, push)
@@ -516,13 +510,13 @@ CelestialGraphics::draw_system_twinkle(Root& root, CelestialDatabase& celestialD
     auto assets = root.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    auto count = (*assets)->json("/celestial.config:twinkleFrames").and_then(&Json::as<double>);
+    auto count = (*assets)->json_as<double>("/celestial.config:twinkleFrames");
     if (!count)
         return std::unexpected(std::move(count.error()));
     if (!is_finite(*count) || *count < 1 || *count > std::numeric_limits<int>::max() ||
         *count != std::trunc(*count))
         return std::unexpected(StarException("twinkleFrames must be a positive int"));
-    auto scale = (*assets)->json("/celestial.config:twinkleScale").and_then(&Json::as<float>);
+    auto scale = (*assets)->json_as<float>("/celestial.config:twinkleScale");
     if (!scale)
         return std::unexpected(std::move(scale.error()));
     auto frames = (**parameters).get_parameter("twinkleFrames").and_then(&Json::as<String>);

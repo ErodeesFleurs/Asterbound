@@ -418,7 +418,7 @@ WorldGeometry::rect_intersects_circle(RectF const& rect, Vec2F const& center, fl
     for (auto const& e : rect.edges()) {
         auto intersects = line_intersects_circle(e, center, radius);
         if (!intersects)
-            return std::unexpected(std::move(intersects.error()));
+            return intersects;
         if (*intersects)
             return true;
     }

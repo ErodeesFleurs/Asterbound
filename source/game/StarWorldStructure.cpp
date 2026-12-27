@@ -583,7 +583,7 @@ std::expected<Json, StarException> WorldStructure::store() const {
     for (auto const& object : objects_) {
         auto stored = objectToJson(object);
         if (!stored)
-            return std::unexpected(std::move(stored.error()));
+            return stored;
         objects.push_back(std::move(*stored));
     }
     return JsonObject{{"region", json_from_recti(region_)},

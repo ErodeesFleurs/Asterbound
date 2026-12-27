@@ -89,8 +89,7 @@ namespace Star {
 std::expected<std::shared_ptr<WorldTemplate>, StarException>
 WorldTemplate::create(Root& root, Vec2U const& size) {
     auto result = std::shared_ptr<WorldTemplate>(new WorldTemplate(root));
-    auto initialized = result->initialize_();
-    if (!initialized)
+    if (auto initialized = result->initialize_(); !initialized)
         return std::unexpected(std::move(initialized.error()));
     result->geometry_ = size;
     return result;
@@ -100,8 +99,7 @@ std::expected<std::shared_ptr<WorldTemplate>, StarException>
 WorldTemplate::create(Root& root, CelestialCoordinate const& celestialCoordinate,
                       std::shared_ptr<CelestialDatabase> const& celestialDatabase) {
     auto result = std::shared_ptr<WorldTemplate>(new WorldTemplate(root));
-    auto initialized = result->initialize_();
-    if (!initialized)
+    if (auto initialized = result->initialize_(); !initialized)
         return std::unexpected(std::move(initialized.error()));
     auto parameters = celestialDatabase->parameters(celestialCoordinate);
     if (!parameters)
@@ -119,8 +117,7 @@ WorldTemplate::create(Root& root, CelestialCoordinate const& celestialCoordinate
         return std::unexpected(std::move(sky.error()));
     result->skyParameters_ = std::move(*sky);
     result->seed_ = result->celestialParameters_->seed();
-    auto generated = result->finish_generation_();
-    if (!generated)
+    if (auto generated = result->finish_generation_(); !generated)
         return std::unexpected(std::move(generated.error()));
     return result;
 }
@@ -130,8 +127,7 @@ WorldTemplate::create(Root& root,
                       std::shared_ptr<VisitableWorldParameters const> const& worldParameters,
                       SkyParameters const& skyParameters, std::uint64_t seed) {
     auto result = std::shared_ptr<WorldTemplate>(new WorldTemplate(root));
-    auto initialized = result->initialize_();
-    if (!initialized)
+    if (auto initialized = result->initialize_(); !initialized)
         return std::unexpected(std::move(initialized.error()));
     if (!worldParameters)
         return std::unexpected(
@@ -139,8 +135,7 @@ WorldTemplate::create(Root& root,
     result->worldParameters_ = worldParameters;
     result->skyParameters_ = skyParameters;
     result->seed_ = seed;
-    auto generated = result->finish_generation_();
-    if (!generated)
+    if (auto generated = result->finish_generation_(); !generated)
         return std::unexpected(std::move(generated.error()));
     return result;
 }
@@ -169,17 +164,15 @@ std::expected<void, StarException> WorldTemplate::finish_generation_() {
     if (!built)
         return std::unexpected(std::move(built.error()));
 
-    auto name = determine_world_name_();
-    if (!name)
-        return std::unexpected(std::move(name.error()));
+    if (auto name = determine_world_name_(); !name)
+        return name;
     return set_world_parameters(std::move(worldParameters_));
 }
 
 std::expected<std::shared_ptr<WorldTemplate>, StarException>
 WorldTemplate::create(Root& root, Json const& store) {
     auto result = std::shared_ptr<WorldTemplate>(new WorldTemplate(root));
-    auto initialized = result->initialize_();
-    if (!initialized)
+    if (auto initialized = result->initialize_(); !initialized)
         return std::unexpected(std::move(initialized.error()));
     // A legacy planet keeps its original surface even in unexplored sectors.
     auto version = store.get("terrainSamplingVersion", Json(0));
@@ -240,11 +233,9 @@ WorldTemplate::create(Root& root, Json const& store) {
             return std::unexpected(std::move(solid.error()));
         result->append_custom_terrain_region_(std::move(*region), *solid);
     }
-    auto name = result->determine_world_name_();
-    if (!name)
+    if (auto name = result->determine_world_name_(); !name)
         return std::unexpected(std::move(name.error()));
-    auto weather = result->set_world_parameters(std::move(result->worldParameters_));
-    if (!weather)
+    if (auto weather = result->set_world_parameters(std::move(result->worldParameters_)); !weather)
         return std::unexpected(std::move(weather.error()));
     return result;
 }
@@ -254,20 +245,20 @@ std::expected<Json, StarException> WorldTemplate::store() const {
     if (celestialParameters_) {
         auto stored = celestialParameters_->disk_store();
         if (!stored)
-            return std::unexpected(std::move(stored.error()));
+            return stored;
         celestial = std::move(*stored);
     }
     auto parameters = disk_store_visitable_world_parameters(worldParameters_);
     if (!parameters)
-        return std::unexpected(std::move(parameters.error()));
+        return parameters;
     auto sky = skyParameters_.to_json();
     if (!sky)
-        return std::unexpected(std::move(sky.error()));
+        return sky;
     Json regionData;
     if (layout_) {
         auto stored = layout_->to_json();
         if (!stored)
-            return std::unexpected(std::move(stored.error()));
+            return stored;
         regionData = std::move(*stored);
     }
     return JsonObject{{"celestialParameters", std::move(celestial)},
@@ -433,15 +424,15 @@ WorldTemplate::preview_add_biome_region(Vec2I const& position, int width) {
             return std::unexpected(StarException("Cannot add a biome region without a layout"));
         auto regionRects = layout_->preview_add_biome_region(position, width);
         if (!regionRects)
-            return std::unexpected(std::move(regionRects.error()));
+            return regionRects;
         regionRects->transform([terrestrialParameters](RectI const& rect) {
             return rect.padded(std::ceil(terrestrialParameters->blendSize));
         });
         return std::move(*regionRects);
     }
-    auto logged =
-        this->get_root_().logger().error("Cannot add biome region to non-terrestrial world!");
-    if (!logged)
+    if (auto logged =
+            this->get_root_().logger().error("Cannot add biome region to non-terrestrial world!");
+        !logged)
         return std::unexpected(std::move(logged.error()));
     return List<RectI>();
 }
@@ -453,15 +444,15 @@ WorldTemplate::preview_expand_biome_region(Vec2I const& position, int newWidth) 
             return std::unexpected(StarException("Cannot expand a biome region without a layout"));
         auto regionRects = layout_->preview_expand_biome_region(position, newWidth);
         if (!regionRects)
-            return std::unexpected(std::move(regionRects.error()));
+            return regionRects;
         regionRects->transform([terrestrialParameters](RectI const& rect) {
             return rect.padded(std::ceil(terrestrialParameters->blendSize));
         });
         return std::move(*regionRects);
     }
-    auto logged =
-        this->get_root_().logger().error("Cannot expand biome region on non-terrestrial world!");
-    if (!logged)
+    if (auto logged = this->get_root_().logger().error(
+            "Cannot expand biome region on non-terrestrial world!");
+        !logged)
         return std::unexpected(std::move(logged.error()));
     return List<RectI>();
 }
@@ -473,10 +464,10 @@ std::expected<void, StarException> WorldTemplate::add_biome_region(Vec2I const& 
     if (auto terrestrialParameters = as<TerrestrialWorldParameters>(worldParameters_)) {
         if (!layout_)
             return std::unexpected(StarException("Cannot add a biome region without a layout"));
-        auto added = layout_->add_biome_region(*terrestrialParameters, seed_, position, biomeName,
-                                               subBlockSelector, width);
-        if (!added)
-            return std::unexpected(std::move(added.error()));
+        if (auto added = layout_->add_biome_region(*terrestrialParameters, seed_, position,
+                                                   biomeName, subBlockSelector, width);
+            !added)
+            return added;
         clear_block_cache_();
         return {};
     }
@@ -488,9 +479,8 @@ std::expected<void, StarException> WorldTemplate::expand_biome_region(Vec2I cons
     if (as<TerrestrialWorldParameters>(worldParameters_)) {
         if (!layout_)
             return std::unexpected(StarException("Cannot expand a biome region without a layout"));
-        auto expanded = layout_->expand_biome_region(position, newWidth);
-        if (!expanded)
-            return std::unexpected(std::move(expanded.error()));
+        if (auto expanded = layout_->expand_biome_region(position, newWidth); !expanded)
+            return expanded;
         clear_block_cache_();
         return {};
     }
@@ -501,9 +491,8 @@ std::expected<void, StarException>
 WorldTemplate::set_layer_environment_biome(Vec2I const& position) {
     if (!layout_)
         return std::unexpected(StarException("Cannot set an environment biome without a layout"));
-    auto changed = layout_->set_layer_environment_biome(position);
-    if (!changed)
-        return std::unexpected(std::move(changed.error()));
+    if (auto changed = layout_->set_layer_environment_biome(position); !changed)
+        return changed;
     clear_block_cache_();
     return {};
 }
@@ -543,33 +532,27 @@ std::expected<List<WorldTemplate::Dungeon>, StarException> WorldTemplate::dungeo
         };
 
         {
-            auto added = addLayerDungeons(terrestrialParameters->spaceLayer);
-            if (!added)
+            if (auto added = addLayerDungeons(terrestrialParameters->spaceLayer); !added)
                 return std::unexpected(std::move(added.error()));
         }
         {
-            auto added = addLayerDungeons(terrestrialParameters->atmosphereLayer);
-            if (!added)
+            if (auto added = addLayerDungeons(terrestrialParameters->atmosphereLayer); !added)
                 return std::unexpected(std::move(added.error()));
         }
         {
-            auto added = addLayerDungeons(terrestrialParameters->surfaceLayer);
-            if (!added)
+            if (auto added = addLayerDungeons(terrestrialParameters->surfaceLayer); !added)
                 return std::unexpected(std::move(added.error()));
         }
         {
-            auto added = addLayerDungeons(terrestrialParameters->subsurfaceLayer);
-            if (!added)
+            if (auto added = addLayerDungeons(terrestrialParameters->subsurfaceLayer); !added)
                 return std::unexpected(std::move(added.error()));
         }
         for (auto const& ul : terrestrialParameters->undergroundLayers) {
-            auto added = addLayerDungeons(ul);
-            if (!added)
+            if (auto added = addLayerDungeons(ul); !added)
                 return std::unexpected(std::move(added.error()));
         }
         {
-            auto added = addLayerDungeons(terrestrialParameters->coreLayer);
-            if (!added)
+            if (auto added = addLayerDungeons(terrestrialParameters->coreLayer); !added)
                 return std::unexpected(std::move(added.error()));
         }
     }
@@ -746,9 +729,9 @@ WorldTemplate::block_biome_info(int x, int y) const {
     if (!biomeResult)
         return std::unexpected(std::move(biomeResult.error()));
     if (auto const& blockBiome = *biomeResult) {
-        auto selected = select_block_materials(blockInfo, *layout_, *blockBiome,
-                                               primaryBlockWeighting, *samples);
-        if (!selected)
+        if (auto selected = select_block_materials(blockInfo, *layout_, *blockBiome,
+                                                   primaryBlockWeighting, *samples);
+            !selected)
             return std::unexpected(std::move(selected.error()));
     }
     return blockInfo;
@@ -1322,9 +1305,9 @@ std::expected<WorldTemplate::BlockBatch, StarException>
 WorldTemplate::block_batch(Vec2I position) const {
     BlockBatch batch(*this);
     if (layout_) {
-        auto pinned =
-            BlockReader(*this).pin_page(geometry_.xwrap(position[0]), position[1], batch.pin_);
-        if (!pinned)
+        if (auto pinned =
+                BlockReader(*this).pin_page(geometry_.xwrap(position[0]), position[1], batch.pin_);
+            !pinned)
             return std::unexpected(std::move(pinned.error()));
     }
     return batch;
@@ -1411,8 +1394,7 @@ WorldTemplate::BlockReader::read(std::uint32_t x, std::uint32_t y, PagePin& pin,
     // Unsigned subtraction also rejects coordinates below the page origin.
     if (!pin.cells || x - pin.origin[0] >= world.pageWidth_ ||
         y - pin.origin[1] >= world.pageHeight_) {
-        auto pinned = pin_page(x, y, pin);
-        if (!pinned)
+        if (auto pinned = pin_page(x, y, pin); !pinned)
             return std::unexpected(std::move(pinned.error()));
     }
 
@@ -1432,7 +1414,7 @@ WorldTemplate::BlockReader::read(std::uint32_t x, std::uint32_t y, PagePin& pin,
     }
     auto computed = world.sample_block_info_(*world.layout_, x, y, scratch, stats);
     if (!computed)
-        return std::unexpected(std::move(computed.error()));
+        return computed;
 
     // Publish once. Racing readers can return their own identical result;
     // neither a failed sample nor an in-progress write is ever consumed.
@@ -1678,13 +1660,13 @@ WorldTemplate::sample_block_info_(WorldLayout const& layout, std::uint32_t x, st
                 // Reuse the exact high-frequency outer displacement at a cut.
                 auto value = point.field.get().get(point.x, point.y);
                 if (!value)
-                    return std::unexpected(std::move(value.error()));
+                    return value;
                 sum += *value * weighting.weight;
                 continue;
             }
             auto value = selector.get_in_column(sx, sy, values);
             if (!value)
-                return std::unexpected(std::move(value.error()));
+                return value;
             sum += *value * weighting.weight;
         }
         return sum;
@@ -1795,20 +1777,20 @@ WorldTemplate::sample_block_info_(WorldLayout const& layout, std::uint32_t x, st
         if (!biomeResult)
             return std::unexpected(std::move(biomeResult.error()));
         if (auto const& blockBiome = biomeResult->get()) {
-            auto selected = select_block_materials(blockInfo, layout, *blockBiome,
-                                                   primaryBlockWeighting, *samples);
-            if (!selected)
+            if (auto selected = select_block_materials(blockInfo, layout, *blockBiome,
+                                                       primaryBlockWeighting, *samples);
+                !selected)
                 return std::unexpected(std::move(selected.error()));
             if (!blockInfo.foregroundCave) {
-                auto ore = select_block_ore(blockInfo.foregroundMod, layout, *blockBiome,
-                                            blockRegion.foregroundOreSelectorIndexes, x, y);
-                if (!ore)
+                if (auto ore = select_block_ore(blockInfo.foregroundMod, layout, *blockBiome,
+                                                blockRegion.foregroundOreSelectorIndexes, x, y);
+                    !ore)
                     return std::unexpected(std::move(ore.error()));
             }
             if (!blockInfo.backgroundCave) {
-                auto ore = select_block_ore(blockInfo.backgroundMod, layout, *blockBiome,
-                                            blockRegion.backgroundOreSelectorIndexes, x, y);
-                if (!ore)
+                if (auto ore = select_block_ore(blockInfo.backgroundMod, layout, *blockBiome,
+                                                blockRegion.backgroundOreSelectorIndexes, x, y);
+                    !ore)
                     return std::unexpected(std::move(ore.error()));
             }
         }

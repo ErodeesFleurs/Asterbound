@@ -412,10 +412,8 @@ private:
 
     [[nodiscard]] std::expected<std::optional<String>, StarException>
     is_banned_user_(std::optional<HostAddress> hostAddress, Uuid playerUuid) const;
-    [[nodiscard]] std::expected<void, StarException> do_temp_ban_(ConnectionId clientId,
-                                                                  String const& reason,
-                                                                  std::pair<bool, bool> banType,
-                                                                  int timeout);
+    void do_temp_ban_(ConnectionId clientId, String const& reason, std::pair<bool, bool> banType,
+                      int timeout);
     [[nodiscard]] std::expected<void, StarException>
     do_perm_ban_(ConnectionId clientId, String const& reason, std::pair<bool, bool> banType);
     [[nodiscard]] std::expected<void, StarException> remove_timed_ban_();
@@ -502,7 +500,7 @@ private:
     // Signal that a world either failed to load, or died due to an exception,
     // kicks clients if that world is a ship world.  Main lock and clients read
     // lock must be held when calling.
-    [[nodiscard]] std::expected<void, StarException> world_died_with_error_(WorldId world);
+    void world_died_with_error_(WorldId const& world);
 
     // Get SkyParameters if the coordinate is a valid world, and empty
     // SkyParameters otherwise.

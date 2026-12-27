@@ -168,10 +168,7 @@ std::expected<RectD, StarException> json_to_rectd(Json const& v) {
         "jsonToRectD");
 }
 std::expected<RectF, StarException> json_to_rectf(Json const& v) {
-    auto result = json_to_rectd(v);
-    if (!result)
-        return std::unexpected(std::move(result.error()));
-    return RectF(*result);
+    return json_to_rectd(v).transform([](auto const& result) { return RectF(result); });
 }
 std::expected<RectI, StarException> json_to_recti(Json const& v) {
     return json_rect<RectI, Vec2I>(

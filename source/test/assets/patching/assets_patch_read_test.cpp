@@ -1993,6 +1993,14 @@ const GameTestRegistration JSON_FIELD_PROVENANCE(
         auto assets = Assets::create(logger, fixture.root().random(), fixture.root().log_map(), {},
                                      {original, overlay});
         ASSERT_TRUE(assets) << assets.error().what();
+        auto patched = (*assets)->json_as<String>("/profile.json:active.speed");
+        ASSERT_TRUE(patched) << patched.error().what();
+        EXPECT_EQ(*patched, "normal");
+        auto wrongType = (*assets)->json_as<float>("/profile.json:active.speed");
+        ASSERT_FALSE(wrongType);
+        EXPECT_TRUE(wrongType.error().is<JsonException>());
+        EXPECT_FALSE((*assets)->json_as<String>("/profile.json:active.unknown"));
+
         float speed = 7;
         auto read = (*assets)->read_json("/outer.json", [&](Json const&) {
             return (*assets)->read_json("/profile.json:active", [&](Json const& config) {

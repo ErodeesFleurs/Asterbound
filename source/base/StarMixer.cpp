@@ -489,10 +489,10 @@ std::expected<void, StarException> Mixer::read_(std::span<std::int16_t> outBuffe
                 std::lock_guard lock(audioInstance->mutex_);
                 audioInstance->finished_ = true;
             }
-            auto logged = logger_.error("Error reading audio '{}': {}",
-                                        audioInstance->audio_.name(), mixed.error().what());
-            if (!logged)
-                return std::unexpected(std::move(logged.error()));
+            if (auto logged = logger_.error("Error reading audio '{}': {}",
+                                            audioInstance->audio_.name(), mixed.error().what());
+                !logged)
+                return logged;
         }
         audioLocker.lock();
         if (!audioInstance->seekPending_)
@@ -507,9 +507,8 @@ std::expected<void, StarException> Mixer::read_(std::span<std::int16_t> outBuffe
     readAudios_.clear();
 
     if (extraMixFunction) {
-        auto mixed = extraMixFunction(outBuffer, frameCount, channels_);
-        if (!mixed)
-            return std::unexpected(std::move(mixed.error()));
+        if (auto mixed = extraMixFunction(outBuffer, frameCount, channels_); !mixed)
+            return mixed;
     }
 
     readEffects_.clear();
@@ -534,9 +533,10 @@ std::expected<void, StarException> Mixer::read_(std::span<std::int16_t> outBuffe
 
         // User effects run without registry locks and only publish scratch on success.
         std::ranges::copy(outBuffer, mixBuffer_.begin());
-        auto effected = effectInfo->effectFunction(std::span(mixBuffer_), frameCount, channels_);
-        if (!effected)
-            return std::unexpected(std::move(effected.error()));
+        if (auto effected =
+                effectInfo->effectFunction(std::span(mixBuffer_), frameCount, channels_);
+            !effected)
+            return effected;
         if (effectBegin == 1.0f && effectEnd == 1.0f) {
             std::ranges::copy(mixBuffer_, outBuffer.begin());
         } else
@@ -702,10 +702,10 @@ Mixer::update(float, PositionalAttenuationFunction positionalAttenuationFunction
         std::ranges::fill(attenuationBuffer_, 0.0f);
         // One synchronous batch per source; external geometry code holds no instance
         // or queue lock and may safely inspect or change the audio instance.
-        auto attenuated =
-            positionalAttenuationFunction(*position, rangeMultiplier, attenuationBuffer_);
-        if (!attenuated)
-            return std::unexpected(std::move(attenuated.error()));
+        if (auto attenuated =
+                positionalAttenuationFunction(*position, rangeMultiplier, attenuationBuffer_);
+            !attenuated)
+            return attenuated;
         {
             std::lock_guard locker(audioInstance->mutex_);
             for (std::size_t channel = 0; channel < channels_; ++channel)

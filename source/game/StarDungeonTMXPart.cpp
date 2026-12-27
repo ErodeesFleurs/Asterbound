@@ -106,14 +106,14 @@ std::expected<bool, StarException> TmxMap::for_each_tile(TileCallback const& cal
     for (auto const& layer : tile_layers()) {
         auto result = layer.for_each_tile(*this, callback);
         if (!result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         if (*result)
             return true;
     }
     for (auto const& group : object_groups()) {
         auto result = group.for_each_tile(*this, callback);
         if (!result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         if (*result)
             return true;
     }
@@ -138,7 +138,7 @@ std::expected<bool, StarException> TmxTileLayer::for_each_tile(TmxMap const& map
                 return std::unexpected(DungeonException("Empty dungeon tile callback"));
             auto result = callback(Vec2I(x, localY), tile->get());
             if (!result)
-                return std::unexpected(std::move(result.error()));
+                return result;
             if (*result)
                 return true;
         }
@@ -151,7 +151,7 @@ TmxObjectGroup::for_each_tile(TmxMap const& map, TileCallback const& callback) c
     for (auto const& object : objects()) {
         auto result = object.for_each_tile(map, callback);
         if (!result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         if (*result)
             return true;
     }
@@ -206,7 +206,7 @@ std::expected<bool, StarException> TmxObject::visit_tiles_(TmxMap const& map,
             for (int y = rect_.min().y(); y < rect_.max().y(); ++y) {
                 auto result = emit(Vec2I(x, rowOrigin - y));
                 if (!result)
-                    return std::unexpected(std::move(result.error()));
+                    return result;
                 if (*result)
                     return true;
             }
@@ -219,7 +219,7 @@ std::expected<bool, StarException> TmxObject::visit_tiles_(TmxMap const& map,
         auto result = emitOffset({static_cast<std::int64_t>(rect_.x_min()) + point.x(),
                                   height - 1 - rect_.y_min() - point.y()});
         if (!result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         if (*result)
             return true;
     }
@@ -231,14 +231,14 @@ std::expected<bool, StarException> TmxMap::for_each_tile_at(Vec2I pos,
     for (auto const& layer : tile_layers()) {
         auto result = layer.for_each_tile_at(pos, *this, callback);
         if (!result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         if (*result)
             return true;
     }
     for (auto const& group : object_groups()) {
         auto result = group.for_each_tile_at(pos, *this, callback);
         if (!result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         if (*result)
             return true;
     }
@@ -264,7 +264,7 @@ TmxObjectGroup::for_each_tile_at(Vec2I pos, TmxMap const& map, TileCallback cons
     for (auto const& object : objects()) {
         auto result = object.for_each_tile_at(pos, map, callback);
         if (!result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         if (*result)
             return true;
     }
@@ -474,8 +474,7 @@ TmxTileLayer::get_tile(TmxTilesets const& tilesets, Vec2I pos) const {
     if (!i)
         return std::unexpected(std::move(i.error()));
     if (*i != npos && *i != 0) {
-        auto removed = relativePath.erase(0, *i);
-        if (!removed)
+        if (auto removed = relativePath.erase(0, *i); !removed)
             return std::unexpected(std::move(removed.error()));
     }
     return relativePath;
@@ -867,7 +866,7 @@ TmxObject::get_layer_(std::optional<Json> const& groupProperties,
             return std::unexpected(std::move(layer.error()));
         auto value = enum_value<tiled::LAYER_NAMES>(layer->get());
         if (!value)
-            return std::unexpected(std::move(value.error()));
+            return value;
         return *value;
     }
     return TileLayer::Foreground;

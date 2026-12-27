@@ -147,14 +147,11 @@ namespace Star {
 std::expected<std::shared_ptr<LiquidItem>, StarException>
 LiquidItem::create(Root& root, Json const& config, String const& directory, Json const& settings) {
     auto item = std::shared_ptr<LiquidItem>(new LiquidItem(root));
-    auto initialized = item->initialize(config, directory, settings);
-    if (!initialized)
+    if (auto initialized = item->initialize(config, directory, settings); !initialized)
         return std::unexpected(std::move(initialized.error()));
-    auto fireable = item->initialize_fireable(config);
-    if (!fireable)
+    if (auto fireable = item->initialize_fireable(config); !fireable)
         return std::unexpected(std::move(fireable.error()));
-    auto beam = item->initialize_beam(config);
-    if (!beam)
+    if (auto beam = item->initialize_beam(config); !beam)
         return std::unexpected(std::move(beam.error()));
     auto database = root.content().get<LiquidsDatabase>();
     if (!database)
@@ -177,20 +174,16 @@ LiquidItem::create(Root& root, Json const& config, String const& directory, Json
     if (!quantity)
         return std::unexpected(std::move(quantity.error()));
     item->quantity_ = *quantity;
-    auto cooldown = (*assets)
-                        ->json("/items/defaultParameters.config:liquidItems.cooldown")
-                        .and_then(&Json::as<float>);
+    auto cooldown =
+        (*assets)->json_as<float>("/items/defaultParameters.config:liquidItems.cooldown");
     if (!cooldown)
         return std::unexpected(std::move(cooldown.error()));
     item->set_cooldown_time(*cooldown);
-    auto radius =
-        (*assets)->json("/items/defaultParameters.config:blockRadius").and_then(&Json::as<float>);
+    auto radius = (*assets)->json_as<float>("/items/defaultParameters.config:blockRadius");
     if (!radius)
         return std::unexpected(std::move(radius.error()));
     item->blockRadius_ = *radius;
-    auto altRadius = (*assets)
-                         ->json("/items/defaultParameters.config:altBlockRadius")
-                         .and_then(&Json::as<float>);
+    auto altRadius = (*assets)->json_as<float>("/items/defaultParameters.config:altBlockRadius");
     if (!altRadius)
         return std::unexpected(std::move(altRadius.error()));
     item->altBlockRadius_ = *altRadius;
@@ -203,26 +196,21 @@ std::expected<std::shared_ptr<Item>, StarException> LiquidItem::clone() const {
 }
 
 std::expected<void, StarException> LiquidItem::init(ToolUserEntity& owner, ToolHand hand) {
-    auto initialized = FireableItem::init(owner, hand);
-    if (!initialized)
-        return std::unexpected(std::move(initialized.error()));
+    if (auto initialized = FireableItem::init(owner, hand); !initialized)
+        return initialized;
     return BeamItem::init(owner, hand);
 }
 
 std::expected<void, StarException> LiquidItem::update(float dt, FireMode fireMode, bool shifting,
                                                       HashSet<MoveControlType> const& moves) {
-    auto fireable = FireableItem::update(dt, fireMode, shifting, moves);
-    if (!fireable)
-        return std::unexpected(std::move(fireable.error()));
+    if (auto fireable = FireableItem::update(dt, fireMode, shifting, moves); !fireable)
+        return fireable;
     if (shifting || !multiplace_enabled())
         set_end(BeamItem::EndType::Tile);
     else
         set_end(BeamItem::EndType::TileGroup);
     shifting_ = shifting;
-    auto beam = BeamItem::update(dt, fireMode, shifting, moves);
-    if (!beam)
-        return std::unexpected(std::move(beam.error()));
-    return {};
+    return BeamItem::update(dt, fireMode, shifting, moves);
 }
 
 std::expected<bool, StarException> LiquidItem::beam_can_place() const {
@@ -274,9 +262,8 @@ std::expected<void, StarException> LiquidItem::fire(FireMode mode, bool shifting
         return std::unexpected(std::move(failed.error()));
     if (failed->size() < modifications.size()) {
         consume(modifications.size() - failed->size());
-        auto fired = FireableItem::fire(mode, shifting, edgeTriggered);
-        if (!fired)
-            return std::unexpected(std::move(fired.error()));
+        if (auto fired = FireableItem::fire(mode, shifting, edgeTriggered); !fired)
+            return fired;
     }
     return {};
 }
@@ -336,7 +323,7 @@ std::expected<bool, StarException> LiquidItem::can_place(bool shifting) const {
         for (auto pos : tile_area_brush(radius, *aimPosition, true)) {
             auto placeable = can_place_at_tile(pos);
             if (!placeable)
-                return std::unexpected(std::move(placeable.error()));
+                return placeable;
             if (*placeable)
                 return true;
         }

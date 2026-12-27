@@ -93,16 +93,14 @@ BaseScriptPane::BaseScriptPane(GuiContext& guiContext)
 std::expected<std::shared_ptr<BaseScriptPane>, StarException>
 BaseScriptPane::create(GuiContext& guiContext, Json config, bool construct) {
     auto pane = std::shared_ptr<BaseScriptPane>(new BaseScriptPane(guiContext));
-    auto initialized = pane->init(std::move(config), construct);
-    if (!initialized)
+    if (auto initialized = pane->init(std::move(config), construct); !initialized)
         return std::unexpected(std::move(initialized.error()));
     return pane;
 }
 
 std::expected<void, StarException> BaseScriptPane::init(Json config, bool construct) {
-    auto initialized = initialize_pane();
-    if (!initialized)
-        return std::unexpected(std::move(initialized.error()));
+    if (auto initialized = initialize_pane(); !initialized)
+        return initialized;
     rawConfig = config;
     auto binding = context().content().pin();
     auto assets = binding.snapshot().get<Assets>();
@@ -175,33 +173,31 @@ std::expected<void, StarException> BaseScriptPane::show() {
 std::expected<void, StarException> BaseScriptPane::displayed() {
     auto displayed = Pane::displayed();
     if (!displayed)
-        return std::unexpected(std::move(displayed.error()));
+        return displayed;
     if (!callbacksAdded) {
         auto paneCallbacks = make_pane_callbacks();
         if (!paneCallbacks)
             return std::unexpected(std::move(paneCallbacks.error()));
-        auto paneAdded = script.add_callbacks("pane", std::move(*paneCallbacks));
-        if (!paneAdded)
-            return std::unexpected(std::move(paneAdded.error()));
+        if (auto paneAdded = script.add_callbacks("pane", std::move(*paneCallbacks)); !paneAdded)
+            return paneAdded;
         auto widgetCallbacks = lua_bindings::make_widget_callbacks(context(), *this, guiReader);
         if (!widgetCallbacks)
             return std::unexpected(std::move(widgetCallbacks.error()));
-        auto widgetAdded = script.add_callbacks("widget", std::move(*widgetCallbacks));
-        if (!widgetAdded)
-            return std::unexpected(std::move(widgetAdded.error()));
+        if (auto widgetAdded = script.add_callbacks("widget", std::move(*widgetCallbacks));
+            !widgetAdded)
+            return widgetAdded;
         auto configCallbacks =
             lua_bindings::make_config_callbacks([this](String const& name, Json const& def) {
                 return resolvedConfig.query(name, def);
             });
         if (!configCallbacks)
             return std::unexpected(std::move(configCallbacks.error()));
-        auto configAdded = script.add_callbacks("config", std::move(*configCallbacks));
-        if (!configAdded)
-            return std::unexpected(std::move(configAdded.error()));
+        if (auto configAdded = script.add_callbacks("config", std::move(*configCallbacks));
+            !configAdded)
+            return configAdded;
         callbacksAdded = true;
     }
-    auto initialized = recover_lua_script_error(script.init());
-    if (!initialized)
+    if (auto initialized = recover_lua_script_error(script.init()); !initialized)
         return std::unexpected(std::move(initialized.error()));
     auto invoked = recover_lua_script_error(script.invoke("displayed"));
     if (!invoked)
@@ -215,8 +211,7 @@ std::expected<void, StarException> BaseScriptPane::stop_scripts() {
 
 std::expected<void, StarException> BaseScriptPane::resume_scripts() {
     if (!script.initialized()) {
-        auto initialized = recover_lua_script_error(script.init());
-        if (!initialized)
+        if (auto initialized = recover_lua_script_error(script.init()); !initialized)
             return std::unexpected(std::move(initialized.error()));
     }
     return {};
@@ -231,9 +226,8 @@ std::expected<void, StarException> BaseScriptPane::dismissed() {
 }
 
 std::expected<void, StarException> BaseScriptPane::tick(float dt) {
-    auto ticked = Pane::tick(dt);
-    if (!ticked)
-        return std::unexpected(std::move(ticked.error()));
+    if (auto ticked = Pane::tick(dt); !ticked)
+        return ticked;
     for (auto const& p : canvasClickCallbacks) {
         for (auto const& clickEvent : p.first->pull_click_events()) {
             auto result = recover_lua_script_error(
@@ -267,7 +261,7 @@ std::expected<bool, StarException> BaseScriptPane::send_event(InputEvent const& 
         return false;
     auto handlesInput = recover_lua_script_error(script.has_method("onInput"));
     if (!handlesInput)
-        return std::unexpected(std::move(handlesInput.error()));
+        return handlesInput;
     if (*handlesInput) {
         auto data = input_json(event);
         if (!data)
@@ -323,7 +317,7 @@ BaseScriptPane::build_script_tooltip(Json const& value) {
     }
     auto tooltip = Pane::create(context());
     if (!tooltip)
-        return std::unexpected(std::move(tooltip.error()));
+        return tooltip;
     auto constructed = guiReader->construct_temporary(value, **tooltip);
     if (!constructed) {
         // Only reject malformed authored layout. A missing renderer, for example,
@@ -441,9 +435,8 @@ std::shared_ptr<GuiReader> BaseScriptPane::reader() {
 }
 
 std::expected<void, StarException> BaseScriptPane::construct(Json config) {
-    auto constructed = guiReader->construct(config, *this);
-    if (!constructed)
-        return std::unexpected(std::move(constructed.error()));
+    if (auto constructed = guiReader->construct(config, *this); !constructed)
+        return constructed;
     auto dimensions = resolvedConfig.opt("size");
     if (!dimensions)
         return std::unexpected(std::move(dimensions.error()));
@@ -493,9 +486,8 @@ std::expected<void, StarException> BaseScriptPane::construct(Json config) {
     auto scripts = scriptsJson->as<StringList>();
     if (!scripts)
         return std::unexpected(std::move(scripts.error()));
-    auto configured = script.set_scripts(std::move(*scripts));
-    if (!configured)
-        return std::unexpected(std::move(configured.error()));
+    if (auto configured = script.set_scripts(std::move(*scripts)); !configured)
+        return configured;
     auto delta = resolvedConfig.get<std::uint64_t>("scriptDelta", 1);
     if (!delta)
         return std::unexpected(std::move(delta.error()));
@@ -538,7 +530,7 @@ std::expected<void, StarException> BaseScriptPane::render_impl() {
 std::expected<LuaCallbacks, StarException> BaseScriptPane::make_pane_callbacks() {
     auto callbacks = Pane::make_pane_callbacks();
     if (!callbacks)
-        return std::unexpected(std::move(callbacks.error()));
+        return callbacks;
     if (auto result =
             callbacks->register_callback("isVisible",
                                          [owner = weak_from_this()]()

@@ -265,8 +265,7 @@ std::size_t ValueHash<AssetPath>::operator()(AssetPath const& path) const {
 std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& stream,
                                                                             AssetPath& path) {
     String bytes;
-    auto read = stream.read(bytes);
-    if (!read)
+    if (auto read = stream.read(bytes); !read)
         return std::unexpected(std::move(read.error()));
     ImageScriptScope wire({});
     path = AssetPath::split(bytes);
@@ -275,8 +274,7 @@ std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(Data
 
 std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(DataStream& stream,
                                                                             AssetPath const& path) {
-    auto written = stream.write(AssetPath::join(path));
-    if (!written)
+    if (auto written = stream.write(AssetPath::join(path)); !written)
         return std::unexpected(std::move(written.error()));
     return std::ref(stream);
 }

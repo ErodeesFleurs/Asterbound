@@ -92,8 +92,7 @@ std::expected<std::int64_t, StarException> RandomSource::stochastic_round(double
 namespace {
 std::expected<std::uint64_t, StarException> produce_random_seed() {
     std::array<char, sizeof(std::uint64_t)> bytes;
-    auto filled = secure_random_fill(bytes);
-    if (!filled)
+    if (auto filled = secure_random_fill(bytes); !filled)
         return std::unexpected(std::move(filled.error()));
     auto random = std::bit_cast<std::uint64_t>(bytes);
     return static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count()) *

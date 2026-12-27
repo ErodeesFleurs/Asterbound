@@ -83,8 +83,7 @@ std::expected<std::shared_ptr<ListWidget>, StarException> ListWidget::create(Gui
 std::expected<std::shared_ptr<ListWidget>, StarException> ListWidget::create(GuiContext& context,
                                                                              Json const& schema) {
     auto widget = std::shared_ptr<ListWidget>(new ListWidget(context));
-    auto configured = widget->set_schema(schema);
-    if (!configured)
+    if (auto configured = widget->set_schema(schema); !configured)
         return std::unexpected(std::move(configured.error()));
     return widget;
 }
@@ -184,7 +183,7 @@ std::expected<bool, StarException> ListWidget::send_event(InputEvent const& even
     while (auto child = children.next()) {
         auto handled = dispatch_child_event(child->get(), event);
         if (!handled)
-            return std::unexpected(std::move(handled.error()));
+            return handled;
         if (!*handled && !mouse && hoveredItems_.empty())
             continue;
 
@@ -204,8 +203,8 @@ std::expected<bool, StarException> ListWidget::send_event(InputEvent const& even
         // Moves can hit overlapping rows. Other events only clear existing hovers.
         if ((!moving || !mouse) && !hoveredItems_.contains(*index))
             continue;
-        auto hovered = set_hovered(*index, moving && mouse && child->get().in_member(*mouse));
-        if (!hovered)
+        if (auto hovered = set_hovered(*index, moving && mouse && child->get().in_member(*mouse));
+            !hovered)
             return std::unexpected(std::move(hovered.error()));
     }
     return false;
@@ -241,10 +240,7 @@ std::expected<void, StarException> ListWidget::set_schema(Json const& schema) {
         auto assets = context().root().assets();
         if (!assets)
             return std::unexpected(std::move(assets.error()));
-        auto json = (*assets)->json("/interface.config:disabledButton");
-        if (!json)
-            return schemaError(std::move(json.error()));
-        auto suffix = json->as<String>();
+        auto suffix = (*assets)->json_as<String>("/interface.config:disabledButton");
         if (!suffix)
             return schemaError(std::move(suffix.error()));
         disabledBg = unselectedBg + *suffix;
@@ -284,7 +280,7 @@ std::expected<std::shared_ptr<Widget>, StarException> ListWidget::add_item(std::
         return std::unexpected(GuiException("Attempted to insert item after the end of the list."));
     auto item = construct_widget();
     if (!item)
-        return std::unexpected(std::move(item.error()));
+        return item;
     return insert_item_(std::move(*item), at);
 }
 
@@ -296,8 +292,8 @@ ListWidget::add_item(std::shared_ptr<Widget> item) {
 std::expected<std::shared_ptr<Widget>, StarException>
 ListWidget::insert_item_(std::shared_ptr<Widget> item, std::size_t at) {
     auto const previous = selectedItem_;
-    auto added = add_child_at(Star::to_string(context().root().random().next_u64()), item, at);
-    if (!added)
+    if (auto added = add_child_at(Star::to_string(context().root().random().next_u64()), item, at);
+        !added)
         return std::unexpected(std::move(added.error()));
     if (previous != selectedItem_) {
         if (auto notified = notify_selection_(); !notified)
@@ -366,9 +362,9 @@ ListWidget::add_child_at(String const& name, std::shared_ptr<Widget> member, std
         return std::unexpected(GuiException("List geometry out of range"));
     }
 
-    auto added = at == members.size() ? Widget::add_child(name, std::move(member))
-                                      : Widget::add_child_at(name, std::move(member), at);
-    if (!added)
+    if (auto added = at == members.size() ? Widget::add_child(name, std::move(member))
+                                          : Widget::add_child_at(name, std::move(member), at);
+        !added)
         return added;
     if (at != previousSize)
         remap_items_(from, at);
@@ -391,8 +387,8 @@ ListWidget::construct_widget(RowDefaults& defaults) {
         listTemplate_ = *value;
     }
     auto item = std::make_shared<TemplateRow>(context());
-    auto constructed = reader_.construct_row(listTemplate_->get(), *item, defaults);
-    if (!constructed)
+    if (auto constructed = reader_.construct_row(listTemplate_->get(), *item, defaults);
+        !constructed)
         return std::unexpected(std::move(constructed.error()));
     item->set_size(memberSize_);
     doScissor ? item->enable_scissoring() : item->disable_scissoring();

@@ -117,147 +117,153 @@ ServerClientContext::create(Root& root, ConnectionId clientId,
                                               std::move(shipSpecies), canBecomeAdmin,
                                               std::move(initialShipChunks),
                                               std::move(validShipSpecies), std::move(account));
-    auto initialized = context->initialize_();
-    if (!initialized)
+    if (auto initialized = context->initialize_(); !initialized)
         return std::unexpected(std::move(initialized.error()));
     return context;
 }
 
 std::expected<void, StarException> ServerClientContext::initialize_() {
-    auto upgradeHandler =
-        rpc_.register_handler("ship.applyShipUpgrades",
-                              [&self =
-                                   *this](Json const& args) -> std::expected<Json, StarException> {
-                                  std::lock_guard lock(self.mutex_);
-                                  std::expected<bool, StarException> applied;
-                                  self.netState_.shipUpgrades.update([&](ShipUpgrades& upgrades) {
-                                      applied = upgrades.apply(args);
-                                      return applied && *applied;
+    if (auto upgradeHandler =
+            rpc_.register_handler("ship.applyShipUpgrades",
+                                  [&self = *this](
+                                      Json const& args) -> std::expected<Json, StarException> {
+                                      std::lock_guard lock(self.mutex_);
+                                      std::expected<bool, StarException> applied;
+                                      self.netState_.shipUpgrades.update(
+                                          [&](ShipUpgrades& upgrades) {
+                                              applied = upgrades.apply(args);
+                                              return applied && *applied;
+                                          });
+                                      if (!applied)
+                                          return std::unexpected(std::move(applied.error()));
+                                      return Json(true);
                                   });
-                                  if (!applied)
-                                      return std::unexpected(std::move(applied.error()));
-                                  return Json(true);
-                              });
-    if (!upgradeHandler)
-        return std::unexpected(std::move(upgradeHandler.error()));
+        !upgradeHandler)
+        return upgradeHandler;
 
-    auto speciesHandler =
-        rpc_.register_handler("ship.setShipSpecies",
-                              [&self = *this](
-                                  Json const& species) -> std::expected<Json, StarException> {
-                                  auto newSpecies = species.as<String>();
-                                  if (!newSpecies)
-                                      return std::unexpected(std::move(newSpecies.error()));
-                                  if (!self.validShipSpecies_.contains(*newSpecies)) {
-                                      auto logged =
-                                          self.root_.logger()
-                                              .warn("ServerClientContext: <User: {}> tried to set "
-                                                    "unknown ship species '{}'",
-                                                    self.playerName_, *newSpecies);
-                                      if (!logged)
-                                          return std::unexpected(std::move(logged.error()));
-                                      return Json(false);
-                                  }
-                                  self.set_ship_species(std::move(*newSpecies));
-                                  return Json(true);
-                              });
-    if (!speciesHandler)
-        return std::unexpected(std::move(speciesHandler.error()));
+    if (auto speciesHandler =
+            rpc_.register_handler("ship.setShipSpecies",
+                                  [&self = *this](
+                                      Json const& species) -> std::expected<Json, StarException> {
+                                      auto newSpecies = species.as<String>();
+                                      if (!newSpecies)
+                                          return std::unexpected(std::move(newSpecies.error()));
+                                      if (!self.validShipSpecies_.contains(*newSpecies)) {
+                                          if (auto logged =
+                                                  self.root_.logger()
+                                                      .warn("ServerClientContext: <User: {}> tried "
+                                                            "to set "
+                                                            "unknown ship species '{}'",
+                                                            self.playerName_, *newSpecies);
+                                              !logged)
+                                              return std::unexpected(std::move(logged.error()));
+                                          return Json(false);
+                                      }
+                                      self.set_ship_species(std::move(*newSpecies));
+                                      return Json(true);
+                                  });
+        !speciesHandler)
+        return speciesHandler;
 
-    auto containerHandler =
-        rpc_.register_handler("world.containerPutItems",
-                              [&self =
-                                   *this](Json const& args) -> std::expected<Json, StarException> {
-                                  auto itemsJson = args.get("items");
-                                  if (!itemsJson)
-                                      return std::unexpected(std::move(itemsJson.error()));
-                                  auto items = itemsJson->array_ptr();
-                                  if (!items)
-                                      return std::unexpected(std::move(items.error()));
-                                  List<ItemDescriptor> overflow;
-                                  overflow.reserve((*items)->size());
-                                  for (auto const& item : **items) {
-                                      auto descriptor = ItemDescriptor::create(item);
-                                      if (!descriptor)
-                                          return std::unexpected(std::move(descriptor.error()));
-                                      overflow.push_back(std::move(*descriptor));
-                                  }
-                                  if (auto world = self.player_world()) {
-                                      auto executed = world->execute_action(
-                                          [&](WorldServerThread&, WorldServer& server)
-                                              -> std::expected<void, StarException> {
-                                              // The world lock serializes membership changes. An action that waited
-                                              // through a warp/disconnect must not operate on the previous world.
-                                              if (self.player_world() != world ||
-                                                  !server.has_client(self.client_id()))
-                                                  return {};
-                                              auto entityId = args.get<std::int64_t>("entityId");
-                                              if (!entityId)
-                                                  return std::unexpected(
-                                                      std::move(entityId.error()));
-                                              if (auto container = as<ContainerEntity>(
-                                                      server.entity(*entityId))) {
-                                                  auto itemDatabase =
-                                                      server.root().content().get<ItemDatabase>();
-                                                  if (!itemDatabase)
-                                                      return std::unexpected(
-                                                          std::move(itemDatabase.error()));
-                                                  auto remaining = overflow.begin();
-                                                  for (auto& descriptor : overflow) {
-                                                      auto item = (*itemDatabase)
+    if (auto containerHandler =
+            rpc_.register_handler("world.containerPutItems",
+                                  [&self = *this](
+                                      Json const& args) -> std::expected<Json, StarException> {
+                                      auto itemsJson = args.get("items");
+                                      if (!itemsJson)
+                                          return itemsJson;
+                                      auto items = itemsJson->array_ptr();
+                                      if (!items)
+                                          return std::unexpected(std::move(items.error()));
+                                      List<ItemDescriptor> overflow;
+                                      overflow.reserve((*items)->size());
+                                      for (auto const& item : **items) {
+                                          auto descriptor = ItemDescriptor::create(item);
+                                          if (!descriptor)
+                                              return std::unexpected(std::move(descriptor.error()));
+                                          overflow.push_back(std::move(*descriptor));
+                                      }
+                                      if (auto world = self.player_world()) {
+                                          if (auto executed = world->execute_action(
+                                                  [&](WorldServerThread&, WorldServer& server)
+                                                      -> std::expected<void, StarException> {
+                                                      // The world lock serializes membership changes. An action that waited
+                                                      // through a warp/disconnect must not operate on the previous world.
+                                                      if (self.player_world() != world ||
+                                                          !server.has_client(self.client_id()))
+                                                          return {};
+                                                      auto entityId =
+                                                          args.get<std::int64_t>("entityId");
+                                                      if (!entityId)
+                                                          return std::unexpected(
+                                                              std::move(entityId.error()));
+                                                      if (auto container = as<ContainerEntity>(
+                                                              server.entity(*entityId))) {
+                                                          auto itemDatabase =
+                                                              server.root()
+                                                                  .content()
+                                                                  .get<ItemDatabase>();
+                                                          if (!itemDatabase)
+                                                              return std::unexpected(
+                                                                  std::move(itemDatabase.error()));
+                                                          auto remaining = overflow.begin();
+                                                          for (auto& descriptor : overflow) {
+                                                              auto item =
+                                                                  (*itemDatabase)
                                                                       ->item(std::move(descriptor));
-                                                      if (!item)
-                                                          return std::unexpected(
-                                                              std::move(item.error()));
-                                                      auto added =
-                                                          container->add_items(std::move(*item));
-                                                      if (!added)
-                                                          return std::unexpected(
-                                                              std::move(added.error()));
-                                                      auto result = added->result();
-                                                      if (!result)
-                                                          return std::unexpected(
-                                                              std::move(result.error()));
-                                                      if (*result && **result)
-                                                          *remaining++ = (**result)->descriptor();
-                                                  }
-                                                  overflow.erase(remaining, overflow.end());
-                                              }
-                                              return {};
-                                          });
-                                      if (!executed)
-                                          return std::unexpected(std::move(executed.error()));
-                                  }
-                                  return Json(
-                                      overflow.transformed(std::mem_fn(&ItemDescriptor::to_json)));
-                              });
-    if (!containerHandler)
-        return std::unexpected(std::move(containerHandler.error()));
+                                                              if (!item)
+                                                                  return std::unexpected(
+                                                                      std::move(item.error()));
+                                                              auto added = container->add_items(
+                                                                  std::move(*item));
+                                                              if (!added)
+                                                                  return std::unexpected(
+                                                                      std::move(added.error()));
+                                                              auto result = added->result();
+                                                              if (!result)
+                                                                  return std::unexpected(
+                                                                      std::move(result.error()));
+                                                              if (*result && **result)
+                                                                  *remaining++ =
+                                                                      (**result)->descriptor();
+                                                          }
+                                                          overflow.erase(remaining, overflow.end());
+                                                      }
+                                                      return {};
+                                                  });
+                                              !executed)
+                                              return std::unexpected(std::move(executed.error()));
+                                      }
+                                      return Json(overflow.transformed(
+                                          std::mem_fn(&ItemDescriptor::to_json)));
+                                  });
+        !containerHandler)
+        return containerHandler;
 
-    auto flagHandler =
-        rpc_.register_handler("universe.setFlag",
-                              [&self =
-                                   *this](Json const& args) -> std::expected<Json, StarException> {
-                                  auto flagName = args.as<String>();
-                                  if (!flagName)
-                                      return std::unexpected(std::move(flagName.error()));
-                                  if (auto world = self.player_world()) {
-                                      auto executed = world->execute_action(
-                                          [&](WorldServerThread&, WorldServer& server)
-                                              -> std::expected<void, StarException> {
-                                              if (self.player_world() != world ||
-                                                  !server.has_client(self.client_id()))
-                                                  return {};
-                                              return server.universe_settings()->set_flag(
-                                                  *flagName);
-                                          });
-                                      if (!executed)
-                                          return std::unexpected(std::move(executed.error()));
-                                  }
-                                  return Json();
-                              });
-    if (!flagHandler)
-        return std::unexpected(std::move(flagHandler.error()));
+    if (auto flagHandler =
+            rpc_.register_handler("universe.setFlag",
+                                  [&self = *this](
+                                      Json const& args) -> std::expected<Json, StarException> {
+                                      auto flagName = args.as<String>();
+                                      if (!flagName)
+                                          return std::unexpected(std::move(flagName.error()));
+                                      if (auto world = self.player_world()) {
+                                          if (auto executed = world->execute_action(
+                                                  [&](WorldServerThread&, WorldServer& server)
+                                                      -> std::expected<void, StarException> {
+                                                      if (self.player_world() != world ||
+                                                          !server.has_client(self.client_id()))
+                                                          return {};
+                                                      return server.universe_settings()->set_flag(
+                                                          *flagName);
+                                                  });
+                                              !executed)
+                                              return std::unexpected(std::move(executed.error()));
+                                      }
+                                      return Json();
+                                  });
+        !flagHandler)
+        return flagHandler;
 
     return netState_.initialize();
 }
@@ -490,7 +496,7 @@ std::expected<void, StarException> ServerClientContext::stage_update_() {
 
     DataStreamBuffer frame;
     if (auto written = frame.write(pendingRpc_); !written)
-        return std::unexpected(std::move(written.error()));
+        return written;
     // Only one length-prefixed chunk payload needs scratch space, even when
     // several large worlds change together. Keep all source maps until commit.
     DataStreamBuffer scratch;
@@ -515,7 +521,7 @@ std::expected<void, StarException> ServerClientContext::stage_update_() {
         }
     }
     if (auto written = frame.write(net->first); !written)
-        return std::unexpected(std::move(written.error()));
+        return written;
 
     // Publish the complete packet before consuming its sources. Updates made
     // after this point accumulate independently, including during a retry.
@@ -810,10 +816,10 @@ std::expected<void, StarException> ServerClientContext::clean_inactive_custom_wo
             ++it;
             continue;
         }
-        auto logged = root_.logger().info("Removing inactive custom world '{}' for client '{}'",
-                                          it->first, playerUuid_.hex());
-        if (!logged)
-            return std::unexpected(std::move(logged.error()));
+        if (auto logged = root_.logger().info("Removing inactive custom world '{}' for client '{}'",
+                                              it->first, playerUuid_.hex());
+            !logged)
+            return logged;
         it = customWorlds_.erase(it);
     }
     return {};
@@ -871,13 +877,13 @@ std::expected<Json, StarException> ServerClientContext::store_server_data() cons
     auto location = json_from_system_location(shipSystemLocation_);
     auto teamData = netState_.team.get().to_json();
     if (!teamData)
-        return std::unexpected(std::move(teamData.error()));
+        return teamData;
     auto revive = reviveWarp_.to_json();
     if (!revive)
-        return std::unexpected(std::move(revive.error()));
+        return revive;
     auto returnWarp = returnWarp_.to_json();
     if (!returnWarp)
-        return std::unexpected(std::move(returnWarp.error()));
+        return returnWarp;
     return JsonObject{{"shipCoordinate", netState_.shipCoordinate.get().to_json()},
                       {"systemLocation", std::move(location)},
                       {"isAdmin", netState_.isAdmin.get()},

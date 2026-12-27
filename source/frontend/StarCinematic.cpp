@@ -189,9 +189,8 @@ Cinematic::Cinematic(GuiContext& context) : guiContext_(context) {
 std::expected<void, StarException> Cinematic::load(Json const& definition) {
     stop();
     Cinematic pending(guiContext_.get());
-    auto loaded = pending.load_definition_(definition);
-    if (!loaded)
-        return std::unexpected(std::move(loaded.error()));
+    if (auto loaded = pending.load_definition_(definition); !loaded)
+        return loaded;
     pending.player_ = player_;
     *this = std::move(pending);
     return {};
@@ -342,24 +341,22 @@ std::expected<void, StarException> Cinematic::load_definition_(Json const& defin
                 }
                 return {};
             };
-            auto decoded = assignIfPresent("complete", keyframe.complete, &Json::as<bool>);
-            if (!decoded)
-                return std::unexpected(std::move(decoded.error()));
-            decoded = assignIfPresent("zoom", keyframe.zoom, &Json::as<float>);
-            if (!decoded)
-                return std::unexpected(std::move(decoded.error()));
-            decoded = assignIfPresent("alpha", keyframe.alpha, &Json::as<float>);
-            if (!decoded)
-                return std::unexpected(std::move(decoded.error()));
-            decoded = assignIfPresent("position", keyframe.position, json_decode<Vec2F>);
-            if (!decoded)
-                return std::unexpected(std::move(decoded.error()));
-            decoded = assignIfPresent("frame", keyframe.frame, &Json::as<float>);
-            if (!decoded)
-                return std::unexpected(std::move(decoded.error()));
-            decoded = assignIfPresent("textPercentage", keyframe.textPercentage, &Json::as<float>);
-            if (!decoded)
-                return std::unexpected(std::move(decoded.error()));
+            if (auto decoded = assignIfPresent("complete", keyframe.complete, &Json::as<bool>);
+                !decoded)
+                return decoded;
+            if (auto decoded = assignIfPresent("zoom", keyframe.zoom, &Json::as<float>); !decoded)
+                return decoded;
+            if (auto decoded = assignIfPresent("alpha", keyframe.alpha, &Json::as<float>); !decoded)
+                return decoded;
+            if (auto decoded = assignIfPresent("position", keyframe.position, json_decode<Vec2F>);
+                !decoded)
+                return decoded;
+            if (auto decoded = assignIfPresent("frame", keyframe.frame, &Json::as<float>); !decoded)
+                return decoded;
+            if (auto decoded =
+                    assignIfPresent("textPercentage", keyframe.textPercentage, &Json::as<float>);
+                !decoded)
+                return decoded;
             panel->keyFrames.push_back(std::move(keyframe));
             float endTimecode = panel->endTime > 0
                                     ? std::min(panel->endTime, panel->startTime + *timecode)
@@ -540,9 +537,8 @@ std::expected<void, StarException> Cinematic::render() {
     std::optional<RectI> previousScissor;
     if (scissor_) {
         previousScissor = renderer.scissor_rect();
-        auto scissor = renderer.set_scissor_rect(scissorRect_);
-        if (!scissor)
-            return std::unexpected(std::move(scissor.error()));
+        if (auto scissor = renderer.set_scissor_rect(scissorRect_); !scissor)
+            return scissor;
     }
 
     auto binding = guiContext.content().pin();
@@ -601,9 +597,9 @@ std::expected<void, StarException> Cinematic::render() {
                 drawable->scale(values.zoom);
                 drawable->translate(values.position);
                 drawable->color *= alphaColor;
-                auto drawn = draw_drawable_(*drawable, drawableScale, drawableTranslation);
-                if (!drawn)
-                    return std::unexpected(std::move(drawn.error()));
+                if (auto drawn = draw_drawable_(*drawable, drawableScale, drawableTranslation);
+                    !drawn)
+                    return drawn;
             }
             if (!panel->avatar.empty() && player_) {
                 auto portraitMode = enum_value<PORTRAIT_MODE_NAMES>(panel->avatar);
@@ -618,14 +614,13 @@ std::expected<void, StarException> Cinematic::render() {
                     drawable.scale(values.zoom);
                     drawable.translate(values.position);
                     drawable.color *= alphaColor;
-                    auto drawn = draw_drawable_(drawable, drawableScale, drawableTranslation);
-                    if (!drawn)
-                        return std::unexpected(std::move(drawn.error()));
+                    if (auto drawn = draw_drawable_(drawable, drawableScale, drawableTranslation);
+                        !drawn)
+                        return drawn;
                 }
             }
             if (!panel->text.empty()) {
-                auto style = textPainter.set_text_style(panel->textStyle);
-                if (!style)
+                if (auto style = textPainter.set_text_style(panel->textStyle); !style)
                     return std::unexpected(std::move(style.error()));
                 textPainter.set_font_size(std::floor(panel->textStyle.fontSize * drawableScale));
                 auto fontColor = panel->textStyle.color;
@@ -693,9 +688,8 @@ std::expected<void, StarException> Cinematic::render() {
                 return reject_content_(audioInstance.error());
             (*audioInstance)->set_loops(audioCues_[i].loops);
             (*audioInstance)->set_mixer_group(MixerGroup::Cinematic);
-            auto played = mixer->play(*audioInstance);
-            if (!played)
-                return std::unexpected(std::move(played.error()));
+            if (auto played = mixer->play(*audioInstance); !played)
+                return played;
             activeAudio_[i] = std::move(*audioInstance);
         }
     }

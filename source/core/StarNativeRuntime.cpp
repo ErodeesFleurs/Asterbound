@@ -126,9 +126,8 @@ StringList native_arguments(int argc, char const* const argv[]) {
 }
 
 std::expected<void, StarException> NativeRuntime::prepare_standard_streams_() {
-    auto output = prepare_optional_output(*stdout);
-    if (!output)
-        return std::unexpected(std::move(output.error()));
+    if (auto output = prepare_optional_output(*stdout); !output)
+        return output;
     return prepare_optional_output(*stderr);
 }
 

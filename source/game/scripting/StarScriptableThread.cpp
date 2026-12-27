@@ -54,15 +54,16 @@ ScriptableThread::create(Json parameters, LuaBaseComponent& parent,
     thread->luaRoot_ = std::move(*root);
     using namespace json_fields;
     float pause, step;
-    auto gc = read_fields(thread->parameters_, defaulted("luaGcPause", pause, 1.2f),
-                          defaulted("luaGcStepMultiplier", step, 1.2f));
-    if (!gc)
+    if (auto gc = read_fields(thread->parameters_, defaulted("luaGcPause", pause, 1.2f),
+                              defaulted("luaGcStepMultiplier", step, 1.2f));
+        !gc)
         return std::unexpected(std::move(gc.error()));
     thread->luaRoot_->tune_auto_garbage_collection(pause, step);
     float tickRate;
-    auto timing = read_fields(thread->parameters_, defaulted("logMapped", thread->logMapped_, true),
-                              defaulted("tickRate", tickRate, 60.0f));
-    if (!timing)
+    if (auto timing =
+            read_fields(thread->parameters_, defaulted("logMapped", thread->logMapped_, true),
+                        defaulted("tickRate", tickRate, 60.0f));
+        !timing)
         return std::unexpected(std::move(timing.error()));
     if (!valid_tick_interval(tickRate))
         return std::unexpected(StarException("Invalid script tick rate"));
@@ -193,19 +194,19 @@ std::expected<void, StarException> ScriptableThread::run() {
         for (auto const& p : *scripts) {
             auto component = std::make_shared<ScriptComponent>(luaRoot_->root());
             if (auto set = component->set_lua_root(luaRoot_); !set)
-                return std::unexpected(std::move(set.error()));
+                return set;
             auto paths = p.second.as<StringList>();
             if (!paths)
                 return std::unexpected(std::move(paths.error()));
             if (auto set = component->set_scripts(std::move(*paths)); !set)
-                return std::unexpected(std::move(set.error()));
+                return set;
             for (auto const& callbacks : threadCallbacks_) {
                 if (auto added = component->add_callbacks(callbacks.first, callbacks.second);
                     !added)
-                    return std::unexpected(std::move(added.error()));
+                    return added;
                 if (auto added = component->add_thread_callbacks(callbacks.first, callbacks.second);
                     !added)
-                    return std::unexpected(std::move(added.error()));
+                    return added;
             }
             scriptContexts_.set(p.first, component);
             if (auto initialized = component->init(); !initialized) {
@@ -232,7 +233,7 @@ std::expected<void, StarException> ScriptableThread::run() {
                 luaRoot_->root().log_map().set(Star::format("lua_{}_update", name_),
                                                Star::format("{:4.2f}Hz", approacher.rate()));
             if (auto updated = update_(); !updated)
-                return std::unexpected(std::move(updated.error()));
+                return updated;
             double currentStep = timestep_;
             if (!valid_tick_interval(currentStep))
                 return std::unexpected(

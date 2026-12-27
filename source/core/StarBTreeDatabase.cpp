@@ -65,7 +65,7 @@ std::uint32_t BTreeDatabase::block_size() const {
 BTreeDatabase::set_block_size(std::uint32_t blockSize) {
     std::unique_lock writeLock(lock_);
     if (auto stateChecked = check_if_open_("set_block_size", false); !stateChecked)
-        return std::unexpected(std::move(stateChecked.error()));
+        return stateChecked;
 
     blockSize_ = blockSize;
     return {};
@@ -80,7 +80,7 @@ std::uint32_t BTreeDatabase::key_size() const {
 BTreeDatabase::set_key_size(std::uint32_t keySize) {
     std::unique_lock writeLock(lock_);
     if (auto stateChecked = check_if_open_("set_key_size", false); !stateChecked)
-        return std::unexpected(std::move(stateChecked.error()));
+        return stateChecked;
 
     keySize_ = keySize;
     return {};
@@ -95,7 +95,7 @@ String BTreeDatabase::content_identifier() const {
 BTreeDatabase::set_content_identifier(String contentIdentifier) {
     std::unique_lock writeLock(lock_);
     if (auto stateChecked = check_if_open_("set_content_identifier", false); !stateChecked)
-        return std::unexpected(std::move(stateChecked.error()));
+        return stateChecked;
 
     contentIdentifier_ = std::move(contentIdentifier);
     return {};
@@ -130,7 +130,7 @@ bool BTreeDatabase::auto_commit() const {
 BTreeDatabase::set_io_device(std::unique_ptr<IODevice> device) {
     std::unique_lock writeLock(lock_);
     if (auto stateChecked = check_if_open_("set_io_device", false); !stateChecked)
-        return std::unexpected(std::move(stateChecked.error()));
+        return stateChecked;
 
     ownedDevice_ = std::move(device);
     if (ownedDevice_)
@@ -143,7 +143,7 @@ BTreeDatabase::set_io_device(std::unique_ptr<IODevice> device) {
 [[nodiscard]] std::expected<void, StarException> BTreeDatabase::borrow_io_device(IODevice& device) {
     std::unique_lock writeLock(lock_);
     if (auto stateChecked = check_if_open_("borrow_io_device", false); !stateChecked)
-        return std::unexpected(std::move(stateChecked.error()));
+        return stateChecked;
 
     ownedDevice_.reset();
     deviceRef_.emplace(device);
@@ -202,8 +202,7 @@ bool BTreeDatabase::is_open() const {
             auto identifierBytes = ds.read_bytes(CONTENT_IDENTIFIER_STRING_SIZE);
             if (!identifierBytes)
                 return std::unexpected(std::move(identifierBytes.error()));
-            auto contentIdentifier = std::move(*identifierBytes);
-            auto identifierView = contentIdentifier.span();
+            auto identifierView = identifierBytes->span();
             contentIdentifier_ = String(
                 std::string_view(identifierView.begin(), std::ranges::find(identifierView, '\0')));
             auto keySize = ds.read<std::uint32_t>();
@@ -263,8 +262,7 @@ bool BTreeDatabase::is_open() const {
             if (auto keySizeWritten = ds.write(keySize_); !keySizeWritten)
                 return std::unexpected(std::move(keySizeWritten.error()));
 
-            auto createdRoot = impl_.create_new_root();
-            if (!createdRoot)
+            if (auto createdRoot = impl_.create_new_root(); !createdRoot)
                 return std::unexpected(std::move(createdRoot.error()));
             if (auto committed = do_commit_(); !committed)
                 return std::unexpected(std::move(committed.error()));
@@ -348,10 +346,10 @@ BTreeDatabase::find(ByteArray const& lower, ByteArray const& upper) {
     }
     std::shared_lock readLock(lock_);
     if (auto lowerKeyChecked = check_key_size_(lower); !lowerKeyChecked)
-        return std::unexpected(std::move(lowerKeyChecked.error()));
+        return lowerKeyChecked;
 
     if (auto upperKeyChecked = check_key_size_(upper); !upperKeyChecked)
-        return std::unexpected(std::move(upperKeyChecked.error()));
+        return upperKeyChecked;
 
     return impl_.for_each(lower, upper, std::move(v));
 }
@@ -363,7 +361,7 @@ BTreeDatabase::find(ByteArray const& lower, ByteArray const& upper) {
     }
     std::shared_lock readLock(lock_);
     if (auto stateChecked = check_if_open_("for_all", true); !stateChecked)
-        return std::unexpected(std::move(stateChecked.error()));
+        return stateChecked;
 
     return impl_.for_all(std::move(v));
 }
@@ -377,7 +375,7 @@ BTreeDatabase::find(ByteArray const& lower, ByteArray const& upper) {
     }
     std::shared_lock readLock(lock_);
     if (auto stateChecked = check_if_open_("recover_all", true); !stateChecked)
-        return std::unexpected(std::move(stateChecked.error()));
+        return stateChecked;
 
     return impl_.recover_all(std::move(v), std::move(e));
 }
@@ -385,15 +383,13 @@ BTreeDatabase::find(ByteArray const& lower, ByteArray const& upper) {
 [[nodiscard]] std::expected<bool, StarException> BTreeDatabase::insert(ByteArray const& k,
                                                                        ByteArray const& data) {
     std::unique_lock writeLock(lock_);
-    auto keyChecked = check_key_size_(k);
-    if (!keyChecked)
+    if (auto keyChecked = check_key_size_(k); !keyChecked)
         return std::unexpected(std::move(keyChecked.error()));
     auto modified = impl_.insert(k, data);
     if (!modified)
-        return std::unexpected(std::move(modified.error()));
+        return modified;
     if (autoCommit_) {
-        auto committed = do_commit_();
-        if (!committed)
+        if (auto committed = do_commit_(); !committed)
             return std::unexpected(std::move(committed.error()));
     }
     return modified;
@@ -401,15 +397,13 @@ BTreeDatabase::find(ByteArray const& lower, ByteArray const& upper) {
 
 [[nodiscard]] std::expected<bool, StarException> BTreeDatabase::erase(ByteArray const& k) {
     std::unique_lock writeLock(lock_);
-    auto keyChecked = check_key_size_(k);
-    if (!keyChecked)
+    if (auto keyChecked = check_key_size_(k); !keyChecked)
         return std::unexpected(std::move(keyChecked.error()));
     auto modified = impl_.erase(k);
     if (!modified)
-        return std::unexpected(std::move(modified.error()));
+        return modified;
     if (autoCommit_) {
-        auto committed = do_commit_();
-        if (!committed)
+        if (auto committed = do_commit_(); !committed)
             return std::unexpected(std::move(committed.error()));
     }
     return modified;
@@ -418,13 +412,13 @@ BTreeDatabase::find(ByteArray const& lower, ByteArray const& upper) {
 [[nodiscard]] std::expected<List<ByteArray>, StarException>
 BTreeDatabase::erase(ByteArray const& lower, ByteArray const& upper) {
     List<ByteArray> keys;
-    auto collected = for_each(lower, upper,
-                              [&keys](ByteArray const& key,
-                                      ByteArray const&) -> std::expected<void, StarException> {
-                                  keys.push_back(key);
-                                  return {};
-                              });
-    if (!collected)
+    if (auto collected = for_each(lower, upper,
+                                  [&keys](ByteArray const& key,
+                                          ByteArray const&) -> std::expected<void, StarException> {
+                                      keys.push_back(key);
+                                      return {};
+                                  });
+        !collected)
         return std::unexpected(std::move(collected.error()));
     List<ByteArray> removed;
     removed.reserve(keys.size());
@@ -547,9 +541,8 @@ BTreeDatabase::erase(ByteArray const& lower, ByteArray const& upper) {
 
 [[nodiscard]] std::expected<void, StarException> BTreeDatabase::rollback() {
     std::unique_lock writeLock(lock_);
-    auto stateChecked = check_if_open_("rollback", true);
-    if (!stateChecked)
-        return std::unexpected(std::move(stateChecked.error()));
+    if (auto stateChecked = check_if_open_("rollback", true); !stateChecked)
+        return stateChecked;
 
     availableBlocks_.clear();
     indexCache_.clear();
@@ -557,7 +550,7 @@ BTreeDatabase::erase(ByteArray const& lower, ByteArray const& upper) {
     uncommitted_.clear();
 
     if (auto rootRead = read_root_(); !rootRead)
-        return std::unexpected(std::move(rootRead.error()));
+        return rootRead;
 
     if (device_().is_writable())
         return device_().resize(deviceSize_);
@@ -573,7 +566,7 @@ BTreeDatabase::erase(ByteArray const& lower, ByteArray const& upper) {
             return std::unexpected(std::move(flattened.error()));
         if (!*flattened) {
             if (auto committed = do_commit_(); !committed)
-                return std::unexpected(std::move(committed.error()));
+                return committed;
         }
 
         indexCache_.clear();
@@ -926,7 +919,7 @@ auto BTreeDatabase::BTreeImpl::index_split(Index const& index)
     if (index->self == INVALID_BLOCK_INDEX) {
         auto reserved = parent.reserve_block_();
         if (!reserved)
-            return std::unexpected(std::move(reserved.error()));
+            return reserved;
         index->self = (*reserved);
     }
 
@@ -1010,7 +1003,7 @@ auto BTreeDatabase::BTreeImpl::create_leaf() -> Leaf {
 
                 auto position = leafBuffer.pos();
                 if (!position)
-                    return std::unexpected(std::move(position.error()));
+                    return position;
                 if ((*position) + left < parent.blockSize_ - sizeof(BlockIndex)) {
 
                     if (auto read = leafBuffer.read_data(data.subspan(pos, left)); !read)
@@ -1022,7 +1015,7 @@ auto BTreeDatabase::BTreeImpl::create_leaf() -> Leaf {
 
                     auto tailPosition = leafBuffer.pos();
                     if (!tailPosition)
-                        return std::unexpected(std::move(tailPosition.error()));
+                        return tailPosition;
                     std::size_t toRead = parent.blockSize_ - sizeof(BlockIndex) - (*tailPosition);
                     if (auto read = leafBuffer.read_data(data.subspan(pos, toRead)); !read)
                         return std::unexpected(std::move(read.error()));
@@ -1033,7 +1026,7 @@ auto BTreeDatabase::BTreeImpl::create_leaf() -> Leaf {
 
                 auto nextPosition = leafBuffer.pos();
                 if (!nextPosition)
-                    return std::unexpected(std::move(nextPosition.error()));
+                    return nextPosition;
                 if ((*nextPosition) == (parent.blockSize_ - sizeof(BlockIndex)) && left > 0) {
 
                     auto nextBlock = leafBuffer.read<BlockIndex>();
@@ -1171,7 +1164,7 @@ auto BTreeDatabase::BTreeImpl::leaf_split(Leaf& leaf) -> std::optional<Leaf> {
     if (leaf.self == INVALID_BLOCK_INDEX) {
         auto reserved = parent.reserve_block_();
         if (!reserved)
-            return std::unexpected(std::move(reserved.error()));
+            return reserved;
         leaf.self = (*reserved);
     }
 
@@ -1190,14 +1183,14 @@ auto BTreeDatabase::BTreeImpl::leaf_split(Leaf& leaf) -> std::optional<Leaf> {
                        while (true) {
                            auto bufferPosition = leafBuffer.pos();
                            if (!bufferPosition)
-                               return std::unexpected(std::move(bufferPosition.error()));
+                               return bufferPosition;
                            std::size_t toWrite =
                                std::min(left,
                                         parent.blockSize_ - *bufferPosition - sizeof(BlockIndex));
 
                            if (toWrite != 0) {
-                               auto written = leafBuffer.write_data(data.subspan(pos, toWrite));
-                               if (!written)
+                               if (auto written = leafBuffer.write_data(data.subspan(pos, toWrite));
+                                   !written)
                                    return std::unexpected(std::move(written.error()));
                                left -= toWrite;
                                pos += toWrite;
@@ -1211,17 +1204,15 @@ auto BTreeDatabase::BTreeImpl::leaf_split(Leaf& leaf) -> std::optional<Leaf> {
                                auto nextBlock = parent.reserve_block_();
                                if (!nextBlock)
                                    return std::unexpected(std::move(nextBlock.error()));
-                               auto linked = leafBuffer.write<BlockIndex>(*nextBlock);
-                               if (!linked)
+                               if (auto linked = leafBuffer.write<BlockIndex>(*nextBlock); !linked)
                                    return std::unexpected(std::move(linked.error()));
-                               auto updated =
-                                   parent.update_block_(currentLeafBlock, leafBuffer.data());
-                               if (!updated)
+                               if (auto updated =
+                                       parent.update_block_(currentLeafBlock, leafBuffer.data());
+                                   !updated)
                                    return std::unexpected(std::move(updated.error()));
                                currentLeafBlock = *nextBlock;
                                leafBuffer.reset(parent.blockSize_);
-                               auto marked = leafBuffer.write_data(LEAF_MAGIC);
-                               if (!marked)
+                               if (auto marked = leafBuffer.write_data(LEAF_MAGIC); !marked)
                                    return std::unexpected(std::move(marked.error()));
                            }
                        }
@@ -1333,7 +1324,7 @@ void BTreeDatabase::BTreeImpl::set_next_leaf(Leaf&, std::optional<Pointer>) {}
 BTreeDatabase::read_block_(BlockIndex blockIndex, std::size_t blockOffset,
                            std::span<char> block) const {
     if (auto blockChecked = check_block_index_(blockIndex); !blockChecked)
-        return std::unexpected(std::move(blockChecked.error()));
+        return blockChecked;
 
     return raw_read_block_(blockIndex, blockOffset, block);
 }
@@ -1351,7 +1342,7 @@ BTreeDatabase::read_block_(BlockIndex blockIndex) const {
 [[nodiscard]] std::expected<void, StarException>
 BTreeDatabase::update_block_(BlockIndex blockIndex, ByteArray const& block) {
     if (auto blockChecked = check_block_index_(blockIndex); !blockChecked)
-        return std::unexpected(std::move(blockChecked.error()));
+        return blockChecked;
 
     return raw_write_block_(blockIndex, 0, block.span());
 }
@@ -1359,7 +1350,7 @@ BTreeDatabase::update_block_(BlockIndex blockIndex, ByteArray const& block) {
 [[nodiscard]] std::expected<void, StarException> BTreeDatabase::update_block_(BlockIndex blockIndex,
                                                                               ByteArray&& block) {
     if (auto blockChecked = check_block_index_(blockIndex); !blockChecked)
-        return std::unexpected(std::move(blockChecked.error()));
+        return blockChecked;
     if (block.size() != blockSize_)
         return raw_write_block_(blockIndex, 0, block.span());
     uncommittedWrites_.insert_or_assign(blockIndex, std::move(block));
@@ -1473,14 +1464,14 @@ BTreeDatabase::write_free_index_block_(BlockIndex blockIndex, FreeIndexBlock con
         return std::unexpected(std::move(block.error()));
     DataStreamBuffer buffer(std::move(*block));
     if (auto magic = buffer.write_data(FREE_INDEX_MAGIC); !magic)
-        return std::unexpected(std::move(magic.error()));
+        return magic;
     if (auto next = buffer.write<BlockIndex>(indexBlock.nextFreeBlock); !next)
-        return std::unexpected(std::move(next.error()));
+        return next;
     if (auto count = buffer.write<std::uint32_t>(indexBlock.freeBlocks.size()); !count)
-        return std::unexpected(std::move(count.error()));
+        return count;
     for (auto freeBlock : indexBlock.freeBlocks) {
         if (auto written = buffer.write<BlockIndex>(freeBlock); !written)
-            return std::unexpected(std::move(written.error()));
+            return written;
     }
     return update_block_(blockIndex, buffer.take_data());
 }
@@ -1552,14 +1543,14 @@ void BTreeDatabase::free_block_(BlockIndex b) {
             // end of the file.
             auto appended = make_end_block_();
             if (!appended)
-                return std::unexpected(std::move(appended.error()));
+                return appended;
             availableBlocks_.add((*appended));
         }
     }
 
     auto available = availableBlocks_.take_first();
     if (!available)
-        return std::unexpected(std::move(available.error()));
+        return available;
     BlockIndex block = (*available);
     uncommitted_.add(block);
     return block;
@@ -1582,7 +1573,7 @@ void BTreeDatabase::free_block_(BlockIndex b) {
     if (auto rootPositioned =
             ds.seek(BTREE_ROOT_INFO_START + (usingAltRoot_ ? 0 : BTREE_ROOT_INFO_SIZE));
         !rootPositioned)
-        return std::unexpected(std::move(rootPositioned.error()));
+        return rootPositioned;
 
     static_assert(2 * sizeof(BlockIndex) + sizeof(StreamOffset) + 1 == BTREE_ROOT_INFO_SIZE);
     std::array<char, BTREE_ROOT_INFO_SIZE> rootInfo;
@@ -1599,31 +1590,31 @@ void BTreeDatabase::free_block_(BlockIndex b) {
                                });
 
     if (auto freeIndexWritten = fields.write<BlockIndex>(headFreeIndexBlock_); !freeIndexWritten)
-        return std::unexpected(std::move(freeIndexWritten.error()));
+        return freeIndexWritten;
 
     if (auto sizeWritten = fields.write<StreamOffset>(deviceSize_); !sizeWritten)
-        return std::unexpected(std::move(sizeWritten.error()));
+        return sizeWritten;
 
     if (auto rootWritten = fields.write<BlockIndex>(root_); !rootWritten)
-        return std::unexpected(std::move(rootWritten.error()));
+        return rootWritten;
 
     if (auto leafFlagWritten = fields.write<bool>(rootIsLeaf_); !leafFlagWritten)
-        return std::unexpected(std::move(leafFlagWritten.error()));
+        return leafFlagWritten;
 
     if (auto rootWritten = ds.write_data(rootInfo); !rootWritten)
-        return std::unexpected(std::move(rootWritten.error()));
+        return rootWritten;
 
     // Barrier 2: the complete inactive root must be durable before selecting it.
     if (auto changesSynced = device_().sync(); !changesSynced)
-        return std::unexpected(std::move(changesSynced.error()));
+        return changesSynced;
 
     // Then switch headers by writing the single bit that switches them
     bool usingAltRoot = !usingAltRoot_;
     if (auto selectorPositioned = ds.seek(BTREE_ROOT_SELECTOR_BIT); !selectorPositioned)
-        return std::unexpected(std::move(selectorPositioned.error()));
+        return selectorPositioned;
 
     if (auto selectorWritten = ds.write(usingAltRoot); !selectorWritten)
-        return std::unexpected(std::move(selectorWritten.error()));
+        return selectorWritten;
 
     usingAltRoot_ = usingAltRoot;
 
@@ -1635,7 +1626,7 @@ void BTreeDatabase::free_block_(BlockIndex b) {
 [[nodiscard]] std::expected<void, StarException> BTreeDatabase::read_root_() {
     DataStreamIODevice ds(device_());
     if (auto selectorPositioned = ds.seek(BTREE_ROOT_SELECTOR_BIT); !selectorPositioned)
-        return std::unexpected(std::move(selectorPositioned.error()));
+        return selectorPositioned;
 
     auto selector = ds.read<bool>();
     if (!selector)
@@ -1644,7 +1635,7 @@ void BTreeDatabase::free_block_(BlockIndex b) {
     if (auto rootPositioned =
             ds.seek(BTREE_ROOT_INFO_START + (usingAltRoot ? BTREE_ROOT_INFO_SIZE : 0));
         !rootPositioned)
-        return std::unexpected(std::move(rootPositioned.error()));
+        return rootPositioned;
 
     auto freeHead = ds.read<BlockIndex>();
     if (!freeHead)
@@ -1711,17 +1702,17 @@ void BTreeDatabase::free_block_(BlockIndex b) {
             // Until the padding read and serialization succeed, these blocks
             // remain available and the previous (possibly staged) head is valid.
             if (auto staged = write_free_index_block_(head, indexBlock); !staged)
-                return std::unexpected(std::move(staged.error()));
+                return staged;
             headFreeIndexBlock_ = head;
             availableBlocks_.erase(first, next);
         }
     }
 
     if (auto blocksCommitted = commit_writes_(); !blocksCommitted)
-        return std::unexpected(std::move(blocksCommitted.error()));
+        return blocksCommitted;
 
     if (auto rootPublished = write_root_(); !rootPublished)
-        return std::unexpected(std::move(rootPublished.error()));
+        return rootPublished;
 
     uncommitted_.clear();
     return {};
@@ -1734,13 +1725,13 @@ void BTreeDatabase::free_block_(BlockIndex b) {
                                                                               blockSize_),
                                               write.second.span().first(blockSize_));
             !written)
-            return std::unexpected(std::move(written.error()));
+            return written;
     }
 
     // Barrier 1: keep staged bytes until every block write and this sync succeed.
     // Root publication must not cross this barrier, even on a retry.
     if (auto synced = device_().sync(); !synced)
-        return std::unexpected(std::move(synced.error()));
+        return synced;
 
     uncommittedWrites_.clear();
     return {};
@@ -1772,9 +1763,10 @@ void BTreeDatabase::free_block_(BlockIndex b) {
     auto initialDeviceName = device_().device_name();
     if (!initialDeviceName)
         return std::unexpected(std::move(initialDeviceName.error()));
-    auto flattenLogged = logger_.info("[BTreeDatabase] File '{}' is {:.2f}% free space, flattening",
-                                      *initialDeviceName, free * 100.f);
-    if (!flattenLogged)
+    if (auto flattenLogged =
+            logger_.info("[BTreeDatabase] File '{}' is {:.2f}% free space, flattening",
+                         *initialDeviceName, free * 100.f);
+        !flattenLogged)
         return std::unexpected(std::move(flattenLogged.error()));
 
     indexBlockIndex = headFreeIndexBlock_;
@@ -1808,7 +1800,7 @@ void BTreeDatabase::free_block_(BlockIndex b) {
     auto index = std::move(*rootIndex);
     auto relocated = flatten_visitor_(index, count);
     if (!relocated)
-        return std::unexpected(std::move(relocated.error()));
+        return relocated;
     if ((*relocated)) {
 
         storage.free_index_block(index->self);
@@ -1838,13 +1830,13 @@ void BTreeDatabase::free_block_(BlockIndex b) {
     auto finishedDeviceName = device_().device_name();
     if (!finishedDeviceName)
         return std::unexpected(std::move(finishedDeviceName.error()));
-    auto finishedLogged =
-        logger_.info("[BTreeDatabase] Finished flattening '{}' in {:.2f} milliseconds",
-                     *finishedDeviceName,
-                     std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
-                                                               start)
-                         .count());
-    if (!finishedLogged)
+    if (auto finishedLogged =
+            logger_.info("[BTreeDatabase] Finished flattening '{}' in {:.2f} milliseconds",
+                         *finishedDeviceName,
+                         std::chrono::duration<double, std::milli>(
+                             std::chrono::steady_clock::now() - start)
+                             .count());
+        !finishedLogged)
         return std::unexpected(std::move(finishedLogged.error()));
     return true;
 }
@@ -1915,7 +1907,7 @@ BTreeDatabase::flatten_visitor_(BTreeImpl::Index& index, BlockIndex& count) {
 
                 auto relocated = flatten_visitor_(childIndex, count);
                 if (!relocated)
-                    return std::unexpected(std::move(relocated.error()));
+                    return relocated;
                 if ((*relocated)) {
 
                     storage.free_index_block(childIndex->self);
@@ -1963,7 +1955,7 @@ BTreeDatabase::check_block_index_(std::size_t blockIndex) const {
 [[nodiscard]] std::expected<void, StarException>
 BTreeDatabase::check_key_size_(ByteArray const& k) const {
     if (auto stateChecked = check_if_open_("key access", true); !stateChecked)
-        return std::unexpected(std::move(stateChecked.error()));
+        return stateChecked;
 
     if (k.size() != keySize_) {
         return std::unexpected(DBException::format("Wrong key size {}", k.size()));
@@ -1985,8 +1977,7 @@ BTreeSha256Database::create(Logger& logger, String const& contentIdentifier) {
     if (contentIdentifier.utf8_size() > database->CONTENT_IDENTIFIER_STRING_SIZE)
         return std::unexpected(DBException("content_identifier in BTreeDatabase implementation is "
                                            "greater than maximum identifier length"));
-    auto configured = database->set_content_identifier(contentIdentifier);
-    if (!configured)
+    if (auto configured = database->set_content_identifier(contentIdentifier); !configured)
         return std::unexpected(std::move(configured.error()));
     return database;
 }

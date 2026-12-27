@@ -48,12 +48,10 @@ Stagehand::create_from_config_(Root& root, Json&& config, ConfigSource source) {
     auto stagehand = std::make_shared<Stagehand>(ConstructionKey{}, root);
 
     // The first network state encodes these fields in registration order.
-    if (auto result = stagehand->netGroup_.add_net_element(stagehand->xPosition_); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = stagehand->netGroup_.add_net_element(stagehand->yPosition_); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = stagehand->netGroup_.add_net_element(stagehand->uniqueIdNetState_); !result)
-        return std::unexpected(std::move(result.error()));
+    if (auto added = stagehand->netGroup_.add_net_elements(
+            {stagehand->xPosition_, stagehand->yPosition_, stagehand->uniqueIdNetState_});
+        !added)
+        return std::unexpected(std::move(added.error()));
 
     // For a network replica the ID comes from that state, not the creation config.
     if (source == ConfigSource::Local) {

@@ -76,7 +76,7 @@ Buffer::Buffer(Buffer&& buffer) : Buffer() {
 [[nodiscard]] std::expected<std::size_t, StarException> Buffer::read(std::span<char> data) {
     auto result = do_read_(pos_, data);
     if (!result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     pos_ += *result;
     return *result;
 }
@@ -84,7 +84,7 @@ Buffer::Buffer(Buffer&& buffer) : Buffer() {
 [[nodiscard]] std::expected<std::size_t, StarException> Buffer::write(std::span<char const> data) {
     auto result = do_write_(pos_, data);
     if (!result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     pos_ += *result;
     return *result;
 }
@@ -238,7 +238,7 @@ ExternalBuffer::ExternalBuffer(std::span<char const> externalData) : ExternalBuf
 [[nodiscard]] std::expected<std::size_t, StarException> ExternalBuffer::read(std::span<char> data) {
     auto result = do_read_(pos_, data);
     if (!result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     pos_ += *result;
     return *result;
 }

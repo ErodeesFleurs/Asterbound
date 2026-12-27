@@ -359,7 +359,7 @@ TitleScreen::initialize_(std::shared_ptr<UniverseClient> client) {
                 guiContext_.root().logger().info("Title world is {} @ CelestialWorld:{}",
                                                  text::strip_escape_codes(**name), **randomWorld);
             !r)
-            return std::unexpected(std::move(r.error()));
+            return r;
     }
     auto skyParameters =
         SkyParameters::create(guiContext_.root(), **randomWorld, celestialDatabase_);
@@ -370,17 +370,17 @@ TitleScreen::initialize_(std::shared_ptr<UniverseClient> client) {
         return std::unexpected(std::move(sky.error()));
     skyBackdrop_ = std::move(*sky);
     if (auto r = init_main_menu_(); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     if (auto r = init_char_selection_menu_(); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     if (auto r = init_char_creation_menu_(); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     if (auto r = init_multi_player_menu_(); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     if (auto r = init_options_menu_(std::move(client)); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     if (auto r = init_mods_menu_(); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     auto configuration = guiContext_.root().configuration();
     if (!configuration)
         return std::unexpected(std::move(configuration.error()));
@@ -424,7 +424,7 @@ std::expected<void, StarException> TitleScreen::render(float interpolation, bool
     renderer_->render(
         render_flat_rect(RectF(0, 0, screenSize[0], screenSize[1]), skyBackdropDarken_, 0.0f));
     if (auto r = renderer_->flush(); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     auto interfaceSize = guiContext_.window_interface_size();
     if (!interfaceSize)
         return std::unexpected(std::move(interfaceSize.error()));
@@ -447,13 +447,13 @@ std::expected<void, StarException> TitleScreen::render(float interpolation, bool
             return std::unexpected(std::move(r.error()));
     }
     if (auto r = renderer_->flush(); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     if (auto r = backgroundMenu_->render(RectI(Vec2I(), Vec2I(*interfaceSize))); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     if (auto r = paneManager_->render(); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     if (auto r = render_cursor_(); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     return renderer_->flush();
 }
 
@@ -472,7 +472,7 @@ std::expected<bool, StarException> TitleScreen::handle_input_event(InputEvent co
 
 std::expected<void, StarException> TitleScreen::update(float dt) {
     if (auto r = cursor_->update(dt); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     auto const& controller = guiContext_.application_controller();
     if (releaseCheck_.poll() ||
         (updateButton_ && releaseCheck_.state() == ReleaseCheck::State::Available && controller &&
@@ -492,12 +492,12 @@ std::expected<void, StarException> TitleScreen::update(float dt) {
     backgroundMenu_->determine_size_from_children();
     skyBackdrop_->begin_update();
     if (auto r = skyBackdrop_->update(dt); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     environmentPainter_->update(dt);
     if (auto r = backgroundMenu_->update(dt); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     if (auto r = paneManager_->update(dt); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     if (auto r = recover_lua_script_error(scriptComponent_->update(dt)); !r)
         return std::unexpected(std::move(r.error()));
     if (!finished_state() && (!dayMusic_.empty() || !nightMusic_.empty())) {
@@ -559,7 +559,7 @@ bool TitleScreen::finished_state() const {
 
 std::expected<void, StarException> TitleScreen::reset_state() {
     if (auto r = switch_state_(TitleState::Main); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     if (currentMusicTrack_)
         currentMusicTrack_->set_volume(1.0f, 4.0f);
     return {};
@@ -575,8 +575,7 @@ std::expected<void, StarException> TitleScreen::show_connection_error(String con
                                                                       String const& message) {
     if (auto shown = switch_state_(TitleState::MultiPlayerConnect); !shown)
         return shown;
-    auto labelled = multiPlayerMenu_->set_label("connectionError", message);
-    if (!labelled)
+    if (auto labelled = multiPlayerMenu_->set_label("connectionError", message); !labelled)
         return std::unexpected(std::move(labelled.error()));
     auto widget = multiPlayerMenu_->fetch_child<TextBoxWidget>(field);
     if (!widget)
@@ -603,8 +602,7 @@ std::expected<void, StarException> TitleScreen::set_multi_player_address(String 
     auto widget = multiPlayerMenu_->fetch_child<TextBoxWidget>("address");
     if (!widget)
         return std::unexpected(std::move(widget.error()));
-    auto r = (*widget)->set_text(address);
-    if (!r)
+    if (auto r = (*widget)->set_text(address); !r)
         return std::unexpected(std::move(r.error()));
     connectionAddress_ = std::move(address);
     return {};
@@ -618,8 +616,7 @@ std::expected<void, StarException> TitleScreen::set_multi_player_port(String por
     auto widget = multiPlayerMenu_->fetch_child<TextBoxWidget>("port");
     if (!widget)
         return std::unexpected(std::move(widget.error()));
-    auto r = (*widget)->set_text(port);
-    if (!r)
+    if (auto r = (*widget)->set_text(port); !r)
         return std::unexpected(std::move(r.error()));
     connectionPort_ = std::move(port);
     return {};
@@ -633,8 +630,7 @@ std::expected<void, StarException> TitleScreen::set_multi_player_account(String 
     auto widget = multiPlayerMenu_->fetch_child<TextBoxWidget>("account");
     if (!widget)
         return std::unexpected(std::move(widget.error()));
-    auto r = (*widget)->set_text(account);
-    if (!r)
+    if (auto r = (*widget)->set_text(account); !r)
         return std::unexpected(std::move(r.error()));
     account_ = std::move(account);
     return {};
@@ -648,8 +644,7 @@ std::expected<void, StarException> TitleScreen::set_multi_player_password(String
     auto widget = multiPlayerMenu_->fetch_child<TextBoxWidget>("password");
     if (!widget)
         return std::unexpected(std::move(widget.error()));
-    auto r = (*widget)->set_text(password);
-    if (!r)
+    if (auto r = (*widget)->set_text(password); !r)
         return std::unexpected(std::move(r.error()));
     password_ = std::move(password);
     return {};
@@ -739,7 +734,7 @@ std::expected<void, StarException> TitleScreen::init_main_menu_() {
         if (*rightAnchored)
             rightAnchoredButtons_.push_back({*button, *offset});
         if (auto r = (*key == "back" ? *backMenu : mainMenu_)->add_child(*key, *button); !r)
-            return std::unexpected(std::move(r.error()));
+            return r;
     }
     GuiReader reader(guiContext_);
     reader.register_callback("updates", [this](Widget&) -> std::expected<void, StarException> {
@@ -800,36 +795,35 @@ std::expected<void, StarException> TitleScreen::init_main_menu_() {
     if (!canvas)
         return std::unexpected(std::move(canvas.error()));
     if (auto r = backgroundMenu_->add_child("canvas", *canvas); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     if (auto r = backgroundMenu_->show(); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     if (auto r = paneManager_->register_pane("mainMenu", PaneLayer::Hud, mainMenu_); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     if (auto r = paneManager_->register_pane("backMenu", PaneLayer::Hud, *backMenu); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     scriptComponent_ = std::make_shared<ScriptComponent>(guiContext_.root());
     auto luaRoot = LuaRoot::create(guiContext_.root());
     if (!luaRoot)
         return std::unexpected(std::move(luaRoot.error()));
     if (auto r = scriptComponent_->set_lua_root(*luaRoot); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     auto backgroundCallbacks = lua_bindings::make_widget_callbacks(guiContext_, *backgroundMenu_);
     if (!backgroundCallbacks)
         return std::unexpected(std::move(backgroundCallbacks.error()));
     if (auto r = scriptComponent_->add_callbacks("background", std::move(*backgroundCallbacks)); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     auto widgetCallbacks = lua_bindings::make_widget_callbacks(guiContext_, *mainMenu_);
     if (!widgetCallbacks)
         return std::unexpected(std::move(widgetCallbacks.error()));
     if (auto r = scriptComponent_->add_callbacks("widget", std::move(*widgetCallbacks)); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     auto scripts = config->get<StringList>("scripts", StringList{});
     if (!scripts)
         return std::unexpected(std::move(scripts.error()));
     if (auto r = scriptComponent_->set_scripts(std::move(*scripts)); !r)
-        return std::unexpected(std::move(r.error()));
-    auto initialized = recover_lua_script_error(scriptComponent_->init());
-    if (!initialized)
+        return r;
+    if (auto initialized = recover_lua_script_error(scriptComponent_->init()); !initialized)
         return std::unexpected(std::move(initialized.error()));
     return {};
 }
@@ -993,7 +987,7 @@ std::expected<void, StarException> TitleScreen::init_char_selection_menu_() {
     if (!config)
         return std::unexpected(std::move(config.error()));
     if (auto r = reader.construct(*config, **deleteDialog); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     auto charSelectionMenu = CharSelectionPane::create(
         guiContext_, playerStorage_,
         [this, manager]() -> std::expected<void, StarException> {
@@ -1013,7 +1007,7 @@ std::expected<void, StarException> TitleScreen::init_char_selection_menu_() {
             if (!uuid)
                 return std::unexpected(std::move(uuid.error()));
             if (auto r = playerStorage_->move_to_front(*uuid); !r)
-                return std::unexpected(std::move(r.error()));
+                return r;
             if (titleState_ == TitleState::SinglePlayerSelectCharacter)
                 return switch_state_(TitleState::StartSinglePlayer);
             if (titleState_ == TitleState::MultiPlayerSelectCharacter)
@@ -1046,7 +1040,7 @@ std::expected<void, StarException> TitleScreen::init_char_selection_menu_() {
                                             return menu->update_character_plates();
                                         });
         !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     return paneManager_->register_pane("charSelectionMenu", PaneLayer::Hud, *charSelectionMenu);
 }
 
@@ -1064,7 +1058,7 @@ std::expected<void, StarException> TitleScreen::init_char_creation_menu_() {
                                          if (!uuid)
                                              return std::unexpected(std::move(uuid.error()));
                                          if (auto r = playerStorage_->move_to_front(*uuid); !r)
-                                             return std::unexpected(std::move(r.error()));
+                                             return r;
                                      }
                                      return back_();
                                  });
@@ -1094,7 +1088,7 @@ std::expected<void, StarException> TitleScreen::populate_server_list_(ListWidget
         if (!address)
             return std::unexpected(std::move(address.error()));
         if (auto r = (*addressLabel)->set_text(*address); !r)
-            return std::unexpected(std::move(r.error()));
+            return r;
         auto accountLabel = (*item)->require_child<LabelWidget>("account");
         if (!accountLabel)
             return std::unexpected(std::move(accountLabel.error()));
@@ -1105,12 +1099,12 @@ std::expected<void, StarException> TitleScreen::populate_server_list_(ListWidget
         if (!account)
             return std::unexpected(std::move(account.error()));
         if (auto r = (*accountLabel)->set_text(*account); !r)
-            return std::unexpected(std::move(r.error()));
+            return r;
         (*item)->set_data(server);
         rows.push_back(std::move(*item));
     }
     if (auto r = list.clear(); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     return list.add_items(rows);
 }
 
@@ -1119,7 +1113,7 @@ std::expected<void, StarException> TitleScreen::save_server_list_(ListWidget& li
     if (!configuration)
         return std::unexpected(std::move(configuration.error()));
     if (auto r = populate_server_list_(list, servers); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     serverList_ = std::move(servers);
     return (*configuration)->set("serverList", serverList_);
 }
@@ -1138,27 +1132,27 @@ std::expected<void, StarException> TitleScreen::select_server_(ListWidget& list)
     if (!address)
         return std::unexpected(std::move(address.error()));
     if (auto r = set_multi_player_address(std::move(*address)); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     auto port = data.get<String>("port", "");
     if (!port)
         return std::unexpected(std::move(port.error()));
     if (auto r = set_multi_player_port(std::move(*port)); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     auto account = data.get<String>("account", "");
     if (!account)
         return std::unexpected(std::move(account.error()));
     if (auto r = set_multi_player_account(std::move(*account)); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     auto password = data.get<String>("password", "");
     if (!password)
         return std::unexpected(std::move(password.error()));
     if (auto r = set_multi_player_password(std::move(*password)); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     auto legacy = data.get<bool>("forceLegacy", false);
     if (!legacy)
         return std::unexpected(std::move(legacy.error()));
     if (auto r = set_multi_player_force_legacy(*legacy); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     auto passwordWidget = multiPlayerMenu_->fetch_child("password");
     if (!passwordWidget)
         return std::unexpected(std::move(passwordWidget.error()));
@@ -1229,7 +1223,7 @@ std::expected<void, StarException> TitleScreen::init_multi_player_menu_() {
     if (!serverConfig)
         return std::unexpected(std::move(serverConfig.error()));
     if (auto r = readerServer.construct(*serverConfig, *serverSelectPane_); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     auto serverList = serverSelectPane_->require_child<ListWidget>("serverSelectArea.serverList");
     if (!serverList)
         return std::unexpected(std::move(serverList.error()));
@@ -1322,12 +1316,12 @@ std::expected<void, StarException> TitleScreen::init_multi_player_menu_() {
     if (!connectConfig)
         return std::unexpected(std::move(connectConfig.error()));
     if (auto r = readerConnect.construct(*connectConfig, *multiPlayerMenu_); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     if (auto r = populate_server_list_(**serverList, serverList_); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     if (auto r = paneManager_->register_pane("multiplayerMenu", PaneLayer::Hud, multiPlayerMenu_);
         !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     return paneManager_->register_pane("serverSelect", PaneLayer::Hud, serverSelectPane_,
                                        [list = std::weak_ptr(*serverList)](
                                            std::shared_ptr<Pane> const&)
@@ -1369,7 +1363,7 @@ std::expected<void, StarException> TitleScreen::switch_state_(TitleState titleSt
     auto finish = make_scope_exit([this] { switchingState_ = false; });
     stateReady_ = false;
     if (auto r = paneManager_->dismiss_all_panes(); !r)
-        return std::unexpected(std::move(r.error()));
+        return r;
     titleState_ = titleState;
     // Entering another menu or quitting withdraws consent to restart. The
     // helper receives EOF, not COMMIT, while the client stays interactive.
@@ -1412,7 +1406,7 @@ std::expected<void, StarException> TitleScreen::switch_state_(TitleState titleSt
                 return std::unexpected(std::move(addressWidget.error()));
             if (*addressWidget) {
                 if (auto r = (*addressWidget)->focus(); !r)
-                    return std::unexpected(std::move(r.error()));
+                    return r;
             }
         }
     }

@@ -178,7 +178,7 @@ std::expected<bool, StarException> ShipUpgrades::apply(Json const& upgrades) {
         return std::unexpected(std::move(speed.error()));
     auto added = add_ship_capabilities(capabilities, upgrades);
     if (!added)
-        return std::unexpected(std::move(added.error()));
+        return added;
 
     auto nextLevel = std::max(shipLevel, level->value_or(shipLevel));
     auto nextFuel = fuel->value_or(maxFuel);

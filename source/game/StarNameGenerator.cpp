@@ -30,8 +30,7 @@ PatternedNameGenerator::create(Assets const& assets, ContentRuntime& content,
     auto files = assets.scan_extension("namesource");
     if (!files)
         return std::unexpected(std::move(files.error()));
-    auto queued = assets.queue_jsons(files->get());
-    if (!queued)
+    if (auto queued = assets.queue_jsons(files->get()); !queued)
         return std::unexpected(std::move(queued.error()));
     for (auto const& assetFile : files->get()) {
         auto const& file = assetFile.string();
@@ -120,7 +119,7 @@ PatternedNameGenerator::generate_name(String const& rulesAsset, RandomSource& ra
     for (int attempt = 0; attempt < MAX_ATTEMPTS; ++attempt) {
         auto candidate = process_rule_(**rules, random);
         if (!candidate)
-            return std::unexpected(std::move(candidate.error()));
+            return candidate;
         if (candidate->empty())
             continue;
         auto profane = is_profane_(*candidate);
@@ -178,7 +177,7 @@ PatternedNameGenerator::process_rule_(JsonArray const& rule, RandomSource& rando
                     return std::unexpected(std::move(nested.error()));
                 auto part = process_rule_(**nested, random);
                 if (!part)
-                    return std::unexpected(std::move(part.error()));
+                    return part;
                 if (result.empty())
                     result = std::move(*part);
                 else
@@ -193,7 +192,7 @@ PatternedNameGenerator::process_rule_(JsonArray const& rule, RandomSource& rando
     } else if (mode == "markov") {
         auto sourceName = meta.get<String>("source");
         if (!sourceName)
-            return std::unexpected(std::move(sourceName.error()));
+            return sourceName;
         auto foundSource = markovSources_.find_ref(*sourceName);
         if (!foundSource)
             return std::unexpected(
@@ -263,8 +262,7 @@ PatternedNameGenerator::process_rule_(JsonArray const& rule, RandomSource& rando
 
 std::expected<bool, StarException> PatternedNameGenerator::is_profane_(String const& name) const {
     // Validate the whole candidate first, even if a word matches early.
-    auto validated = name.size();
-    if (!validated)
+    if (auto validated = name.size(); !validated)
         return std::unexpected(std::move(validated.error()));
     if (profanityFilter_.empty())
         return false;

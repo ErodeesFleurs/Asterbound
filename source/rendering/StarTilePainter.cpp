@@ -182,16 +182,10 @@ TilePainter::load_resources_(ContentSnapshot const& content) {
     auto layers = layer_settings(assets);
     if (!layers)
         return std::unexpected(std::move(layers.error()));
-    auto chunkTimeoutJson = assets.json("/rendering.config:chunkCacheTimeout");
-    if (!chunkTimeoutJson)
-        return std::unexpected(std::move(chunkTimeoutJson.error()));
-    auto chunkTimeout = chunkTimeoutJson->as<std::int64_t>();
+    auto chunkTimeout = assets.json_as<std::int64_t>("/rendering.config:chunkCacheTimeout");
     if (!chunkTimeout)
         return std::unexpected(std::move(chunkTimeout.error()));
-    auto textureTimeoutJson = assets.json("/rendering.config:textureTimeout");
-    if (!textureTimeoutJson)
-        return std::unexpected(std::move(textureTimeoutJson.error()));
-    auto textureTimeout = textureTimeoutJson->as<std::int64_t>();
+    auto textureTimeout = assets.json_as<std::int64_t>("/rendering.config:textureTimeout");
     if (!textureTimeout)
         return std::unexpected(std::move(textureTimeout.error()));
 
@@ -226,11 +220,11 @@ TilePainter::load_resources_(ContentSnapshot const& content) {
         auto surfaceOptics = parse_surface_liquid_optics(liquid.config);
         if (!surfaceOptics)
             return std::unexpected(std::move(surfaceOptics.error()));
-        auto stored =
-            result.liquids.set(liquid.id,
-                               LiquidInfo{std::move(*texture), color->to_rgba(),
-                                          bottomLight->to_rgb_f(), std::move(*surfaceOptics)});
-        if (!stored)
+        if (auto stored =
+                result.liquids.set(liquid.id,
+                                   LiquidInfo{std::move(*texture), color->to_rgba(),
+                                              bottomLight->to_rgb_f(), std::move(*surfaceOptics)});
+            !stored)
             return std::unexpected(std::move(stored.error()));
     }
     return result;
@@ -1508,9 +1502,9 @@ TilePainter::build_terrain_chunk_(WorldRenderData const& renderData, Vec2I chunk
                 return std::unexpected(std::move(front.error()));
             if (*front)
                 continue;
-            auto background =
-                produce_terrain_primitives_(build, TileLayer::Background, tile, pos, wrappedX);
-            if (!background)
+            if (auto background =
+                    produce_terrain_primitives_(build, TileLayer::Background, tile, pos, wrappedX);
+                !background)
                 return std::unexpected(std::move(background.error()));
         }
     }
@@ -1608,9 +1602,9 @@ TilePainter::produce_terrain_primitives_(TerrainBuild& build, TileLayer tileLaye
                            bool isMod) -> std::expected<void, StarException> {
         auto& pieces = build.pieces;
         pieces.clear();
-        auto matching = match_tile_pieces_(pieces, std::ref(occlude), materialDatabase, profile,
-                                           build.renderData, tile, pos, tileLayer, isMod);
-        if (!matching)
+        if (auto matching = match_tile_pieces_(pieces, std::ref(occlude), materialDatabase, profile,
+                                               build.renderData, tile, pos, tileLayer, isMod);
+            !matching)
             return std::unexpected(std::move(matching.error()));
         if (pieces.empty())
             return {};
@@ -1663,15 +1657,13 @@ TilePainter::produce_terrain_primitives_(TerrainBuild& build, TileLayer tileLaye
         auto const& profile = materialProfile->get();
         occlude = profile.occludesBehind;
         auto variance = static_random_u32(wrappedX, pos[1], static_cast<int>(terrainLayer), "main");
-        auto drawn = drawProfile(profile, material, materialHue, variance, false);
-        if (!drawn)
+        if (auto drawn = drawProfile(profile, material, materialHue, variance, false); !drawn)
             return std::unexpected(std::move(drawn.error()));
     }
 
     if (auto modProfile = materialDatabase.mod_render_profile(mod)) {
         auto variance = static_random_u32(wrappedX, pos[1], static_cast<int>(terrainLayer), "mod");
-        auto drawn = drawProfile(modProfile->get(), mod, modHue, variance, true);
-        if (!drawn)
+        if (auto drawn = drawProfile(modProfile->get(), mod, modHue, variance, true); !drawn)
             return std::unexpected(std::move(drawn.error()));
     }
 

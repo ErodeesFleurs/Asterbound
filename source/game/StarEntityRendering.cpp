@@ -49,9 +49,8 @@ std::expected<void, StarException> RenderCallback::add_drawables(List<Drawable> 
     for (auto& drawable : drawables) {
         if (hasTranslation)
             drawable.translate(translate);
-        auto result = add_drawable(std::move(drawable), renderLayer);
-        if (!result)
-            return std::unexpected(std::move(result.error()));
+        if (auto result = add_drawable(std::move(drawable), renderLayer); !result)
+            return result;
     }
     return {};
 }
@@ -61,9 +60,8 @@ RenderCallback::add_light_sources(std::span<LightSource const> lightSources, Vec
     for (auto lightSource : lightSources) {
         if (translate != Vec2F())
             lightSource.translate(translate);
-        auto result = add_light_source(std::move(lightSource));
-        if (!result)
-            return std::unexpected(std::move(result.error()));
+        if (auto result = add_light_source(std::move(lightSource)); !result)
+            return result;
     }
     return {};
 }
@@ -73,9 +71,8 @@ std::expected<void, StarException> RenderCallback::add_particles(List<Particle> 
     for (auto& particle : particles) {
         if (translate != Vec2F())
             particle.translate(translate);
-        auto result = add_particle(std::move(particle));
-        if (!result)
-            return std::unexpected(std::move(result.error()));
+        if (auto result = add_particle(std::move(particle)); !result)
+            return result;
     }
     return {};
 }
@@ -84,18 +81,16 @@ std::expected<void, StarException>
 RenderCallback::add_audios(List<std::shared_ptr<AudioInstance>> audios, Vec2F translate) {
     for (auto& audio : audios) {
         audio->translate(translate);
-        auto result = add_audio(std::move(audio));
-        if (!result)
-            return std::unexpected(std::move(result.error()));
+        if (auto result = add_audio(std::move(audio)); !result)
+            return result;
     }
     return {};
 }
 
 std::expected<void, StarException> RenderCallback::add_tile_previews(List<PreviewTile> previews) {
     for (auto& preview : previews) {
-        auto result = add_tile_preview(std::move(preview));
-        if (!result)
-            return std::unexpected(std::move(result.error()));
+        if (auto result = add_tile_preview(std::move(preview)); !result)
+            return result;
     }
     return {};
 }
@@ -105,9 +100,8 @@ RenderCallback::add_overhead_bars(std::span<OverheadBar const> bars, Vec2F trans
     for (auto bar : bars) {
         if (translate != Vec2F())
             bar.entityPosition += translate;
-        auto result = add_overhead_bar(std::move(bar));
-        if (!result)
-            return std::unexpected(std::move(result.error()));
+        if (auto result = add_overhead_bar(std::move(bar)); !result)
+            return result;
     }
     return {};
 }

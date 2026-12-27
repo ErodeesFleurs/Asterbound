@@ -418,7 +418,7 @@ std::expected<void, StarException> Builder::edit_(String const& path, Change cha
             return array_(parent, *index, change, {});
         auto value = replacement(JsonPatchStorage::read<JsonArray>(parent)[*index]);
         if (!value)
-            return std::unexpected(std::move(value.error()));
+            return value;
         return array_(parent, *index, Change::Replace, std::move(*value));
     };
 
@@ -463,7 +463,7 @@ std::expected<void, StarException> Builder::edit_(String const& path, Change cha
             return object_(parent, key, std::nullopt);
         auto value = replacement(old->second);
         if (!value)
-            return std::unexpected(std::move(value.error()));
+            return value;
         return object_(parent, key, std::move(*value));
     };
     auto rebuild = [&](Json const& parent, auto const& key, Json child) {
@@ -537,8 +537,7 @@ std::expected<void, StarException> Builder::transfer_(Json const& op, bool move)
             // Search moves add first, then reinsert the rewritten ORIGINAL
             // array. The destination can overlap either it or one of its parents.
             share_(value);
-            auto added = edit_(path->get(), Change::Add, item);
-            if (!added)
+            if (auto added = edit_(path->get(), Change::Add, item); !added)
                 return added;
             auto changed = value.erase(**index);
             if (!changed)
@@ -547,8 +546,7 @@ std::expected<void, StarException> Builder::transfer_(Json const& op, bool move)
         }
         value = std::move(item);
     } else if (move) {
-        auto removed = edit_(from->get(), Change::Remove, {});
-        if (!removed)
+        if (auto removed = edit_(from->get(), Change::Remove, {}); !removed)
             return removed;
     }
 
@@ -589,16 +587,14 @@ std::expected<void, StarException> Builder::apply(Json const& op) {
 
 std::expected<Json, StarException> apply_operation(Json const& base, Json const& op) {
     Builder builder(base);
-    auto result = builder.apply(op);
-    if (!result)
+    if (auto result = builder.apply(op); !result)
         return std::unexpected(std::move(result.error()));
     return builder.take();
 }
 
 std::expected<Json, StarException> apply_merge(Json const& base, Json const& op) {
     Builder builder(base);
-    auto result = builder.change_(op, Builder::Change::Merge);
-    if (!result)
+    if (auto result = builder.change_(op, Builder::Change::Merge); !result)
         return std::unexpected(std::move(result.error()));
     return builder.take();
 }

@@ -23,9 +23,8 @@ bool folded_equal(unsigned char left, unsigned char right) {
 std::expected<void, StarException> validate_reverse(std::string_view bytes) {
     auto cursor = Utf8Cursor::end(bytes);
     while (cursor.offset() != 0) {
-        auto moved = cursor.retreat();
-        if (!moved)
-            return std::unexpected(std::move(moved.error()));
+        if (auto moved = cursor.retreat(); !moved)
+            return moved;
     }
     return {};
 }
@@ -39,14 +38,16 @@ struct StringByteBounds {
 std::expected<StringByteBounds, StarException>
 string_byte_bounds(std::string_view bytes, std::size_t position, std::size_t count) {
     StringByteBounds bounds{0, bytes.size(), bytes.size()};
-    auto scanned = for_each_codepoint(bytes, [&](Utf32Type, std::size_t offset, std::size_t) {
-        if (bounds.length == position)
-            bounds.start = offset;
-        if (bounds.length >= position && bounds.length - position == count)
-            bounds.stop = offset;
-        ++bounds.length;
-    });
-    if (!scanned)
+    if (auto scanned = for_each_codepoint(bytes,
+                                          [&](Utf32Type, std::size_t offset, std::size_t) {
+                                              if (bounds.length == position)
+                                                  bounds.start = offset;
+                                              if (bounds.length >= position &&
+                                                  bounds.length - position == count)
+                                                  bounds.stop = offset;
+                                              ++bounds.length;
+                                          });
+        !scanned)
         return std::unexpected(std::move(scanned.error()));
     return bounds;
 }
@@ -122,8 +123,7 @@ bool String::char_equal(Char a, Char b, CaseSensitivity cs) {
 std::expected<String, StarException> String::join_with(String const& join, String const& left,
                                                        String const& right) {
     String result = left;
-    auto appended = append_joined_(result, join, right);
-    if (!appended)
+    if (auto appended = append_joined_(result, join, right); !appended)
         return std::unexpected(std::move(appended.error()));
     return result;
 }
@@ -145,8 +145,7 @@ std::expected<void, StarException> String::append_joined_(String& accumulator, S
     std::size_t skip = 0;
     if (*leftJoined && *rightJoined) {
         // The old right.substr() eagerly validated right even for an empty join.
-        auto validated = right.size();
-        if (!validated)
+        if (auto validated = right.size(); !validated)
             return std::unexpected(std::move(validated.error()));
         skip = join.utf8_size();
     }
@@ -179,8 +178,7 @@ std::expected<String, StarException> String::from_wstring(std::wstring_view text
         }
         if (is_utf16_lead_surrogate(point) || is_utf16_trail_surrogate(point))
             return std::unexpected(UnicodeException("Isolated surrogate in native wide string"));
-        auto appended = result.append(point);
-        if (!appended)
+        if (auto appended = result.append(point); !appended)
             return std::unexpected(std::move(appended.error()));
     }
     return result;
@@ -188,8 +186,7 @@ std::expected<String, StarException> String::from_wstring(std::wstring_view text
 std::expected<String, StarException> String::create(std::u32string_view text) {
     String result;
     result.reserve(text.size());
-    auto appended = result.append(text);
-    if (!appended)
+    if (auto appended = result.append(text); !appended)
         return std::unexpected(std::move(appended.error()));
     return result;
 }
@@ -226,28 +223,27 @@ std::size_t String::utf8_size() const {
 std::expected<std::wstring, StarException> String::to_wstring() const {
     std::wstring result;
     result.reserve(string_.size());
-    auto scanned =
-        for_each_codepoint(string_,
-                           [&](Char point, std::size_t,
-                               std::size_t) -> std::expected<void, StarException> {
-                               if (is_utf16_lead_surrogate(point) ||
-                                   is_utf16_trail_surrogate(point))
-                                   return std::unexpected(
-                                       UnicodeException("Surrogate is not a Unicode scalar value"));
-                               if constexpr (sizeof(wchar_t) == 2) {
-                                   if (point >= 0x10000) {
-                                       point -= 0x10000;
-                                       result.push_back(
-                                           static_cast<wchar_t>(0xd800 + (point >> 10)));
-                                       result.push_back(
-                                           static_cast<wchar_t>(0xdc00 + (point & 0x3ff)));
-                                       return {};
-                                   }
-                               }
-                               result.push_back(static_cast<wchar_t>(point));
-                               return {};
-                           });
-    if (!scanned)
+    if (auto scanned = for_each_codepoint(string_,
+                                          [&](Char point, std::size_t,
+                                              std::size_t) -> std::expected<void, StarException> {
+                                              if (is_utf16_lead_surrogate(point) ||
+                                                  is_utf16_trail_surrogate(point))
+                                                  return std::unexpected(UnicodeException(
+                                                      "Surrogate is not a Unicode scalar value"));
+                                              if constexpr (sizeof(wchar_t) == 2) {
+                                                  if (point >= 0x10000) {
+                                                      point -= 0x10000;
+                                                      result.push_back(static_cast<wchar_t>(
+                                                          0xd800 + (point >> 10)));
+                                                      result.push_back(static_cast<wchar_t>(
+                                                          0xdc00 + (point & 0x3ff)));
+                                                      return {};
+                                                  }
+                                              }
+                                              result.push_back(static_cast<wchar_t>(point));
+                                              return {};
+                                          });
+        !scanned)
         return std::unexpected(std::move(scanned.error()));
     return result;
 }
@@ -288,13 +284,13 @@ std::expected<String::Char, StarException> String::operator[](std::size_t index)
 std::expected<String::Char, StarException> String::at(std::size_t index) const {
     Char result{};
     std::size_t position = 0;
-    auto scanned =
-        for_each_codepoint(std::string_view(string_), [&](Char point, std::size_t, std::size_t) {
-            if (position == index)
-                result = point;
-            ++position;
-        });
-    if (!scanned)
+    if (auto scanned = for_each_codepoint(std::string_view(string_),
+                                          [&](Char point, std::size_t, std::size_t) {
+                                              if (position == index)
+                                                  result = point;
+                                              ++position;
+                                          });
+        !scanned)
         return std::unexpected(std::move(scanned.error()));
     if (index >= position)
         return std::unexpected(
@@ -309,10 +305,10 @@ CaseInsensitiveStringView::create(String const& string) {
 std::expected<CaseInsensitiveStringView, StarException>
 CaseInsensitiveStringView::create(std::string_view bytes) {
     PLHasher hash;
-    auto scanned = for_each_codepoint(bytes, [&](Utf32Type point, std::size_t, std::size_t) {
-        hash.put(String::to_lower(point));
-    });
-    if (!scanned)
+    if (auto scanned =
+            for_each_codepoint(bytes, [&](Utf32Type point, std::size_t,
+                                          std::size_t) { hash.put(String::to_lower(point)); });
+        !scanned)
         return std::unexpected(std::move(scanned.error()));
     return CaseInsensitiveStringView(bytes, hash.hash());
 }
@@ -331,8 +327,7 @@ bool operator==(CaseInsensitiveString const& lhs, CaseInsensitiveString const& r
 }
 namespace {
 std::expected<String, StarException> transform_ascii(String const& source, auto convert) {
-    auto validated = source.size();
-    if (!validated)
+    if (auto validated = source.size(); !validated)
         return std::unexpected(std::move(validated.error()));
     std::string result;
     result.resize_and_overwrite(source.utf8_size(), [&](auto output, std::size_t size) noexcept {
@@ -361,8 +356,7 @@ std::expected<String, StarException> String::title_case() const {
     result.reserve(string_.size());
     bool capNext = true;
     for (auto it = *first; it != end(); ++it) {
-        auto appended = result.append(capNext ? to_upper(*it) : to_lower(*it));
-        if (!appended)
+        if (auto appended = result.append(capNext ? to_upper(*it) : to_lower(*it)); !appended)
             return std::unexpected(std::move(appended.error()));
         capNext = *it > std::numeric_limits<unsigned char>::max() ||
                   !std::isalpha(static_cast<unsigned char>(*it));
@@ -383,8 +377,7 @@ std::expected<bool, StarException> String::starts_with(String const& prefix,
         return std::unexpected(std::move(prefixLength.error()));
     if (*prefixLength == 0)
         return true;
-    auto length = size();
-    if (!length)
+    if (auto length = size(); !length)
         return std::unexpected(std::move(length.error()));
     if (prefix.string_.size() > string_.size())
         return false;
@@ -404,14 +397,12 @@ std::expected<String, StarException> String::reverse() const {
     String result;
     result.reserve(string_.size());
     while (cursor.offset() != 0) {
-        auto moved = cursor.retreat();
-        if (!moved)
+        if (auto moved = cursor.retreat(); !moved)
             return std::unexpected(std::move(moved.error()));
         auto point = cursor.read();
         if (!point)
             return std::unexpected(std::move(point.error()));
-        auto appended = result.append(*point);
-        if (!appended)
+        if (auto appended = result.append(*point); !appended)
             return std::unexpected(std::move(appended.error()));
     }
     return result;
@@ -455,11 +446,9 @@ std::expected<StringList, StarException> String::rsplit(Char point, std::size_t 
 }
 std::expected<StringList, StarException> String::rsplit(String const& pattern,
                                                         std::size_t maxSplit) const {
-    auto validated = validate_reverse(string_);
-    if (!validated)
+    if (auto validated = validate_reverse(string_); !validated)
         return std::unexpected(std::move(validated.error()));
-    auto patternValidated = validate_reverse(pattern.string_);
-    if (!patternValidated)
+    if (auto patternValidated = validate_reverse(pattern.string_); !patternValidated)
         return std::unexpected(std::move(patternValidated.error()));
     if (pattern.empty())
         return StringList(1, *this);
@@ -503,8 +492,7 @@ std::expected<StringList, StarException> String::split_any(String const& chars,
             if (result.size() == maxSplit)
                 done = true;
         }
-        auto moved = cursor.advance();
-        if (!moved)
+        if (auto moved = cursor.advance(); !moved)
             return std::unexpected(std::move(moved.error()));
         if (delimiter)
             start = cursor.offset();
@@ -515,8 +503,7 @@ std::expected<StringList, StarException> String::split_any(String const& chars,
 }
 std::expected<StringList, StarException> String::rsplit_any(String const& chars,
                                                             std::size_t maxSplit) const {
-    auto validated = validate_reverse(string_);
-    if (!validated)
+    if (auto validated = validate_reverse(string_); !validated)
         return std::unexpected(std::move(validated.error()));
     auto cursor = Utf8Cursor::end(string_);
     StringList result;
@@ -524,8 +511,7 @@ std::expected<StringList, StarException> String::rsplit_any(String const& chars,
     bool done = false;
     while (cursor.offset() != 0) {
         auto previousEnd = cursor.offset();
-        auto moved = cursor.retreat();
-        if (!moved)
+        if (auto moved = cursor.retreat(); !moved)
             return std::unexpected(std::move(moved.error()));
         auto point = cursor.read();
         if (!point)
@@ -563,8 +549,7 @@ std::expected<String, StarException> extract_token(std::string& source, String c
     std::string_view bytes(source);
     if constexpr (fromEnd) {
         // A malformed source takes priority over any delimiter error, in reverse order.
-        auto validated = validate_reverse(bytes);
-        if (!validated)
+        if (auto validated = validate_reverse(bytes); !validated)
             return std::unexpected(std::move(validated.error()));
     }
 
@@ -599,8 +584,7 @@ std::expected<String, StarException> extract_token(std::string& source, String c
             remainder = before;
             if constexpr (!fromEnd) {
                 // split_any stopped testing delimiters here, but still decoded the suffix.
-                auto validated = utf8_length(bytes.substr(position));
-                if (!validated)
+                if (auto validated = utf8_length(bytes.substr(position)); !validated)
                     return std::unexpected(std::move(validated.error()));
             }
             break;
@@ -645,11 +629,9 @@ std::expected<bool, StarException> String::has_char_or_whitespace(Char point) co
 }
 std::expected<String, StarException> String::replace(String const& pattern, String const& value,
                                                      CaseSensitivity cs) const {
-    auto length = size();
-    if (!length)
+    if (auto length = size(); !length)
         return std::unexpected(std::move(length.error()));
-    auto patternLength = pattern.size();
-    if (!patternLength)
+    if (auto patternLength = pattern.size(); !patternLength)
         return std::unexpected(std::move(patternLength.error()));
     if (pattern.empty())
         return *this;
@@ -810,9 +792,8 @@ void String::append(std::string const& s) {
 }
 std::expected<void, StarException> String::append(std::u32string_view s) {
     for (auto point : s) {
-        auto result = append(point);
-        if (!result)
-            return std::unexpected(std::move(result.error()));
+        if (auto result = append(point); !result)
+            return result;
     }
     return {};
 }
@@ -952,14 +933,12 @@ String& String::operator+=(std::string const& s) {
 }
 std::expected<std::reference_wrapper<String>, StarException>
 String::operator+=(std::u32string_view s) {
-    auto result = append(s);
-    if (!result)
+    if (auto result = append(s); !result)
         return std::unexpected(std::move(result.error()));
     return std::ref(*this);
 }
 std::expected<std::reference_wrapper<String>, StarException> String::operator+=(Char point) {
-    auto result = append(point);
-    if (!result)
+    if (auto result = append(point); !result)
         return std::unexpected(std::move(result.error()));
     return std::ref(*this);
 }
@@ -1031,28 +1010,26 @@ String operator+(std::string_view a, String const& b) {
     return result;
 }
 std::expected<String, StarException> operator+(String a, std::u32string_view b) {
-    auto result = a.append(b);
-    if (!result)
+    if (auto result = a.append(b); !result)
         return std::unexpected(std::move(result.error()));
     return a;
 }
 std::expected<String, StarException> operator+(std::u32string_view a, String const& b) {
     auto text = String::create(a);
     if (!text)
-        return std::unexpected(std::move(text.error()));
+        return text;
     text->append(b);
     return std::move(*text);
 }
 std::expected<String, StarException> operator+(String a, String::Char point) {
-    auto result = a.append(point);
-    if (!result)
+    if (auto result = a.append(point); !result)
         return std::unexpected(std::move(result.error()));
     return a;
 }
 std::expected<String, StarException> operator+(String::Char point, String const& b) {
     auto text = String::create(point);
     if (!text)
-        return std::unexpected(std::move(text.error()));
+        return text;
     text->append(b);
     return std::move(*text);
 }

@@ -185,8 +185,7 @@ Rule::parse(Root& root, Json const& rule) {
             return std::unexpected(std::move(result.error()));
         return std::optional<std::shared_ptr<Rule const>>(std::move(*result));
     }
-    auto logged = root.logger().error("Unknown dungeon rule: {}", *key);
-    if (!logged)
+    if (auto logged = root.logger().error("Unknown dungeon rule: {}", *key); !logged)
         return std::unexpected(std::move(logged.error()));
     return std::optional<std::shared_ptr<Rule const>>();
 }
@@ -691,9 +690,8 @@ std::expected<void, StarException> InvalidBrush::paint(Vec2I, Phase,
 std::expected<void, StarException> Tile::place(Vec2I position, Phase phase,
                                                DungeonGeneratorWriter& writer) const {
     for (auto const& brush : brushes) {
-        auto result = brush->paint(position, phase, writer);
-        if (!result)
-            return std::unexpected(std::move(result.error()));
+        if (auto result = brush->paint(position, phase, writer); !result)
+            return result;
     }
     return {};
 }
@@ -811,8 +809,8 @@ Part::create(Root& root, DungeonDefinition const& dungeon, Json const& part,
         auto asset = assetDefinitions->as<String>();
         if (!asset)
             return std::unexpected(std::move(asset.error()));
-        auto loaded = reader->read_asset(AssetPath::relative_to(dungeon.directory(), *asset));
-        if (!loaded)
+        if (auto loaded = reader->read_asset(AssetPath::relative_to(dungeon.directory(), *asset));
+            !loaded)
             return std::unexpected(std::move(loaded.error()));
     } else {
         auto assets = assetDefinitions->iterate_array();
@@ -822,8 +820,9 @@ Part::create(Root& root, DungeonDefinition const& dungeon, Json const& part,
             auto asset = definition.as<String>();
             if (!asset)
                 return std::unexpected(std::move(asset.error()));
-            auto loaded = reader->read_asset(AssetPath::relative_to(dungeon.directory(), *asset));
-            if (!loaded)
+            if (auto loaded =
+                    reader->read_asset(AssetPath::relative_to(dungeon.directory(), *asset));
+                !loaded)
                 return std::unexpected(std::move(loaded.error()));
         }
     }
@@ -832,8 +831,7 @@ Part::create(Root& root, DungeonDefinition const& dungeon, Json const& part,
     if (!std::in_range<int>(result->size_.x()) || !std::in_range<int>(result->size_.y()))
         return std::unexpected(
             DungeonException("Dungeon part dimensions are outside the coordinate range"));
-    auto scanned = result->scan_tiles_();
-    if (!scanned)
+    if (auto scanned = result->scan_tiles_(); !scanned)
         return std::unexpected(std::move(scanned.error()));
     return result;
 }
@@ -981,8 +979,7 @@ std::expected<bool, StarException> Part::collides_with_places(Vec2I pos,
     }
     if (!collision)
         return false;
-    auto logged = root().logger().debug("Tile collided with place at {}", *collision);
-    if (!logged)
+    if (auto logged = root().logger().debug("Tile collided with place at {}", *collision); !logged)
         return std::unexpected(std::move(logged.error()));
     return true;
 }
@@ -1086,10 +1083,10 @@ std::expected<void, StarException> Part::place(Vec2I pos, Set<Vec2I> const& plac
         // earlier brush failure takes precedence over a later overflow.
         if (unchecked && !(paintPhases_ & phase_bit(phase)))
             continue;
-        auto painted = unchecked ? place_phase_<false>(pos, phase, places, writer)
-                                 : place_phase_<true>(pos, phase, places, writer);
-        if (!painted)
-            return std::unexpected(std::move(painted.error()));
+        if (auto painted = unchecked ? place_phase_<false>(pos, phase, places, writer)
+                                     : place_phase_<true>(pos, phase, places, writer);
+            !painted)
+            return painted;
     }
     return {};
 }
@@ -1120,9 +1117,9 @@ std::expected<void, StarException> Part::place_phase_(Vec2I pos, Phase phase,
         if (event.usesPlaces || !places.contains(position)) {
             auto painted = event.tile.get().place(position, phase, writer);
             if (!painted) {
-                auto logged = root().logger().error("Error at map position {}:", offset);
-                if (!logged)
-                    return std::unexpected(std::move(logged.error()));
+                if (auto logged = root().logger().error("Error at map position {}:", offset);
+                    !logged)
+                    return logged;
                 return std::unexpected(std::move(painted.error()));
             }
         }
@@ -1132,16 +1129,16 @@ std::expected<void, StarException> Part::place_phase_(Vec2I pos, Phase phase,
 
 std::expected<bool, StarException> Part::tile_uses_places_(Vec2I pos) const {
     bool result = false;
-    auto visited = reader_->for_each_tile_at(pos,
-                                             [&result](Vec2I, Tile const& tile)
-                                                 -> std::expected<bool, StarException> {
-                                                 if (tile.uses_places()) {
-                                                     result = true;
-                                                     return true;
-                                                 }
-                                                 return false;
-                                             });
-    if (!visited)
+    if (auto visited = reader_->for_each_tile_at(pos,
+                                                 [&result](Vec2I, Tile const& tile)
+                                                     -> std::expected<bool, StarException> {
+                                                     if (tile.uses_places()) {
+                                                         result = true;
+                                                         return true;
+                                                     }
+                                                     return false;
+                                                 });
+        !visited)
         return std::unexpected(std::move(visited.error()));
     return result;
 }
@@ -1207,10 +1204,11 @@ std::expected<void, StarException> Part::add_connector_(Vec2I position,
     }
     if (direction == Direction::Unknown)
         direction = pick_by_edge_(position);
-    auto logged = root().logger().debug("Found connector on {} at {} group {} direction {}",
-                                        name_, position, connector.value, static_cast<int>(direction));
-    if (!logged)
-        return std::unexpected(std::move(logged.error()));
+    if (auto logged =
+            root().logger().debug("Found connector on {} at {} group {} direction {}", name_,
+                                  position, connector.value, static_cast<int>(direction));
+        !logged)
+        return logged;
     connections_.push_back(std::make_shared<Connector>(*this, connector.value,
                                                        connector.forwardOnly, direction, position));
     return {};
@@ -1233,8 +1231,7 @@ std::expected<void, StarException> Part::scan_tiles_() {
     auto visited = reader_->for_each_tile(
         [&](Vec2I pos, Tile const& tile) -> std::expected<bool, StarException> {
             if (tile.connector) {
-                auto added = add_connector_(pos, *tile.connector);
-                if (!added)
+                if (auto added = add_connector_(pos, *tile.connector); !added)
                     return std::unexpected(std::move(added.error()));
             }
             tileBounds_.combine(pos);
@@ -2127,18 +2124,19 @@ DungeonGenerator::generate(DungeonGeneratorWorldFacade& facade, Vec2I position,
                                                markSurfaceAndTerrain ? position[1]
                                                                      : std::optional<int>(),
                                                def_->extend_surface_free_space());
-        auto logged = forcePlacement
-                          ? root().logger().debug("Forcing generation of dungeon {}", name)
-                          : root().logger().debug("Generating dungeon {}", name);
-        if (!logged)
+        if (auto logged = forcePlacement
+                              ? root().logger().debug("Forcing generation of dungeon {}", name)
+                              : root().logger().debug("Generating dungeon {}", name);
+            !logged)
             return std::unexpected(std::move(logged.error()));
         auto picked = pick_anchor();
         if (!picked)
             return std::unexpected(std::move(picked.error()));
         if (!*picked) {
-            auto missing = root().logger().error("No valid anchor piece found for dungeon {} at {}",
-                                                 name, position);
-            if (!missing)
+            if (auto missing =
+                    root().logger().error("No valid anchor piece found for dungeon {} at {}", name,
+                                          position);
+                !missing)
                 return std::unexpected(std::move(missing.error()));
             return {};
         }
@@ -2156,15 +2154,15 @@ DungeonGenerator::generate(DungeonGeneratorWorldFacade& facade, Vec2I position,
             if (!canPlace)
                 return std::unexpected(std::move(canPlace.error()));
             if (!*canPlace) {
-                auto failed =
-                    root().logger().debug("Failed to place dungeon {} at {}", name, position);
-                if (!failed)
+                if (auto failed =
+                        root().logger().debug("Failed to place dungeon {} at {}", name, position);
+                    !failed)
                     return std::unexpected(std::move(failed.error()));
                 return {};
             }
         }
-        auto placing = root().logger().info("Placing dungeon {} at {}", name, position);
-        if (!placing)
+        if (auto placing = root().logger().info("Placing dungeon {} at {}", name, position);
+            !placing)
             return std::unexpected(std::move(placing.error()));
         auto built = build_dungeon(anchor, pos, writer, forcePlacement);
         if (!built)
@@ -2230,7 +2228,7 @@ DungeonGenerator::build_dungeon(dungeon::Part const& anchor, Vec2I basePos,
         if (auto result = writer.clear_tile_entities(partBounds, clearPositions,
                                                      part.clear_anchored_objects());
             !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
 
         if (part.mark_dungeon_id())
             writer.set_mark_dungeon_id(dungeonId_);
@@ -2238,7 +2236,7 @@ DungeonGenerator::build_dungeon(dungeon::Part const& anchor, Vec2I basePos,
             writer.set_mark_dungeon_id({});
 
         if (auto result = part.place(placePos, preserveTiles, writer); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         writer.finish_part();
         for (auto offset : part.modified_offsets())
             modifiedTiles.insert(placePos + offset);
@@ -2268,9 +2266,7 @@ DungeonGenerator::build_dungeon(dungeon::Part const& anchor, Vec2I basePos,
 
         ++placementCounts[part.name()];
 
-        if (auto logged = root().logger().debug("placed {}", part.name()); !logged)
-            return std::unexpected(std::move(logged.error()));
-        return {};
+        return root().logger().debug("placed {}", part.name());
     };
 
     std::optional<RectI> anchorFootprint;
@@ -2279,8 +2275,7 @@ DungeonGenerator::build_dungeon(dungeon::Part const& anchor, Vec2I basePos,
         if (!anchorFootprint)
             return std::unexpected(DungeonException("Invalid prepared dungeon anchor"));
     }
-    auto placedAnchor = accept(anchor, basePos, anchorFootprint);
-    if (!placedAnchor)
+    if (auto placedAnchor = accept(anchor, basePos, anchorFootprint); !placedAnchor)
         return std::unexpected(std::move(placedAnchor.error()));
 
     auto const origin = WidePosition(basePos) + WidePosition(anchor.size()) / 2;
@@ -2389,8 +2384,7 @@ DungeonGenerator::build_dungeon(dungeon::Part const& anchor, Vec2I basePos,
                     allowed = *canPlace;
                 }
                 if (allowed) {
-                    auto accepted = accept(optionPart, partPos, footprint);
-                    if (!accepted)
+                    if (auto accepted = accept(optionPart, partPos, footprint); !accepted)
                         return std::unexpected(std::move(accepted.error()));
                     closedConnectors.add(connectorPos);
                     closedConnectors.add(Vec2I(optionPos));

@@ -56,8 +56,7 @@ authorize_team_caller(Json const& arguments, std::optional<Uuid> const& trustedC
                          auto const& hex) -> std::expected<bool, StarException> {
         if (!secureTeams || allows(caller))
             return true;
-        auto logged = warn(caller, hex);
-        if (!logged)
+        if (auto logged = warn(caller, hex); !logged)
             return std::unexpected(std::move(logged.error()));
         return false;
     };
@@ -110,16 +109,11 @@ std::expected<std::shared_ptr<TeamManager>, StarException> TeamManager::create(R
     auto config = root.configuration();
     if (!config)
         return std::unexpected(std::move(config.error()));
-    auto sizeJson = (*config)->get("maxTeamSize");
-    if (!sizeJson)
-        return std::unexpected(std::move(sizeJson.error()));
-    auto size = sizeJson->as<std::uint64_t>();
+    auto size = (*config)->get("maxTeamSize").and_then(&Json::as<std::uint64_t>);
     if (!size)
         return std::unexpected(std::move(size.error()));
-    auto timeoutJson = (*config)->get_path("teamInvitationTimeout", Json(600.0));
-    if (!timeoutJson)
-        return std::unexpected(std::move(timeoutJson.error()));
-    auto timeout = timeoutJson->as<double>();
+    auto timeout =
+        (*config)->get_path("teamInvitationTimeout", Json(600.0)).and_then(&Json::as<double>);
     if (!timeout)
         return std::unexpected(std::move(timeout.error()));
     auto secureJson = (*config)->get_path("security.secureTeams");
@@ -499,7 +493,7 @@ TeamManager::update_status_(Json const& arguments, std::optional<Uuid> const& tr
                         return std::unexpected(std::move(drawable.error()));
                     auto encoded = drawable->to_json();
                     if (!encoded)
-                        return std::unexpected(std::move(encoded.error()));
+                        return encoded;
                     canonical.push_back(std::move(*encoded));
                 }
                 portrait = std::move(canonical);
@@ -671,10 +665,10 @@ TeamManager::accept_invitation_(Json const& arguments, std::optional<Uuid> const
 
     auto polledIt = polledInvitations_.find(inviteeUuid);
     if (polledIt == polledInvitations_.end() || polledIt->second.inviterUuid != inviterUuid) {
-        auto logged = root_.logger().warn("TeamManager: Rejected acceptInvitation - no valid "
-                                          "polled invitation from {} to {}",
-                                          inviterUuid.hex(), inviteeUuid.hex());
-        if (!logged)
+        if (auto logged = root_.logger().warn("TeamManager: Rejected acceptInvitation - no valid "
+                                              "polled invitation from {} to {}",
+                                              inviterUuid.hex(), inviteeUuid.hex());
+            !logged)
             return std::unexpected(std::move(logged.error()));
         return Json("noInvitationPending");
     }

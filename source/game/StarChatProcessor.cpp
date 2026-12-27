@@ -302,8 +302,7 @@ ChatProcessor::send_locked_(std::unique_lock<std::recursive_mutex>& guard, Audie
 
     // Preserve the original whole-message UTF-8 check, but classify the ASCII
     // slash prefixes and slice the already validated bytes without rescanning.
-    auto length = text.size();
-    if (!length)
+    if (auto length = text.size(); !length)
         return std::unexpected(std::move(length.error()));
     auto bytes = chat_text(text.utf8());
     if (!bytes) {

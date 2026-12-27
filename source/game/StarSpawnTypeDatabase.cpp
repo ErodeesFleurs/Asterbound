@@ -79,7 +79,7 @@ namespace {
 std::expected<double, StarException> float_in_range(Json const& value) {
     auto number = value.as<double>();
     if (!number)
-        return std::unexpected(std::move(number.error()));
+        return number;
     if (!is_finite(*number) || std::abs(*number) > std::numeric_limits<float>::max())
         return std::unexpected(SpawnTypeDatabaseException("Expected a finite float"));
     return *number;
@@ -389,8 +389,7 @@ SpawnTypeDatabase::create(Assets const& assets) {
     auto files = assets.scan_extension("spawntypes");
     if (!files)
         return std::unexpected(std::move(files.error()));
-    auto queued = assets.queue_jsons(files->get());
-    if (!queued)
+    if (auto queued = assets.queue_jsons(files->get()); !queued)
         return std::unexpected(std::move(queued.error()));
     std::uint64_t seedMix = 0;
     for (auto const& path : files->get()) {

@@ -110,8 +110,7 @@ std::expected<std::shared_ptr<Flashlight>, StarException>
 Flashlight::create(Root& root, Json const& config, String const& directory,
                    Json const& parameters) {
     auto item = std::shared_ptr<Flashlight>(new Flashlight(root));
-    auto initialized = item->initialize(config, directory, parameters);
-    if (!initialized)
+    if (auto initialized = item->initialize(config, directory, parameters); !initialized)
         return std::unexpected(std::move(initialized.error()));
     auto image = item->instance_value("image").and_then(&Json::as<String>);
     if (!image)

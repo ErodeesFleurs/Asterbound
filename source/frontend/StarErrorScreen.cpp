@@ -97,8 +97,7 @@ ErrorScreen::create(GuiContext& context) {
     auto layout = (*assets)->json("/interface/windowconfig/error.config:paneLayout");
     if (!layout)
         return std::unexpected(std::move(layout.error()));
-    auto constructed = reader.construct(*layout, *screen->errorPane_);
-    if (!constructed)
+    if (auto constructed = reader.construct(*layout, *screen->errorPane_); !constructed)
         return std::unexpected(std::move(constructed.error()));
     return screen;
 }
@@ -109,9 +108,8 @@ std::expected<void, StarException> ErrorScreen::set_message(String const& errorM
         return std::unexpected(std::move(label.error()));
     if (!*label)
         return std::unexpected(GUIBuilderException("Missing error message label"));
-    auto text = (*label)->set_text(errorMessage);
-    if (!text)
-        return std::unexpected(std::move(text.error()));
+    if (auto text = (*label)->set_text(errorMessage); !text)
+        return text;
     accepted_ = false;
     if (!paneManager_->is_displayed(errorPane_)) {
         return paneManager_->display_pane(PaneLayer::Window, errorPane_,
@@ -144,9 +142,8 @@ std::expected<void, StarException> ErrorScreen::cancel_pointer_input() {
 }
 
 std::expected<void, StarException> ErrorScreen::update(float dt) {
-    auto updated = paneManager_->update(dt);
-    if (!updated)
-        return std::unexpected(std::move(updated.error()));
+    if (auto updated = paneManager_->update(dt); !updated)
+        return updated;
     return cursor_->update(dt);
 }
 

@@ -77,8 +77,7 @@ WorkerPool::WorkerPool(String name) : name_(std::move(name)) {}
 std::expected<std::unique_ptr<WorkerPool>, StarException> WorkerPool::create(String name,
                                                                              unsigned threadCount) {
     auto result = std::make_unique<WorkerPool>(std::move(name));
-    auto started = result->start(threadCount);
-    if (!started)
+    if (auto started = result->start(threadCount); !started)
         return std::unexpected(std::move(started.error()));
     return result;
 }
@@ -110,8 +109,7 @@ std::expected<void, StarException> WorkerPool::start(unsigned threadCount) {
             workerStopSource_.request_stop();
         }
         workCondition_.notify_all();
-        auto joined = join_workers_();
-        if (!joined)
+        if (auto joined = join_workers_(); !joined)
             return joined;
     }
 

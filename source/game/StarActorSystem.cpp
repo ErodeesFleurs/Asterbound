@@ -151,9 +151,9 @@ struct ActorSystem::AiTurn : Turn {
                 return effects;
         }
         if (auto effects = npc.armor_->effects(*npc.effectEmitter_); !effects)
-            return std::unexpected(std::move(effects.error()));
+            return effects;
         if (auto effects = npc.tools_->effects(*npc.effectEmitter_); !effects)
-            return std::unexpected(std::move(effects.error()));
+            return effects;
         return synchronize_equipment_status_effects(*npc.armor_, *npc.tools_,
                                                     *npc.statusController_,
                                                     npc.disableWornArmor_.get());
@@ -177,7 +177,7 @@ struct ActorSystem::AiTurn : Turn {
         if (!world)
             return std::unexpected(std::move(world.error()));
         if (auto song = npc.songbook_->update(*npc.entity_mode(), world->get()); !song)
-            return std::unexpected(std::move(song.error()));
+            return song;
         auto& emitter = *npc.effectEmitter_;
         if (emitter.needs_source_positions()) {
             auto origin = npc.position();
@@ -231,7 +231,7 @@ struct ActorSystem::AiTurn : Turn {
             return {};
         npc.tools_->suppress_items(!*usable);
         if (auto tools = npc.tools_->tick(dt, npc.shifting_.get(), {}); !tools)
-            return std::unexpected(std::move(tools.error()));
+            return tools;
         if (!live(npc))
             return {};
         // Tool scripts may replace the humanoid. Never animate the old body.

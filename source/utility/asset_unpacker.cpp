@@ -29,8 +29,8 @@ static std::expected<int, StarException> unpack_assets(std::span<String const> a
     auto& optionParser = *parser;
     optionParser.set_version_name("Asset Unpacker");
     optionParser.set_summary("Unpacks a starbound .pak file into an asset folder");
-    auto verboseSwitch = optionParser.add_switch("v", "Verbose, list each file extracted");
-    if (!verboseSwitch)
+    if (auto verboseSwitch = optionParser.add_switch("v", "Verbose, list each file extracted");
+        !verboseSwitch)
         return std::unexpected(std::move(verboseSwitch.error()));
     optionParser.add_argument("input pak path", OptionParser::Required,
                               "Path to the .pak file to unpack");
@@ -58,71 +58,71 @@ static std::expected<int, StarException> unpack_assets(std::span<String const> a
     if (!outputIsDirectory)
         return std::unexpected(std::move(outputIsDirectory.error()));
     if (!*outputIsDirectory) {
-        auto madeDirectory = File::create_directory(outputFolderPath);
-        if (!madeDirectory)
+        if (auto madeDirectory = File::create_directory(outputFolderPath); !madeDirectory)
             return std::unexpected(std::move(madeDirectory.error()));
     }
-    auto changedDirectory = File::change_directory(outputFolderPath);
-    if (!changedDirectory)
+    if (auto changedDirectory = File::change_directory(outputFolderPath); !changedDirectory)
         return std::unexpected(std::move(changedDirectory.error()));
 
-    auto visited =
-        (*assetsPack)->for_each_path([&](String const& file) -> std::expected<void, StarException> {
-            auto extractEntry = [&]() -> std::expected<void, StarException> {
-                // The index of a pak is untrusted input, so an entry must not be able to
-                // escape the output folder when it is used as a path below.
-                bool unsafeName = file.empty();
-                auto components = file.split('/');
-                if (!components)
-                    return std::unexpected(std::move(components.error()));
-                for (auto const& component : *components) {
-                    auto backslash = component.find('\\');
-                    if (!backslash)
-                        return std::unexpected(std::move(backslash.error()));
-                    if (component == ".." || *backslash != npos)
-                        unsafeName = true;
-                }
-                if (unsafeName) {
-                    return Star::print(*stderr, "Skipping entry with unsafe path: {}\n", file);
-                }
+    if (auto visited =
+            (*assetsPack)
+                ->for_each_path([&](String const& file) -> std::expected<void, StarException> {
+                    auto extractEntry = [&]() -> std::expected<void, StarException> {
+                        // The index of a pak is untrusted input, so an entry must not be able to
+                        // escape the output folder when it is used as a path below.
+                        bool unsafeName = file.empty();
+                        auto components = file.split('/');
+                        if (!components)
+                            return std::unexpected(std::move(components.error()));
+                        for (auto const& component : *components) {
+                            auto backslash = component.find('\\');
+                            if (!backslash)
+                                return std::unexpected(std::move(backslash.error()));
+                            if (component == ".." || *backslash != npos)
+                                unsafeName = true;
+                        }
+                        if (unsafeName) {
+                            return Star::print(*stderr, "Skipping entry with unsafe path: {}\n",
+                                               file);
+                        }
 
-                auto fileData = (*assetsPack)->read(file);
-                if (!fileData)
-                    return std::unexpected(std::move(fileData.error()));
-                auto relativePath = "." + file;
-                auto relativeDir = File::dir_name(relativePath);
-                auto madeDirectory = File::create_directories(relativeDir);
-                if (!madeDirectory)
-                    return std::unexpected(std::move(madeDirectory.error()));
-                auto written = File::write_file(*fileData, relativePath);
-                if (!written)
-                    return std::unexpected(std::move(written.error()));
-                if (verbose) {
-                    if (auto written =
-                            Star::print("Extracting file '{}' to the output directory as '{}'\n",
-                                        file, relativePath);
-                        !written)
-                        return std::unexpected(std::move(written.error()));
-                }
-                return {};
-            };
-            auto extracted = extractEntry();
-            if (!extracted) {
-                if (!extracted.error().is<AssetSourceException>())
-                    return std::unexpected(std::move(extracted.error()));
-                if (auto written = Star::print(*stderr, "Could not open file: {}\n", file);
-                    !written)
-                    return std::unexpected(std::move(written.error()));
-                if (auto written =
-                        Star::print(*stderr, "Reason: {}\n",
-                                    Star::output_exception(ExceptionDiagnostic(extracted.error()),
-                                                           false));
-                    !written)
-                    return std::unexpected(std::move(written.error()));
-            }
-            return {};
-        });
-    if (!visited)
+                        auto fileData = (*assetsPack)->read(file);
+                        if (!fileData)
+                            return std::unexpected(std::move(fileData.error()));
+                        auto relativePath = "." + file;
+                        auto relativeDir = File::dir_name(relativePath);
+                        if (auto madeDirectory = File::create_directories(relativeDir);
+                            !madeDirectory)
+                            return madeDirectory;
+                        if (auto written = File::write_file(*fileData, relativePath); !written)
+                            return written;
+                        if (verbose) {
+                            if (auto written = Star::
+                                    print("Extracting file '{}' to the output directory as '{}'\n",
+                                          file, relativePath);
+                                !written)
+                                return written;
+                        }
+                        return {};
+                    };
+                    auto extracted = extractEntry();
+                    if (!extracted) {
+                        if (!extracted.error().is<AssetSourceException>())
+                            return std::unexpected(std::move(extracted.error()));
+                        if (auto written = Star::print(*stderr, "Could not open file: {}\n", file);
+                            !written)
+                            return written;
+                        if (auto written =
+                                Star::print(*stderr, "Reason: {}\n",
+                                            Star::output_exception(ExceptionDiagnostic(
+                                                                       extracted.error()),
+                                                                   false));
+                            !written)
+                            return written;
+                    }
+                    return {};
+                });
+        !visited)
         return std::unexpected(std::move(visited.error()));
 
     auto const& metadata = (*assetsPack)->metadata();
@@ -130,8 +130,7 @@ static std::expected<int, StarException> unpack_assets(std::span<String const> a
         auto printed = Json(metadata).print_json(2);
         if (!printed)
             return std::unexpected(std::move(printed.error()));
-        auto written = File::write_file(*printed, "_metadata");
-        if (!written)
+        if (auto written = File::write_file(*printed, "_metadata"); !written)
             return std::unexpected(std::move(written.error()));
     }
 

@@ -107,14 +107,9 @@ static std::expected<int, StarException> repack_btree(std::span<String const> ar
         // nodes can be skipped; a failed insert invalidates the entire output.
         if (destinationFailed)
             return std::unexpected(DBException("Error writing destination BTree", diagnostic));
-        if (auto written =
-                Star::print("{}: {}\n", error, Star::output_exception(diagnostic, false));
-            !written)
-            return std::unexpected(std::move(written.error()));
-        return {};
+        return Star::print("{}: {}\n", error, Star::output_exception(diagnostic, false));
     };
-    auto recovered = db.recover_all(visitor, errorHandler);
-    if (!recovered)
+    if (auto recovered = db.recover_all(visitor, errorHandler); !recovered)
         return std::unexpected(std::move(recovered.error()));
 
     if (auto closed = db.close(true); !closed)

@@ -1114,9 +1114,8 @@ ContentRuntime::discover_(Catalogs& catalogs, bool allowRemote,
                                   directories, root_.settings_.assetSources, true,
                                   std::move(previous), std::move(dirty));
     if (!loaded)
-        return std::unexpected(std::move(loaded.error()));
-    auto logged = logger_.info("Assets digest is {}", hex_encode((*loaded)->digest()));
-    if (!logged)
+        return loaded;
+    if (auto logged = logger_.info("Assets digest is {}", hex_encode((*loaded)->digest())); !logged)
         return std::unexpected(std::move(logged.error()));
     auto lease = std::make_shared<ReloadQueue::Lease>();
     lease->queue = reloads_;

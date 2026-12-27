@@ -275,22 +275,23 @@ lua_bindings::make_clipboard_callbacks(Input& input, RootBase& root, Logger& log
                                        if (!appController->is_focused())
                                            return false;
                                        StringMap<ByteArray> clipboardData;
-                                       auto iteration = data.iterate(
-                                           [&](LuaValue const& key, LuaValue const& value)
-                                               -> std::expected<void, StarException> {
-                                               if (!std::holds_alternative<LuaString>(key) ||
-                                                   !std::holds_alternative<LuaString>(value))
-                                                   return std::unexpected(
-                                                       LuaException("Clipboard data keys and "
-                                                                    "values must be strings"));
-                                               auto const& stringKey = std::get<LuaString>(key);
-                                               auto const& stringValue = std::get<LuaString>(value);
-                                               clipboardData[stringKey.to_string()] =
-                                                   ByteArray(std::span<char const>(
-                                                       stringValue.view().utf8()));
-                                               return {};
-                                           });
-                                       if (!iteration)
+                                       if (auto iteration = data.iterate(
+                                               [&](LuaValue const& key, LuaValue const& value)
+                                                   -> std::expected<void, StarException> {
+                                                   if (!std::holds_alternative<LuaString>(key) ||
+                                                       !std::holds_alternative<LuaString>(value))
+                                                       return std::unexpected(
+                                                           LuaException("Clipboard data keys and "
+                                                                        "values must be strings"));
+                                                   auto const& stringKey = std::get<LuaString>(key);
+                                                   auto const& stringValue =
+                                                       std::get<LuaString>(value);
+                                                   clipboardData[stringKey.to_string()] =
+                                                       ByteArray(std::span<char const>(
+                                                           stringValue.view().utf8()));
+                                                   return {};
+                                               });
+                                           !iteration)
                                            return std::unexpected(std::move(iteration.error()));
                                        return appController->set_clipboard_data(
                                            std::move(clipboardData));
@@ -317,7 +318,7 @@ lua_bindings::make_clipboard_callbacks(Input& input, RootBase& root, Logger& log
                                        if (auto userdata = std::get_if<LuaUserData>(&imgOrPath)) {
                                            auto isImage = userdata->is<Image>();
                                            if (!isImage)
-                                               return std::unexpected(std::move(isImage.error()));
+                                               return isImage;
                                            if (!*isImage)
                                                return std::unexpected(LuaException(
                                                    "Expected an Image or image asset path"));

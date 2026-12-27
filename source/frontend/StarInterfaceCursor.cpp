@@ -43,8 +43,7 @@ InterfaceCursor::InterfaceCursor(GuiContext& context) : guiContext_(context), sc
 std::expected<std::shared_ptr<InterfaceCursor>, StarException>
 InterfaceCursor::create(GuiContext& context) {
     auto cursor = std::shared_ptr<InterfaceCursor>(new InterfaceCursor(context));
-    auto reset = cursor->reset_cursor();
-    if (!reset)
+    if (auto reset = cursor->reset_cursor(); !reset)
         return std::unexpected(std::move(reset.error()));
     return cursor;
 }
@@ -54,10 +53,7 @@ std::expected<void, StarException> InterfaceCursor::reset_cursor() {
     auto assets = binding.snapshot().get<Assets>();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    auto config = (*assets)->json("/interface.config:defaultCursor");
-    if (!config)
-        return std::unexpected(std::move(config.error()));
-    auto path = config->as<String>();
+    auto path = (*assets)->json_as<String>("/interface.config:defaultCursor");
     if (!path)
         return std::unexpected(std::move(path.error()));
     return select_cursor_(binding.snapshot(), *path, false);
@@ -183,8 +179,7 @@ float InterfaceCursor::scale(float interfaceScale) const {
 
 std::expected<void, StarException> InterfaceCursor::update(float dt) {
     if (publication_ != guiContext_.get().content().publication()) {
-        auto refreshed = defaultCursor_ ? reset_cursor() : set_cursor(configFile_);
-        if (!refreshed)
+        if (auto refreshed = defaultCursor_ ? reset_cursor() : set_cursor(configFile_); !refreshed)
             return refreshed;
     }
     if (std::holds_alternative<Animation>(drawable_))

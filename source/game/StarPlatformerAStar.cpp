@@ -131,8 +131,7 @@ PathFinder::explore(std::optional<unsigned> maxExploreNodes) {
     if (!astar_) {
         if (maxExploreNodes == 0)
             return std::nullopt;
-        auto initialized = init_a_star_();
-        if (!initialized)
+        if (auto initialized = init_a_star_(); !initialized)
             return std::unexpected(std::move(initialized.error()));
     }
     begin_slice_();
@@ -174,7 +173,7 @@ std::expected<void, StarException> PathFinder::init_a_star_() {
         if (self.searchParams_.mustEndOnGround) {
             auto grounded = self.on_ground_(node.position);
             if (!grounded)
-                return std::unexpected(std::move(grounded.error()));
+                return grounded;
             if (!*grounded || node.velocity.has_value())
                 return false;
         }
@@ -183,9 +182,8 @@ std::expected<void, StarException> PathFinder::init_a_star_() {
     auto neighborsFn = [&self = *this](Node const& node,
                                        List<Edge>& result) -> std::expected<void, StarException> {
         ++self.expanded_;
-        auto generated = self.neighbors_(node, result);
-        if (!generated)
-            return std::unexpected(std::move(generated.error()));
+        if (auto generated = self.neighbors_(node, result); !generated)
+            return generated;
         if (result.empty())
             return {};
         float const limit = self.searchParams_.maxDistance.value_or(DEFAULT_MAX_DISTANCE);
@@ -203,7 +201,7 @@ std::expected<void, StarException> PathFinder::init_a_star_() {
             return true;
         auto grounded = self.on_ground_(edge.target.position);
         if (!grounded)
-            return std::unexpected(std::move(grounded.error()));
+            return grounded;
         return *grounded && edge.action != Action::Jump;
     };
     auto roundedFrom = round_to_node_(searchFrom_);
@@ -253,16 +251,14 @@ std::expected<void, StarException> PathFinder::neighbors_(Node const& node,
         return std::unexpected(std::move(grounded.error()));
     if (!*grounded)
         return get_falling_neighbors_(node, neighbors);
-    auto walking = get_walking_neighbors_(node, neighbors);
-    if (!walking)
-        return std::unexpected(std::move(walking.error()));
+    if (auto walking = get_walking_neighbors_(node, neighbors); !walking)
+        return walking;
     auto solidGround = on_solid_ground_(node.position);
     if (!solidGround)
         return std::unexpected(std::move(solidGround.error()));
     if (!*solidGround) {
-        auto drop = get_drop_neighbors_(node, neighbors, (*acc)[1]);
-        if (!drop)
-            return std::unexpected(std::move(drop.error()));
+        if (auto drop = get_drop_neighbors_(node, neighbors, (*acc)[1]); !drop)
+            return drop;
     }
     return get_jumping_neighbors_(node, neighbors,
                                   searchParams_.jumpCost.value_or(DEFAULT_JUMP_COST));
@@ -371,59 +367,62 @@ std::expected<void, StarException> PathFinder::get_walking_neighbors_(Node const
     Slope leftSlope = Slope::None;
 
     auto const& world = world_.get();
-    auto scanned =
-        world.for_each_collision_block(ground_collision_rect_(RectI::integral(*bounds)).padded(1),
-                                       [&](CollisionBlock const& block)
-                                           -> std::expected<void, StarException> {
-                                           for (std::size_t i = 0; i < block.poly.sides(); ++i) {
-                                               if (rightSlope != Slope::None &&
-                                                   leftSlope != Slope::None)
-                                                   break;
-                                               auto const side = block.poly.side(i);
-                                               auto const sideDir = side.direction();
-                                               if (sideDir[0] == 0 || sideDir[1] == 0)
-                                                   continue;
-                                               auto const& lower = side.min()[1] < side.max()[1]
-                                                                       ? side.min()
-                                                                       : side.max();
-                                               auto const& upper = side.min()[1] > side.max()[1]
-                                                                       ? side.min()
-                                                                       : side.max();
-                                               if (lower[1] != footHeight && upper[1] != footHeight)
-                                                   continue;
+    if (auto scanned =
+            world.for_each_collision_block(ground_collision_rect_(RectI::integral(*bounds))
+                                               .padded(1),
+                                           [&](CollisionBlock const& block)
+                                               -> std::expected<void, StarException> {
+                                               for (std::size_t i = 0; i < block.poly.sides();
+                                                    ++i) {
+                                                   if (rightSlope != Slope::None &&
+                                                       leftSlope != Slope::None)
+                                                       break;
+                                                   auto const side = block.poly.side(i);
+                                                   auto const sideDir = side.direction();
+                                                   if (sideDir[0] == 0 || sideDir[1] == 0)
+                                                       continue;
+                                                   auto const& lower = side.min()[1] < side.max()[1]
+                                                                           ? side.min()
+                                                                           : side.max();
+                                                   auto const& upper = side.min()[1] > side.max()[1]
+                                                                           ? side.min()
+                                                                           : side.max();
+                                                   if (lower[1] != footHeight &&
+                                                       upper[1] != footHeight)
+                                                       continue;
 
-                                               // Each direction locks in its own first match. The same foot is
-                                               // used for uphill in one direction and downhill in the other.
-                                               auto const matchSlope = [&](Vec2F const& foot,
-                                                                           Slope& uphill,
-                                                                           Slope& downhill) {
-                                                   auto const& geometry = world.geometry();
-                                                   if (uphill == Slope::None &&
-                                                       std::abs(geometry.diff(foot, lower)[0]) <
-                                                           0.5f)
-                                                       uphill = Slope::Up;
-                                                   if (downhill == Slope::None &&
-                                                       std::abs(geometry.diff(foot, upper)[0]) <
-                                                           0.5f)
-                                                       downhill = Slope::Down;
-                                               };
-                                               float const rise =
-                                                   (sideDir[1] / sideDir[0]) * NODE_GRANULARITY;
-                                               if (rise > 0)
-                                                   matchSlope(rightFoot, rightSlope, leftSlope);
-                                               else if (rise < 0)
-                                                   matchSlope(leftFoot, leftSlope, rightSlope);
-                                           }
-                                           return {};
-                                       });
-    if (!scanned)
-        return std::unexpected(std::move(scanned.error()));
+                                                   // Each direction locks in its own first match. The same foot is
+                                                   // used for uphill in one direction and downhill in the other.
+                                                   auto const matchSlope = [&](Vec2F const& foot,
+                                                                               Slope& uphill,
+                                                                               Slope& downhill) {
+                                                       auto const& geometry = world.geometry();
+                                                       if (uphill == Slope::None &&
+                                                           std::abs(geometry.diff(foot, lower)[0]) <
+                                                               0.5f)
+                                                           uphill = Slope::Up;
+                                                       if (downhill == Slope::None &&
+                                                           std::abs(geometry.diff(foot, upper)[0]) <
+                                                               0.5f)
+                                                           downhill = Slope::Down;
+                                                   };
+                                                   float const rise =
+                                                       (sideDir[1] / sideDir[0]) * NODE_GRANULARITY;
+                                                   if (rise > 0)
+                                                       matchSlope(rightFoot, rightSlope, leftSlope);
+                                                   else if (rise < 0)
+                                                       matchSlope(leftFoot, leftSlope, rightSlope);
+                                               }
+                                               return {};
+                                           });
+        !scanned)
+        return scanned;
 
     RectF const& localBounds = localBounds_->full;
-    auto right = get_walking_neighbors_in_direction_(node, neighbors, localBounds, NODE_GRANULARITY,
-                                                     rightSlope);
-    if (!right)
-        return std::unexpected(std::move(right.error()));
+    if (auto right = get_walking_neighbors_in_direction_(node, neighbors, localBounds,
+                                                         NODE_GRANULARITY, rightSlope);
+        !right)
+        return right;
     return get_walking_neighbors_in_direction_(node, neighbors, localBounds, -NODE_GRANULARITY,
                                                leftSlope);
 }
@@ -438,23 +437,18 @@ template <arc_velocity_callback Callback>
 std::expected<void, StarException>
 for_each_arc_velocity(float yVelocity, std::optional<float> walkSpeed,
                       std::optional<float> runSpeed, Callback&& callback) {
-    auto vertical = callback(Vec2F(0, yVelocity));
-    if (!vertical)
+    if (auto vertical = callback(Vec2F(0, yVelocity)); !vertical)
         return std::unexpected(std::move(vertical.error()));
     if (walkSpeed) {
-        auto right = callback(Vec2F(*walkSpeed, yVelocity));
-        if (!right)
+        if (auto right = callback(Vec2F(*walkSpeed, yVelocity)); !right)
             return std::unexpected(std::move(right.error()));
-        auto left = callback(Vec2F(-*walkSpeed, yVelocity));
-        if (!left)
+        if (auto left = callback(Vec2F(-*walkSpeed, yVelocity)); !left)
             return std::unexpected(std::move(left.error()));
     }
     if (runSpeed) {
-        auto right = callback(Vec2F(*runSpeed, yVelocity));
-        if (!right)
+        if (auto right = callback(Vec2F(*runSpeed, yVelocity)); !right)
             return std::unexpected(std::move(right.error()));
-        auto left = callback(Vec2F(-*runSpeed, yVelocity));
-        if (!left)
+        if (auto left = callback(Vec2F(-*runSpeed, yVelocity)); !left)
             return std::unexpected(std::move(left.error()));
     }
     return {};
@@ -486,9 +480,9 @@ PathFinder::get_jumping_neighbors_(Node const& node, List<Edge>& neighbors, floa
         auto walkSpeed =
             searchParams_.enableWalkSpeedJumps ? movementParams_.walkSpeed : std::nullopt;
         auto runSpeed = movementParams_.runSpeed;
-        auto fullJump = for_each_arc_velocity(*jumpSpeed, walkSpeed, runSpeed, addVelocity);
-        if (!fullJump)
-            return std::unexpected(std::move(fullJump.error()));
+        if (auto fullJump = for_each_arc_velocity(*jumpSpeed, walkSpeed, runSpeed, addVelocity);
+            !fullJump)
+            return fullJump;
         return for_each_arc_velocity(*jumpSpeed * searchParams_.smallJumpMultiplier.value_or(
                                                       DEFAULT_SMALL_JUMP_MULTIPLIER),
                                      walkSpeed, runSpeed, addVelocity);
@@ -500,18 +494,17 @@ std::expected<void, StarException>
 PathFinder::get_swimming_neighbors_(Node const& node, List<Edge>& neighbors,
                                     float sourceLiquidLevel) const {
     // We assume when swimming that movement can be freely against gravity.
-    auto flying = get_flying_neighbors_(node, neighbors);
-    if (!flying)
-        return std::unexpected(std::move(flying.error()));
+    if (auto flying = get_flying_neighbors_(node, neighbors); !flying)
+        return flying;
     auto acc = acceleration_(node.position);
     if (!acc)
         return std::unexpected(std::move(acc.error()));
     if ((*acc)[1] != 0.0f && sourceLiquidLevel < 1.0f) {
-        auto jumping =
-            get_jumping_neighbors_(node, neighbors,
-                                   searchParams_.liquidJumpCost.value_or(DEFAULT_LIQUID_JUMP_COST));
-        if (!jumping)
-            return std::unexpected(std::move(jumping.error()));
+        if (auto jumping = get_jumping_neighbors_(node, neighbors,
+                                                  searchParams_.liquidJumpCost.value_or(
+                                                      DEFAULT_LIQUID_JUMP_COST));
+            !jumping)
+            return jumping;
     }
 
     // Preserve generation order with a single write cursor; source-position
@@ -765,7 +758,7 @@ std::expected<bool, StarException> PathFinder::valid_position_(RectI const& tile
     }
     auto collision = world_.get().rect_tile_collision(tileBounds, COLLISION_SOLID);
     if (!collision)
-        return std::unexpected(std::move(collision.error()));
+        return collision;
     probe.blocked = *collision;
     return !*collision;
 }
@@ -788,7 +781,7 @@ std::expected<bool, StarException> PathFinder::on_ground_(RectI const& tileBound
     auto& world = world_.get();
     auto insideObject = world.rect_tile_collision(tileBounds, COLLISION_DYNAMIC);
     if (!insideObject)
-        return std::unexpected(std::move(insideObject.error()));
+        return insideObject;
     auto grounded =
         world.rect_tile_collision(groundRect, *insideObject ? COLLISION_FLOOR_ONLY : COLLISION_ANY);
     if (grounded && !*grounded && !*insideObject)

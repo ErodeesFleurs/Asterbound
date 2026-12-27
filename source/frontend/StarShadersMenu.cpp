@@ -173,7 +173,7 @@ std::expected<void, StarException> ShadersMenu::show() {
 
 std::expected<void, StarException> ShadersMenu::displayed() {
     if (auto result = script.set_lua_root(client_->lua_root()); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     return BaseScriptPane::displayed();
 }
 

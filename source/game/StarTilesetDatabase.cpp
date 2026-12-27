@@ -380,8 +380,7 @@ private:
 std::expected<std::shared_ptr<Tile>, StarException>
 Tile::create(Root& root, Properties const& properties, TileLayer layer, bool flipX) {
     auto result = std::shared_ptr<Tile>(new Tile(properties));
-    auto initialized = result->init_(root, layer, flipX);
-    if (!initialized)
+    if (auto initialized = result->init_(root, layer, flipX); !initialized)
         return std::unexpected(std::move(initialized.error()));
     return result;
 }

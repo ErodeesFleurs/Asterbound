@@ -592,32 +592,32 @@ public:
         }
         cmdLineArgs.erase(nextApplicationArgument, cmdLineArgs.end());
         if (auto result = cursorRandom_.seed(); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
 
-        auto nativeBase = dispatcher_.invoke([&]() -> std::expected<void, StarException> {
-            SDL_SetAppMetadataProperty(SDL_PROP_APP_METADATA_NAME_STRING, "Asterbound");
-            SDL_SetAppMetadataProperty(SDL_PROP_APP_METADATA_IDENTIFIER_STRING,
-                                       "io.github.erodeesfleurs.asterbound");
-            SDL_SetAppMetadataProperty(SDL_PROP_APP_METADATA_URL_STRING,
-                                       "https://github.com/ErodeesFleurs/Asterbound");
-            SDL_SetAppMetadataProperty(SDL_PROP_APP_METADATA_TYPE_STRING, "game");
+        if (auto nativeBase = dispatcher_.invoke([&]() -> std::expected<void, StarException> {
+                SDL_SetAppMetadataProperty(SDL_PROP_APP_METADATA_NAME_STRING, "Asterbound");
+                SDL_SetAppMetadataProperty(SDL_PROP_APP_METADATA_IDENTIFIER_STRING,
+                                           "io.github.erodeesfleurs.asterbound");
+                SDL_SetAppMetadataProperty(SDL_PROP_APP_METADATA_URL_STRING,
+                                           "https://github.com/ErodeesFleurs/Asterbound");
+                SDL_SetAppMetadataProperty(SDL_PROP_APP_METADATA_TYPE_STRING, "game");
 
-            EmergencyLog::info("Application: Initializing SDL");
-            if (!SDL_Init(0))
-                return std::unexpected(ApplicationException(
-                    Star::format("Couldn't initialize SDL: {}", SDL_GetError())));
-            sdlInitialized_ = true;
+                EmergencyLog::info("Application: Initializing SDL");
+                if (!SDL_Init(0))
+                    return std::unexpected(ApplicationException(
+                        Star::format("Couldn't initialize SDL: {}", SDL_GetError())));
+                sdlInitialized_ = true;
 
-            if (auto basePath = SDL_GetBasePath()) {
-                auto result = File::change_directory(String(std::string_view(basePath)));
-                if (!result)
-                    return std::unexpected(std::move(result.error()));
-            }
+                if (auto basePath = SDL_GetBasePath()) {
+                    if (auto result = File::change_directory(String(std::string_view(basePath)));
+                        !result)
+                        return result;
+                }
 
-            return {};
-        });
-        if (!nativeBase)
-            return std::unexpected(std::move(nativeBase.error()));
+                return {};
+            });
+            !nativeBase)
+            return nativeBase;
 
         auto signalHandler = SignalHandler::create();
         if (!signalHandler)
@@ -642,7 +642,7 @@ public:
             return std::unexpected(std::move(opened.error()));
         auto image = Image::read_png(logger_->get(), device);
         if (!image)
-            return std::unexpected(std::move(image.error()));
+            return image;
         return process_image_operations(List<ImageOperation>{FlipImageOperation{
                                             FlipImageOperation::Mode::FlipY}},
                                         image->convert(PixelFormat::RGBA32));
@@ -668,7 +668,7 @@ public:
             return std::unexpected(std::move(path.error()));
         auto installed = File::is_regular_file(*path);
         if (!installed)
-            return std::unexpected(std::move(installed.error()));
+            return installed;
         if (*installed)
             return false;
         if (auto copied = File::copy(source, *path); !copied)
@@ -699,7 +699,7 @@ public:
             if (auto logged =
                     logger_->get().warn("Could not set window icon '{}': {}", path, SDL_GetError());
                 !logged)
-                return std::unexpected(std::move(logged.error()));
+                return logged;
         }
         auto installed = install_xdg_icon(path);
         if (!installed)
@@ -718,7 +718,7 @@ public:
 #endif
 
         if (auto result = logger_->get().info("Application: Initializing SDL Video"); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         if (!SDL_InitSubSystem(SDL_INIT_VIDEO))
             return std::unexpected(ApplicationException(
                 Star::format("Couldn't initialize SDL Video: {}", SDL_GetError())));
@@ -726,10 +726,10 @@ public:
         if (auto result = logger_->get().info("Application: using Video Driver '{}'",
                                               SDL_GetCurrentVideoDriver());
             !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
 
         if (auto result = logger_->get().info("Application: Initializing SDL Controller"); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         gamepadsAvailable_ = SDL_InitSubSystem(SDL_INIT_GAMEPAD);
         if (gamepadsAvailable_) {
             SDL_SetJoystickEventsEnabled(true);
@@ -740,13 +740,13 @@ public:
         }
 
         if (auto result = logger_->get().info("Application: Initializing SDL Audio"); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         audioAvailable_ = SDL_InitSubSystem(SDL_INIT_AUDIO);
         if (!audioAvailable_) {
             if (auto logged = logger_->get().warn("Audio playback and capture unavailable: {}",
                                                   SDL_GetError());
                 !logged)
-                return std::unexpected(std::move(logged.error()));
+                return logged;
         } else if (auto logged = logger_->get().info("Application: using Audio Driver '{}'",
                                                      SDL_GetCurrentAudioDriver());
                    !logged) {
@@ -769,10 +769,10 @@ public:
         if (!platformServices_)
             if (auto result = logger_->get().info("Application: No platform services available");
                 !result)
-                return std::unexpected(std::move(result.error()));
+                return result;
 
         if (auto result = logger_->get().info("Application: Creating SDL window"); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         SDL_WindowFlags windowFlags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_VULKAN;
 #ifndef STAR_SYSTEM_MACOS
         windowFlags |= SDL_WINDOW_HIGH_PIXEL_DENSITY;
@@ -790,7 +790,7 @@ public:
 
 #ifdef STAR_SYSTEM_LINUX
         if (auto icon = initialize_window_icon(); !icon)
-            return std::unexpected(std::move(icon.error()));
+            return icon;
 
         SDL_SetHint(SDL_HINT_AUDIO_DEVICE_APP_ICON_NAME, "asterbound");
 #endif
@@ -808,7 +808,7 @@ public:
 
         if (audioAvailable_) {
             if (auto result = logger_->get().info("Application: Opening audio device"); !result)
-                return std::unexpected(std::move(result.error()));
+                return result;
             audioOutputData_.clear();
             SDL_AudioSpec desired = {.format = SDL_AUDIO_S16, .channels = 2, .freq = 44100};
             sdlAudioOutputStream_.reset(SDL_OpenAudioDeviceStream(
@@ -830,12 +830,12 @@ public:
                 if (auto result = logger_->get().error(
                         "Application: Could not open audio device, no sound available!");
                     !result)
-                    return std::unexpected(std::move(result.error()));
+                    return result;
             } else {
                 if (auto result = logger_->get().info("Application: Opened default audio device "
                                                       "with 44.1khz / 16 bit stereo audio");
                     !result)
-                    return std::unexpected(std::move(result.error()));
+                    return result;
                 SDL_ResumeAudioDevice(SDL_GetAudioStreamDevice(sdlAudioOutputStream_.get()));
             }
         }
@@ -845,7 +845,7 @@ public:
             return std::unexpected(std::move(renderer.error()));
         vulkanRenderer_ = std::move(*renderer);
         if (auto result = vulkanRenderer_->set_screen_size(windowSize_); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         renderer_ = std::make_shared<ThreadedRenderer>(vulkanRenderer_, dispatcher_);
 
         cursorCache_.set_time_to_live(std::chrono::milliseconds(30000));
@@ -875,7 +875,7 @@ public:
             ImGui_ImplSDL3_SetGamepadMode(ImGui_ImplSDL3_GamepadMode_Manual, nullptr, 0);
         install_imgui_platform_callbacks_();
         if (auto initialized = vulkanRenderer_->initialize_gui(); !initialized)
-            return std::unexpected(std::move(initialized.error()));
+            return initialized;
 
         renderTicker_.reset();
         focused_.store((SDL_GetWindowFlags(sdlWindow_.get()) & SDL_WINDOW_INPUT_FOCUS) != 0,
@@ -1275,7 +1275,7 @@ private:
                 return std::unexpected(std::move(retired.error()));
             if (presented) {
                 if (auto acknowledged = application_->frame_presented(); !acknowledged)
-                    return std::unexpected(std::move(acknowledged.error()));
+                    return acknowledged;
             }
         }
         return {};
@@ -1286,9 +1286,9 @@ private:
             if (auto initialized =
                     application_->initialize_application(std::make_shared<Controller>(*this));
                 !initialized)
-                return std::unexpected(std::move(initialized.error()));
+                return initialized;
             if (auto initialized = application_->initialize_renderer(renderer_); !initialized)
-                return std::unexpected(std::move(initialized.error()));
+                return initialized;
             updateTicker_.reset();
             auto frameStart = frame_time_();
             scheduler_.reset(frameStart);
@@ -1298,7 +1298,7 @@ private:
                 if (auto error = take_audio_error_())
                     return std::unexpected(std::move(*error));
                 if (auto events = process_owner_events_(); !events)
-                    return std::unexpected(std::move(events.error()));
+                    return events;
                 auto updateStart = frame_time_();
                 timings.events += (updateStart - eventStart).count();
                 unsigned updatesDue = scheduler_.updates_due(updateStart, maxFrameSkip_);
@@ -1306,7 +1306,7 @@ private:
                 unsigned updateCount = 0;
                 for (; updateCount < updatesDue; ++updateCount) {
                     if (auto updated = application_->update(); !updated)
-                        return std::unexpected(std::move(updated.error()));
+                        return updated;
                     updateRate_ = updateTicker_.tick();
                     if (scheduler_.update_epoch() != epoch) {
                         ++updateCount;
@@ -1330,7 +1330,7 @@ private:
                     ImGui::NewFrame();
                     auto endFrame = make_scope_exit([] { ImGui::EndFrame(); });
                     if (auto started = renderer_->start_frame(surfaceStable); !started)
-                        return std::unexpected(std::move(started.error()));
+                        return started;
                     // Backend setup can wait on main. Sample presentation only once that
                     // handshake and renderer setup have completed, without moving either
                     // the fixed-update deadline or the frame-start render reservation.
@@ -1339,11 +1339,11 @@ private:
                     {
                         ImGuiPresentationScope presentation;
                         if (auto rendered = application_->render(); !rendered)
-                            return std::unexpected(std::move(rendered.error()));
+                            return rendered;
                     }
                     auto finishStart = frame_time_();
                     if (auto finished = renderer_->finish_frame(); !finished)
-                        return std::unexpected(std::move(finished.error()));
+                        return finished;
                     auto guiStart = frame_time_();
                     ImGui::Render();
                     endFrame.release();
@@ -2300,7 +2300,7 @@ private:
         publishedWindowSerial_ = state.serial;
         if (renderer_->screen_size() != state.pixels)
             if (auto resized = renderer_->set_screen_size(state.pixels); !resized)
-                return std::unexpected(std::move(resized.error()));
+                return resized;
         return application_->window_changed(state.mode, state.size);
     }
 
@@ -2339,19 +2339,19 @@ private:
         for (std::size_t i = 0;; ++i) {
             if (completedAfter == i)
                 if (auto acknowledged = acknowledge_frame_(); !acknowledged)
-                    return std::unexpected(std::move(acknowledged.error()));
+                    return acknowledged;
             if (i == ownerEventScratch_.size())
                 break;
             auto const& event = ownerEventScratch_[i];
             if (event.window)
                 if (auto changed = notify_window_changed_(*event.window); !changed)
-                    return std::unexpected(std::move(changed.error()));
+                    return changed;
             if (event.focusLost)
                 if (auto lost = application_->window_focus_lost(); !lost)
-                    return std::unexpected(std::move(lost.error()));
+                    return lost;
             if (event.input)
                 if (auto processed = application_->process_input(*event.input); !processed)
-                    return std::unexpected(std::move(processed.error()));
+                    return processed;
             if (event.quit)
                 quitRequested_ = true;
         }

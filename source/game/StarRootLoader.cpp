@@ -299,45 +299,45 @@ RootLoader::RootLoader(Defaults defaults) : defaults_(std::move(defaults)) {}
 
 std::expected<RootLoader, StarException> RootLoader::create(Defaults defaults) {
     RootLoader loader(std::move(defaults));
-    auto base = loader.initialize();
-    if (!base)
+    if (auto base = loader.initialize(); !base)
         return std::unexpected(std::move(base.error()));
-    auto boot = loader.add_parameter("bootconfig", "bootconfig", Optional,
-                                     "Boot time configuration file, defaults to sbinit.config");
-    if (!boot)
+    if (auto boot = loader.add_parameter("bootconfig", "bootconfig", Optional,
+                                         "Boot time configuration file, defaults to sbinit.config");
+        !boot)
         return std::unexpected(std::move(boot.error()));
-    auto logfile =
-        loader.add_parameter("logfile", "logfile", Optional,
-                             Star::format("Log to the given filename in the configured log "
-                                          "directory, defaults to {}",
-                                          loader.defaults_.logFile ? *loader.defaults_.logFile
-                                                                   : "no log file"));
-    if (!logfile)
+    if (auto logfile =
+            loader.add_parameter("logfile", "logfile", Optional,
+                                 Star::format("Log to the given filename in the configured log "
+                                              "directory, defaults to {}",
+                                              loader.defaults_.logFile ? *loader.defaults_.logFile
+                                                                       : "no log file"));
+        !logfile)
         return std::unexpected(std::move(logfile.error()));
     auto levelName = enum_name<LOG_LEVEL_NAMES>(loader.defaults_.logLevel);
     if (!levelName)
         return std::unexpected(std::move(levelName.error()));
-    auto loglevel = loader.add_parameter("loglevel", "level", Optional,
-                                         Star::format("Sets the logging level "
-                                                      "(debug|info|warn|error), defaults to {}",
-                                                      *levelName));
-    if (!loglevel)
+    if (auto loglevel = loader.add_parameter("loglevel", "level", Optional,
+                                             Star::format("Sets the logging level "
+                                                          "(debug|info|warn|error), defaults to {}",
+                                                          *levelName));
+        !loglevel)
         return std::unexpected(std::move(loglevel.error()));
     auto quiet = loader.add_switch("quiet", Star::format("Do not log to stdout, defaults to {}",
                                                          loader.defaults_.quiet));
     if (!quiet)
         return std::unexpected(std::move(quiet.error()));
-    auto verbose = loader.add_switch("verbose", Star::format("Log to stdout, defaults to {}",
-                                                             !loader.defaults_.quiet));
-    if (!verbose)
+    if (auto verbose = loader.add_switch("verbose", Star::format("Log to stdout, defaults to {}",
+                                                                 !loader.defaults_.quiet));
+        !verbose)
         return std::unexpected(std::move(verbose.error()));
-    auto runtime = loader.add_parameter("runtimeconfig", "path", Optional,
-                                        Star::format("Sets the runtime configuration file relative "
-                                                     "to the storage directory, defaults to {}",
-                                                     loader.defaults_.runtimeConfigFile
-                                                         ? *loader.defaults_.runtimeConfigFile
-                                                         : "no storage file"));
-    if (!runtime)
+    if (auto runtime =
+            loader.add_parameter("runtimeconfig", "path", Optional,
+                                 Star::format("Sets the runtime configuration file relative "
+                                              "to the storage directory, defaults to {}",
+                                              loader.defaults_.runtimeConfigFile
+                                                  ? *loader.defaults_.runtimeConfigFile
+                                                  : "no storage file"));
+        !runtime)
         return std::unexpected(std::move(runtime.error()));
     return loader;
 }

@@ -74,8 +74,7 @@ namespace Star {
 std::expected<std::shared_ptr<CurrencyItem>, StarException>
 CurrencyItem::create(Root& root, Json const& config, String const& directory) {
     auto item = std::make_shared<CurrencyItem>(ConstructionKey{}, root);
-    auto initialized = item->initialize(config, directory);
-    if (!initialized)
+    if (auto initialized = item->initialize(config, directory); !initialized)
         return std::unexpected(std::move(initialized.error()));
     auto currency = config.get<String>("currency");
     if (!currency)
@@ -93,20 +92,15 @@ std::expected<std::shared_ptr<Item>, StarException> CurrencyItem::clone() const 
 }
 
 std::expected<String, StarException> CurrencyItem::pickup_sound() const {
-    auto smallLimitValue = instance_value("smallStackLimit", 100);
-    if (!smallLimitValue)
-        return std::unexpected(std::move(smallLimitValue.error()));
-    auto smallLimit = smallLimitValue->as<std::uint64_t>();
+    auto smallLimit = instance_value("smallStackLimit", 100).and_then(&Json::as<std::uint64_t>);
     if (!smallLimit)
         return std::unexpected(std::move(smallLimit.error()));
     String soundsKey;
     if (count() <= *smallLimit) {
         soundsKey = "pickupSoundsSmall";
     } else {
-        auto mediumLimitValue = instance_value("mediumStackLimit", 10000);
-        if (!mediumLimitValue)
-            return std::unexpected(std::move(mediumLimitValue.error()));
-        auto mediumLimit = mediumLimitValue->as<std::uint64_t>();
+        auto mediumLimit =
+            instance_value("mediumStackLimit", 10000).and_then(&Json::as<std::uint64_t>);
         if (!mediumLimit)
             return std::unexpected(std::move(mediumLimit.error()));
         soundsKey = count() <= *mediumLimit ? std::string_view("pickupSoundsMedium")

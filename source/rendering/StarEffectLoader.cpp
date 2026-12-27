@@ -291,7 +291,7 @@ std::expected<bool, StarException> EffectLoader::load_layer(StringList const& ef
             if (result && *output) {
                 auto present = targets_.contains(**output);
                 if (!present)
-                    return std::unexpected(std::move(present.error()));
+                    return present;
                 if (!*present)
                     result = std::unexpected(
                         ShaderIncompatible::format("Unknown output framebuffer '{}'", **output));
@@ -305,10 +305,11 @@ std::expected<bool, StarException> EffectLoader::load_layer(StringList const& ef
                 auto error = std::move(result.error()).with_context(describe(assets_, path));
                 if (strict_ || !error.is<ShaderIncompatible>())
                     return std::unexpected(std::move(error));
-                auto logged = logger_.warn("Shader compatibility: disabled post-process layer '{}' "
-                                           "at effect '{}': {}",
-                                           label, name, error.what());
-                if (!logged)
+                if (auto logged =
+                        logger_.warn("Shader compatibility: disabled post-process layer '{}' "
+                                     "at effect '{}': {}",
+                                     label, name, error.what());
+                    !logged)
                     return std::unexpected(std::move(logged.error()));
                 degraded_ = true;
                 available = false;

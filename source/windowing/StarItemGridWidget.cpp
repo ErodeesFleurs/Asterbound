@@ -83,8 +83,7 @@ ItemGridWidget::create(GuiContext& context, std::shared_ptr<ItemBag const> bag,
     widget->itemDraggableArea_ = *area;
     widget->scissorExtra_ = (*durability * -1).piecewise_max(*anchor * -1).piecewise_max(Vec2I());
     widget->set_size(calculatedSize.piecewise_max(area->size()));
-    auto result = widget->set_item_bag(std::move(bag));
-    if (!result)
+    if (auto result = widget->set_item_bag(std::move(bag)); !result)
         return std::unexpected(std::move(result.error()));
     return widget;
 }
@@ -204,8 +203,7 @@ std::expected<bool, StarException> ItemGridWidget::send_event(InputEvent const& 
                                                            : callback_;
     if (!callback)
         return std::unexpected(GuiException("Item grid has no click callback"));
-    auto result = callback(*this);
-    if (!result)
+    if (auto result = callback(*this); !result)
         return std::unexpected(std::move(result.error()));
     return true;
 }

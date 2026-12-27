@@ -140,11 +140,9 @@ std::expected<std::shared_ptr<TillingTool>, StarException>
 TillingTool::create(Root& root, Json const& config, String const& directory,
                     Json const& parameters) {
     auto item = std::shared_ptr<TillingTool>(new TillingTool(root));
-    auto initialized = item->initialize(config, directory, parameters);
-    if (!initialized)
+    if (auto initialized = item->initialize(config, directory, parameters); !initialized)
         return std::unexpected(std::move(initialized.error()));
-    auto swingable = item->initialize_swingable(config);
-    if (!swingable)
+    if (auto swingable = item->initialize_swingable(config); !swingable)
         return std::unexpected(std::move(swingable.error()));
     auto assets = root.assets();
     if (!assets)
@@ -179,7 +177,7 @@ TillingTool::create(Root& root, Json const& config, String const& directory,
     if (!sounds)
         return std::unexpected(std::move(sounds.error()));
     item->strikeSounds_ = std::move(*sounds);
-    auto volume = (*assets)->json("/sfx.config:harvestToolVolume").and_then(&Json::as<float>);
+    auto volume = (*assets)->json_as<float>("/sfx.config:harvestToolVolume");
     if (!volume)
         return std::unexpected(std::move(volume.error()));
     item->toolVolume_ = *volume;
@@ -279,9 +277,7 @@ std::expected<void, StarException> TillingTool::fire(FireMode mode, bool shiftin
                     auto assets = root().assets();
                     if (!assets)
                         return std::unexpected(std::move(assets.error()));
-                    auto ding = (*assets)
-                                    ->json("/client.config:defaultDingSound")
-                                    .and_then(&Json::as<String>);
+                    auto ding = (*assets)->json_as<String>("/client.config:defaultDingSound");
                     if (!ding)
                         return std::unexpected(std::move(ding.error()));
                     strikeSound = std::move(*ding);
@@ -290,9 +286,8 @@ std::expected<void, StarException> TillingTool::fire(FireMode mode, bool shiftin
         }
     }
     if (used) {
-        auto sound = itemOwner->get().add_sound(strikeSound, toolVolume_);
-        if (!sound)
-            return std::unexpected(std::move(sound.error()));
+        if (auto sound = itemOwner->get().add_sound(strikeSound, toolVolume_); !sound)
+            return sound;
         return SwingableItem::fire(mode, shifting, edgeTriggered);
     }
     return {};
@@ -300,9 +295,8 @@ std::expected<void, StarException> TillingTool::fire(FireMode mode, bool shiftin
 
 std::expected<void, StarException> TillingTool::update(float dt, FireMode fireMode, bool shifting,
                                                        HashSet<MoveControlType> const& moves) {
-    auto updated = SwingableItem::update(dt, fireMode, shifting, moves);
-    if (!updated)
-        return std::unexpected(std::move(updated.error()));
+    if (auto updated = SwingableItem::update(dt, fireMode, shifting, moves); !updated)
+        return updated;
 
     if (!ready() && !cooling_down())
         frameTiming_ = std::fmod((frameTiming_ + dt), frameCycle_);

@@ -133,8 +133,7 @@ std::expected<StringList, StarException> split_shell_words(String const& command
             if (!point)
                 return std::unexpected(std::move(point.error()));
         }
-        auto appended = currentWord().append(*point);
-        if (!appended)
+        if (auto appended = currentWord().append(*point); !appended)
             return std::unexpected(std::move(appended.error()));
     }
     return words;

@@ -75,7 +75,7 @@ std::expected<Json, StarException> QuestManager::disk_store() const {
         return quest->disk_store();
     });
     if (!quests)
-        return std::unexpected(std::move(quests.error()));
+        return quests;
     return JsonObject{{"quests", std::move(*quests)},
                       {"currentQuest", json_from_optional(trackedQuestId_)}};
 }
@@ -155,7 +155,7 @@ QuestManager::first_template_if_startable_(QuestArcDescriptor const& arc,
     for (auto const& descriptor : arc.quests) {
         auto config = database.find_quest_template(descriptor.templateId);
         if (!config)
-            return std::unexpected(std::move(config.error()));
+            return config;
         if (!*config)
             return std::nullopt;
         if (auto quest = quests_.find_ref(descriptor.questId))
@@ -374,10 +374,10 @@ std::expected<Json, StarException> QuestManager::dialog_view_(std::uint64_t toke
     };
     auto portrait = encodePortrait(quest.portrait(portraitName));
     if (!portrait)
-        return std::unexpected(std::move(portrait.error()));
+        return portrait;
     auto objectiveJson = encodePortrait(offer ? quest.portrait("Objective") : Quest::PortraitRef{});
     if (!objectiveJson)
-        return std::unexpected(std::move(objectiveJson.error()));
+        return objectiveJson;
     JsonArray rewards;
     rewards.reserve(quest.rewards().size());
     for (auto const& item : quest.rewards())
@@ -482,7 +482,7 @@ std::expected<Json, StarException> QuestManager::pending_dialog(std::span<String
     DialogLease lease{quest, selectedKind, quest->state_revision(), false};
     auto view = dialog_view_(token, lease);
     if (!view)
-        return std::unexpected(std::move(view.error()));
+        return view;
     dialogs_.emplace(token, std::move(lease));
     return view;
 }
@@ -577,7 +577,7 @@ std::expected<bool, StarException> QuestManager::finish_dialog(std::uint64_t tok
     } else if (decision == "decline") {
         auto allowed = lease.quest->can_be_abandoned();
         if (!allowed)
-            return std::unexpected(std::move(allowed.error()));
+            return allowed;
         result = *allowed ? lease.quest->decline_offer() : lease.quest->cancel_offer();
     } else {
         result = lease.quest->cancel_offer();
@@ -778,7 +778,7 @@ MessageResponseResult QuestManager::receive_message(String const& message, bool 
     for (auto pinned = quest_snapshot_(); auto const& quest : *pinned) {
         auto response = quest->receive_message(message, local, args);
         if (!response)
-            return std::unexpected(std::move(response.error()));
+            return response;
         if (!result)
             result = std::move(*response);
     }
@@ -787,9 +787,8 @@ MessageResponseResult QuestManager::receive_message(String const& message, bool 
 std::expected<void, StarException> QuestManager::update(float dt) {
     if (!player_ || !world_)
         return {};
-    auto initial = start_initial_quests_();
-    if (!initial)
-        return std::unexpected(std::move(initial.error()));
+    if (auto initial = start_initial_quests_(); !initial)
+        return initial;
     auto tracked = trackedQuestId_ ? find_active_quest_(*trackedQuestId_) : QuestRef{};
     if (!tracked && trackedQuestId_) {
         auto quest = quests_.find_ref(*trackedQuestId_);
@@ -828,9 +827,8 @@ std::expected<void, StarException> QuestManager::update(float dt) {
         };
         if (!stillRetiring())
             continue;
-        auto uninitialized = quest->uninit();
-        if (!uninitialized)
-            return std::unexpected(std::move(uninitialized.error()));
+        if (auto uninitialized = quest->uninit(); !uninitialized)
+            return uninitialized;
         if (stillRetiring()) {
             quests_.remove(id);
             snapshot_.reset();
@@ -841,9 +839,8 @@ std::expected<void, StarException> QuestManager::update(float dt) {
     for (auto pinned = quest_snapshot_(); auto const& quest : *pinned) {
         if (!quest_valid_on_server_(*quest))
             continue;
-        auto updated = quest->update(dt);
-        if (!updated)
-            return std::unexpected(std::move(updated.error()));
+        if (auto updated = quest->update(dt); !updated)
+            return updated;
     }
     return {};
 }
@@ -871,9 +868,8 @@ std::expected<void, StarException> QuestManager::start_initial_quests_() {
             auto quest = Quest::create(root_, std::move(*arc), 0, player_->get());
             if (!quest)
                 return std::unexpected(std::move(quest.error()));
-            auto offered = offer(std::move(*quest));
-            if (!offered)
-                return std::unexpected(std::move(offered.error()));
+            if (auto offered = offer(std::move(*quest)); !offered)
+                return offered;
         }
     }
     return {};

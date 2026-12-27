@@ -247,9 +247,9 @@ std::expected<void, StarException> PlayerCompanions::disk_load(Json const& store
 
     // No companion state is published unless the complete input decoded and
     // setting storage (including in an active Lua context) also succeeded.
-    auto stored = scriptComponent_.set_script_storage(*storage ? **storage : JsonObject());
-    if (!stored)
-        return std::unexpected(std::move(stored.error()));
+    if (auto stored = scriptComponent_.set_script_storage(*storage ? **storage : JsonObject());
+        !stored)
+        return stored;
     companions_.swap(loaded);
     return {};
 }
@@ -318,9 +318,8 @@ std::expected<void, StarException> PlayerCompanions::init(Player& player, World&
         auto scripts = scriptsJson->as<StringList>();
         if (!scripts)
             return std::unexpected(std::move(scripts.error()));
-        auto installed = scriptComponent_.set_scripts(std::move(*scripts));
-        if (!installed)
-            return std::unexpected(std::move(installed.error()));
+        if (auto installed = scriptComponent_.set_scripts(std::move(*scripts)); !installed)
+            return installed;
         auto delta = config_.get<std::int64_t>("scriptDelta", 10);
         if (!delta)
             return std::unexpected(std::move(delta.error()));
@@ -332,22 +331,22 @@ std::expected<void, StarException> PlayerCompanions::init(Player& player, World&
             return scriptComponent_.add_callbacks(std::move(name), std::move(*callbacks));
         };
         if (auto result = add("entity", lua_bindings::make_entity_callbacks(player)); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         if (auto result = add("player", lua_bindings::make_player_callbacks(root_, player));
             !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         if (auto result = add("status", lua_bindings::make_status_controller_callbacks(
                                             player.status_controller()));
             !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         if (auto result = add("playerCompanions", make_companions_callbacks_()); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         if (auto result = add("config", lua_bindings::make_config_callbacks(
                                             [this](String const& name, Json const& def) {
                                                 return config_.query(name, def);
                                             }));
             !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         return recover_lua_script_error(scriptComponent_.init(world, player));
     }();
     if (!setup) {
@@ -411,20 +410,21 @@ std::expected<LuaCallbacks, StarException> PlayerCompanions::make_companions_cal
     });
     if (!get)
         return std::unexpected(std::move(get.error()));
-    auto set = callbacks.register_callback("setCompanions",
-                                           [this](String const& category, JsonArray const& entries)
-                                               -> std::expected<void, StarException> {
-                                               auto group = decode_category_(category, entries);
-                                               if (!group)
-                                                   return std::unexpected(std::move(group.error()));
-                                               auto existing = companions_.find_ref(category);
-                                               if (!existing)
-                                                   companions_.set(category, std::move(*group));
-                                               else if (existing->get() != *group)
-                                                   existing->get() = std::move(*group);
-                                               return {};
-                                           });
-    if (!set)
+    if (auto set =
+            callbacks.register_callback("setCompanions",
+                                        [this](String const& category, JsonArray const& entries)
+                                            -> std::expected<void, StarException> {
+                                            auto group = decode_category_(category, entries);
+                                            if (!group)
+                                                return std::unexpected(std::move(group.error()));
+                                            auto existing = companions_.find_ref(category);
+                                            if (!existing)
+                                                companions_.set(category, std::move(*group));
+                                            else if (existing->get() != *group)
+                                                existing->get() = std::move(*group);
+                                            return {};
+                                        });
+        !set)
         return std::unexpected(std::move(set.error()));
     return callbacks;
 }

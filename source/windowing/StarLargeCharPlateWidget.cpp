@@ -47,8 +47,7 @@ std::expected<std::shared_ptr<LargeCharPlateWidget>, StarException>
 LargeCharPlateWidget::create(GuiContext& context, WidgetCallbackFunc mainCallback,
                              std::shared_ptr<Player> player) {
     auto widget = std::make_shared<LargeCharPlateWidget>(ConstructionKey{}, context);
-    auto base = widget->initialize();
-    if (!base)
+    if (auto base = widget->initialize(); !base)
         return std::unexpected(std::move(base.error()));
     auto assets = context.content().get<Assets>();
     if (!assets)
@@ -80,8 +79,7 @@ LargeCharPlateWidget::create(GuiContext& context, WidgetCallbackFunc mainCallbac
         return std::unexpected(std::move(portrait.error()));
     widget->portrait_ = std::move(*portrait);
     widget->portrait_->set_position(*portraitOffset);
-    auto portraitChild = widget->add_child("portrait", widget->portrait_);
-    if (!portraitChild)
+    if (auto portraitChild = widget->add_child("portrait", widget->portrait_); !portraitChild)
         return std::unexpected(std::move(portraitChild.error()));
 
     auto createText = config->get<String>("noPlayerText");
@@ -113,10 +111,9 @@ LargeCharPlateWidget::create(GuiContext& context, WidgetCallbackFunc mainCallbac
         auto label = LabelWidget::create(context, std::move(text), Color::PALETTE_WHITE,
                                          anchors->first, anchors->second);
         if (!label)
-            return std::unexpected(std::move(label.error()));
+            return label;
         (*label)->set_position(offset);
-        auto child = widget->add_child(childName, *label);
-        if (!child)
+        if (auto child = widget->add_child(childName, *label); !child)
             return std::unexpected(std::move(child.error()));
         return std::move(*label);
     };
@@ -180,9 +177,8 @@ std::expected<void, StarException> LargeCharPlateWidget::render_impl() {
 
 std::expected<void, StarException> LargeCharPlateWidget::mouse_out() {
     if (delete_) {
-        auto result = delete_->mouse_out();
-        if (!result)
-            return std::unexpected(std::move(result.error()));
+        if (auto result = delete_->mouse_out(); !result)
+            return result;
     }
     return ButtonWidget::mouse_out();
 }
@@ -210,9 +206,9 @@ LargeCharPlateWidget::set_preview(std::shared_ptr<Player> player,
     if (auto result = refresh_mode_(mode_index(player_)); !result)
         return result;
     if (changeBackground) {
-        auto images = player_ ? set_images(playerPlate_, playerPlateHover_)
-                              : set_images(noPlayerPlate_, noPlayerPlateHover_);
-        if (!images)
+        if (auto images = player_ ? set_images(playerPlate_, playerPlateHover_)
+                                  : set_images(noPlayerPlate_, noPlayerPlateHover_);
+            !images)
             return images;
     }
     if (!initialEmpty) {
@@ -339,8 +335,7 @@ std::expected<bool, StarException> LargeCharPlateWidget::send_event(InputEvent c
             return false;
         bool inside = delete_->in_member(*mouse);
         if (inside != delete_->is_hovered() || (!inside && delete_->is_pressed())) {
-            auto result = inside ? delete_->mouse_over() : delete_->mouse_out();
-            if (!result)
+            if (auto result = inside ? delete_->mouse_over() : delete_->mouse_out(); !result)
                 return std::unexpected(std::move(result.error()));
         }
     }

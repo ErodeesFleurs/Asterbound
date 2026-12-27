@@ -113,8 +113,7 @@ SystemWorldClient::create(Root& root, std::shared_ptr<Clock const> universeClock
     auto client =
         std::make_shared<SystemWorldClient>(ConstructionKey{}, root, std::move(universeClock),
                                             std::move(celestialDatabase), std::move(universeMap));
-    auto initialized = client->initialize();
-    if (!initialized)
+    if (auto initialized = client->initialize(); !initialized)
         return std::unexpected(std::move(initialized.error()));
     return client;
 }
@@ -153,20 +152,17 @@ std::expected<void, StarException> SystemWorldClient::update(float dt) {
     auto binding = root().content().pin();
     if (!ship_)
         return {};
-    auto updated = ship_->client_update(dt);
-    if (!updated)
-        return std::unexpected(std::move(updated.error()));
+    if (auto updated = ship_->client_update(dt); !updated)
+        return updated;
     if (auto mapped = update_ship_mapping_(ship_->system_location_ref_()); !mapped)
-        return std::unexpected(std::move(mapped.error()));
+        return mapped;
     for (auto const& entry : clientShips_) {
-        auto updated = entry.second->client_update(dt);
-        if (!updated)
-            return std::unexpected(std::move(updated.error()));
+        if (auto updated = entry.second->client_update(dt); !updated)
+            return updated;
     }
     for (auto const& entry : objects_) {
-        auto updated = entry.second->client_update(dt);
-        if (!updated)
-            return std::unexpected(std::move(updated.error()));
+        if (auto updated = entry.second->client_update(dt); !updated)
+            return updated;
     }
     if (current_system().is_null()) {
         objects_.clear();
@@ -211,7 +207,7 @@ SystemWorldClient::update_ship_mapping_(SystemLocation const& location) {
 std::expected<void, StarException> SystemWorldClient::synchronize_map() {
     CelestialCoordinate const system(systemLocation);
     if (auto mapped = universeMap_->add_mapped_coordinate(system); !mapped)
-        return std::unexpected(std::move(mapped.error()));
+        return mapped;
     return universeMap_->filter_mapped_objects(system, [this](Uuid const& uuid) {
         return objects_.contains(uuid);
     });

@@ -20,10 +20,10 @@ std::expected<Json, StarException> ItemRecipe::to_json() const {
         inputList.push_back(input.to_json());
     auto currencies = json_from_map(currencyInputs);
     if (!currencies)
-        return std::unexpected(std::move(currencies.error()));
+        return currencies;
     auto collectableJson = json_from_map(collectables);
     if (!collectableJson)
-        return std::unexpected(std::move(collectableJson.error()));
+        return collectableJson;
     return Json(JsonObject{{"currencyInputs", std::move(*currencies)},
                            {"input", std::move(inputList)},
                            {"output", output.to_json()},
@@ -61,14 +61,12 @@ std::expected<void, StarException> write_text(TextBuffer& output, ItemRecipe con
         if (!first)
             output.append(", ");
         first = false;
-        auto written = write_text(output, input);
-        if (!written)
-            return std::unexpected(std::move(written.error()));
+        if (auto written = write_text(output, input); !written)
+            return written;
     }
     output.append("]\nOutput: ");
-    auto written = write_text(output, recipe.output);
-    if (!written)
-        return std::unexpected(std::move(written.error()));
+    if (auto written = write_text(output, recipe.output); !written)
+        return written;
     output.append("\nDuration: ");
     append_text(output, recipe.duration);
     output.append("\nGroups: ");

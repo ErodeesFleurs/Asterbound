@@ -171,8 +171,7 @@ private:
     do_swap_items_(std::size_t slot, std::shared_ptr<Item> const& items, bool tryCombine = true);
     [[nodiscard]] std::expected<std::shared_ptr<Item>, StarException>
     do_apply_augment_(std::size_t slot, std::shared_ptr<Item> const& augment);
-    [[nodiscard]] std::expected<bool, StarException>
-    do_consume_items_(ItemDescriptor const& descriptor);
+    [[nodiscard]] bool do_consume_items_(ItemDescriptor const& descriptor);
     [[nodiscard]] std::expected<bool, StarException> do_consume_items_(std::size_t slot,
                                                                        std::size_t count);
     [[nodiscard]] std::expected<List<std::shared_ptr<Item>>, StarException> do_clear_container_();

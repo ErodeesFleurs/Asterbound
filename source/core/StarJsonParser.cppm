@@ -19,16 +19,10 @@ struct JsonStream {
     // UTF-8 producers retain their borrowed storage through the synchronous call.
     // UTF-32 consumers receive a complete, validated string before their callback.
     virtual std::expected<void, StarException> object_key_utf8(std::string_view bytes) {
-        auto text = decode_utf8_(bytes);
-        if (!text)
-            return std::unexpected(std::move(text.error()));
-        return object_key(*text);
+        return decode_utf8_(bytes).and_then([this](auto const& text) { return object_key(text); });
     }
     virtual std::expected<void, StarException> put_string_utf8(std::string_view bytes) {
-        auto text = decode_utf8_(bytes);
-        if (!text)
-            return std::unexpected(std::move(text.error()));
-        return put_string(*text);
+        return decode_utf8_(bytes).and_then([this](auto const& text) { return put_string(text); });
     }
     // Numeric tokens are ASCII, borrowed through the synchronous callback.
     virtual std::expected<void, StarException> put_double(std::string_view) = 0;
@@ -37,20 +31,17 @@ struct JsonStream {
     virtual std::expected<void, StarException> put_null() = 0;
     virtual std::expected<void, StarException> put_whitespace(std::span<char32_t const>) = 0;
     virtual std::expected<void, StarException> put_whitespace_utf8(std::string_view bytes) {
-        auto text = decode_utf8_(bytes);
-        if (!text)
-            return std::unexpected(std::move(text.error()));
-        return put_whitespace(*text);
+        return decode_utf8_(bytes).and_then(
+            [this](auto const& text) { return put_whitespace(text); });
     }
     virtual std::expected<void, StarException> put_colon() = 0;
     virtual std::expected<void, StarException> put_comma() = 0;
 private:
     static std::expected<std::u32string, StarException> decode_utf8_(std::string_view bytes) {
         std::u32string text;
-        auto decoded = for_each_codepoint(bytes, [&](char32_t point, std::size_t, std::size_t) {
-            text.push_back(point);
-        });
-        if (!decoded)
+        if (auto decoded = for_each_codepoint(bytes, [&](char32_t point, std::size_t,
+                                                         std::size_t) { text.push_back(point); });
+            !decoded)
             return std::unexpected(std::move(decoded.error()));
         return text;
     }
@@ -226,9 +217,8 @@ private:
         auto advance = next_();
         if (!advance)
             return std::unexpected(std::move(advance.error()));
-        auto begun = stream_.begin_object();
-        if (!begun)
-            return std::unexpected(std::move(begun.error()));
+        if (auto begun = stream_.begin_object(); !begun)
+            return begun;
         auto whitespace = white_();
         if (!whitespace)
             return std::unexpected(std::move(whitespace.error()));
@@ -287,9 +277,8 @@ private:
         auto advanced = next_();
         if (!advanced)
             return std::unexpected(std::move(advanced.error()));
-        auto begun = stream_.begin_array();
-        if (!begun)
-            return std::unexpected(std::move(begun.error()));
+        if (auto begun = stream_.begin_array(); !begun)
+            return begun;
         auto whitespace = white_();
         if (!whitespace)
             return std::unexpected(std::move(whitespace.error()));
@@ -318,9 +307,8 @@ private:
             advanced = next_();
             if (!advanced)
                 return std::unexpected(std::move(advanced.error()));
-            auto comma = stream_.put_comma();
-            if (!comma)
-                return std::unexpected(std::move(comma.error()));
+            if (auto comma = stream_.put_comma(); !comma)
+                return comma;
             whitespace = white_();
             if (!whitespace)
                 return std::unexpected(std::move(whitespace.error()));
@@ -328,9 +316,8 @@ private:
     }
 
     std::expected<void, StarException> sequence_() {
-        auto begun = stream_.begin_array();
-        if (!begun)
-            return std::unexpected(std::move(begun.error()));
+        if (auto begun = stream_.begin_array(); !begun)
+            return begun;
         while (character_ != 0) {
             if (is_space_(character_)) {
                 auto advanced = next_();
@@ -373,9 +360,8 @@ private:
                         if (!advanced)
                             return std::unexpected(std::move(advanced.error()));
                     } while (character_ != 0 && !is_space_(character_));
-                    auto written = stream_.put_string(text);
-                    if (!written)
-                        return std::unexpected(std::move(written.error()));
+                    if (auto written = stream_.put_string(text); !written)
+                        return written;
                 }
             }
             auto advanced = next_();
@@ -883,8 +869,7 @@ public:
         return text_(s);
     }
     std::expected<void, StarException> put_whitespace_utf8(std::string_view bytes) override {
-        auto valid = utf8_length(bytes);
-        if (!valid)
+        if (auto valid = utf8_length(bytes); !valid)
             return std::unexpected(std::move(valid.error()));
         return utf8_text_(bytes);
     }
@@ -910,9 +895,8 @@ private:
         while (offset < bytes.size()) {
             auto c = static_cast<unsigned char>(bytes[offset]);
             if (rawKey ? c == 0 : needs_escape_(c)) {
-                auto valid = utf8_length(bytes.substr(offset + 1));
-                if (!valid)
-                    return std::unexpected(std::move(valid.error()));
+                if (auto valid = utf8_length(bytes.substr(offset + 1)); !valid)
+                    return valid;
                 break;
             }
             if (c < 0x80) {

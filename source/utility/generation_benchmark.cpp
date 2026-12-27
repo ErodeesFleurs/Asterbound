@@ -154,7 +154,7 @@ std::expected<void, StarException> check_caves(WorldTemplate const& previous, Wo
             oldMetrics.exposed, newMetrics.exposed, terrainChanges, foregroundChanges,
             backgroundChanges, oreChanges);
         !written)
-        return std::unexpected(std::move(written.error()));
+        return written;
     return report_caves("check", current.take_sampling_stats());
 }
 
@@ -249,20 +249,20 @@ std::expected<void, StarException> report(std::string_view phase, Clock::duratio
                                    phase, ms(elapsed), ms(elapsed - profile.accounted),
                                    profile.attempts, profile.placed);
         !written)
-        return std::unexpected(std::move(written.error()));
+        return written;
     if (auto written = Star::print(
             "footprint,{},base_tiles,{},border_tiles,{},liquid_sources,{},liquid_skipped,{},"
             "base_runs,{}\n",
             phase, profile.baseTiles, profile.borderTiles, profile.liquidSources,
             profile.liquidSkipped, profile.baseRuns);
         !written)
-        return std::unexpected(std::move(written.error()));
+        return written;
     for (std::size_t i = 0; i < NAMES.size(); ++i) {
         auto const& timing = profile.timings[i];
         if (auto written = Star::print("stage,{},{},{},{},{}\n", phase, NAMES[i], timing.calls,
                                        ms(timing.inclusive), ms(timing.self));
             !written)
-            return std::unexpected(std::move(written.error()));
+            return written;
     }
     if (generation::gDetails) {
         if (auto written = Star::print(
@@ -281,7 +281,7 @@ std::expected<void, StarException> report(std::string_view phase, Clock::duratio
                       terrain.contended, ms(terrain.wait), terrain.residentBytes,
                       terrain.capacityBytes);
             !written)
-            return std::unexpected(std::move(written.error()));
+            return written;
         if (auto written = Star::
                 print("terrain_samples,{},weighting_ms,{},terrain_ms,{},caves_ms,{},materials_ms,{}"
                       ","
@@ -290,14 +290,14 @@ std::expected<void, StarException> report(std::string_view phase, Clock::duratio
                       ms(terrain.materials), terrain.weightingCalls, terrain.weightingHits,
                       terrain.verticalHits, terrain.horizontalHits);
             !written)
-            return std::unexpected(std::move(written.error()));
+            return written;
         if (auto written = Star::print(
                 "terrain_density,{},stride8,{},stride4,{},stride2,{},exact,{},nodes,{},"
                 "air,{},rock,{},rechecks,{}\n",
                 phase, terrain.density8, terrain.density4, terrain.density2, terrain.density1,
                 terrain.densityNodes, terrain.airTiles, terrain.rockTiles, terrain.densityRechecks);
             !written)
-            return std::unexpected(std::move(written.error()));
+            return written;
         if (auto written = report_caves(phase, terrain); !written)
             return written;
         constexpr std::array DETAILS{"lookup",
@@ -356,28 +356,28 @@ std::expected<void, StarException> report(std::string_view phase, Clock::duratio
                                                        name, LUA_DETAILS[j], child.calls,
                                                        ms(child.inclusive), ms(child.self));
                             !written)
-                            return std::unexpected(std::move(written.error()));
+                            return written;
                     }
                     if (auto written =
                             Star::print("lua_other,{},{},{}\n", phase, name, ms(timing.self));
                         !written)
-                        return std::unexpected(std::move(written.error()));
+                        return written;
                 }
                 other -= self;
                 if (auto written =
                         Star::print("detail,{},{},{},{},{},{}\n", phase, name, DETAILS[i],
                                     timing.calls, ms(timing.inclusive), ms(self));
                     !written)
-                    return std::unexpected(std::move(written.error()));
+                    return written;
             }
             if (auto written = Star::print("detail_other,{},{},{}\n", phase, name, ms(other));
                 !written)
-                return std::unexpected(std::move(written.error()));
+                return written;
         }
         if (auto written = Star::print("micro_trials,{},candidates,{},attempts,{},placed,{}\n",
                                        phase, details.candidates, details.attempts, details.placed);
             !written)
-            return std::unexpected(std::move(written.error()));
+            return written;
         if (auto written =
                 Star::print("micro_shifts,{},in_bounds,{},filtered,{},validated,{}\n", phase,
                             details.inBounds, details.filtered, details.validated);
@@ -416,17 +416,17 @@ std::expected<void, StarException> report(std::string_view phase, Clock::duratio
         }
         if (auto written = Star::print("decoration_candidates,{},{}\n", phase, details.decorations);
             !written)
-            return std::unexpected(std::move(written.error()));
+            return written;
         if (auto written = Star::print("dungeon_actors,{},deferred,{},activated,{}\n", phase,
                                        details.deferredActors, details.activatedActors);
             !written)
-            return std::unexpected(std::move(written.error()));
+            return written;
         if (auto written =
                 Star::print("dungeon_actor_peaks,{},self_ms,{},create_ms,{},lua_ms,{}\n", phase,
                             ms(details.actorPeak), ms(details.actorCreatePeak),
                             ms(details.actorLuaPeak));
             !written)
-            return std::unexpected(std::move(written.error()));
+            return written;
         generation::gDetails.reset();
     }
     generation::gProfile.reset();
@@ -453,7 +453,7 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
                              {"regionsize", "request width and height (default 32)"},
                              {"reportevery", "requests per progress report (default 20)"}}) {
         if (auto added = rootLoader.add_parameter(key, key, OptionParser::Optional, help); !added)
-            return std::unexpected(std::move(added.error()));
+            return added;
     }
     auto initialized = rootLoader.command_init_or_die(argv);
     if (!initialized)
@@ -461,12 +461,11 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
     auto& [root, options] = *initialized;
 
     if (auto written = Star::print("Fully loading root..."); !written)
-        return std::unexpected(std::move(written.error()));
-    auto loaded = root->fully_load();
-    if (!loaded)
-        return std::unexpected(std::move(loaded.error()));
+        return written;
+    if (auto loaded = root->fully_load(); !loaded)
+        return loaded;
     if (auto written = Star::print(" done\n"); !written)
-        return std::unexpected(std::move(written.error()));
+        return written;
 
     auto detail = numeric_option(options, "detail", 0u, EmptyParameterList::Reject);
     if (!detail || *detail > 1)
@@ -564,7 +563,7 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
                                    ms(templateStart - parametersStart),
                                    ms(serverStart - templateStart), ms(ready - parametersStart));
         !written)
-        return std::unexpected(std::move(written.error()));
+        return written;
     if (auto result = report("server", ready - serverStart, **world); !result)
         return result;
 
@@ -596,7 +595,7 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
         total += elapsed;
         if ((i + 1) % *interval == 0) {
             if (auto written = Star::print("progress,{},total_ms,{}\n", i + 1, ms(total)); !written)
-                return std::unexpected(std::move(written.error()));
+                return written;
         }
     }
     auto phase = random ? "random" : "surface";
@@ -611,7 +610,7 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
                             samples.size(), *size, y, ms(total) / samples.size(), percentile(50),
                             percentile(95), ms(samples.back()));
             !written)
-            return std::unexpected(std::move(written.error()));
+            return written;
     }
     return (*server)->close();
 }

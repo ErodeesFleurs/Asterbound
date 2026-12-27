@@ -62,22 +62,22 @@ std::expected<void, StarException> PlayerDeployment::init(Player& player, World&
             return scriptComponent_.add_callbacks(std::move(name), std::move(*callbacks));
         };
         if (auto result = add("entity", lua_bindings::make_entity_callbacks(player)); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         if (auto result =
                 add("player", lua_bindings::make_player_callbacks(scriptComponent_.root(), player));
             !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         if (auto result = add("status", lua_bindings::make_status_controller_callbacks(
                                             player.status_controller()));
             !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         if (auto result = add("config", lua_bindings::make_config_callbacks(
                                             [this](String const& name, Json const& defaultValue) {
                                                 return config_.raw_config().query(name,
                                                                                   defaultValue);
                                             }));
             !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         return recover_lua_script_error(scriptComponent_.init(world, player));
     }();
     if (!setup) {
@@ -162,10 +162,10 @@ std::expected<void, StarException> PlayerDeployment::render(RenderCallback& rend
     for (auto const& [drawable, layer] : scriptComponent_.drawables()) {
         auto translated = drawable;
         translated.translate(position + scriptComponent_.drawable_offset(index++, alpha));
-        auto added =
-            renderCallback.add_drawable(std::move(translated), layer.value_or(RENDER_LAYER_PLAYER));
-        if (!added)
-            return std::unexpected(std::move(added.error()));
+        if (auto added = renderCallback.add_drawable(std::move(translated),
+                                                     layer.value_or(RENDER_LAYER_PLAYER));
+            !added)
+            return added;
     }
     return {};
 }

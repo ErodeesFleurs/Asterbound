@@ -84,29 +84,20 @@ MainInterfaceConfig::load_from_assets(GuiContext& context) {
     }
 
     {
-        auto json = (*assets)->json("/interface.config:itemCountRightAnchor");
-        if (!json)
-            return std::unexpected(std::move(json.error()));
-        auto value = json->as<Vec2I>();
+        auto value = (*assets)->json_as<Vec2I>("/interface.config:itemCountRightAnchor");
         if (!value)
             return std::unexpected(std::move(value.error()));
         config->itemCountRightAnchor = std::move(*value);
     }
     {
-        auto json = (*assets)->json("/interface.config:inventoryItemMouseOffset");
-        if (!json)
-            return std::unexpected(std::move(json.error()));
-        auto value = json->as<Vec2I>();
+        auto value = (*assets)->json_as<Vec2I>("/interface.config:inventoryItemMouseOffset");
         if (!value)
             return std::unexpected(std::move(value.error()));
         config->inventoryItemMouseOffset = std::move(*value);
     }
 
     {
-        auto json = (*assets)->json("/interface.config:renderVirtualCursor");
-        if (!json)
-            return std::unexpected(std::move(json.error()));
-        auto value = json->as<bool>();
+        auto value = (*assets)->json_as<bool>("/interface.config:renderVirtualCursor");
         if (!value)
             return std::unexpected(std::move(value.error()));
         config->renderVirtualCursor = std::move(*value);
@@ -119,10 +110,7 @@ MainInterfaceConfig::load_from_assets(GuiContext& context) {
     }
 
     {
-        auto json = (*assets)->json("/interface.config:debugOffset");
-        if (!json)
-            return std::unexpected(std::move(json.error()));
-        auto value = json->as<Vec2I>();
+        auto value = (*assets)->json_as<Vec2I>("/interface.config:debugOffset");
         if (!value)
             return std::unexpected(std::move(value.error()));
         config->debugOffset = std::move(*value);
@@ -137,37 +125,25 @@ MainInterfaceConfig::load_from_assets(GuiContext& context) {
         config->debugTextStyle = std::move(*value);
     }
     {
-        auto json = (*assets)->json("/interface.config:debugSpatialClearTime");
-        if (!json)
-            return std::unexpected(std::move(json.error()));
-        auto value = json->as<float>();
+        auto value = (*assets)->json_as<float>("/interface.config:debugSpatialClearTime");
         if (!value)
             return std::unexpected(std::move(value.error()));
         config->debugSpatialClearTime = std::move(*value);
     }
     {
-        auto json = (*assets)->json("/interface.config:debugMapClearTime");
-        if (!json)
-            return std::unexpected(std::move(json.error()));
-        auto value = json->as<float>();
+        auto value = (*assets)->json_as<float>("/interface.config:debugMapClearTime");
         if (!value)
             return std::unexpected(std::move(value.error()));
         config->debugMapClearTime = std::move(*value);
     }
     {
-        auto json = (*assets)->json("/interface.config:debugBackgroundColor");
-        if (!json)
-            return std::unexpected(std::move(json.error()));
-        auto value = json->as<Color>();
+        auto value = (*assets)->json_as<Color>("/interface.config:debugBackgroundColor");
         if (!value)
             return std::unexpected(std::move(value.error()));
         config->debugBackgroundColor = std::move(*value);
     }
     {
-        auto json = (*assets)->json("/interface.config:debugBackgroundPad");
-        if (!json)
-            return std::unexpected(std::move(json.error()));
-        auto value = json->as<std::uint64_t>();
+        auto value = (*assets)->json_as<std::uint64_t>("/interface.config:debugBackgroundPad");
         if (!value)
             return std::unexpected(std::move(value.error()));
         config->debugBackgroundPad = std::move(*value);
@@ -187,8 +163,7 @@ MainInterfaceConfig::load_from_assets(GuiContext& context) {
             auto commands = json_decode<StringList>(pair.second);
             if (!commands)
                 return std::unexpected(std::move(commands.error()));
-            auto added = config->macroCommands.add(pair.first, std::move(*commands));
-            if (!added)
+            if (auto added = config->macroCommands.add(pair.first, std::move(*commands)); !added)
                 return std::unexpected(std::move(added.error()));
         }
     }

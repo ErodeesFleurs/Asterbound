@@ -100,8 +100,7 @@ std::expected<std::size_t, StarException> IODevice::read_absolute(StreamOffset r
     auto stored = pos();
     if (!stored)
         return std::unexpected(std::move(stored.error()));
-    auto moved = seek(readPosition);
-    if (!moved)
+    if (auto moved = seek(readPosition); !moved)
         return std::unexpected(std::move(moved.error()));
     auto count = read(data);
     auto restored = seek(*stored);
@@ -117,8 +116,7 @@ std::expected<std::size_t, StarException> IODevice::write_absolute(StreamOffset 
     auto stored = pos();
     if (!stored)
         return std::unexpected(std::move(stored.error()));
-    auto moved = seek(writePosition);
-    if (!moved)
+    if (auto moved = seek(writePosition); !moved)
         return std::unexpected(std::move(moved.error()));
     auto count = write(data);
     auto restored = seek(*stored);
@@ -162,8 +160,7 @@ std::expected<ByteArray, StarException> IODevice::read_bytes(std::size_t size) {
     ByteArray bytes;
     bytes.resize(size);
     if (size) {
-        auto result = read_full(bytes);
-        if (!result)
+        if (auto result = read_full(bytes); !result)
             return std::unexpected(std::move(result.error()));
     }
     return bytes;
@@ -178,8 +175,7 @@ std::expected<ByteArray, StarException> IODevice::read_bytes_absolute(StreamOffs
     ByteArray bytes;
     bytes.resize(size);
     if (size) {
-        auto result = read_full_absolute(position, bytes);
-        if (!result)
+        if (auto result = read_full_absolute(position, bytes); !result)
             return std::unexpected(std::move(result.error()));
     }
     return bytes;

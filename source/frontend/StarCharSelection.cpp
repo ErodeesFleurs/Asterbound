@@ -214,7 +214,7 @@ std::expected<void, StarException> CharSelectionPane::init_() {
     if (!config)
         return std::unexpected(std::move(config.error()));
     if (auto built = guiReader.construct(*config, *this); !built)
-        return std::unexpected(std::move(built.error()));
+        return built;
     for (std::size_t i = 0; i < plates_.size(); ++i) {
         auto plate = require_child<LargeCharPlateWidget>(Star::format("charSelector{}", i + 1));
         if (!plate)
@@ -246,7 +246,7 @@ std::expected<bool, StarException> CharSelectionPane::send_event(InputEvent cons
 
 std::expected<void, StarException> CharSelectionPane::show() {
     if (auto result = Pane::show(); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     downScroll_ = 0;
     auto search = require_child<TextBoxWidget>("searchCharacter");
     if (!search)
@@ -495,7 +495,7 @@ std::expected<void, StarException> CharSelectionPane::refresh_plates_() {
     if (!up)
         return std::unexpected(std::move(up.error()));
     if (auto result = (*up)->set_visibility(downScroll_ > 0); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     auto down = require_child("playerDownButton");
     if (!down)
         return std::unexpected(std::move(down.error()));

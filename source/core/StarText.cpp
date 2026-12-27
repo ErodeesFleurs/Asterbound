@@ -26,8 +26,7 @@ std::expected<TextStyle, StarException> TextStyle::create(Json const& config) {
             return std::unexpected(std::move(font.error()));
         result.font = std::move(*font);
     } else {
-        auto loaded = result.load_json(config);
-        if (!loaded)
+        if (auto loaded = result.load_json(config); !loaded)
             return std::unexpected(std::move(loaded.error()));
     }
     return result;
@@ -39,19 +38,19 @@ std::expected<void, StarException> TextStyle::load_json(Json const& config) {
     float spacing;
     std::optional<Color> nextColor, nextShadow;
     std::uint64_t size;
-    auto style = read_fields(config, defaulted("lineSpacing", spacing, lineSpacing),
-                             optional("color", nextColor), optional("shadow", nextShadow),
-                             defaulted("fontSize", size, fontSize));
-    if (!style)
+    if (auto style = read_fields(config, defaulted("lineSpacing", spacing, lineSpacing),
+                                 optional("color", nextColor), optional("shadow", nextShadow),
+                                 defaulted("fontSize", size, fontSize));
+        !style)
         return style;
     if (!std::in_range<unsigned>(size))
         return std::unexpected(StarException("fontSize out of range"));
 
     std::optional<String> nextFont, nextDirectives, nextBackDirectives;
-    auto text =
-        read_fields(config, optional("font", nextFont), optional("directives", nextDirectives),
-                    optional("backDirectives", nextBackDirectives));
-    if (!text)
+    if (auto text =
+            read_fields(config, optional("font", nextFont), optional("directives", nextDirectives),
+                        optional("backDirectives", nextBackDirectives));
+        !text)
         return text;
     lineSpacing = spacing;
     fontSize = static_cast<unsigned>(size);
@@ -118,7 +117,7 @@ std::expected<std::size_t, StarException> visible_length(String const& input) {
     }
     auto tail = StringView(text).size();
     if (!tail)
-        return std::unexpected(std::move(tail.error()));
+        return tail;
     return count + *tail;
 }
 

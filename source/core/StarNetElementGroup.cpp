@@ -30,11 +30,20 @@ std::expected<void, StarException> NetElementGroup::add_net_element(NetElement& 
 
     bind_net_child(element, version_);
     if (interpolationEnabled_ && propagateInterpolation) {
-        auto result = element.enable_net_interpolation(extrapolationHint_);
-        if (!result)
-            return std::unexpected(std::move(result.error()));
+        if (auto result = element.enable_net_interpolation(extrapolationHint_); !result)
+            return result;
     }
     elements_.emplace_back(std::ref(element), propagateInterpolation);
+    return {};
+}
+
+std::expected<void, StarException> NetElementGroup::add_net_elements(
+    std::initializer_list<std::reference_wrapper<NetElement>> elements,
+    bool propagateInterpolation) {
+    for (NetElement& element : elements) {
+        if (auto added = add_net_element(element, propagateInterpolation); !added)
+            return added;
+    }
     return {};
 }
 
@@ -62,9 +71,8 @@ std::expected<void, StarException> NetElementGroup::net_load(DataStream& ds,
         return {};
     for (auto& p : elements_) {
         if (p.first.get().check_with_rules(rules)) {
-            auto result = p.first.get().net_load(ds, rules);
-            if (!result)
-                return std::unexpected(std::move(result.error()));
+            if (auto result = p.first.get().net_load(ds, rules); !result)
+                return result;
         }
     }
     return {};
@@ -76,9 +84,8 @@ NetElementGroup::enable_net_interpolation(float extrapolationHint) {
     extrapolationHint_ = extrapolationHint;
     for (auto& p : elements_) {
         if (p.second) {
-            auto result = p.first.get().enable_net_interpolation(extrapolationHint);
-            if (!result)
-                return std::unexpected(std::move(result.error()));
+            if (auto result = p.first.get().enable_net_interpolation(extrapolationHint); !result)
+                return result;
         }
     }
     return {};
@@ -89,9 +96,8 @@ std::expected<void, StarException> NetElementGroup::disable_net_interpolation() 
     extrapolationHint_ = 0;
     for (auto& p : elements_) {
         if (p.second) {
-            auto result = p.first.get().disable_net_interpolation();
-            if (!result)
-                return std::unexpected(std::move(result.error()));
+            if (auto result = p.first.get().disable_net_interpolation(); !result)
+                return result;
         }
     }
     return {};
@@ -100,9 +106,8 @@ std::expected<void, StarException> NetElementGroup::disable_net_interpolation() 
 std::expected<void, StarException> NetElementGroup::tick_net_interpolation(float dt) {
     if (interpolationEnabled_) {
         for (auto& p : elements_) {
-            auto result = p.first.get().tick_net_interpolation(dt);
-            if (!result)
-                return std::unexpected(std::move(result.error()));
+            if (auto result = p.first.get().tick_net_interpolation(dt); !result)
+                return result;
         }
     }
     return {};
@@ -151,8 +156,7 @@ NetElementGroup::write_net_delta(DataStream& ds, std::uint64_t fromVersion,
         }
     }
     if (deltaWritten) {
-        auto result = ds.write_vlq_u(0);
-        if (!result)
+        if (auto result = ds.write_vlq_u(0); !result)
             return std::unexpected(std::move(result.error()));
     }
     return deltaWritten;
@@ -178,14 +182,13 @@ std::expected<void, StarException> NetElementGroup::read_net_delta(DataStream& d
             continue;
         if (readIndex == 0 || readIndex - 1 > i) {
             if (interpolationEnabled_) {
-                auto result = element.first.get().blank_net_delta(interpolationTime);
-                if (!result)
-                    return std::unexpected(std::move(result.error()));
+                if (auto result = element.first.get().blank_net_delta(interpolationTime); !result)
+                    return result;
             }
         } else if (readIndex - 1 == i) {
-            auto result = element.first.get().read_net_delta(ds, interpolationTime, rules);
-            if (!result)
-                return std::unexpected(std::move(result.error()));
+            if (auto result = element.first.get().read_net_delta(ds, interpolationTime, rules);
+                !result)
+                return result;
             auto next = ds.read_vlq_u();
             if (!next)
                 return std::unexpected(std::move(next.error()));
@@ -205,9 +208,8 @@ std::expected<void, StarException> NetElementGroup::read_net_delta(DataStream& d
 std::expected<void, StarException> NetElementGroup::blank_net_delta(float interpolationTime) {
     if (interpolationEnabled_) {
         for (auto& p : elements_) {
-            auto result = p.first.get().blank_net_delta(interpolationTime);
-            if (!result)
-                return std::unexpected(std::move(result.error()));
+            if (auto result = p.first.get().blank_net_delta(interpolationTime); !result)
+                return result;
         }
     }
     return {};

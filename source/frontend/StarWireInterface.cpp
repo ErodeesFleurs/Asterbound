@@ -200,8 +200,7 @@ first_wire_at(WorldClient const& world, Vec2I const& position,
         }
         return {};
     };
-    auto scanned = world.for_each_entity_at_tile(position, consider);
-    if (!scanned)
+    if (auto scanned = world.for_each_entity_at_tile(position, consider); !scanned)
         return std::unexpected(std::move(scanned.error()));
     return found;
 }
@@ -220,16 +219,14 @@ WirePane::create(GuiContext& guiContext, std::shared_ptr<WorldClient> worldClien
                  std::shared_ptr<Player> player, std::shared_ptr<WorldPainter> worldPainter) {
     auto pane = std::shared_ptr<WirePane>(new WirePane(guiContext, std::move(worldClient),
                                                        std::move(player), std::move(worldPainter)));
-    auto initialized = pane->initialize_();
-    if (!initialized)
+    if (auto initialized = pane->initialize_(); !initialized)
         return std::unexpected(std::move(initialized.error()));
     return pane;
 }
 
 std::expected<void, StarException> WirePane::initialize_() {
-    auto base = initialize_pane();
-    if (!base)
-        return std::unexpected(std::move(base.error()));
+    if (auto base = initialize_pane(); !base)
+        return base;
     auto assets = context().root().assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
@@ -237,9 +234,8 @@ std::expected<void, StarException> WirePane::initialize_() {
     if (!gui)
         return std::unexpected(std::move(gui.error()));
     GuiReader reader(context());
-    auto constructed = reader.construct(*gui, *this);
-    if (!constructed)
-        return std::unexpected(std::move(constructed.error()));
+    if (auto constructed = reader.construct(*gui, *this); !constructed)
+        return constructed;
     nodeSize_ = Vec2F(1.8f, 1.8f);
     auto config = (*assets)->json("/player.config:wireConfig");
     if (!config)
@@ -298,9 +294,8 @@ std::expected<void, StarException> WirePane::initialize_() {
             return std::unexpected(std::move(value.error()));
         secondStripeThickness_ = *value;
     }
-    auto titled = set_title({}, "", "Wire you looking at me like that?");
-    if (!titled)
-        return std::unexpected(std::move(titled.error()));
+    if (auto titled = set_title({}, "", "Wire you looking at me like that?"); !titled)
+        return titled;
     disable_scissoring();
     mark_as_container();
     return {};
@@ -344,7 +339,7 @@ std::expected<void, StarException> WirePane::render_wire_(Vec2F from, Vec2F to, 
     auto rangeRand = [&](float dev, float min, float max) -> std::expected<float, StarException> {
         auto value = context().root().presentation_random().normal_float(dev, max);
         if (!value)
-            return std::unexpected(std::move(value.error()));
+            return value;
         return clamp<float>(*value, min, max);
     };
 
@@ -366,21 +361,20 @@ std::expected<void, StarException> WirePane::render_wire_(Vec2F from, Vec2F to, 
     Color secondStripe = innerStripe;
 
     {
-        auto drawn = context().draw_line(from, to, baseColor.to_rgba(), lineThickness);
-        if (!drawn)
-            return std::unexpected(std::move(drawn.error()));
+        if (auto drawn = context().draw_line(from, to, baseColor.to_rgba(), lineThickness); !drawn)
+            return drawn;
     }
     {
-        auto drawn = context().draw_line(from, to, firstStripe.to_rgba(),
-                                         lineThickness * firstStripeThickness_);
-        if (!drawn)
-            return std::unexpected(std::move(drawn.error()));
+        if (auto drawn = context().draw_line(from, to, firstStripe.to_rgba(),
+                                             lineThickness * firstStripeThickness_);
+            !drawn)
+            return drawn;
     }
     {
-        auto drawn = context().draw_line(from, to, secondStripe.to_rgba(),
-                                         lineThickness * secondStripeThickness_);
-        if (!drawn)
-            return std::unexpected(std::move(drawn.error()));
+        if (auto drawn = context().draw_line(from, to, secondStripe.to_rgba(),
+                                             lineThickness * secondStripeThickness_);
+            !drawn)
+            return drawn;
     }
     return {};
 }
@@ -412,14 +406,14 @@ std::expected<void, StarException> WirePane::render_impl() {
                 auto size = context().texture_size(*icon);
                 if (!size)
                     return std::unexpected(std::move(size.error()));
-                auto drawn =
-                    context().draw_quad(*icon,
-                                        camera.world_to_screen(
-                                            center_of_tile(position) -
-                                            ((Vec2F(*size) / TILE_PIXELS) / 2.0f)),
-                                        camera.pixel_ratio(), Color::PALETTE_WHITE.to_rgba());
-                if (!drawn)
-                    return std::unexpected(std::move(drawn.error()));
+                if (auto drawn =
+                        context().draw_quad(*icon,
+                                            camera.world_to_screen(
+                                                center_of_tile(position) -
+                                                ((Vec2F(*size) / TILE_PIXELS) / 2.0f)),
+                                            camera.pixel_ratio(), Color::PALETTE_WHITE.to_rgba());
+                    !drawn)
+                    return drawn;
             }
         }
     }
@@ -488,10 +482,10 @@ std::expected<void, StarException> WirePane::render_impl() {
                         } else
                             wire = badWire;
                     }
-                    auto drawn =
-                        render_wire_(center_of_tile(position), center_of_tile(otherPosition), wire);
-                    if (!drawn)
-                        return std::unexpected(std::move(drawn.error()));
+                    if (auto drawn = render_wire_(center_of_tile(position),
+                                                  center_of_tile(otherPosition), wire);
+                        !drawn)
+                        return drawn;
                 }
             }
         }

@@ -143,17 +143,17 @@ WorldClient::WorldPresentation::WorldPresentation(Root& root)
 
 std::expected<void, StarException>
 WorldClient::WorldPresentation::configure_timers(Json const& config) {
-    auto result3 = config.get<float>("worldDimTime");
-    if (!result3)
-        return std::unexpected(std::move(result3.error()));
-    worldDimTimer = GameTimer((std::move(*result3)));
+    auto dimTime = config.get<float>("worldDimTime");
+    if (!dimTime)
+        return std::unexpected(std::move(dimTime.error()));
+    worldDimTimer = GameTimer((std::move(*dimTime)));
     worldDimTimer.set_done();
     worldDimLevel = 0.0f;
 
-    auto result4 = config.get<float>("parallaxFadeTime");
-    if (!result4)
-        return std::unexpected(std::move(result4.error()));
-    parallaxFadeTimer = GameTimer((std::move(*result4)));
+    auto fadeTime = config.get<float>("parallaxFadeTime");
+    if (!fadeTime)
+        return std::unexpected(std::move(fadeTime.error()));
+    parallaxFadeTimer = GameTimer((std::move(*fadeTime)));
     parallaxFadeTimer.set_done();
     return {};
 }
@@ -161,81 +161,69 @@ WorldClient::WorldPresentation::configure_timers(Json const& config) {
 std::expected<void, StarException>
 WorldClient::WorldPresentation::configure_effects(Root& root, Assets const& assets,
                                                   Json const& config) {
-    auto result8 = config.get<JsonObject>("blockDamageParticle");
-    if (!result8)
-        return std::unexpected(std::move(result8.error()));
-    auto result9 = Particle::create(root, (std::move(*result8)));
-    if (!result9)
-        return std::unexpected(std::move(result9.error()));
-    blockDamageParticle = (std::move(*result9));
-    auto result10 = config.get<JsonObject>("blockDamageParticleVariance");
-    if (!result10)
-        return std::unexpected(std::move(result10.error()));
-    auto result11 = Particle::create(root, (std::move(*result10)));
-    if (!result11)
-        return std::unexpected(std::move(result11.error()));
-    blockDamageParticleVariance = (std::move(*result11));
-    auto result12 = config.get<float>("blockDamageParticleProbability");
-    if (!result12)
-        return std::unexpected(std::move(result12.error()));
-    blockDamageParticleProbability = (std::move(*result12));
+    auto damageConfig = config.get<JsonObject>("blockDamageParticle");
+    if (!damageConfig)
+        return std::unexpected(std::move(damageConfig.error()));
+    auto damageParticle = Particle::create(root, (std::move(*damageConfig)));
+    if (!damageParticle)
+        return std::unexpected(std::move(damageParticle.error()));
+    blockDamageParticle = (std::move(*damageParticle));
+    auto damageVarianceConfig = config.get<JsonObject>("blockDamageParticleVariance");
+    if (!damageVarianceConfig)
+        return std::unexpected(std::move(damageVarianceConfig.error()));
+    auto damageVariance = Particle::create(root, (std::move(*damageVarianceConfig)));
+    if (!damageVariance)
+        return std::unexpected(std::move(damageVariance.error()));
+    blockDamageParticleVariance = (std::move(*damageVariance));
+    auto damageProbability = config.get<float>("blockDamageParticleProbability");
+    if (!damageProbability)
+        return std::unexpected(std::move(damageProbability.error()));
+    blockDamageParticleProbability = (std::move(*damageProbability));
 
-    auto result13 = config.get<JsonObject>("blockDingParticle");
-    if (!result13)
-        return std::unexpected(std::move(result13.error()));
-    auto result14 = Particle::create(root, (std::move(*result13)));
-    if (!result14)
-        return std::unexpected(std::move(result14.error()));
-    blockDingParticle = (std::move(*result14));
-    auto result15 = config.get<JsonObject>("blockDingParticleVariance");
-    if (!result15)
-        return std::unexpected(std::move(result15.error()));
-    auto result16 = Particle::create(root, (std::move(*result15)));
-    if (!result16)
-        return std::unexpected(std::move(result16.error()));
-    blockDingParticleVariance = (std::move(*result16));
-    auto result17 = config.get<float>("blockDingParticleProbability");
-    if (!result17)
-        return std::unexpected(std::move(result17.error()));
-    blockDingParticleProbability = (std::move(*result17));
+    auto dingConfig = config.get<JsonObject>("blockDingParticle");
+    if (!dingConfig)
+        return std::unexpected(std::move(dingConfig.error()));
+    auto dingParticle = Particle::create(root, (std::move(*dingConfig)));
+    if (!dingParticle)
+        return std::unexpected(std::move(dingParticle.error()));
+    blockDingParticle = (std::move(*dingParticle));
+    auto dingVarianceConfig = config.get<JsonObject>("blockDingParticleVariance");
+    if (!dingVarianceConfig)
+        return std::unexpected(std::move(dingVarianceConfig.error()));
+    auto dingVariance = Particle::create(root, (std::move(*dingVarianceConfig)));
+    if (!dingVariance)
+        return std::unexpected(std::move(dingVariance.error()));
+    blockDingParticleVariance = (std::move(*dingVariance));
+    auto dingProbability = config.get<float>("blockDingParticleProbability");
+    if (!dingProbability)
+        return std::unexpected(std::move(dingProbability.error()));
+    blockDingParticleProbability = (std::move(*dingProbability));
 
     auto batchDuration = config.get<float>("damageNotificationBatchDuration");
     if (!batchDuration)
         return std::unexpected(std::move(batchDuration.error()));
     damageNotificationBatchDuration = std::chrono::duration<float>(*batchDuration);
 
-    auto result19 = assets.json("/interface.config:ambientTrackFadeInTime");
-    if (!result19)
-        return std::unexpected(std::move(result19.error()));
-    auto result20 = (std::move(*result19)).as<float>();
-    if (!result20)
-        return std::unexpected(std::move(result20.error()));
-    ambientSounds_.set_track_fade_in_time(*result20);
-    auto result21 = assets.json("/interface.config:ambientTrackSwitchGrace");
-    if (!result21)
-        return std::unexpected(std::move(result21.error()));
-    auto result22 = (std::move(*result21)).as<float>();
-    if (!result22)
-        return std::unexpected(std::move(result22.error()));
-    ambientSounds_.set_track_switch_grace(*result22);
+    auto ambientFadeIn = assets.json_as<float>("/interface.config:ambientTrackFadeInTime");
+    if (!ambientFadeIn)
+        return std::unexpected(std::move(ambientFadeIn.error()));
+    ambientSounds_.set_track_fade_in_time(*ambientFadeIn);
+    auto ambientSwitchGrace = assets.json_as<float>("/interface.config:ambientTrackSwitchGrace");
+    if (!ambientSwitchGrace)
+        return std::unexpected(std::move(ambientSwitchGrace.error()));
+    ambientSounds_.set_track_switch_grace(*ambientSwitchGrace);
 
-    auto result23 = assets.json("/interface.config:musicTrackSwitchGrace");
-    if (!result23)
-        return std::unexpected(std::move(result23.error()));
-    auto result24 = (std::move(*result23)).as<float>();
-    if (!result24)
-        return std::unexpected(std::move(result24.error()));
-    musicTrack_.set_track_switch_grace(*result24);
-    auto result25 = assets.json("/interface.config:musicTrackFadeInTime");
-    if (!result25)
-        return std::unexpected(std::move(result25.error()));
-    auto result26 = (std::move(*result25)).as<float>();
-    if (!result26)
-        return std::unexpected(std::move(result26.error()));
-    musicTrack_.set_track_fade_in_time(*result26);
-    altMusicTrack_.set_track_fade_in_time(*result26);
+    auto musicSwitchGrace = assets.json_as<float>("/interface.config:musicTrackSwitchGrace");
+    if (!musicSwitchGrace)
+        return std::unexpected(std::move(musicSwitchGrace.error()));
+    musicTrack_.set_track_switch_grace(*musicSwitchGrace);
+    auto musicFadeIn = assets.json_as<float>("/interface.config:musicTrackFadeInTime");
+    if (!musicFadeIn)
+        return std::unexpected(std::move(musicFadeIn.error()));
+    musicTrack_.set_track_fade_in_time(*musicFadeIn);
+    altMusicTrack_.set_track_fade_in_time(*musicFadeIn);
     // Alternate tracks historically use the fade-in interval as their switch grace.
-    altMusicTrack_.set_track_switch_grace(*result26);
+    altMusicTrack_.set_track_switch_grace(*musicFadeIn);
     return {};
 }
 
@@ -932,10 +920,10 @@ std::expected<void, StarException> WorldClient::WorldPresentation::update_audio(
     }
 
     if (scene.sky && scene.sky->in_space()) {
-        auto result182 = scene.sky->pull_sounds();
-        if (!result182)
-            return std::unexpected(std::move(result182.error()));
-        samples.append_range((std::move(*result182)));
+        auto skySounds = scene.sky->pull_sounds();
+        if (!skySounds)
+            return std::unexpected(std::move(skySounds.error()));
+        samples.append_range((std::move(*skySounds)));
 
         if (spaceSound_ && spaceSound_->finished()) {
             spaceSound_.reset();
@@ -1109,9 +1097,8 @@ std::expected<void, StarException> WorldClient::WorldPresentation::update_weathe
             auto overlay = createOverlay();
             if (!overlay)
                 return std::unexpected(std::move(overlay.error()));
-            auto faded = (*overlay)->fade_to_sky_color(scene.sky->main_sky_color());
-            if (!faded)
-                return std::unexpected(std::move(faded.error()));
+            if (auto faded = (*overlay)->fade_to_sky_color(scene.sky->main_sky_color()); !faded)
+                return faded;
             pending.overlay = std::move(*overlay);
         }
         pending.asset.emplace(path);
@@ -1336,21 +1323,21 @@ WorldClient::render(WorldRenderData& renderData, unsigned bufferTiles,
 
     EntityId playerAimInteractive = NULL_ENTITY_ID;
     {
-        auto result59 = this->root().configuration();
-        if (!result59)
-            return std::unexpected(std::move(result59.error()));
-        auto result60 = (std::move(*result59))->get("interactiveHighlight");
-        if (!result60)
-            return std::unexpected(std::move(result60.error()));
-        auto result61 = (std::move(*result60)).as<bool>();
-        if (!result61)
-            return std::unexpected(std::move(result61.error()));
-        if ((std::move(*result61))) {
+        auto configuration = this->root().configuration();
+        if (!configuration)
+            return std::unexpected(std::move(configuration.error()));
+        auto highlightSetting = (std::move(*configuration))->get("interactiveHighlight");
+        if (!highlightSetting)
+            return std::unexpected(std::move(highlightSetting.error()));
+        auto highlightEnabled = (std::move(*highlightSetting)).as<bool>();
+        if (!highlightEnabled)
+            return std::unexpected(std::move(highlightEnabled.error()));
+        if ((std::move(*highlightEnabled))) {
             {
-                auto result62 = mainPlayer_->best_interaction_entity(false);
-                if (!result62)
-                    return std::unexpected(std::move(result62.error()));
-                if (auto entity = (std::move(*result62))) {
+                auto interactionTarget = mainPlayer_->best_interaction_entity(false);
+                if (!interactionTarget)
+                    return std::unexpected(std::move(interactionTarget.error()));
+                if (auto entity = (std::move(*interactionTarget))) {
                     playerAimInteractive = entity->entity_id();
                 }
             }
@@ -1369,196 +1356,209 @@ WorldClient::render(WorldRenderData& renderData, unsigned bufferTiles,
         return {};
     };
     std::size_t drawableIndex = 0;
-    auto result72 = worldState_.entities->for_each_checked(
-        [&, &self = *this](EntityHandle handle, std::shared_ptr<Entity> const& entity)
-            -> std::expected<void, StarException> {
-            auto sample = WorldPresentation::visible_sample(renderData.geometry,
-                                                            self.worldState_.entities->registry(),
-                                                            handle, *entity, presentation);
-            if (!sample)
-                return {};
-
-            if (drawableIndex == renderData.entityDrawables.size())
-                renderData.entityDrawables.push_back({});
-            auto& ed = renderData.entityDrawables[drawableIndex++];
-            auto const type = entity->entity_type();
-            ed.castsWaterSpriteShadow = type == EntityType::Player || type == EntityType::Npc ||
-                                        type == EntityType::Monster || type == EntityType::Plant ||
-                                        type == EntityType::PlantDrop;
-            ClientRenderCallback renderCallback(tileDrawer, sample->context,
-                                                self.presentation_.timestep, sample->offset);
-            renderCallback.drawableTarget = ed.layers;
-
-            AssetRenderScope rendering(entity_render_context(*entity));
-            auto& logger = self.services().logger;
-            auto const& faults = sample->faults;
-            auto const revision = entity->equipment_revision();
-            // Drawables are written in place; previews and bars are still local.
-            auto discard = [&] {
-                ed.layers.prepare_frame();
-                ed.castsWaterSpriteShadow = false;
-            };
-            auto markerOnly = [&]() -> std::expected<void, StarException> {
-                // Return directly, never reapply the failing directive to the marker.
-                if (faults && faults->marker.blocked(logger, revision))
+    if (auto processed = worldState_.entities->for_each_checked(
+            [&, &self = *this](EntityHandle handle, std::shared_ptr<Entity> const& entity)
+                -> std::expected<void, StarException> {
+                auto sample =
+                    WorldPresentation::visible_sample(renderData.geometry,
+                                                      self.worldState_.entities->registry(), handle,
+                                                      *entity, presentation);
+                if (!sample)
                     return {};
 
-                String image = "/rendering/sprites/error.png";
-                if (auto toolUser = as<ToolUserEntity>(entity)) {
-                    auto direction = enum_name<DIRECTION_NAMES>(toolUser->facing_direction());
-                    if (!direction)
-                        return std::unexpected(with_entity_context(std::move(direction.error()),
+                if (drawableIndex == renderData.entityDrawables.size())
+                    renderData.entityDrawables.push_back({});
+                auto& ed = renderData.entityDrawables[drawableIndex++];
+                auto const type = entity->entity_type();
+                ed.castsWaterSpriteShadow = type == EntityType::Player || type == EntityType::Npc ||
+                                            type == EntityType::Monster ||
+                                            type == EntityType::Plant ||
+                                            type == EntityType::PlantDrop;
+                ClientRenderCallback renderCallback(tileDrawer, sample->context,
+                                                    self.presentation_.timestep, sample->offset);
+                renderCallback.drawableTarget = ed.layers;
+
+                AssetRenderScope rendering(entity_render_context(*entity));
+                auto& logger = self.services().logger;
+                auto const& faults = sample->faults;
+                auto const revision = entity->equipment_revision();
+                // Drawables are written in place; previews and bars are still local.
+                auto discard = [&] {
+                    ed.layers.prepare_frame();
+                    ed.castsWaterSpriteShadow = false;
+                };
+                auto markerOnly = [&]() -> std::expected<void, StarException> {
+                    // Return directly, never reapply the failing directive to the marker.
+                    if (faults && faults->marker.blocked(logger, revision))
+                        return {};
+
+                    String image = "/rendering/sprites/error.png";
+                    if (auto toolUser = as<ToolUserEntity>(entity)) {
+                        auto direction = enum_name<DIRECTION_NAMES>(toolUser->facing_direction());
+                        if (!direction)
+                            return std::unexpected(with_entity_context(std::move(direction.error()),
+                                                                       *entity, "renderFallback"));
+                        image = Star::format("/rendering/sprites/error_{}.png", *direction);
+                    }
+                    auto wave = std::sin(self.worldState_.elapsed() * std::numbers::pi * 2.0);
+                    auto color = Color::rgb_f(0.8f + static_cast<float>(wave) * 0.2f, 0.0f, 0.0f);
+                    if (auto loaded = acquireMetadata(); !loaded)
+                        return std::unexpected(with_entity_context(std::move(loaded.error()),
                                                                    *entity, "renderFallback"));
-                    image = Star::format("/rendering/sprites/error_{}.png", *direction);
-                }
-                auto wave = std::sin(self.worldState_.elapsed() * std::numbers::pi * 2.0);
-                auto color = Color::rgb_f(0.8f + static_cast<float>(wave) * 0.2f, 0.0f, 0.0f);
-                if (auto loaded = acquireMetadata(); !loaded)
-                    return std::unexpected(with_entity_context(std::move(loaded.error()), *entity,
-                                                               "renderFallback"));
-                auto marker = Drawable::make_image(*imageMetadata, image, 1.0f / TILE_PIXELS, true,
-                                                   entity->position(), color);
-                if (!marker) {
-                    bool const skip = recoverable_content_error(marker.error());
-                    auto error = with_entity_context(std::move(marker.error()), *entity,
-                                                     "renderFallback");
+                    auto marker = Drawable::make_image(*imageMetadata, image, 1.0f / TILE_PIXELS,
+                                                       true, entity->position(), color);
+                    if (!marker) {
+                        bool const skip = recoverable_content_error(marker.error());
+                        auto error = with_entity_context(std::move(marker.error()), *entity,
+                                                         "renderFallback");
+                        if (!skip)
+                            return std::unexpected(std::move(error));
+                        return sample->fail(self, handle, &VisualFaults::marker, revision, error);
+                    }
+                    if (faults)
+                        faults->marker.success();
+                    marker->fullbright = true;
+                    return renderCallback.add_drawable(std::move(*marker),
+                                                       RENDER_LAYER_MIDDLE_PARTICLE);
+                };
+                auto failed = [&](StarException failure, std::string_view stage,
+                                  FaultCircuit VisualFaults::* pass,
+                                  std::uint64_t version) -> std::expected<void, StarException> {
+                    discard();
+                    bool const skip =
+                        recoverable_content_error<NetworkedAnimatorException, MapException>(
+                            failure);
+                    auto error = with_entity_context(std::move(failure), *entity, stage);
                     if (!skip)
                         return std::unexpected(std::move(error));
-                    return sample->fail(self, handle, &VisualFaults::marker, revision, error);
-                }
-                if (faults)
-                    faults->marker.success();
-                marker->fullbright = true;
-                return renderCallback.add_drawable(std::move(*marker), RENDER_LAYER_MIDDLE_PARTICLE);
-            };
-            auto failed = [&](StarException failure, std::string_view stage,
-                              FaultCircuit VisualFaults::*pass, std::uint64_t version)
-                -> std::expected<void, StarException> {
-                discard();
-                bool const skip =
-                    recoverable_content_error<NetworkedAnimatorException, MapException>(failure);
-                auto error = with_entity_context(std::move(failure), *entity, stage);
-                if (!skip)
-                    return std::unexpected(std::move(error));
-                if (auto logged = sample->fail(self, handle, pass, version, error); !logged)
-                    return logged;
-                return markerOnly();
-            };
-            if (faults && faults->render.blocked(logger, revision)) {
-                discard();
-                return markerOnly();
-            }
-            if (auto rendered = entity->render(renderCallback); !rendered)
-                return failed(std::move(rendered.error()), "render", &VisualFaults::render,
-                              revision);
-            if (faults)
-                faults->render.success();
-
-            if (auto selected = select_directive(directives, entity->entity_id())) {
-                auto directiveRevision = [&] { return hash_of(revision, selected->get().hash()); };
-                if (faults && faults->directives.blocked(logger, directiveRevision())) {
+                    if (auto logged = sample->fail(self, handle, pass, version, error); !logged)
+                        return logged;
+                    return markerOnly();
+                };
+                if (faults && faults->render.blocked(logger, revision)) {
                     discard();
                     return markerOnly();
                 }
-                for (auto& layer : ed.layers) {
-                    for (auto& d : layer.second) {
-                        if (d.is_image()) {
-                            if (auto loaded = acquireMetadata(); !loaded)
-                                return std::unexpected(
-                                    with_entity_context(std::move(loaded.error()), *entity,
-                                                        "render"));
-                            auto result70 = d.image_part().add_directives(*imageMetadata,
-                                                                          selected->get(), true);
-                            if (!result70)
-                                return failed(std::move(result70.error()), "renderDirectives",
-                                              &VisualFaults::directives, directiveRevision());
+                if (auto rendered = entity->render(renderCallback); !rendered)
+                    return failed(std::move(rendered.error()), "render", &VisualFaults::render,
+                                  revision);
+                if (faults)
+                    faults->render.success();
+
+                if (auto selected = select_directive(directives, entity->entity_id())) {
+                    auto directiveRevision = [&] {
+                        return hash_of(revision, selected->get().hash());
+                    };
+                    if (faults && faults->directives.blocked(logger, directiveRevision())) {
+                        discard();
+                        return markerOnly();
+                    }
+                    for (auto& layer : ed.layers) {
+                        for (auto& d : layer.second) {
+                            if (d.is_image()) {
+                                if (auto loaded = acquireMetadata(); !loaded)
+                                    return std::unexpected(
+                                        with_entity_context(std::move(loaded.error()), *entity,
+                                                            "render"));
+                                auto applied = d.image_part().add_directives(*imageMetadata,
+                                                                             selected->get(), true);
+                                if (!applied)
+                                    return failed(std::move(applied.error()), "renderDirectives",
+                                                  &VisualFaults::directives, directiveRevision());
+                            }
                         }
                     }
                 }
-            }
-            if (faults)
-                faults->directives.success();
+                if (faults)
+                    faults->directives.success();
 
-            if (self.presentation_.interactiveHighlightMode ||
-                (!inspecting && entity->entity_id() == playerAimInteractive)) {
-                if (auto interactive = as<InteractiveEntity>(entity)) {
-                    if (interactive->is_interactive()) {
-                        ed.highlightEffect.type = EntityHighlightEffectType::Interactive;
-                        ed.highlightEffect.level = pulseLevel;
+                if (self.presentation_.interactiveHighlightMode ||
+                    (!inspecting && entity->entity_id() == playerAimInteractive)) {
+                    if (auto interactive = as<InteractiveEntity>(entity)) {
+                        if (interactive->is_interactive()) {
+                            ed.highlightEffect.type = EntityHighlightEffectType::Interactive;
+                            ed.highlightEffect.level = pulseLevel;
+                        }
                     }
-                }
-            } else if (inspecting) {
-                if (auto inspectable = as<InspectableEntity>(entity)) {
-                    auto const scanRevision = revision + self.mainPlayer_->equipment_revision();
-                    if (!faults || !faults->highlight.blocked(logger, scanRevision)) {
-                        auto effect = self.mainPlayer_->inspection_highlight(inspectable);
-                        if (!effect) {
-                            bool const skip = recoverable_content_error<MapException>(effect.error());
-                            auto error = with_entity_context(std::move(effect.error()), *entity,
-                                                             "inspectionHighlight");
-                            if (!skip)
-                                return std::unexpected(std::move(error));
-                            if (auto logged = sample->fail(self, handle, &VisualFaults::highlight,
-                                                           scanRevision, error);
-                                !logged)
-                                return logged;
-                        } else {
-                            if (faults)
-                                faults->highlight.success();
-                            ed.highlightEffect = std::move(*effect);
-                            ed.highlightEffect.level *= self.presentation_.inspectionFlickerMultiplier;
+                } else if (inspecting) {
+                    if (auto inspectable = as<InspectableEntity>(entity)) {
+                        auto const scanRevision = revision + self.mainPlayer_->equipment_revision();
+                        if (!faults || !faults->highlight.blocked(logger, scanRevision)) {
+                            auto effect = self.mainPlayer_->inspection_highlight(inspectable);
+                            if (!effect) {
+                                bool const skip =
+                                    recoverable_content_error<MapException>(effect.error());
+                                auto error = with_entity_context(std::move(effect.error()), *entity,
+                                                                 "inspectionHighlight");
+                                if (!skip)
+                                    return std::unexpected(std::move(error));
+                                if (auto logged =
+                                        sample->fail(self, handle, &VisualFaults::highlight,
+                                                     scanRevision, error);
+                                    !logged)
+                                    return logged;
+                            } else {
+                                if (faults)
+                                    faults->highlight.success();
+                                ed.highlightEffect = std::move(*effect);
+                                ed.highlightEffect.level *=
+                                    self.presentation_.inspectionFlickerMultiplier;
+                            }
                         }
                     }
                 }
-            }
 
-            self.presentation_.previewTiles.append_range(std::move(renderCallback.previewTiles));
-            renderData.overheadBars.append_range(std::move(renderCallback.overheadBars));
-            return {};
-        },
-        EntityMap::Capability::Drawables);
-    if (!result72)
-        return std::unexpected(std::move(result72.error()));
+                self.presentation_.previewTiles.append_range(
+                    std::move(renderCallback.previewTiles));
+                renderData.overheadBars.append_range(std::move(renderCallback.overheadBars));
+                return {};
+            },
+            EntityMap::Capability::Drawables);
+        !processed)
+        return processed;
     renderData.entityDrawables.resize(drawableIndex);
 
     auto workers = services().execution.workers();
     if (!workers)
         return std::unexpected(std::move(workers.error()));
-    auto copied =
-        worldState_.tiles
-            ->tile_each_to(workers->get(), renderData.tiles, tileRange,
-                           [](RenderTile& renderTile, Vec2I const&,
-                              ClientTile const& clientTile) -> std::expected<void, StarException> {
-                               renderTile.foreground = clientTile.foreground;
-                               renderTile.foregroundMod = clientTile.foregroundMod;
+    if (auto copied =
+            worldState_.tiles
+                ->tile_each_to(workers->get(), renderData.tiles, tileRange,
+                               [](RenderTile& renderTile, Vec2I const&,
+                                  ClientTile const& clientTile)
+                                   -> std::expected<void, StarException> {
+                                   renderTile.foreground = clientTile.foreground;
+                                   renderTile.foregroundMod = clientTile.foregroundMod;
 
-                               renderTile.background = clientTile.background;
-                               renderTile.backgroundMod = clientTile.backgroundMod;
+                                   renderTile.background = clientTile.background;
+                                   renderTile.backgroundMod = clientTile.backgroundMod;
 
-                               renderTile.foregroundHueShift = clientTile.foregroundHueShift;
-                               renderTile.foregroundModHueShift = clientTile.foregroundModHueShift;
-                               renderTile.foregroundColorVariant =
-                                   clientTile.foregroundColorVariant;
-                               renderTile.foregroundDamageType =
-                                   clientTile.foregroundDamage.damage_type();
-                               renderTile.foregroundDamageLevel = float_to_byte(
-                                   clientTile.foregroundDamage.damage_effect_percentage());
+                                   renderTile.foregroundHueShift = clientTile.foregroundHueShift;
+                                   renderTile.foregroundModHueShift =
+                                       clientTile.foregroundModHueShift;
+                                   renderTile.foregroundColorVariant =
+                                       clientTile.foregroundColorVariant;
+                                   renderTile.foregroundDamageType =
+                                       clientTile.foregroundDamage.damage_type();
+                                   renderTile.foregroundDamageLevel = float_to_byte(
+                                       clientTile.foregroundDamage.damage_effect_percentage());
 
-                               renderTile.backgroundHueShift = clientTile.backgroundHueShift;
-                               renderTile.backgroundModHueShift = clientTile.backgroundModHueShift;
-                               renderTile.backgroundColorVariant =
-                                   clientTile.backgroundColorVariant;
-                               renderTile.backgroundDamageType =
-                                   clientTile.backgroundDamage.damage_type();
-                               renderTile.backgroundDamageLevel = float_to_byte(
-                                   clientTile.backgroundDamage.damage_effect_percentage());
+                                   renderTile.backgroundHueShift = clientTile.backgroundHueShift;
+                                   renderTile.backgroundModHueShift =
+                                       clientTile.backgroundModHueShift;
+                                   renderTile.backgroundColorVariant =
+                                       clientTile.backgroundColorVariant;
+                                   renderTile.backgroundDamageType =
+                                       clientTile.backgroundDamage.damage_type();
+                                   renderTile.backgroundDamageLevel = float_to_byte(
+                                       clientTile.backgroundDamage.damage_effect_percentage());
 
-                               renderTile.liquidId = clientTile.liquid.liquid;
-                               renderTile.liquidLevel = float_to_byte(clientTile.liquid.level);
-                               return {};
-                           });
-    if (!copied)
-        return std::unexpected(std::move(copied.error()));
+                                   renderTile.liquidId = clientTile.liquid.liquid;
+                                   renderTile.liquidLevel = float_to_byte(clientTile.liquid.level);
+                                   return {};
+                               });
+        !copied)
+        return copied;
 
     for (auto&& pair : predictedTiles_) {
         Vec2I tileArrayPos(worldState_.geometry().pdiff(pair.first[0],
@@ -1649,11 +1649,11 @@ WorldClient::render(WorldRenderData& renderData, unsigned bufferTiles,
             WorldStructure::Overlay const& overlay) -> std::expected<Drawable, StarException> {
         if (auto loaded = acquireMetadata(); !loaded)
             return std::unexpected(std::move(loaded.error()));
-        auto result89 = Drawable::make_image(*imageMetadata, overlay.image, 1.0f / TILE_PIXELS,
-                                             false, overlay.min);
-        if (!result89)
-            return std::unexpected(std::move(result89.error()));
-        Drawable drawable = (std::move(*result89));
+        auto overlayImage = Drawable::make_image(*imageMetadata, overlay.image, 1.0f / TILE_PIXELS,
+                                                 false, overlay.min);
+        if (!overlayImage)
+            return overlayImage;
+        Drawable drawable = (std::move(*overlayImage));
         drawable.fullbright = overlay.fullbright;
         return drawable;
     };
@@ -1881,12 +1881,12 @@ std::expected<void, StarException> WorldClient::WorldPresentation::gather_tiles_
     auto workers = services.execution.workers();
     if (!workers)
         return std::unexpected(std::move(workers.error()));
-    auto gathered =
-        gather_client_lighting_tiles(gatherLighting.calculator, *scene.tiles, workers->get(),
-                                     resources->get<MaterialDatabase>().get(),
-                                     resources->get<LiquidsDatabase>().get(), environmentLight,
-                                     undergroundLevel);
-    if (!gathered)
+    if (auto gathered =
+            gather_client_lighting_tiles(gatherLighting.calculator, *scene.tiles, workers->get(),
+                                         resources->get<MaterialDatabase>().get(),
+                                         resources->get<LiquidsDatabase>().get(), environmentLight,
+                                         undergroundLevel);
+        !gathered)
         return gathered;
     log_lighting_time(services.logMap, "client_render_world_async_light_gather",
                       LightingClock::now() - start);

@@ -120,7 +120,7 @@ std::expected<Vec2F, StarException> active_hand_position(ToolUserEntity const& o
                                                          Vec2F const& offset) {
     auto handOffset = owner.hand_offset(hand, facing);
     if (!handOffset)
-        return std::unexpected(std::move(handOffset.error()));
+        return handOffset;
     return owner.arm_position(hand, facing, angle, offset + *handOffset);
 }
 }  // namespace
@@ -129,8 +129,7 @@ std::expected<std::shared_ptr<ActiveItem>, StarException>
 ActiveItem::create(Root& root, Json const& config, String const& directory,
                    Json const& parameters) {
     auto item = std::shared_ptr<ActiveItem>(new ActiveItem(root));
-    auto initialized = item->initialize(config, directory, parameters);
-    if (!initialized)
+    if (auto initialized = item->initialize(config, directory, parameters); !initialized)
         return std::unexpected(std::move(initialized.error()));
     auto assets = root.assets();
     if (!assets)
@@ -169,21 +168,16 @@ ActiveItem::create(Root& root, Json const& config, String const& directory,
     if (!animationParameters)
         return std::unexpected(std::move(animationParameters.error()));
     item->scriptedAnimationParameters_.reset(std::move(*animationParameters));
-    for (NetElement& element : std::initializer_list<
-             std::reference_wrapper<NetElement>>{*item->itemAnimator_, item->holdingItem_,
-                                                 item->backArmFrame_, item->frontArmFrame_,
-                                                 item->twoHandedGrip_, item->recoil_,
-                                                 item->outsideOfHand_, item->armAngle_,
-                                                 item->facingDirection_, item->damageSources_,
-                                                 item->itemDamageSources_, item->shieldPolys_,
-                                                 item->itemShieldPolys_, item->forceRegions_,
-                                                 item->itemForceRegions_}) {
-        auto added = item->add_net_element(element);
-        if (!added)
-            return std::unexpected(std::move(added.error()));
-    }
-    auto parametersAdded = item->add_net_element(item->scriptedAnimationParameters_, false);
-    if (!parametersAdded)
+    if (auto added = item->add_net_elements(
+            {*item->itemAnimator_, item->holdingItem_, item->backArmFrame_, item->frontArmFrame_,
+             item->twoHandedGrip_, item->recoil_, item->outsideOfHand_, item->armAngle_,
+             item->facingDirection_, item->damageSources_, item->itemDamageSources_,
+             item->shieldPolys_, item->itemShieldPolys_, item->forceRegions_,
+             item->itemForceRegions_});
+        !added)
+        return std::unexpected(std::move(added.error()));
+    if (auto parametersAdded = item->add_net_element(item->scriptedAnimationParameters_, false);
+        !parametersAdded)
         return std::unexpected(std::move(parametersAdded.error()));
     item->holdingItem_.set(true);
     item->armAngle_.set_fixed_point_base(0.01f);
@@ -197,9 +191,8 @@ std::expected<std::shared_ptr<Item>, StarException> ActiveItem::clone() const {
 
 std::expected<void, StarException> ActiveItem::init(ToolUserEntity& owner, ToolHand hand) {
     EntityTraceScope trace("activeItem", name_ref().utf8());
-    auto initialized = ToolUserItem::init(owner, hand);
-    if (!initialized)
-        return std::unexpected(std::move(initialized.error()));
+    if (auto initialized = ToolUserItem::init(owner, hand); !initialized)
+        return initialized;
     pose_.reset();
     snapPose_ = true;
     auto mode = entity_mode();
@@ -209,12 +202,12 @@ std::expected<void, StarException> ActiveItem::init(ToolUserEntity& owner, ToolH
         auto scripts = instance_value("scripts").and_then(json_decode<StringList>);
         if (!scripts)
             return std::unexpected(std::move(scripts.error()));
-        auto configured = script_.set_scripts(
-            scripts->transformed([directory = directory()](String const& script) {
-                return AssetPath::relative_to(directory, script);
-            }));
-        if (!configured)
-            return std::unexpected(std::move(configured.error()));
+        if (auto configured = script_.set_scripts(
+                scripts->transformed([directory = directory()](String const& script) {
+                    return AssetPath::relative_to(directory, script);
+                }));
+            !configured)
+            return configured;
         auto delta = instance_value("scriptDelta", 1).and_then(&Json::as<std::uint64_t>);
         if (!delta)
             return std::unexpected(std::move(delta.error()));
@@ -224,70 +217,74 @@ std::expected<void, StarException> ActiveItem::init(ToolUserEntity& owner, ToolH
         if (!previousStorage)
             return std::unexpected(std::move(previousStorage.error()));
         if (*previousStorage) {
-            auto stored = previousStorage->as<JsonObject>().and_then(
-                [&](JsonObject storage) { return script_.set_script_storage(std::move(storage)); });
-            if (!stored)
-                return std::unexpected(std::move(stored.error()));
+            if (auto stored = previousStorage->as<JsonObject>().and_then([&](JsonObject storage) {
+                    return script_.set_script_storage(std::move(storage));
+                });
+                !stored)
+                return stored;
         }
-        auto activeCallbacks = make_active_item_callbacks_().and_then([&](LuaCallbacks callbacks) {
-            return script_.add_callbacks("activeItem", std::move(callbacks));
-        });
-        if (!activeCallbacks)
-            return std::unexpected(std::move(activeCallbacks.error()));
-        auto itemCallbacks =
-            lua_bindings::make_item_callbacks(*this).and_then([&](LuaCallbacks callbacks) {
-                return script_.add_callbacks("item", std::move(callbacks));
-            });
-        if (!itemCallbacks)
-            return std::unexpected(std::move(itemCallbacks.error()));
-        auto configCallbacks =
-            lua_bindings::make_config_callbacks([this](String const& name, Json const& defaultValue)
-                                                    -> std::expected<Json, StarException> {
-                return instance_value(name, defaultValue);
-            }).and_then([&](LuaCallbacks callbacks) {
-                return script_.add_callbacks("config", std::move(callbacks));
-            });
-        if (!configCallbacks)
-            return std::unexpected(std::move(configCallbacks.error()));
-        auto animatorCallbacks =
-            lua_bindings::make_networked_animator_callbacks(*itemAnimator_)
-                .and_then([&](LuaCallbacks callbacks) {
-                    return script_.add_callbacks("animator", std::move(callbacks));
+        if (auto activeCallbacks =
+                make_active_item_callbacks_().and_then([&](LuaCallbacks callbacks) {
+                    return script_.add_callbacks("activeItem", std::move(callbacks));
                 });
-        if (!animatorCallbacks)
-            return std::unexpected(std::move(animatorCallbacks.error()));
-        auto statusCallbacks =
-            lua_bindings::make_status_controller_callbacks(owner.status_controller())
-                .and_then([&](LuaCallbacks callbacks) {
-                    return script_.add_callbacks("status", std::move(callbacks));
+            !activeCallbacks)
+            return activeCallbacks;
+        if (auto itemCallbacks =
+                lua_bindings::make_item_callbacks(*this).and_then([&](LuaCallbacks callbacks) {
+                    return script_.add_callbacks("item", std::move(callbacks));
                 });
-        if (!statusCallbacks)
-            return std::unexpected(std::move(statusCallbacks.error()));
-        auto movementCallbacks = script_.add_actor_movement_callbacks(owner.movement_controller());
-        if (!movementCallbacks)
-            return std::unexpected(std::move(movementCallbacks.error()));
-        if (auto player = as_ref<Player>(owner)) {
-            auto playerCallbacks =
-                lua_bindings::make_player_callbacks(root(), player->get())
+            !itemCallbacks)
+            return itemCallbacks;
+        if (auto configCallbacks =
+                lua_bindings::make_config_callbacks([this](String const& name,
+                                                           Json const& defaultValue)
+                                                        -> std::expected<Json, StarException> {
+                    return instance_value(name, defaultValue);
+                }).and_then([&](LuaCallbacks callbacks) {
+                    return script_.add_callbacks("config", std::move(callbacks));
+                });
+            !configCallbacks)
+            return configCallbacks;
+        if (auto animatorCallbacks = lua_bindings::make_networked_animator_callbacks(*itemAnimator_)
+                                         .and_then([&](LuaCallbacks callbacks) {
+                                             return script_.add_callbacks("animator",
+                                                                          std::move(callbacks));
+                                         });
+            !animatorCallbacks)
+            return animatorCallbacks;
+        if (auto statusCallbacks =
+                lua_bindings::make_status_controller_callbacks(owner.status_controller())
                     .and_then([&](LuaCallbacks callbacks) {
-                        return script_.add_callbacks("player", std::move(callbacks));
+                        return script_.add_callbacks("status", std::move(callbacks));
                     });
-            if (!playerCallbacks)
-                return std::unexpected(std::move(playerCallbacks.error()));
+            !statusCallbacks)
+            return statusCallbacks;
+        if (auto movementCallbacks =
+                script_.add_actor_movement_callbacks(owner.movement_controller());
+            !movementCallbacks)
+            return movementCallbacks;
+        if (auto player = as_ref<Player>(owner)) {
+            if (auto playerCallbacks = lua_bindings::make_player_callbacks(root(), player->get())
+                                           .and_then([&](LuaCallbacks callbacks) {
+                                               return script_.add_callbacks("player",
+                                                                            std::move(callbacks));
+                                           });
+                !playerCallbacks)
+                return playerCallbacks;
         }
-        auto entityCallbacks =
-            lua_bindings::make_entity_callbacks(owner).and_then([&](LuaCallbacks callbacks) {
-                return script_.add_callbacks("entity", std::move(callbacks));
-            });
-        if (!entityCallbacks)
-            return std::unexpected(std::move(entityCallbacks.error()));
+        if (auto entityCallbacks =
+                lua_bindings::make_entity_callbacks(owner).and_then([&](LuaCallbacks callbacks) {
+                    return script_.add_callbacks("entity", std::move(callbacks));
+                });
+            !entityCallbacks)
+            return entityCallbacks;
         auto itemWorld = world();
         if (!itemWorld)
             return std::unexpected(std::move(itemWorld.error()));
-        auto scriptInitialized =
-            recover_lua_script_error(script_.init(itemWorld->get(), owner, projectileRevision_));
-        if (!scriptInitialized)
-            return std::unexpected(std::move(scriptInitialized.error()));
+        if (auto scriptInitialized = recover_lua_script_error(
+                script_.init(itemWorld->get(), owner, projectileRevision_));
+            !scriptInitialized)
+            return scriptInitialized;
         currentFireMode_ = FireMode::None;
     }
     auto itemWorld = world();
@@ -301,51 +298,51 @@ std::expected<void, StarException> ActiveItem::init(ToolUserEntity& owner, ToolH
             auto scripts = animationScripts->as<StringList>();
             if (!scripts)
                 return std::unexpected(std::move(scripts.error()));
-            auto configured = scriptedAnimator_.set_scripts(
-                scripts->transformed([directory = directory()](String const& script) {
-                    return AssetPath::relative_to(directory, script);
-                }));
-            if (!configured)
-                return std::unexpected(std::move(configured.error()));
+            if (auto configured = scriptedAnimator_.set_scripts(
+                    scripts->transformed([directory = directory()](String const& script) {
+                        return AssetPath::relative_to(directory, script);
+                    }));
+                !configured)
+                return configured;
             auto delta = instance_value("animationDelta", 1).and_then(&Json::as<std::uint64_t>);
             if (!delta)
                 return std::unexpected(std::move(delta.error()));
             scriptedAnimator_.set_update_delta(*delta);
-            auto animationCallbacks =
-                lua_bindings::
-                    make_scripted_animator_callbacks(*itemAnimator_,
-                                                     [this](String const& name,
-                                                            Json const& defaultValue) -> Json {
-                                                         return scriptedAnimationParameters_
-                                                             .value(name, defaultValue);
-                                                     })
-                        .and_then([&](LuaCallbacks callbacks) {
-                            return scriptedAnimator_.add_callbacks("animationConfig",
-                                                                   std::move(callbacks));
-                        });
-            if (!animationCallbacks)
-                return std::unexpected(std::move(animationCallbacks.error()));
-            auto activeCallbacks =
-                make_scripted_animation_callbacks_().and_then([&](LuaCallbacks callbacks) {
-                    return scriptedAnimator_.add_callbacks("activeItemAnimation",
-                                                           std::move(callbacks));
-                });
-            if (!activeCallbacks)
-                return std::unexpected(std::move(activeCallbacks.error()));
-            auto configCallbacks =
-                lua_bindings::make_config_callbacks([this](String const& name,
-                                                           Json const& defaultValue)
-                                                        -> std::expected<Json, StarException> {
-                    return instance_value(name, defaultValue);
-                }).and_then([&](LuaCallbacks callbacks) {
-                    return scriptedAnimator_.add_callbacks("config", std::move(callbacks));
-                });
-            if (!configCallbacks)
-                return std::unexpected(std::move(configCallbacks.error()));
-            auto animationInitialized =
-                recover_lua_script_error(scriptedAnimator_.init(itemWorld->get(), owner));
-            if (!animationInitialized)
-                return std::unexpected(std::move(animationInitialized.error()));
+            if (auto animationCallbacks =
+                    lua_bindings::
+                        make_scripted_animator_callbacks(*itemAnimator_,
+                                                         [this](String const& name,
+                                                                Json const& defaultValue) -> Json {
+                                                             return scriptedAnimationParameters_
+                                                                 .value(name, defaultValue);
+                                                         })
+                            .and_then([&](LuaCallbacks callbacks) {
+                                return scriptedAnimator_.add_callbacks("animationConfig",
+                                                                       std::move(callbacks));
+                            });
+                !animationCallbacks)
+                return animationCallbacks;
+            if (auto activeCallbacks =
+                    make_scripted_animation_callbacks_().and_then([&](LuaCallbacks callbacks) {
+                        return scriptedAnimator_.add_callbacks("activeItemAnimation",
+                                                               std::move(callbacks));
+                    });
+                !activeCallbacks)
+                return activeCallbacks;
+            if (auto configCallbacks =
+                    lua_bindings::make_config_callbacks([this](String const& name,
+                                                               Json const& defaultValue)
+                                                            -> std::expected<Json, StarException> {
+                        return instance_value(name, defaultValue);
+                    }).and_then([&](LuaCallbacks callbacks) {
+                        return scriptedAnimator_.add_callbacks("config", std::move(callbacks));
+                    });
+                !configCallbacks)
+                return configCallbacks;
+            if (auto animationInitialized =
+                    recover_lua_script_error(scriptedAnimator_.init(itemWorld->get(), owner));
+                !animationInitialized)
+                return animationInitialized;
         }
     }
     return {};
@@ -436,20 +433,19 @@ std::expected<void, StarException> ActiveItem::update(float dt, FireMode fireMod
             auto storage = script_.get_script_storage();
             if (!storage)
                 return std::unexpected(std::move(storage.error()));
-            auto stored = set_instance_value("scriptStorage", *storage);
-            if (!stored)
-                return std::unexpected(std::move(stored.error()));
+            if (auto stored = set_instance_value("scriptStorage", *storage); !stored)
+                return stored;
         }
     }
     auto itemWorld = world();
     if (!itemWorld)
         return std::unexpected(std::move(itemWorld.error()));
     bool isClient = itemWorld->get().is_client();
-    auto animated =
-        itemAnimator_->update(dt, isClient ? std::optional{std::ref(itemAnimatorDynamicTarget_)}
-                                           : std::nullopt);
-    if (!animated)
-        return std::unexpected(std::move(animated.error()));
+    if (auto animated =
+            itemAnimator_->update(dt, isClient ? std::optional{std::ref(itemAnimatorDynamicTarget_)}
+                                               : std::nullopt);
+        !animated)
+        return animated;
     if (isClient) {
         auto updated =
             recover_lua_script_error(scriptedAnimator_.update(scriptedAnimator_.update_dt(dt)));
@@ -660,7 +656,7 @@ std::expected<List<Drawable>, StarException> ActiveItem::hand_drawables(float in
     if (itemAnimator_->const_parts().empty()) {
         auto drawables = Item::icon_drawables();
         if (!drawables)
-            return std::unexpected(std::move(drawables.error()));
+            return drawables;
         Drawable::scale_all(*drawables, 1.0f / TILE_PIXELS);
         return drawables;
     } else {
@@ -679,7 +675,7 @@ std::expected<void, StarException> ActiveItem::append_light_sources(List<LightSo
     auto rollback = make_scope_exit([&] { lights.resize(firstLight); });
     auto sample = itemAnimator_->sample(snapPose_ ? 1.f : interpolation);
     if (auto result = sample.append_light_sources(lights); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
 
     // Like audio, only the item animator's output starts in hand space.
     if (lights.size() != firstLight) {
@@ -1155,11 +1151,10 @@ std::expected<LuaCallbacks, StarException> ActiveItem::make_active_item_callback
             callbacks.register_image_callback("setInventoryIcon",
                                               [this, loadIcon](
                                                   Json icon) -> std::expected<void, StarException> {
-                                                  auto stored =
-                                                      set_instance_value("inventoryIcon", icon);
-                                                  if (!stored)
-                                                      return std::unexpected(
-                                                          std::move(stored.error()));
+                                                  if (auto stored =
+                                                          set_instance_value("inventoryIcon", icon);
+                                                      !stored)
+                                                      return stored;
                                                   return loadIcon(icon).and_then(
                                                       [&](List<Drawable> drawables) {
                                                           return set_icon_drawables(
@@ -1172,11 +1167,10 @@ std::expected<LuaCallbacks, StarException> ActiveItem::make_active_item_callback
             callbacks.register_image_callback("setSecondaryIcon",
                                               [this, loadIcon](
                                                   Json icon) -> std::expected<void, StarException> {
-                                                  auto stored =
-                                                      set_instance_value("secondaryIcon", icon);
-                                                  if (!stored)
-                                                      return std::unexpected(
-                                                          std::move(stored.error()));
+                                                  if (auto stored =
+                                                          set_instance_value("secondaryIcon", icon);
+                                                      !stored)
+                                                      return stored;
                                                   if (icon.type() == Json::Type::Array ||
                                                       icon.type() == Json::Type::String)
                                                       return loadIcon(icon).and_then(
@@ -1279,9 +1273,10 @@ std::expected<LuaCallbacks, StarException> ActiveItem::make_active_item_callback
             callbacks.register_callback("setDescription",
                                         [this](String const& value)
                                             -> std::expected<void, StarException> {
-                                            auto stored = set_instance_value("description", value);
-                                            if (!stored)
-                                                return std::unexpected(std::move(stored.error()));
+                                            if (auto stored =
+                                                    set_instance_value("description", value);
+                                                !stored)
+                                                return stored;
                                             set_description(value);
                                             return {};
                                         });
@@ -1291,10 +1286,10 @@ std::expected<LuaCallbacks, StarException> ActiveItem::make_active_item_callback
             callbacks.register_callback("setShortDescription",
                                         [this](String const& value)
                                             -> std::expected<void, StarException> {
-                                            auto stored =
-                                                set_instance_value("shortdescription", value);
-                                            if (!stored)
-                                                return std::unexpected(std::move(stored.error()));
+                                            if (auto stored =
+                                                    set_instance_value("shortdescription", value);
+                                                !stored)
+                                                return stored;
                                             set_short_description(value);
                                             return {};
                                         });

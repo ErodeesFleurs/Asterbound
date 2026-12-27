@@ -141,7 +141,7 @@ std::expected<void, StarException> BeamItem::initialize_beam(Json config) {
 std::expected<void, StarException> BeamItem::init(ToolUserEntity& owner, ToolHand hand) {
     auto initialized = ToolUserItem::init(owner, hand);
     if (!initialized)
-        return std::unexpected(std::move(initialized.error()));
+        return initialized;
     beamCurve_ = {};
     beamArc_ = {};
     targetDistance_ = 0;
@@ -328,20 +328,20 @@ std::expected<float, StarException> BeamItem::get_appropriate_opacity() const {
         auto value =
             beam_root().presentation_random().normal_float(dev, projectOntoRange(min, max));
         if (!value)
-            return std::unexpected(std::move(value.error()));
+            return value;
         return clamp<float>(*value, min, max);
     };
 
     int numLines = projectOntoRange(minBeamLines, maxBeamLines);
     auto transparency = rangeRand(beamTransDev, minBeamTrans, maxBeamTrans);
     if (!transparency)
-        return std::unexpected(std::move(transparency.error()));
+        return transparency;
     float res = 1 - *transparency;
     if (numLines > 0) {
         for (auto line = 0; line < numLines - 1; line++) {
             auto nextTransparency = rangeRand(beamTransDev, minBeamTrans, maxBeamTrans);
             if (!nextTransparency)
-                return std::unexpected(std::move(nextTransparency.error()));
+                return nextTransparency;
             res *= 1 - *nextTransparency;
         }
     }
@@ -363,7 +363,7 @@ std::expected<List<Drawable>, StarException> BeamItem::beam_drawables() const {
         auto value =
             beam_root().presentation_random().normal_float(dev, projectOntoRange(min, max));
         if (!value)
-            return std::unexpected(std::move(value.error()));
+            return value;
         return clamp<float>(*value, min, max);
     };
 

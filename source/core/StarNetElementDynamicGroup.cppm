@@ -477,8 +477,7 @@ NetElementDynamicGroup<Element>::write_net_delta(DataStream& ds, std::uint64_t f
     } clear{buffer_};
     if (fromVersion < changeData_.floor()) {
         {
-            auto result = ds.write<bool>(true);
-            if (!result)
+            if (auto result = ds.write<bool>(true); !result)
                 return std::unexpected(std::move(result.error()));
         }
         {
@@ -494,9 +493,8 @@ NetElementDynamicGroup<Element>::write_net_delta(DataStream& ds, std::uint64_t f
             if (!deltaWritten) {
                 deltaWritten = true;
                 {
-                    auto result = ds.write<bool>(false);
-                    if (!result)
-                        return std::unexpected(std::move(result.error()));
+                    if (auto result = ds.write<bool>(false); !result)
+                        return result;
                 }
             }
             if (auto result = ds.write_vlq_u(code); !result)
@@ -542,8 +540,7 @@ NetElementDynamicGroup<Element>::write_net_delta(DataStream& ds, std::uint64_t f
         }
 
         if (deltaWritten) {
-            auto result = ds.write_vlq_u(0);
-            if (!result)
+            if (auto result = ds.write_vlq_u(0); !result)
                 return std::unexpected(std::move(result.error()));
         }
 

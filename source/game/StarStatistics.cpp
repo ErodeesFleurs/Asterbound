@@ -221,7 +221,7 @@ std::expected<void, StarException> Statistics::process_event_(Event const& event
         if (!text)
             return std::unexpected(std::move(text.error()));
         if (auto logged = root_.logger().debug("Event {} {}", event.name, *text); !logged)
-            return std::unexpected(std::move(logged.error()));
+            return logged;
     }
     auto database = root_.content().get<StatisticsDatabase>();
     if (!database)
@@ -251,7 +251,7 @@ std::expected<void, StarException> Statistics::set_stat_(String const& name, Str
         if (!text)
             return std::unexpected(std::move(text.error()));
         if (auto logged = root_.logger().debug("Stat {} ({}) : {}", name, type, *text); !logged)
-            return std::unexpected(std::move(logged.error()));
+            return logged;
     }
     auto database = root_.content().get<StatisticsDatabase>();
     if (!database)
@@ -517,7 +517,7 @@ std::expected<void, StarException> Statistics::prepare_script_(LuaBaseComponent&
     if (auto result = script.set_lua_root(scriptRuntime_->root); !result)
         return result;
     if (auto result = script.set_scripts(scripts); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     auto configCallbacks = lua_bindings::make_config_callbacks(
         [config](String const& name, Json const& def) { return config.query(name, def); });
     if (!configCallbacks)

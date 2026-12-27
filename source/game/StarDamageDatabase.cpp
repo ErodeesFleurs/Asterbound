@@ -35,8 +35,7 @@ DamageDatabase::create(Assets const& assets) {
     auto files = assets.scan_extension("damage");
     if (!files)
         return std::unexpected(std::move(files.error()));
-    auto queued = assets.queue_jsons(files->get());
-    if (!queued)
+    if (auto queued = assets.queue_jsons(files->get()); !queued)
         return std::unexpected(std::move(queued.error()));
 
     database->damageKinds_.reserve(files->get().size());

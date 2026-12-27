@@ -93,24 +93,21 @@ std::expected<std::shared_ptr<LoungeableObject>, StarException>
 LoungeableObject::create(Root& rootContext, std::shared_ptr<ObjectConfig const> config,
                          Json const& parameters) {
     auto object = std::make_shared<LoungeableObject>(ConstructionKey{}, rootContext);
-    auto operation1 = object->initialize(std::move(config), parameters);
-    if (!operation1)
-        return std::unexpected(std::move(operation1.error()));
+    if (auto initialized = object->initialize(std::move(config), parameters); !initialized)
+        return std::unexpected(std::move(initialized.error()));
     object->interactive.set(true);
     object->nativeTile = true;
     return object;
 }
 
 std::expected<void, StarException> LoungeableObject::render(RenderCallback& renderCallback) {
-    auto operation2 = Object::render(renderCallback);
-    if (!operation2)
-        return std::unexpected(std::move(operation2.error()));
+    if (auto rendered = Object::render(renderCallback); !rendered)
+        return rendered;
     if (!sitCoverImage_.empty()) {
         auto loungingResult = entities_lounging();
         if (!loungingResult)
             return std::unexpected(std::move(loungingResult.error()));
-        auto lounging = std::move(*loungingResult);
-        if (!lounging.empty()) {
+        if (!loungingResult->empty()) {
             if (auto orientation = current_orientation()) {
                 auto metadataResult = root().content().get<ImageMetadataDatabase>();
                 if (!metadataResult)
@@ -126,13 +123,12 @@ std::expected<void, StarException> LoungeableObject::render(RenderCallback& rend
                     auto boundsResult = drawable.bound_box(*metadata, false);
                     if (!boundsResult)
                         return std::unexpected(std::move(boundsResult.error()));
-                    auto bounds = std::move(*boundsResult);
-                    drawable.scale(Vec2F(-1, 1), bounds.center());
+                    drawable.scale(Vec2F(-1, 1), boundsResult->center());
                 }
-                auto operation3 =
-                    renderCallback.add_drawable(std::move(drawable), RENDER_LAYER_OBJECT + 2);
-                if (!operation3)
-                    return std::unexpected(std::move(operation3.error()));
+                if (auto added =
+                        renderCallback.add_drawable(std::move(drawable), RENDER_LAYER_OBJECT + 2);
+                    !added)
+                    return added;
             }
         }
     }
@@ -143,7 +139,7 @@ std::expected<InteractAction, StarException>
 LoungeableObject::interact(InteractRequest const& request) {
     auto resultResult = Object::interact(request);
     if (!resultResult)
-        return std::unexpected(std::move(resultResult.error()));
+        return resultResult;
     auto result = std::move(*resultResult);
     if (result.type == InteractActionType::None && !sitPositions_.empty()) {
         std::optional<std::size_t> index;
@@ -202,9 +198,8 @@ LoungeableObject::lounge_anchor(std::size_t positionIndex) const {
 
 std::expected<void, StarException>
 LoungeableObject::set_orientation_index(std::size_t orientationIndex) {
-    auto operation1 = Object::set_orientation_index(orientationIndex);
-    if (!operation1)
-        return std::unexpected(std::move(operation1.error()));
+    if (auto updated = Object::set_orientation_index(orientationIndex); !updated)
+        return updated;
     if (orientationIndex != npos) {
         auto positionConfigResult = config_value("sitPosition");
         if (!positionConfigResult)
@@ -239,17 +234,14 @@ LoungeableObject::set_orientation_index(std::size_t orientationIndex) {
         auto sitFlipDirectionConfigResult = config_value("sitFlipDirection", false);
         if (!sitFlipDirectionConfigResult)
             return std::unexpected(std::move(sitFlipDirectionConfigResult.error()));
-        auto sitFlipDirectionConfig = std::move(*sitFlipDirectionConfigResult);
-        auto sitFlipDirectionResult = sitFlipDirectionConfig.as<bool>();
+        auto sitFlipDirectionResult = sitFlipDirectionConfigResult->as<bool>();
         if (!sitFlipDirectionResult)
             return std::unexpected(std::move(sitFlipDirectionResult.error()));
-        auto sitFlipDirection = std::move(*sitFlipDirectionResult);
-        sitFlipDirection_ = std::move(sitFlipDirection);
+        sitFlipDirection_ = std::move(*sitFlipDirectionResult);
         auto sitAngleConfigResult = config_value("sitAngle", 0);
         if (!sitAngleConfigResult)
             return std::unexpected(std::move(sitAngleConfigResult.error()));
-        auto sitAngleConfig = std::move(*sitAngleConfigResult);
-        auto sitAngleResult = sitAngleConfig.as<float>();
+        auto sitAngleResult = sitAngleConfigResult->as<float>();
         if (!sitAngleResult)
             return std::unexpected(std::move(sitAngleResult.error()));
         auto sitAngle = std::move(*sitAngleResult);
@@ -257,58 +249,47 @@ LoungeableObject::set_orientation_index(std::size_t orientationIndex) {
         auto sitCoverImageConfigResult = config_value("sitCoverImage", "");
         if (!sitCoverImageConfigResult)
             return std::unexpected(std::move(sitCoverImageConfigResult.error()));
-        auto sitCoverImageConfig = std::move(*sitCoverImageConfigResult);
-        auto sitCoverImageResult = sitCoverImageConfig.as<String>();
+        auto sitCoverImageResult = sitCoverImageConfigResult->as<String>();
         if (!sitCoverImageResult)
             return std::unexpected(std::move(sitCoverImageResult.error()));
-        auto sitCoverImage = std::move(*sitCoverImageResult);
-        sitCoverImage_ = std::move(sitCoverImage);
+        sitCoverImage_ = std::move(*sitCoverImageResult);
         auto flipImagesConfigResult = config_value("flipImages", false);
         if (!flipImagesConfigResult)
             return std::unexpected(std::move(flipImagesConfigResult.error()));
-        auto flipImagesConfig = std::move(*flipImagesConfigResult);
-        auto flipImagesResult = flipImagesConfig.as<bool>();
+        auto flipImagesResult = flipImagesConfigResult->as<bool>();
         if (!flipImagesResult)
             return std::unexpected(std::move(flipImagesResult.error()));
-        auto flipImages = std::move(*flipImagesResult);
-        flipImages_ = std::move(flipImages);
+        flipImages_ = std::move(*flipImagesResult);
         auto sitEmoteConfigResult = config_value("sitEmote");
         if (!sitEmoteConfigResult)
             return std::unexpected(std::move(sitEmoteConfigResult.error()));
-        auto sitEmoteConfig = std::move(*sitEmoteConfigResult);
-        auto sitEmoteResult = sitEmoteConfig.opt<String>();
+        auto sitEmoteResult = sitEmoteConfigResult->opt<String>();
         if (!sitEmoteResult)
             return std::unexpected(std::move(sitEmoteResult.error()));
-        auto sitEmote = std::move(*sitEmoteResult);
-        sitEmote_ = std::move(sitEmote);
+        sitEmote_ = std::move(*sitEmoteResult);
         auto sitDanceConfigResult = config_value("sitDance");
         if (!sitDanceConfigResult)
             return std::unexpected(std::move(sitDanceConfigResult.error()));
-        auto sitDanceConfig = std::move(*sitDanceConfigResult);
-        auto sitDanceResult = sitDanceConfig.opt<String>();
+        auto sitDanceResult = sitDanceConfigResult->opt<String>();
         if (!sitDanceResult)
             return std::unexpected(std::move(sitDanceResult.error()));
-        auto sitDance = std::move(*sitDanceResult);
-        sitDance_ = std::move(sitDance);
+        sitDance_ = std::move(*sitDanceResult);
         auto sitArmorCosmeticOverridesConfigResult =
             config_value("sitArmorCosmeticOverrides", JsonObject());
         if (!sitArmorCosmeticOverridesConfigResult)
             return std::unexpected(std::move(sitArmorCosmeticOverridesConfigResult.error()));
-        auto sitArmorCosmeticOverridesConfig = std::move(*sitArmorCosmeticOverridesConfigResult);
-        auto sitArmorCosmeticOverridesResult = sitArmorCosmeticOverridesConfig.as<JsonObject>();
+        auto sitArmorCosmeticOverridesResult =
+            sitArmorCosmeticOverridesConfigResult->as<JsonObject>();
         if (!sitArmorCosmeticOverridesResult)
             return std::unexpected(std::move(sitArmorCosmeticOverridesResult.error()));
-        auto sitArmorCosmeticOverrides = std::move(*sitArmorCosmeticOverridesResult);
-        sitArmorCosmeticOverrides_ = std::move(sitArmorCosmeticOverrides);
+        sitArmorCosmeticOverrides_ = std::move(*sitArmorCosmeticOverridesResult);
         auto sitCursorOverrideConfigResult = config_value("sitCursorOverride");
         if (!sitCursorOverrideConfigResult)
             return std::unexpected(std::move(sitCursorOverrideConfigResult.error()));
-        auto sitCursorOverrideConfig = std::move(*sitCursorOverrideConfigResult);
-        auto sitCursorOverrideResult = sitCursorOverrideConfig.opt<String>();
+        auto sitCursorOverrideResult = sitCursorOverrideConfigResult->opt<String>();
         if (!sitCursorOverrideResult)
             return std::unexpected(std::move(sitCursorOverrideResult.error()));
-        auto sitCursorOverride = std::move(*sitCursorOverrideResult);
-        sitCursorOverride_ = std::move(sitCursorOverride);
+        sitCursorOverride_ = std::move(*sitCursorOverrideResult);
         auto orientationConfigResult = config_value("sitOrientation", "sit");
         if (!orientationConfigResult)
             return std::unexpected(std::move(orientationConfigResult.error()));
@@ -322,8 +303,7 @@ LoungeableObject::set_orientation_index(std::size_t orientationIndex) {
         auto effectsConfigResult = config_value("sitStatusEffects", JsonArray());
         if (!effectsConfigResult)
             return std::unexpected(std::move(effectsConfigResult.error()));
-        auto effectsConfig = std::move(*effectsConfigResult);
-        auto effectsResult = effectsConfig.as<JsonArray>();
+        auto effectsResult = effectsConfigResult->as<JsonArray>();
         if (!effectsResult)
             return std::unexpected(std::move(effectsResult.error()));
         auto effects = std::move(*effectsResult);
@@ -332,19 +312,16 @@ LoungeableObject::set_orientation_index(std::size_t orientationIndex) {
             auto parsedResult = json_to_persistent_status_effect(effect);
             if (!parsedResult)
                 return std::unexpected(std::move(parsedResult.error()));
-            auto parsed = std::move(*parsedResult);
-            parsedEffects.push_back(std::move(parsed));
+            parsedEffects.push_back(std::move(*parsedResult));
         }
         sitStatusEffects_ = std::move(parsedEffects);
         auto emittersConfigResult = config_value("sitEffectEmitters", JsonArray());
         if (!emittersConfigResult)
             return std::unexpected(std::move(emittersConfigResult.error()));
-        auto emittersConfig = std::move(*emittersConfigResult);
-        auto emittersResult = emittersConfig.as<StringSet>();
+        auto emittersResult = emittersConfigResult->as<StringSet>();
         if (!emittersResult)
             return std::unexpected(std::move(emittersResult.error()));
-        auto emitters = std::move(*emittersResult);
-        sitEffectEmitters_ = std::move(emitters);
+        sitEffectEmitters_ = std::move(*emittersResult);
     }
     return {};
 }

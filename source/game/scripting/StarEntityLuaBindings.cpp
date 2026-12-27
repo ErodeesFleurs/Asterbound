@@ -195,7 +195,7 @@ std::expected<LuaTable, StarException>
 lua_bindings::entity_callbacks::damage_team(Entity const& entity, LuaEngine& engine) {
     auto table = engine.create_table();
     if (!table)
-        return std::unexpected(std::move(table.error()));
+        return table;
     auto team = entity.get_team();
     auto type = enum_name<TEAM_TYPE_NAMES>(team.type);
     if (!type)

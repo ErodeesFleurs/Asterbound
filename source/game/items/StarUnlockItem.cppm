@@ -148,11 +148,9 @@ std::expected<std::shared_ptr<UnlockItem>, StarException>
 UnlockItem::create(Root& root, Json const& config, String const& directory,
                    Json const& itemParameters) {
     auto item = std::shared_ptr<UnlockItem>(new UnlockItem(root));
-    auto initialized = item->initialize(config, directory, itemParameters);
-    if (!initialized)
+    if (auto initialized = item->initialize(config, directory, itemParameters); !initialized)
         return std::unexpected(std::move(initialized.error()));
-    auto swingable = item->initialize_swingable(config);
-    if (!swingable)
+    if (auto swingable = item->initialize_swingable(config); !swingable)
         return std::unexpected(std::move(swingable.error()));
     auto recipes = item->instance_value("tierRecipesUnlock").and_then([](Json const& value) {
         return value.opt<String>();
@@ -216,20 +214,20 @@ std::expected<void, StarException> UnlockItem::fire_triggered() {
             return {};
         if (auto clientContext = player->get().client_context()) {
             if (shipUpgrade_) {
-                auto applied =
-                    player->get().apply_ship_upgrades(JsonObject{{"shipLevel", *shipUpgrade_}});
-                if (!applied)
-                    return std::unexpected(std::move(applied.error()));
+                if (auto applied =
+                        player->get().apply_ship_upgrades(JsonObject{{"shipLevel", *shipUpgrade_}});
+                    !applied)
+                    return applied;
             }
         }
         if (!unlockMessage_.empty()) {
             JsonObject message;
             message["message"] = unlockMessage_;
-            auto interacted =
-                itemOwner->get().interact(InteractAction(InteractActionType::ShowPopup,
-                                                         itemOwner->get().entity_id(), message));
-            if (!interacted)
-                return std::unexpected(std::move(interacted.error()));
+            if (auto interacted = itemOwner->get().interact(
+                    InteractAction(InteractActionType::ShowPopup, itemOwner->get().entity_id(),
+                                   message));
+                !interacted)
+                return interacted;
         }
         if (tierRecipesUnlock_) {
             auto assets = root().assets();
@@ -270,8 +268,7 @@ std::expected<void, StarException> UnlockItem::fire_triggered() {
                 blueprints.push_back(std::move(*blueprint));
             }
             for (auto const& blueprint : blueprints) {
-                auto added = player->get().add_blueprint(blueprint);
-                if (!added)
+                if (auto added = player->get().add_blueprint(blueprint); !added)
                     return std::unexpected(std::move(added.error()));
             }
         }

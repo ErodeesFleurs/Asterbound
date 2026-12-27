@@ -89,7 +89,7 @@ std::expected<std::unique_ptr<TcpSocket>, StarException> TcpSocket::accept(Logge
 std::expected<void, StarException> TcpSocket::set_no_delay(bool noDelay) {
     std::shared_lock locker(mutex);
     if (auto status = check_open("TcpSocket::set_no_delay"); !status)
-        return std::unexpected(std::move(status.error()));
+        return status;
 
     return impl->set_option(IPPROTO_TCP, TCP_NODELAY, noDelay ? 1 : 0);
 }
@@ -174,16 +174,16 @@ TcpSocket::TcpSocket(ConstructionKey, NetworkMode networkMode, std::shared_ptr<S
 std::expected<void, StarException>
 TcpSocket::initialize_listener_(Logger& logger, HostAddressWithPort const& address) {
     if (auto status = initialize(SocketType::Tcp); !status)
-        return std::unexpected(std::move(status.error()));
+        return status;
     if (auto status = bind(logger, address); !status)
-        return std::unexpected(std::move(status.error()));
+        return status;
     return Socket::listen(32);
 }
 
 std::expected<void, StarException> TcpSocket::connect_(HostAddressWithPort const& address) {
     std::unique_lock locker(mutex);
     if (auto status = check_open("TcpSocket::connect"); !status)
-        return std::unexpected(std::move(status.error()));
+        return status;
 
     if (networkMode != address.address().mode())
         return std::unexpected(

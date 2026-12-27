@@ -46,8 +46,7 @@ std::expected<std::shared_ptr<AugmentItem>, StarException>
 AugmentItem::create(Root& root, Json const& config, String const& directory,
                     Json const& parameters) {
     auto item = std::shared_ptr<AugmentItem>(new AugmentItem(root));
-    auto initialized = item->initialize(config, directory, parameters);
-    if (!initialized)
+    if (auto initialized = item->initialize(config, directory, parameters); !initialized)
         return std::unexpected(std::move(initialized.error()));
     return item;
 }
@@ -63,7 +62,7 @@ std::expected<StringList, StarException> AugmentItem::augment_scripts() const {
         return std::unexpected(std::move(scriptsValue.error()));
     auto scripts = scriptsValue->as<StringList>();
     if (!scripts)
-        return std::unexpected(std::move(scripts.error()));
+        return scripts;
     StringList result;
     for (auto const& script : *scripts) {
         result.push_back(AssetPath::relative_to(directory(), script));

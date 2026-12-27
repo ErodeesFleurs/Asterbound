@@ -141,8 +141,7 @@ LiquidsDatabase::create(Assets const& assets, MaterialDatabase const& materialDa
     auto liquids = assets.scan_extension("liquid");
     if (!liquids)
         return std::unexpected(std::move(liquids.error()));
-    auto queued = assets.queue_jsons(liquids->get());
-    if (!queued)
+    if (auto queued = assets.queue_jsons(liquids->get()); !queued)
         return std::unexpected(std::move(queued.error()));
     result->settings_.reserve(std::min(liquids->get().size(), result->settingSlots_.size() - 1));
 
@@ -191,9 +190,9 @@ LiquidsDatabase::create(Assets const& assets, MaterialDatabase const& materialDa
 
             auto& entry = result->settings_.emplace_back();
             entry.id = *id;
-            auto interactions = load_interactions(*config, materialDatabase, entry);
-            if (!interactions)
-                return std::unexpected(std::move(interactions.error()));
+            if (auto interactions = load_interactions(*config, materialDatabase, entry);
+                !interactions)
+                return interactions;
 
             if (*id == EMPTY_LIQUID_ID)
                 return std::unexpected(

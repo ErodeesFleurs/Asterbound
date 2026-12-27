@@ -35,8 +35,7 @@ Root::Root(Settings settings)
 
 std::expected<std::unique_ptr<Root>, StarException> Root::create(Settings settings) {
     auto root = std::unique_ptr<Root>(new Root(std::move(settings)));
-    auto initialized = root->initialize_();
-    if (!initialized)
+    if (auto initialized = root->initialize_(); !initialized)
         return std::unexpected(std::move(initialized.error()));
     return root;
 }
@@ -46,11 +45,10 @@ std::expected<void, StarException> Root::initialize_() {
     if (!identity)
         return std::unexpected(std::move(identity.error()));
     identity_.emplace(std::move(*identity));
-    auto random = random_.seed();
-    if (!random)
-        return std::unexpected(std::move(random.error()));
+    if (auto random = random_.seed(); !random)
+        return random;
     if (auto storage = persistence_.initialize(); !storage)
-        return std::unexpected(std::move(storage.error()));
+        return storage;
 
     if (settings_.logFile) {
         String logFile =
@@ -62,15 +60,15 @@ std::expected<void, StarException> Root::initialize_() {
         if (!logDirectoryExists)
             return std::unexpected(std::move(logDirectoryExists.error()));
         if (!*logDirectoryExists) {
-            auto made = File::create_directory(oldLogDirectory);
-            if (!made)
-                return std::unexpected(std::move(made.error()));
+            if (auto made = File::create_directory(oldLogDirectory); !made)
+                return made;
         }
 
         auto backupFile = File::relative_to(oldLogDirectory, *settings_.logFile);
-        auto backup = File::backup_file_in_sequence(logFile, backupFile, settings_.logFileBackups);
-        if (!backup)
-            return std::unexpected(std::move(backup.error()));
+        if (auto backup =
+                File::backup_file_in_sequence(logFile, backupFile, settings_.logFileBackups);
+            !backup)
+            return backup;
         auto sink =
             FileLogSink::create(logFile, settings_.logLevel, true, settings_.logFileSizeLimit,
                                 settings_.logFileBackups, std::move(backupFile));
@@ -85,7 +83,7 @@ std::expected<void, StarException> Root::initialize_() {
 
     auto preparing = logger().info("Root: Preparing...");
     if (!preparing)
-        return std::unexpected(std::move(preparing.error()));
+        return preparing;
 
     maintenanceStopSource_ = std::stop_source{};
     auto maintenance =
@@ -99,18 +97,17 @@ std::expected<void, StarException> Root::initialize_() {
                                content_.cleanup_();
 
                                if (settings_.mixRandomEntropy) {
-                                   auto entropy = random_.mix_seed();
-                                   if (!entropy)
-                                       return std::unexpected(std::move(entropy.error()));
+                                   if (auto entropy = random_.mix_seed(); !entropy)
+                                       return entropy;
                                }
 
                                {
                                    auto persistence = persistence_.lock_configuration();
                                    auto binding = content_.pin();
-                                   auto written = persistence.write_config(
-                                       content_.configuration_slot_().snapshot());
-                                   if (!written)
-                                       return std::unexpected(std::move(written.error()));
+                                   if (auto written = persistence.write_config(
+                                           content_.configuration_slot_().snapshot());
+                                       !written)
+                                       return written;
                                }
 
                                auto const deadline =
@@ -188,9 +185,8 @@ Task<ReloadResult> Root::reload_async(std::optional<StringList> paths) {
 }
 
 std::expected<void, StarException> Root::reload_resources_(std::optional<StringList> directories) {
-    auto logged = logger().info("Root: Reloading from disk");
-    if (!logged)
-        return std::unexpected(std::move(logged.error()));
+    if (auto logged = logger().info("Root: Reloading from disk"); !logged)
+        return logged;
 
     return content_.replace_(std::move(directories), {}, true);
 }

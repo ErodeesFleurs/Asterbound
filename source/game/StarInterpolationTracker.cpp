@@ -23,10 +23,7 @@ InterpolationTracker::create(Root& root, Json const& config) {
     auto path = config.string_ptr();
     if (!path)
         return std::unexpected(std::move(path.error()));
-    auto loaded = (*assets)->json(**path);
-    if (!loaded)
-        return std::unexpected(std::move(loaded.error()));
-    return from_config(*loaded);
+    return (*assets)->json(**path).and_then([](auto const& loaded) { return from_config(loaded); });
 }
 
 std::expected<InterpolationTracker, StarException>

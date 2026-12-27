@@ -78,8 +78,8 @@ LoungeableEntity::entities_lounging() const {
     if (!currentWorld)
         return std::unexpected(std::move(currentWorld.error()));
     Set<std::pair<EntityId, std::size_t>> loungingInEntities;
-    auto scanned =
-        currentWorld->get().for_each_entity(meta_bound_box().translated(position()),
+    if (auto scanned = currentWorld->get()
+                           .for_each_entity(meta_bound_box().translated(position()),
                                             [&](std::shared_ptr<Entity> const& entity)
                                                 -> std::expected<void, StarException> {
                                                 if (auto lounger = as<LoungingEntity>(entity)) {
@@ -93,7 +93,7 @@ LoungeableEntity::entities_lounging() const {
                                                 }
                                                 return {};
                                             });
-    if (!scanned)
+        !scanned)
         return std::unexpected(std::move(scanned.error()));
     return loungingInEntities;
 }

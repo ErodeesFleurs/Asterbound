@@ -732,17 +732,17 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_root_callbacks(
                                                        std::move(patchTable.error()));
                                                if (auto sourcePath =
                                                        (*assets)->asset_source_path(patch.second)) {
-                                                   auto set = patchTable->set(1, *sourcePath);
-                                                   if (!set)
+                                                   if (auto set = patchTable->set(1, *sourcePath);
+                                                       !set)
                                                        return std::unexpected(
                                                            std::move(set.error()));
                                                }
-                                               auto setPath = patchTable->set(2, patch.first);
-                                               if (!setPath)
+                                               if (auto setPath = patchTable->set(2, patch.first);
+                                                   !setPath)
                                                    return std::unexpected(
                                                        std::move(setPath.error()));
-                                               auto setPatch = table->set(i + 1, *patchTable);
-                                               if (!setPatch)
+                                               if (auto setPatch = table->set(i + 1, *patchTable);
+                                                   !setPatch)
                                                    return std::unexpected(
                                                        std::move(setPatch.error()));
                                            }
@@ -764,7 +764,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_root_callbacks(
                                        auto assetSources = (*assets)->asset_sources();
                                        auto table = engine.create_table(assetSources.size(), 0);
                                        if (!table)
-                                           return std::unexpected(std::move(table.error()));
+                                           return table;
                                        if (withMetadata.value_or(false)) {
                                            for (auto& assetSource : assetSources) {
                                                auto metadata =
@@ -772,15 +772,14 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_root_callbacks(
                                                if (!metadata)
                                                    return std::unexpected(
                                                        std::move(metadata.error()));
-                                               auto set = table->set(assetSource, *metadata);
-                                               if (!set)
+                                               if (auto set = table->set(assetSource, *metadata);
+                                                   !set)
                                                    return std::unexpected(std::move(set.error()));
                                            }
                                        } else {
                                            std::size_t i = 0;
                                            for (auto& assetSource : assetSources) {
-                                               auto set = table->set(++i, assetSource);
-                                               if (!set)
+                                               if (auto set = table->set(++i, assetSource); !set)
                                                    return std::unexpected(std::move(set.error()));
                                            }
                                        }

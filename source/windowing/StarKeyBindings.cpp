@@ -197,11 +197,11 @@ std::expected<KeyBindings, StarException> KeyBindings::create(Root& root, Json c
                 if (mode == Mode::Strict)
                     return std::unexpected(
                         chord.error().with_context(Star::format("Binding for {}", name)));
-                auto logged =
-                    root.logger().warn("Could not load keybinding for {}: {}\n", name,
-                                       Star::output_exception(ExceptionDiagnostic(chord.error()),
-                                                              false));
-                if (!logged)
+                if (auto logged = root.logger().warn("Could not load keybinding for {}: {}\n", name,
+                                                     Star::output_exception(ExceptionDiagnostic(
+                                                                                chord.error()),
+                                                                            false));
+                    !logged)
                     return std::unexpected(std::move(logged.error()));
                 continue;
             }

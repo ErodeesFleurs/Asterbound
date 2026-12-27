@@ -304,7 +304,7 @@ std::expected<JsonObject, StarException> write_param_detail(QuestParamDetail con
     } else if (std::holds_alternative<QuestJson>(detail)) {
         auto fields = std::get<QuestJson>(detail).as<JsonObject>();
         if (!fields)
-            return std::unexpected(std::move(fields.error()));
+            return fields;
         fields->set("type", "json");
         return fields;
     }
@@ -379,7 +379,7 @@ std::expected<Json, StarException> write_quest_fields(QuestDescriptor const& que
                                                       QuestCodec& codec) {
     auto params = write_params(quest.parameters, codec);
     if (!params)
-        return std::unexpected(std::move(params.error()));
+        return params;
     JsonObject fields{{"questId", quest.questId}, {"templateId", quest.templateId}};
     fields.set("parameters", std::move(*params));
     fields.set("seed", quest.seed);
@@ -416,7 +416,7 @@ std::expected<Json, StarException> write_arc_fields(QuestArcDescriptor const& ar
         return write_record(codec, "QuestDescriptor", quest, write_quest_fields);
     });
     if (!quests)
-        return std::unexpected(std::move(quests.error()));
+        return quests;
     JsonObject fields;
     fields.set("quests", std::move(*quests));
     fields.set("stagehandUniqueId", json_from_optional(arc.stagehandUniqueId));

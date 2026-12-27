@@ -69,12 +69,10 @@ TabSetWidget::create(GuiContext& context, TabSetConfig config) {
     tabs->tabBar_ = std::make_shared<TabBar>(context);
     tabs->tabBar_->set_spacing(tabs->tabSetConfig_.spacing);
     tabs->tabBar_->set_fit_height(true);
-    auto bar = tabs->Widget::add_child("tabBar", tabs->tabBar_);
-    if (!bar)
+    if (auto bar = tabs->Widget::add_child("tabBar", tabs->tabBar_); !bar)
         return std::unexpected(std::move(bar.error()));
     tabs->stack_ = std::make_shared<StackWidget>(context);
-    auto stack = tabs->add_child("tabs", tabs->stack_);
-    if (!stack)
+    if (auto stack = tabs->add_child("tabs", tabs->stack_); !stack)
         return std::unexpected(std::move(stack.error()));
     tabs->tabBar_->set_size({0, height});
     tabs->fit_rows_();
@@ -192,8 +190,9 @@ std::expected<void, StarException> TabSetWidget::add_tab(String const& widgetNam
         return true;
     };
     if (!reuse()) {
-        auto images = button->set_images(tabSetConfig_.normal, tabSetConfig_.selected, defaults);
-        if (!images)
+        if (auto images =
+                button->set_images(tabSetConfig_.normal, tabSetConfig_.selected, defaults);
+            !images)
             return images;
     }
     button->set_checkable(true);
@@ -216,9 +215,9 @@ std::expected<void, StarException> TabSetWidget::add_tab(String const& widgetNam
     if (page != entries_.size() || stack_->num_children() != page || widget->parent())
         return std::unexpected(GuiException("Invalid tab attachment"));
     Entry entry{button, widget};
-    auto addedButton = tabBar_->add_child(Star::to_string(page), std::move(button));
-    if (!addedButton)
-        return std::unexpected(std::move(addedButton.error()));
+    if (auto addedButton = tabBar_->add_child(Star::to_string(page), std::move(button));
+        !addedButton)
+        return addedButton;
     auto addedPage = stack_->add_child(widgetName, std::move(widget));
     if (!addedPage) {
         tabBar_->remove_child_at(page);

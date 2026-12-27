@@ -181,9 +181,8 @@ std::expected<bool, StarException> ObjectOrientation::placement_valid(World cons
         space += position;
         auto occupiedResult = world.tile_is_occupied(space, TileLayer::Foreground, false, true);
         if (!occupiedResult)
-            return std::unexpected(std::move(occupiedResult.error()));
-        auto occupied = std::move(*occupiedResult);
-        if (occupied)
+            return occupiedResult;
+        if (*occupiedResult)
             return false;
         auto protectedTile = world.is_tile_protected(space);
         if (protectedTile)
@@ -206,14 +205,14 @@ std::expected<bool, StarException> ObjectOrientation::anchors_valid(World const&
         auto valid = [&]() -> std::expected<bool, StarException> {
             auto connectableResult = world.is_tile_connectable(space, anchor.layer);
             if (!connectableResult)
-                return std::unexpected(std::move(connectableResult.error()));
+                return connectableResult;
             auto connectable = std::move(*connectableResult);
             if (!connectable)
                 return false;
             if (anchor.tilled) {
                 auto tilledResult = materialDatabase->is_tilled_mod(world.mod(space, anchor.layer));
                 if (!tilledResult)
-                    return std::unexpected(std::move(tilledResult.error()));
+                    return tilledResult;
                 auto tilled = std::move(*tilledResult);
                 if (!tilled)
                     return false;
@@ -221,7 +220,7 @@ std::expected<bool, StarException> ObjectOrientation::anchors_valid(World const&
             if (anchor.soil) {
                 auto soilResult = materialDatabase->is_soil(world.material(space, anchor.layer));
                 if (!soilResult)
-                    return std::unexpected(std::move(soilResult.error()));
+                    return soilResult;
                 auto soil = std::move(*soilResult);
                 if (!soil)
                     return false;
@@ -231,7 +230,7 @@ std::expected<bool, StarException> ObjectOrientation::anchors_valid(World const&
             return true;
         }();
         if (!valid)
-            return std::unexpected(std::move(valid.error()));
+            return valid;
         if (*valid)
             anyValid = true;
         else if (!anchorAny)
@@ -760,8 +759,7 @@ ObjectDatabase::create(ResourceInputs<ObjectDatabase> const& inputs, Root& root)
     auto files = assets.scan_extension("object");
     if (!files)
         return std::unexpected(std::move(files.error()));
-    auto queued = assets.queue_jsons(files->get());
-    if (!queued)
+    if (auto queued = assets.queue_jsons(files->get()); !queued)
         return std::unexpected(std::move(queued.error()));
     for (auto const& entry : files->get()) {
         auto const& file = entry.string();
@@ -772,13 +770,13 @@ ObjectDatabase::create(ResourceInputs<ObjectDatabase> const& inputs, Root& root)
             return config->get<String>("objectName");
         }();
         if (!name) {
-            auto logged =
-                root.logger().error_exception(Star::format("Error loading object file {}", file),
-                                              ExceptionDiagnostic(
-                                                  assets.with_asset_context(std::move(name.error()),
-                                                                            file,
-                                                                            "Loading object")));
-            if (!logged)
+            if (auto logged =
+                    root.logger()
+                        .error_exception(Star::format("Error loading object file {}", file),
+                                         ExceptionDiagnostic(
+                                             assets.with_asset_context(std::move(name.error()),
+                                                                       file, "Loading object")));
+                !logged)
                 return std::unexpected(std::move(logged.error()));
         } else if (!database->paths_.try_emplace(*name, file).second) {
             auto error =
@@ -786,9 +784,9 @@ ObjectDatabase::create(ResourceInputs<ObjectDatabase> const& inputs, Root& root)
                                               format("Object {} defined twice, second time from {}",
                                                      *name, file),
                                           file, "Loading object");
-            auto logged =
-                root.logger().error_exception("Error loading object", ExceptionDiagnostic(error));
-            if (!logged)
+            if (auto logged = root.logger().error_exception("Error loading object",
+                                                            ExceptionDiagnostic(error));
+                !logged)
                 return std::unexpected(std::move(logged.error()));
         }
     }
@@ -856,7 +854,7 @@ ObjectDatabase::get_config_(String const& objectName,
         }
         auto parsed = read_config_(path->get(), inputs);
         if (!parsed)
-            return std::unexpected(std::move(parsed.error()));
+            return parsed;
         lock.lock();
         auto result =
             configCache_.get(objectName, [&](String const&) { return std::move(*parsed); });
@@ -928,12 +926,10 @@ ObjectDatabase::disk_load_object(Json const& diskStore) const {
         auto candidate = create_object(name, parameters);
         if (!candidate)
             return std::unexpected(std::move(candidate.error()));
-        auto loaded = (*candidate)->read_stored_data(store);
-        if (!loaded)
-            return std::unexpected(std::move(loaded.error()));
-        auto state = (*candidate)->set_net_states();
-        if (!state)
-            return std::unexpected(std::move(state.error()));
+        if (auto loaded = (*candidate)->read_stored_data(store); !loaded)
+            return loaded;
+        if (auto state = (*candidate)->set_net_states(); !state)
+            return state;
         object = std::move(*candidate);
         return {};
     };
@@ -975,18 +971,19 @@ ObjectDatabase::disk_load_object(Json const& diskStore) const {
             return std::unexpected(std::move(details.error()));
     }
     if (*originalName == "perfectlygenericitem") {
-        auto logged =
-            root_.logger().error_exception(Star::format("Could not re-instantiate object '{}'",
-                                                        *originalName),
-                                           ExceptionDiagnostic(originalError));
-        if (!logged)
+        if (auto logged =
+                root_.logger().error_exception(Star::format("Could not re-instantiate object '{}'",
+                                                            *originalName),
+                                               ExceptionDiagnostic(originalError));
+            !logged)
             return std::unexpected(std::move(logged.error()));
         return create_object(*originalName, *originalParams);
     }
-    auto logged = root_.logger().error_exception(Star::format("Could not instantiate object '{}'",
-                                                              *originalName),
-                                                 ExceptionDiagnostic(originalError));
-    if (!logged)
+    if (auto logged =
+            root_.logger().error_exception(Star::format("Could not instantiate object '{}'",
+                                                        *originalName),
+                                           ExceptionDiagnostic(originalError));
+        !logged)
         return std::unexpected(std::move(logged.error()));
     return create_object("perfectlygenericitem",
                          JsonObject{{"genericItemStorage", diskStore},
@@ -1112,7 +1109,7 @@ ObjectDatabase::create_for_placement(
     }
     auto object = construct_object_(*config, parameters);
     if (!object)
-        return std::unexpected(std::move(object.error()));
+        return object;
     if (custom) {
         // Reuse the parsed instance orientations; reparsing may resample animated particle definitions.
         auto index = findOrientation((*object)->get_orientations_());
@@ -1121,8 +1118,7 @@ ObjectDatabase::create_for_placement(
         if (*index == npos)
             return std::shared_ptr<Object>{};
     }
-    auto positioned = (*object)->set_tile_position(wrapped);
-    if (!positioned)
+    if (auto positioned = (*object)->set_tile_position(wrapped); !positioned)
         return std::unexpected(std::move(positioned.error()));
     (*object)->set_direction(direction);
     return std::move(*object);
@@ -1167,11 +1163,11 @@ std::expected<void, StarException> read_object_lighting(RandomService& random, J
     std::optional<Color> singleColor;
     if (auto read = read_fields(config, if_present("lightColor", singleColor, json_decode<Color>));
         !read)
-        return std::unexpected(std::move(read.error()));
+        return read;
     if (singleColor)
         object.lightColors["default"] = *singleColor;
     else if (auto read = read_fields(config, if_present("lightColors", object.lightColors)); !read)
-        return std::unexpected(std::move(read.error()));
+        return read;
 
     auto type = parse_light_type(config);
     if (!type)
@@ -1182,7 +1178,7 @@ std::expected<void, StarException> read_object_lighting(RandomService& random, J
                                 defaulted("beamAmbience", object.beamAmbience, 0.0f),
                                 if_present("flickerPeriod", period, json_decode<float>));
         !read)
-        return std::unexpected(std::move(read.error()));
+        return read;
     if (period) {
         float minimum, maximum, periodVariance, intensityVariance;
         if (auto read = read_fields(config, defaulted("flickerMinIntensity", minimum, 0.0f),
@@ -1190,7 +1186,7 @@ std::expected<void, StarException> read_object_lighting(RandomService& random, J
                                     defaulted("flickerPeriodVariance", periodVariance, 0.0f),
                                     defaulted("flickerIntensityVariance", intensityVariance, 0.0f));
             !read)
-            return std::unexpected(std::move(read.error()));
+            return read;
         auto flicker = PeriodicFunction<float>::create(random, *period, minimum, maximum,
                                                        periodVariance, intensityVariance);
         if (!flicker)

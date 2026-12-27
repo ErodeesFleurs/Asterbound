@@ -20,8 +20,7 @@ CodexDatabase::create(Assets const& assets) {
     auto result = std::make_shared<CodexDatabase>(ConstructionKey{});
     if (files->get().empty())
         return result;
-    auto queued = assets.queue_jsons(files->get());
-    if (!queued)
+    if (auto queued = assets.queue_jsons(files->get()); !queued)
         return std::unexpected(std::move(queued.error()));
     auto defaultIcon =
         config->get("defaultIcon").and_then([](Json const& value) { return value.string_ptr(); });

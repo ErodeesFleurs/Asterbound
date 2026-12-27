@@ -122,8 +122,7 @@ encode_packet_group(PacketList::const_iterator& next, PacketList::const_iterator
     DataStreamBuffer payload;
     payload.set_stream_compatibility_version(rules);
     do {
-        auto written = (*next++)->write(payload);
-        if (!written)
+        if (auto written = (*next++)->write(payload); !written)
             return std::unexpected(std::move(written.error()));
     } while (joins(next));
 
@@ -145,8 +144,7 @@ std::expected<WirePayload, StarException>
 select_wire_payload(std::span<char const> payload, PacketCompressionMode mode, ByteArray& scratch) {
     bool required = mode == PacketCompressionMode::Enabled;
     if (required || (mode == PacketCompressionMode::Automatic && payload.size() > 64)) {
-        auto compressed = compress(payload, scratch);
-        if (!compressed)
+        if (auto compressed = compress(payload, scratch); !compressed)
             return std::unexpected(std::move(compressed.error()));
         if (!scratch.empty() && (required || scratch.size() < payload.size()))
             return WirePayload{scratch.span(), true};
@@ -708,17 +706,15 @@ LocalPacketSocket::send_packets(List<std::shared_ptr<Packet>> packets) {
             buffer.set_stream_compatibility_version(net_rules());
             for (auto const& inPacket : packets) {
                 buffer.clear();
-                auto written = inPacket->write(buffer);
-                if (!written)
-                    return std::unexpected(std::move(written.error()));
+                if (auto written = inPacket->write(buffer); !written)
+                    return written;
                 auto created = create_packet(inPacket->type());
                 if (!created)
                     return std::unexpected(std::move(created.error()));
                 auto& outPacket = **created;
                 outPacket.set_compression_mode(inPacket->compression_mode());
-                auto rewind = buffer.seek(0);
-                if (!rewind)
-                    return std::unexpected(std::move(rewind.error()));
+                if (auto rewind = buffer.seek(0); !rewind)
+                    return rewind;
                 // This read is observational; a non-bijective read is not a rejection.
                 (void)outPacket.read(buffer);
             }
@@ -858,7 +854,7 @@ std::expected<void, StarException> TcpPacketSocket::send_prepared(PreparedPacket
     }
     if (encodeStreamNow) {
         if (auto prepared = prepare_write_(); !prepared)
-            return std::unexpected(std::move(prepared.error()));
+            return prepared;
     }
     outgoingStats_.mix(sizes, !streaming);
     rollback.release();
@@ -871,15 +867,12 @@ std::size_t TcpPacketSocket::pending_send_bytes() const {
 
 std::expected<std::unique_ptr<TcpPacketSocket>, StarException>
 TcpPacketSocket::open(Logger& logger, std::unique_ptr<TcpSocket> socket) {
-    auto noDelay = socket->set_no_delay(true);
-    if (!noDelay)
+    if (auto noDelay = socket->set_no_delay(true); !noDelay)
         return std::unexpected(std::move(noDelay.error()));
-    auto nonBlocking = socket->set_non_blocking(true);
-    if (!nonBlocking)
+    if (auto nonBlocking = socket->set_non_blocking(true); !nonBlocking)
         return std::unexpected(std::move(nonBlocking.error()));
     auto result = std::make_unique<TcpPacketSocket>(ConstructionKey{}, logger, std::move(socket));
-    auto initialized = result->initialize_compression();
-    if (!initialized)
+    if (auto initialized = result->initialize_compression(); !initialized)
         return std::unexpected(std::move(initialized.error()));
     return result;
 }
@@ -911,8 +904,7 @@ CompressedPacketSocket::IncomingWorld::~IncomingWorld() {
     }
 }
 
-std::expected<std::size_t, StarException>
-CompressedPacketSocket::IncomingWorld::read_(std::span<char> output) {
+std::size_t CompressedPacketSocket::IncomingWorld::read_(std::span<char> output) {
     auto size = output.size();
     while (!output.empty()) {
         if (input_.empty()) {
@@ -1078,15 +1070,14 @@ std::expected<List<std::shared_ptr<Packet>>, StarException> TcpPacketSocket::rec
             DataStreamReader packetStream(ds.span().subspan(*position, packetSize));
             packetStream.set_stream_compatibility_version(net_rules());
             if (packetCompressed) {
-                auto decoded = decompress(packetStream.span(), codecScratch,
-                                          fragment ? WORLD_FRAGMENT_LIMIT : PACKET_SIZE_LIMIT);
-                if (!decoded)
-                    return std::unexpected(std::move(decoded.error()));
+                if (auto decoded = decompress(packetStream.span(), codecScratch,
+                                              fragment ? WORLD_FRAGMENT_LIMIT : PACKET_SIZE_LIMIT);
+                    !decoded)
+                    return decoded;
                 packetStream.reset(codecScratch.span());
             }
-            auto advanced = ds.seek(packetSize, IOSeek::Relative);
-            if (!advanced)
-                return std::unexpected(std::move(advanced.error()));
+            if (auto advanced = ds.seek(packetSize, IOSeek::Relative); !advanced)
+                return advanced;
             position = ds.pos();
             if (!position)
                 return std::unexpected(std::move(position.error()));
@@ -1112,9 +1103,8 @@ std::expected<List<std::shared_ptr<Packet>>, StarException> TcpPacketSocket::rec
                 auto packet = std::move(*created);
                 packet->set_compression_mode(packetCompressed ? PacketCompressionMode::Enabled
                                                               : PacketCompressionMode::Disabled);
-                auto read = packet->read(packetStream);
-                if (!read)
-                    return std::unexpected(std::move(read.error()));
+                if (auto read = packet->read(packetStream); !read)
+                    return read;
                 if (auto restored = restore_properties(*packet); !restored)
                     return restored;
                 packets.push_back(std::move(packet));
@@ -1137,10 +1127,10 @@ std::expected<List<std::shared_ptr<Packet>>, StarException> TcpPacketSocket::rec
             return std::unexpected(std::move(parsed.error()));
         inputBuffer_.clear();
         socket_->shutdown();
-        auto logged =
-            logger_.warn_exception("I/O error in TcpPacketSocket::receive_packets, closing",
-                                   ExceptionDiagnostic(parsed.error()));
-        if (!logged)
+        if (auto logged =
+                logger_.warn_exception("I/O error in TcpPacketSocket::receive_packets, closing",
+                                       ExceptionDiagnostic(parsed.error()));
+            !logged)
             return std::unexpected(std::move(logged.error()));
     }
     return packets;
@@ -1170,9 +1160,9 @@ std::expected<bool, StarException> TcpPacketSocket::write_data_bounded(std::size
 std::expected<void, StarException> TcpPacketSocket::prepare_write_() {
     auto plain = outputBuffer_.span();
     if (compression_stream_enabled() && !plain.empty()) {
-        auto compressed = compressionStream->compress(plain, compressedOutputBuffer_.bytes);
-        if (!compressed)
-            return std::unexpected(std::move(compressed.error()));
+        if (auto compressed = compressionStream->compress(plain, compressedOutputBuffer_.bytes);
+            !compressed)
+            return compressed;
         outputBuffer_.consume(plain.size());
     }
     return {};
@@ -1188,15 +1178,15 @@ TcpPacketSocket::finish_write_(std::size_t compressedConsumed, std::size_t plain
         outputBuffer_.consume(plainConsumed);
     if (!written) {
         if (written.error().is<SocketClosedException>()) {
-            auto logged = logger_.debug("TcpPacketSocket socket closed: {}",
-                                        Star::output_exception(written.error(), false));
-            if (!logged)
+            if (auto logged = logger_.debug("TcpPacketSocket socket closed: {}",
+                                            Star::output_exception(written.error(), false));
+                !logged)
                 return std::unexpected(std::move(logged.error()));
         } else if (written.error().is<IOException>()) {
             socket_->shutdown();
-            auto logged = logger_.warn_exception("I/O error in TcpPacketSocket::write_data",
-                                                 ExceptionDiagnostic(written.error()));
-            if (!logged)
+            if (auto logged = logger_.warn_exception("I/O error in TcpPacketSocket::write_data",
+                                                     ExceptionDiagnostic(written.error()));
+                !logged)
                 return std::unexpected(std::move(logged.error()));
         } else {
             return std::unexpected(std::move(written.error()));
@@ -1277,15 +1267,15 @@ std::expected<bool, StarException> TcpPacketSocket::read_data() {
     auto received = read();
     if (!received) {
         if (received.error().is<SocketClosedException>()) {
-            auto logged = logger_.debug("TcpPacketSocket socket closed: {}",
-                                        Star::output_exception(received.error(), false));
-            if (!logged)
+            if (auto logged = logger_.debug("TcpPacketSocket socket closed: {}",
+                                            Star::output_exception(received.error(), false));
+                !logged)
                 return std::unexpected(std::move(logged.error()));
         } else if (received.error().is<IOException>()) {
             socket_->shutdown();
-            auto logged = logger_.warn_exception("I/O error in TcpPacketSocket::read_data",
-                                                 ExceptionDiagnostic(received.error()));
-            if (!logged)
+            if (auto logged = logger_.warn_exception("I/O error in TcpPacketSocket::read_data",
+                                                     ExceptionDiagnostic(received.error()));
+                !logged)
                 return std::unexpected(std::move(logged.error()));
         } else {
             return std::unexpected(std::move(received.error()));
@@ -1314,8 +1304,7 @@ TcpPacketSocket::TcpPacketSocket(ConstructionKey, Logger& logger, std::unique_pt
 std::expected<std::unique_ptr<P2PPacketSocket>, StarException>
 P2PPacketSocket::open(Logger& logger, std::unique_ptr<P2PSocket> socket) {
     auto result = std::make_unique<P2PPacketSocket>(ConstructionKey{}, logger, std::move(socket));
-    auto initialized = result->initialize_compression();
-    if (!initialized)
+    if (auto initialized = result->initialize_compression(); !initialized)
         return std::unexpected(std::move(initialized.error()));
     return result;
 }
@@ -1379,9 +1368,9 @@ std::expected<void, StarException> P2PPacketSocket::send_prepared(PreparedPacket
     if (streaming) {
         for (auto& message : outputMessages_ | std::views::drop(first)) {
             codecScratch.clear();
-            auto compressed = compressionStream->compress(message.span(), codecScratch);
-            if (!compressed)
-                return std::unexpected(std::move(compressed.error()));
+            if (auto compressed = compressionStream->compress(message.span(), codecScratch);
+                !compressed)
+                return compressed;
             outputMessageBytes_ -= message.size();
             std::swap(message, codecScratch);
             outputMessageBytes_ += message.size();
@@ -1434,9 +1423,8 @@ std::expected<List<std::shared_ptr<Packet>>, StarException> P2PPacketSocket::rec
                 return std::unexpected(IOException("P2P packet exceeds size limit"));
             auto packetBytes = ds.span().subspan(*position);
             if (*compressed) {
-                auto decoded = decompress(packetBytes, codecScratch, limit);
-                if (!decoded)
-                    return std::unexpected(std::move(decoded.error()));
+                if (auto decoded = decompress(packetBytes, codecScratch, limit); !decoded)
+                    return decoded;
                 packetBytes = codecScratch.span();
             }
             incomingStats_.mix(fragment ? PacketType::WorldStart : *type, packetSize,
@@ -1455,9 +1443,8 @@ std::expected<List<std::shared_ptr<Packet>>, StarException> P2PPacketSocket::rec
                 auto packet = std::move(*created);
                 packet->set_compression_mode(*compressed ? PacketCompressionMode::Enabled
                                                          : PacketCompressionMode::Disabled);
-                auto read = packet->read(packetStream);
-                if (!read)
-                    return std::unexpected(std::move(read.error()));
+                if (auto read = packet->read(packetStream); !read)
+                    return read;
                 if (auto restored = restore_properties(*packet); !restored)
                     return restored;
                 packets.push_back(std::move(packet));
@@ -1478,10 +1465,10 @@ std::expected<List<std::shared_ptr<Packet>>, StarException> P2PPacketSocket::rec
             return std::unexpected(std::move(parsed.error()));
         inputMessages_.clear();
         socket_.reset();
-        auto logged =
-            logger_.warn_exception("I/O error in P2PPacketSocket::receive_packets, closing",
-                                   ExceptionDiagnostic(parsed.error()));
-        if (!logged)
+        if (auto logged =
+                logger_.warn_exception("I/O error in P2PPacketSocket::receive_packets, closing",
+                                       ExceptionDiagnostic(parsed.error()));
+            !logged)
             return std::unexpected(std::move(logged.error()));
     }
     return packets;
@@ -1511,10 +1498,10 @@ std::expected<bool, StarException> P2PPacketSocket::write_data_bounded(std::size
         auto sent = socket_->send_message(front->get());
         if (!sent) {
             socket_.reset();
-            auto logged =
-                logger_.warn_exception("Exception in P2PPacketSocket::write_data, closing",
-                                       ExceptionDiagnostic(sent.error()));
-            if (!logged)
+            if (auto logged =
+                    logger_.warn_exception("Exception in P2PPacketSocket::write_data, closing",
+                                           ExceptionDiagnostic(sent.error()));
+                !logged)
                 return std::unexpected(std::move(logged.error()));
             break;
         }
@@ -1523,8 +1510,7 @@ std::expected<bool, StarException> P2PPacketSocket::write_data_bounded(std::size
         outgoingStats_.mix(size);
         outputMessageBytes_ -= size;
         byteBudget -= std::min(size, byteBudget);
-        auto removed = outputMessages_.pop_front_checked();
-        if (!removed)
+        if (auto removed = outputMessages_.pop_front_checked(); !removed)
             return std::unexpected(std::move(removed.error()));
         workDone = true;
     }
@@ -1574,9 +1560,9 @@ std::expected<bool, StarException> P2PPacketSocket::read_data() {
     auto received = receive();
     if (!received) {
         socket_.reset();
-        auto logged = logger_.warn_exception("Exception in P2PPacketSocket::read_data, closing",
-                                             ExceptionDiagnostic(received.error()));
-        if (!logged)
+        if (auto logged = logger_.warn_exception("Exception in P2PPacketSocket::read_data, closing",
+                                                 ExceptionDiagnostic(received.error()));
+            !logged)
             return std::unexpected(std::move(logged.error()));
     }
     return workDone;

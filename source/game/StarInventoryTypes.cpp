@@ -139,17 +139,13 @@ json_to_selected_action_bar_location(Json const& json) {
         auto name = json.string_ptr();
         if (!name)
             return std::unexpected(std::move(name.error()));
-        auto item = enum_value<ESSENTIAL_ITEM_NAMES>(**name);
-        if (!item)
-            return std::unexpected(std::move(item.error()));
-        return SelectedActionBarLocation(*item);
+        return enum_value<ESSENTIAL_ITEM_NAMES>(**name).transform(
+            [](auto const& item) { return SelectedActionBarLocation(item); });
     } else if (json.is_null()) {
         return SelectedActionBarLocation();
     } else {
-        auto index = json_index(json);
-        if (!index)
-            return std::unexpected(std::move(index.error()));
-        return SelectedActionBarLocation(*index);
+        return json_index(json).transform(
+            [](auto const& index) { return SelectedActionBarLocation(index); });
     }
 }
 
@@ -158,10 +154,8 @@ json_from_selected_action_bar_location(SelectedActionBarLocation const& location
     if (std::holds_alternative<CustomBarIndex>(location))
         return Json(std::get<CustomBarIndex>(location));
     if (std::holds_alternative<EssentialItem>(location)) {
-        auto name = enum_name<ESSENTIAL_ITEM_NAMES>(std::get<EssentialItem>(location));
-        if (!name)
-            return std::unexpected(std::move(name.error()));
-        return Json(*name);
+        return enum_name<ESSENTIAL_ITEM_NAMES>(std::get<EssentialItem>(location))
+            .transform([](auto const& name) { return Json(name); });
     }
     return Json();
 }

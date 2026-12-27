@@ -102,10 +102,10 @@ LuaBaseComponent::install_callbacks_(String groupName, LuaCallbacks const& callb
     if (context_) {
         // Component-owned groups override inherited root/script tables.
         if (auto result = context_->remove(groupName); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         if (auto result = context_->set_callbacks(groupName, callbacks, group.scope.get_token());
             !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     if (group.scope.stop_requested())
         return std::unexpected(
@@ -342,7 +342,7 @@ std::expected<void, StarException> LuaBaseComponent::context_setup() {
     if (!self)
         return std::unexpected(std::move(self.error()));
     if (auto result = context_->set_path("self", std::move(*self)); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     // Install explicit groups before adding missing builtins, so each callback
     // table is constructed once and inherited groups cannot mask fresh targets.
     for (auto&& p : callbacks_) {
@@ -354,11 +354,11 @@ std::expected<void, StarException> LuaBaseComponent::context_setup() {
                                       LuaSetup);
         p.second.scope = std::stop_source{};
         if (auto result = context_->remove(p.first); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         if (auto result =
                 context_->set_callbacks(p.first, *p.second.callbacks, p.second.scope.get_token());
             !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     auto builtin = [&](String name, generation::Detail detail,
                        auto factory) -> std::expected<void, StarException> {
@@ -386,7 +386,7 @@ std::expected<void, StarException> LuaBaseComponent::context_setup() {
         if (!callbacks)
             return std::unexpected(std::move(callbacks.error()));
         if (auto result = add_callbacks("threads", std::move(*callbacks)); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     return {};
 }
@@ -589,7 +589,7 @@ std::expected<LuaCallbacks, StarException> LuaBaseComponent::make_threads_callba
                                            parameters.get<String>("name",
                                                                   Uuid(self.root_.random()).hex());
                                        if (!name)
-                                           return std::unexpected(std::move(name.error()));
+                                           return name;
                                        if (auto old = self.threads_.find_ref(*name)) {
                                            if (auto stopped = old->get()->stop(); !stopped)
                                                return std::unexpected(std::move(stopped.error()));
@@ -625,13 +625,10 @@ std::expected<LuaCallbacks, StarException> LuaBaseComponent::make_threads_callba
                                             -> std::expected<void, StarException> {
                                             if (auto thread = self.threads_.find_ref(name)) {
                                                 if (auto stopped = thread->get()->stop(); !stopped)
-                                                    return std::unexpected(
-                                                        std::move(stopped.error()));
+                                                    return stopped;
                                                 self.threads_.remove(name);
                                             }
-                                            if (auto cleaned = self.clean_threads(); !cleaned)
-                                                return std::unexpected(std::move(cleaned.error()));
-                                            return {};
+                                            return self.clean_threads();
                                         });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -732,19 +729,19 @@ void LuaScriptUpdate::destroy() {
                 callbacks.register_callback("updateDt",
                                             [&self = *this]() { return self.update_dt(); });
             !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         if (auto result = callbacks.register_callback("setUpdateDelta",
                                                       [&self = *this](unsigned delta) {
                                                           self.set_update_delta(delta);
                                                       });
             !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         if (auto result = callbacks.register_callback("setUpdatePhase",
                                                       [&self = *this](unsigned phase) {
                                                           self.updatePeriodic_.set_phase(phase);
                                                       });
             !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         if (auto result =
                 callbacks.register_callback("onCompletion",
                                             [&self = *this](RpcPromise<Json> promise,
@@ -757,7 +754,7 @@ void LuaScriptUpdate::destroy() {
                                                      OperationScope::capture()});
                                             });
             !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         return host_.add_callbacks("script", std::move(callbacks));
     }
     return {};
@@ -895,20 +892,15 @@ LuaScriptUpdate::handle_thread_message_(ThreadMessage const& message) {
 
 [[nodiscard]] std::expected<void, StarException>
 LuaScriptUpdate::add_threads_callbacks(LuaCallbacks& callbacks) {
-    if (auto result =
-            callbacks.register_callback("setMessageHandler",
-                                        [&self = *this](String message,
-                                                        std::optional<LuaFunction> handler) {
-                                            if (handler)
-                                                self.threadMessageHandlers_.set(std::move(message),
-                                                                                std::move(
-                                                                                    *handler));
-                                            else
-                                                self.threadMessageHandlers_.remove(message);
-                                        });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    return {};
+    return callbacks.register_callback("setMessageHandler",
+                                       [&self = *this](String message,
+                                                       std::optional<LuaFunction> handler) {
+                                           if (handler)
+                                               self.threadMessageHandlers_.set(std::move(message),
+                                                                               std::move(*handler));
+                                           else
+                                               self.threadMessageHandlers_.remove(message);
+                                       });
 }
 
 [[nodiscard]] std::expected<void, StarException> LuaScriptUpdate::context_shutdown() {
@@ -976,12 +968,12 @@ LuaScriptWorld::init(World& world, LuaBaseComponent::EntityOwner owner,
     auto binding = host_.content().pin();
     if (host_.initialized()) {
         if (auto result = uninit(); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     bool const deferred = std::exchange(deferred_, false);
     if (!deferred) {
         if (auto result = host_.set_lua_root(world.lua_root()); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     // Universe/celestial may be registered after generation. An empty session
     // must not acquire later capabilities until a real context replacement.
@@ -998,12 +990,12 @@ LuaScriptWorld::init(World& world, LuaBaseComponent::EntityOwner owner,
     if (!worldCallbacks)
         return std::unexpected(std::move(worldCallbacks.error()));
     if (auto result = host_.add_callbacks("world", std::move(*worldCallbacks)); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     host_.entityOwner_ = owner;
     auto result = [&]() -> std::expected<void, StarException> {
         if (auto added = host_.add_thread_callbacks("world", std::move(*threadWorldCallbacks));
             !added)
-            return std::unexpected(std::move(added.error()));
+            return added;
         // Child services are a snapshot from world attachment, even on reload.
         if (!deferred) {
             auto threadCallbacks = world.lua_thread_callbacks();
@@ -1011,12 +1003,11 @@ LuaScriptWorld::init(World& world, LuaBaseComponent::EntityOwner owner,
                 return std::unexpected(std::move(threadCallbacks.error()));
             for (auto&& p : *threadCallbacks) {
                 if (auto added = host_.add_thread_callbacks(p.first, std::move(p.second)); !added)
-                    return std::unexpected(std::move(added.error()));
+                    return added;
                 worldThreadCallbacks_.add(p.first);
             }
         }
-        auto initialized = host_.init_(inherit);
-        if (!initialized)
+        if (auto initialized = host_.init_(inherit); !initialized)
             return std::unexpected(std::move(initialized.error()));
         return {};
     }();
@@ -1101,7 +1092,7 @@ LuaScriptWorld::init(World& world, LuaBaseComponent::EntityOwner owner,
                                             return {};
                                         });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     return host_.add_callbacks("message", std::move(callbacks));
 }
 

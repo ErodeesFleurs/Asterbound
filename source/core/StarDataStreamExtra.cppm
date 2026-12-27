@@ -88,8 +88,7 @@ requires(stream_writable<ElementT>)
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
 operator<<(DataStream& ds, Array<ElementT, extent> const& array) {
     for (std::size_t i = 0; i < extent; ++i) {
-        auto result = ds << array[i];
-        if (!result)
+        if (auto result = ds << array[i]; !result)
             return result;
     }
     return std::ref(ds);
@@ -100,8 +99,7 @@ requires(stream_readable<ElementT>)
 [[nodiscard]] std::expected<std::reference_wrapper<DataStream>, StarException>
 operator>>(DataStream& ds, Array<ElementT, extent>& array) {
     for (std::size_t i = 0; i < extent; ++i) {
-        auto result = ds >> array[i];
-        if (!result)
+        if (auto result = ds >> array[i]; !result)
             return result;
     }
     return std::ref(ds);
@@ -386,8 +384,7 @@ operator<<(DataStream& ds, std::variant<Types...> const& value) {
     static_assert(sizeof...(Types) <= 255);
     if (value.valueless_by_exception())
         return std::unexpected(DataStreamException("Cannot serialize a valueless variant"));
-    auto tag = ds.write<std::uint8_t>(static_cast<std::uint8_t>(value.index()));
-    if (!tag)
+    if (auto tag = ds.write<std::uint8_t>(static_cast<std::uint8_t>(value.index())); !tag)
         return std::unexpected(std::move(tag.error()));
     return std::visit(
         [&ds]<stream_writable T> [[nodiscard]] (

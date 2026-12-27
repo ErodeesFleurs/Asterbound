@@ -43,8 +43,7 @@ std::expected<std::shared_ptr<ArmorWearer>, StarException> ArmorWearer::create(R
         auto& armor = wearer->armors_[i];
         if (i >= EXTRA_COSMETIC_BEGIN)
             armor.netState.set_compatibility_version(9);
-        auto added = wearer->add_net_element(armor.netState);
-        if (!added)
+        if (auto added = wearer->add_net_element(armor.netState); !added)
             return std::unexpected(std::move(added.error()));
     }
     return wearer;
@@ -157,7 +156,7 @@ ArmorWearer::apply_humanoid_appearance_(Humanoid& humanoid, bool forceNude,
     }
     auto loaded = humanoid.load_config(std::move(mergedConfig), bodyHidden);
     if (!loaded)
-        return std::unexpected(std::move(loaded.error()));
+        return loaded;
     appearance.configDirty_ = false;
     return *loaded;
 }
@@ -218,7 +217,7 @@ std::expected<Json, StarException> ArmorWearer::disk_store() const {
             continue;
         auto stored = armor.item->descriptor().disk_store(**versioning);
         if (!stored)
-            return std::unexpected(std::move(stored.error()));
+            return stored;
         res[String(SLOT_KEYS[i])] = std::move(*stored);
     }
     return res;
@@ -253,7 +252,7 @@ ArmorWearer::status_effects(bool cosmeticOnly) const {
         if (!cosmeticOnly && (i < COSMETIC_BEGIN || item->status_effects_in_cosmetic_slot())) {
             auto effects = item->status_effects();
             if (!effects)
-                return std::unexpected(std::move(effects.error()));
+                return effects;
             if (result.empty())
                 result = std::move(*effects);
             else
@@ -272,7 +271,7 @@ synchronize_equipment_status_effects(ArmorWearer const& armor, ToolUser const& t
     if (!armorEffects)
         return std::unexpected(std::move(armorEffects.error()));
     if (auto result = statusController.set_persistent_effects("armor", *armorEffects); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
 
     auto toolEffects = tools.status_effects();
     if (!toolEffects)

@@ -67,7 +67,7 @@ std::expected<float, StarException> pick_hue_shift(Json const& config, std::uint
     for (std::size_t i = 0; i < (*options)->size(); ++i) {
         auto value = (**options)[i].as<float>();
         if (!value)
-            return std::unexpected(std::move(value.error()));
+            return value;
         if (i == selected)
             hue = *value;
     }
@@ -102,8 +102,7 @@ std::expected<void, StarException> visit_ores(Root& root, Json const& config, fl
             auto name = entry.get(0).and_then(&Json::string_ptr);
             if (!name)
                 return std::unexpected(std::move(name.error()));
-            auto added = visit(**name, *density);
-            if (!added)
+            if (auto added = visit(**name, *density); !added)
                 return added;
         }
     }
@@ -171,9 +170,8 @@ BiomeDatabase::create(ResourceInputs<BiomeDatabase> const& inputs, Root& root) {
         auto files = assets.scan_extension(type);
         if (!files)
             return std::unexpected(std::move(files.error()));
-        auto queued = assets.queue_jsons(files->get());
-        if (!queued)
-            return std::unexpected(std::move(queued.error()));
+        if (auto queued = assets.queue_jsons(files->get()); !queued)
+            return queued;
         for (auto const& file : files->get()) {
             auto const& path = file.string();
             auto readFile = [&]() -> std::expected<void, StarException> {
@@ -199,11 +197,9 @@ BiomeDatabase::create(ResourceInputs<BiomeDatabase> const& inputs, Root& root) {
         }
         return {};
     };
-    auto biomes = scanFiles("biome", result->biomes_);
-    if (!biomes)
+    if (auto biomes = scanFiles("biome", result->biomes_); !biomes)
         return std::unexpected(std::move(biomes.error()));
-    auto weathers = scanFiles("weather", result->weathers_);
-    if (!weathers)
+    if (auto weathers = scanFiles("weather", result->weathers_); !weathers)
         return std::unexpected(std::move(weathers.error()));
     return result;
 }
@@ -254,10 +250,7 @@ std::expected<WeatherPool, StarException> BiomeDatabase::biome_weathers(String c
     auto assets = root_.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    auto poolConfig = (*assets)->fetch_json(path->get());
-    if (!poolConfig)
-        return std::unexpected(std::move(poolConfig.error()));
-    return poolConfig->as<WeightedPool<String>>();
+    return (*assets)->fetch_json(path->get()).and_then(&Json::as<WeightedPool<String>>);
 }
 
 std::expected<bool, StarException> BiomeDatabase::biome_is_airless(String const& biomeName) const {
@@ -310,12 +303,13 @@ std::expected<StringList, StarException> BiomeDatabase::biome_ores(String const&
     auto config = biomes_.get(biomeName);
     if (!config)
         return std::unexpected(std::move(config.error()));
-    auto parsed = visit_ores(root_, config->get().parameters, threatLevel,
-                             [&](String const& name, float) -> std::expected<void, StarException> {
-                                 result.push_back(name);
-                                 return {};
-                             });
-    if (!parsed)
+    if (auto parsed =
+            visit_ores(root_, config->get().parameters, threatLevel,
+                       [&](String const& name, float) -> std::expected<void, StarException> {
+                           result.push_back(name);
+                           return {};
+                       });
+        !parsed)
         return std::unexpected(std::move(parsed.error()));
     return result;
 }
@@ -389,16 +383,16 @@ BiomeDatabase::create_biome(String const& biomeName, std::uint64_t seed, float v
                 biome->subBlocks.push_back(*id);
             }
         }
-        auto ores = visit_ores(root_, parameters, threatLevel,
-                               [&](String const& name,
-                                   float density) -> std::expected<void, StarException> {
-                                   auto id = (*materials)->mod_id(name);
-                                   if (!id)
-                                       return std::unexpected(std::move(id.error()));
-                                   biome->ores.emplace_back(*id, density);
-                                   return {};
-                               });
-        if (!ores)
+        if (auto ores = visit_ores(root_, parameters, threatLevel,
+                                   [&](String const& name,
+                                       float density) -> std::expected<void, StarException> {
+                                       auto id = (*materials)->mod_id(name);
+                                       if (!id)
+                                           return std::unexpected(std::move(id.error()));
+                                       biome->ores.emplace_back(*id, density);
+                                       return {};
+                                   });
+            !ores)
             return std::unexpected(std::move(ores.error()));
         auto placeables = [&](String const& key) -> std::expected<BiomePlaceables, StarException> {
             auto value = optional_object(parameters, key);

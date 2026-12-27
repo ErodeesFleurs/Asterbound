@@ -74,7 +74,7 @@ std::expected<EntityRenderLayer, StarException> parse_render_layer(StringView re
     }
     auto layer = enum_value<RENDER_LAYER_NAMES>(name);
     if (!layer)
-        return std::unexpected(std::move(layer.error()));
+        return layer;
     return *layer + offset;
 }
 

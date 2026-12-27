@@ -61,27 +61,18 @@ std::expected<std::shared_ptr<TileDrawer>, StarException> TileDrawer::create(Roo
 }
 
 static std::expected<Color, StarException> foreground_layer_color(Assets const& assets) {
-    auto config = assets.json("/rendering.config:foregroundLayerColor");
-    if (!config)
-        return std::unexpected(std::move(config.error()));
-    return config->as<Color>();
+    return assets.json_as<Color>("/rendering.config:foregroundLayerColor");
 }
 
 std::expected<TileDrawer::LayerSettings, StarException>
 TileDrawer::layer_settings(Assets const& assets) {
-    auto backgroundConfig = assets.json("/rendering.config:backgroundLayerColor");
-    if (!backgroundConfig)
-        return std::unexpected(std::move(backgroundConfig.error()));
-    auto background = backgroundConfig->as<Color>();
+    auto background = assets.json_as<Color>("/rendering.config:backgroundLayerColor");
     if (!background)
         return std::unexpected(std::move(background.error()));
     auto foreground = foreground_layer_color(assets);
     if (!foreground)
         return std::unexpected(std::move(foreground.error()));
-    auto liquidConfig = assets.json("/rendering.config:liquidDrawLevels");
-    if (!liquidConfig)
-        return std::unexpected(std::move(liquidConfig.error()));
-    auto liquid = liquidConfig->as<Vec2F>();
+    auto liquid = assets.json_as<Vec2F>("/rendering.config:liquidDrawLevels");
     if (!liquid)
         return std::unexpected(std::move(liquid.error()));
     auto const range = liquid->y() - liquid->x();
@@ -326,8 +317,7 @@ TileDrawer::material_preview(MaterialId material, MaterialHue hue, bool isBlock,
                                                materials, profile,
                                                tileAt,    TileLayer::Foreground,
                                                false,     {material, hue}};
-    auto matched = evaluator.append_matches(profile.main_matches());
-    if (!matched)
+    if (auto matched = evaluator.append_matches(profile.main_matches()); !matched)
         return std::unexpected(std::move(matched.error()));
 
     List<Drawable> drawables;

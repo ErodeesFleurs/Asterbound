@@ -146,15 +146,16 @@ std::expected<void, StarException> WorldClient::initialize_(ContentSnapshot cons
         return configured;
 
     scripts_.lua = std::move(luaRoot);
-    auto result5 = lua_bindings::make_universe_client_thread_callbacks(this->root(), universe);
-    if (!result5)
-        return std::unexpected(std::move(result5.error()));
-    scripts_.callbacks["universe"] = (std::move(*result5));
-    auto result6 =
+    auto universeCallbacks =
+        lua_bindings::make_universe_client_thread_callbacks(this->root(), universe);
+    if (!universeCallbacks)
+        return std::unexpected(std::move(universeCallbacks.error()));
+    scripts_.callbacks["universe"] = (std::move(*universeCallbacks));
+    auto celestialCallbacks =
         lua_bindings::make_celestial_callbacks(this->root(), universe.celestial_database());
-    if (!result6)
-        return std::unexpected(std::move(result6.error()));
-    scripts_.callbacks["celestial"] = (std::move(*result6));
+    if (!celestialCallbacks)
+        return std::unexpected(std::move(celestialCallbacks.error()));
+    scripts_.callbacks["celestial"] = (std::move(*celestialCallbacks));
 
     mainPlayer_ = std::move(mainPlayer);
 
@@ -202,10 +203,10 @@ std::expected<void, StarException> WorldClient::initialize_(ClientSubWorldId sub
 
     universe_ = universe;
 
-    auto result34 = clientConfig_.get<float>("idleSubWorldExpireTime");
-    if (!result34)
-        return std::unexpected(std::move(result34.error()));
-    expiryTimer_ = GameTimer((std::move(*result34)));
+    auto expireTime = clientConfig_.get<float>("idleSubWorldExpireTime");
+    if (!expireTime)
+        return std::unexpected(std::move(expireTime.error()));
+    expiryTimer_ = GameTimer((std::move(*expireTime)));
     headless_ = true;
 
     worldState_.reset_clock();
@@ -213,26 +214,27 @@ std::expected<void, StarException> WorldClient::initialize_(ClientSubWorldId sub
     inWorld_ = false;
     subWorldId_ = subWorldId;
 
-    auto result35 = LuaRoot::create(this->root());
-    if (!result35)
-        return std::unexpected(std::move(result35.error()));
-    scripts_.lua = (std::move(*result35));
-    auto result36 = clientConfig_.get<float>("luaGcPause");
-    if (!result36)
-        return std::unexpected(std::move(result36.error()));
-    auto result37 = clientConfig_.get<float>("luaGcStepMultiplier");
-    if (!result37)
-        return std::unexpected(std::move(result37.error()));
-    scripts_.lua->tune_auto_garbage_collection((std::move(*result36)), (std::move(*result37)));
-    auto result38 = lua_bindings::make_universe_client_thread_callbacks(this->root(), universe);
-    if (!result38)
-        return std::unexpected(std::move(result38.error()));
-    scripts_.callbacks["universe"] = (std::move(*result38));
-    auto result39 =
+    auto luaRoot = LuaRoot::create(this->root());
+    if (!luaRoot)
+        return std::unexpected(std::move(luaRoot.error()));
+    scripts_.lua = (std::move(*luaRoot));
+    auto gcPause = clientConfig_.get<float>("luaGcPause");
+    if (!gcPause)
+        return std::unexpected(std::move(gcPause.error()));
+    auto gcMultiplier = clientConfig_.get<float>("luaGcStepMultiplier");
+    if (!gcMultiplier)
+        return std::unexpected(std::move(gcMultiplier.error()));
+    scripts_.lua->tune_auto_garbage_collection((std::move(*gcPause)), (std::move(*gcMultiplier)));
+    auto universeCallbacks =
+        lua_bindings::make_universe_client_thread_callbacks(this->root(), universe);
+    if (!universeCallbacks)
+        return std::unexpected(std::move(universeCallbacks.error()));
+    scripts_.callbacks["universe"] = (std::move(*universeCallbacks));
+    auto celestialCallbacks =
         lua_bindings::make_celestial_callbacks(this->root(), universe.celestial_database());
-    if (!result39)
-        return std::unexpected(std::move(result39.error()));
-    scripts_.callbacks["celestial"] = (std::move(*result39));
+    if (!celestialCallbacks)
+        return std::unexpected(std::move(celestialCallbacks.error()));
+    scripts_.callbacks["celestial"] = (std::move(*celestialCallbacks));
     scripts_.lua->add_callbacks("universe", scripts_.callbacks["universe"]);
     scripts_.lua->add_callbacks("celestial", scripts_.callbacks["celestial"]);
 
@@ -1200,42 +1202,42 @@ std::expected<void, StarException>
 WorldClient::update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove,
                               RectI& particleRegion) {
     List<EntityId> clientPresenceEntities;
-    auto result160 = worldState_.entities->update_by_type(
-        [&, &self = *this](EntityHandle handle, std::shared_ptr<Entity> const& entity)
-            -> std::expected<void, StarException> {
-            auto updated =
-                ActorSystem::update_registered(self.worldState_.entities->registry(), handle,
-                                               *entity, dt, self.worldState_.current_step());
-            if (!updated) {
-                if (entity->is_master())
-                    return updated;  // EntityMap attaches the failing update's origin.
-                auto logged = self.report_entity_failure_(
-                    with_entity_context(std::move(updated.error()), *entity, "update"));
-                if (!logged)
-                    return logged;
-            }
-
-            if (!self.worldState_.entities->contains(handle))
-                return {};
-            {
-                auto result159 = entity->should_destroy();
-                if (!result159)
-                    return std::unexpected(with_entity_context(std::move(result159.error()),
-                                                               *entity, "shouldDestroy"));
-                if ((std::move(*result159)) && entity->entity_mode() == EntityMode::Master) {
-                    toRemove.push_back(handle);
+    if (auto updatedResult = worldState_.entities->update_by_type(
+            [&, &self = *this](EntityHandle handle, std::shared_ptr<Entity> const& entity)
+                -> std::expected<void, StarException> {
+                auto updated =
+                    ActorSystem::update_registered(self.worldState_.entities->registry(), handle,
+                                                   *entity, dt, self.worldState_.current_step());
+                if (!updated) {
+                    if (entity->is_master())
+                        return updated;  // EntityMap attaches the failing update's origin.
+                    if (auto logged = self.report_entity_failure_(
+                            with_entity_context(std::move(updated.error()), *entity, "update"));
+                        !logged)
+                        return logged;
                 }
-            }
-            if (entity->is_master() &&
-                entity->client_entity_mode() == ClientEntityMode::ClientPresenceMaster) {
-                clientPresenceEntities.push_back(entity->entity_id());
-            }
-            return {};
-        },
-        EntityMap::MotionUpdate{dt, root().simulation_batches().shared_world(),
-                                worldState_.geometry()});
-    if (!result160)
-        return std::unexpected(std::move(result160.error()));
+
+                if (!self.worldState_.entities->contains(handle))
+                    return {};
+                {
+                    auto destroyed = entity->should_destroy();
+                    if (!destroyed)
+                        return std::unexpected(with_entity_context(std::move(destroyed.error()),
+                                                                   *entity, "shouldDestroy"));
+                    if ((std::move(*destroyed)) && entity->entity_mode() == EntityMode::Master) {
+                        toRemove.push_back(handle);
+                    }
+                }
+                if (entity->is_master() &&
+                    entity->client_entity_mode() == ClientEntityMode::ClientPresenceMaster) {
+                    clientPresenceEntities.push_back(entity->entity_id());
+                }
+                return {};
+            },
+            EntityMap::MotionUpdate{dt, root().simulation_batches().shared_world(),
+                                    worldState_.geometry()});
+        !updatedResult)
+        return updatedResult;
     if (headless_) {
         if (worldState_.entities->size() > 0) {
             expiryTimer_.reset();
@@ -1249,10 +1251,10 @@ WorldClient::update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove
         auto const clientWindow = replication_.clientState->window();
         auto const center = RectF(clientWindow).center();
         worldState_.sky->set_altitude(center[1]);
-        auto result161 = clientConfig_.get<std::int64_t>("particleRegionPadding");
-        if (!result161)
-            return std::unexpected(std::move(result161.error()));
-        particleRegion = clientWindow.padded((std::move(*result161)));
+        auto padding = clientConfig_.get<std::int64_t>("particleRegionPadding");
+        if (!padding)
+            return std::unexpected(std::move(padding.error()));
+        particleRegion = clientWindow.padded((std::move(*padding)));
         // Weather generation is layer-scoped, but the particle manager also owns
         // particles from entities, materials, and effects and must retain the full
         // client region.
@@ -1330,9 +1332,8 @@ std::expected<void, StarException> WorldClient::finish_sectors_() {
     }
 
     if (collisionDebug_) {
-        auto result196 = render_collision_debug_();
-        if (!result196)
-            return std::unexpected(std::move(result196.error()));
+        if (auto rendered = render_collision_debug_(); !rendered)
+            return rendered;
     }
 
     services().logMap.set(Star::format("client_{}_entities", subWorldId_),
@@ -1648,29 +1649,28 @@ std::expected<bool, StarException> WorldClient::can_reach_entity(Vec2F const& po
 std::expected<void, StarException>
 WorldClient::initialize_world_(ContentSnapshot const& content,
                                WorldStartPacket const& startPacket) {
-    auto result251 = clear_world_();
-    if (!result251)
-        return std::unexpected(std::move(result251.error()));
+    if (auto cleared = clear_world_(); !cleared)
+        return cleared;
     replication_.packets.push_back(std::make_shared<WorldStartAcknowledgePacket>());
 
-    auto result252 = content.get<Assets>();
-    if (!result252)
-        return std::unexpected(std::move(result252.error()));
-    auto assets = (std::move(*result252));
+    auto assetsResult = content.get<Assets>();
+    if (!assetsResult)
+        return std::unexpected(std::move(assetsResult.error()));
+    auto assets = (std::move(*assetsResult));
     if (auto configured =
             replication_.configure(root(), clientConfig_, startPacket.localInterpolationMode);
         !configured)
         return configured;
     worldState_.set_connection(startPacket.clientId);
-    auto result257 = connection_entity_space(startPacket.clientId);
-    if (!result257)
-        return std::unexpected(std::move(result257.error()));
-    auto entitySpace = (std::move(*result257));
+    auto entitySpaceResult = connection_entity_space(startPacket.clientId);
+    if (!entitySpaceResult)
+        return std::unexpected(std::move(entitySpaceResult.error()));
+    auto entitySpace = (std::move(*entitySpaceResult));
     replication_.origin = OperationOrigin::client(startPacket.clientId);
-    auto result258 = WorldTemplate::create(this->root(), startPacket.templateData);
-    if (!result258)
-        return std::unexpected(std::move(result258.error()));
-    worldState_.worldTemplate = (std::move(*result258));
+    auto worldTemplate = WorldTemplate::create(this->root(), startPacket.templateData);
+    if (!worldTemplate)
+        return std::unexpected(std::move(worldTemplate.error()));
+    worldState_.worldTemplate = (std::move(*worldTemplate));
     worldState_.entities = std::make_shared<EntityMap>(worldState_.worldTemplate->size(),
                                                        entitySpace.first, entitySpace.second);
     worldState_.tiles = std::make_shared<ClientTileSectorArray>(worldState_.worldTemplate->size());
@@ -1689,10 +1689,10 @@ WorldClient::initialize_world_(ContentSnapshot const& content,
         std::make_shared<DamageManager>(*this, *worldState_.entities, startPacket.clientId);
     playerStart_ = startPacket.playerRespawn;
     respawnInWorld_ = startPacket.respawnInWorld;
-    auto result259 = startPacket.worldProperties.opt<JsonObject>();
-    if (!result259)
-        return std::unexpected(std::move(result259.error()));
-    worldProperties_ = (std::move(*result259)).value_or(JsonObject{});
+    auto properties = startPacket.worldProperties.opt<JsonObject>();
+    if (!properties)
+        return std::unexpected(std::move(properties.error()));
+    worldProperties_ = (std::move(*properties)).value_or(JsonObject{});
     dungeonIdGravity_ = startPacket.dungeonIdGravity;
     dungeonIdBreathable_ = startPacket.dungeonIdBreathable;
     protectedDungeonIds_ = startPacket.protectedDungeonIds;
@@ -1705,17 +1705,17 @@ WorldClient::initialize_world_(ContentSnapshot const& content,
         std::make_shared<ParticleManager>(this->root(), worldState_.geometry(), worldState_.tiles);
 
     if (auto result = setup_force_regions_(*assets); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
 
-    auto result261 = Sky::create(this->root());
-    if (!result261)
-        return std::unexpected(std::move(result261.error()));
-    worldState_.sky = (std::move(*result261));
-    auto result262 =
-        worldState_.sky->read_update(startPacket.skyData,
-                                     replication_.clientState->net_compatibility_rules());
-    if (!result262)
-        return std::unexpected(std::move(result262.error()));
+    auto sky = Sky::create(this->root());
+    if (!sky)
+        return std::unexpected(std::move(sky.error()));
+    worldState_.sky = (std::move(*sky));
+    if (auto read =
+            worldState_.sky->read_update(startPacket.skyData,
+                                         replication_.clientState->net_compatibility_rules());
+        !read)
+        return read;
 
     weather_->setup(worldState_.geometry(),
                     [&self = *this](Vec2I const& pos) -> std::expected<bool, StarException> {
@@ -1724,41 +1724,40 @@ WorldClient::initialize_world_(ContentSnapshot const& content,
                                !is_solid_colliding(tile.get_collision());
                     });
     {
-        auto result263 =
+        auto weatherLayer =
             worldState_.worldTemplate->weather_layer_at(Vec2I::floor(startPacket.playerStart));
-        if (!result263)
-            return std::unexpected(std::move(result263.error()));
-        if (auto layer = (std::move(*result263))) {
+        if (!weatherLayer)
+            return std::unexpected(std::move(weatherLayer.error()));
+        if (auto layer = (std::move(*weatherLayer))) {
             weatherDomain_ = layer->get().domain;
         }
     }
-    auto result264 = weather_->read_update(startPacket.weatherData,
-                                           replication_.clientState->net_compatibility_rules());
-    if (!result264)
-        return std::unexpected(std::move(result264.error()));
+    if (auto read = weather_->read_update(startPacket.weatherData,
+                                          replication_.clientState->net_compatibility_rules());
+        !read)
+        return read;
 
-    auto result265 = this->root().configuration();
-    if (!result265)
-        return std::unexpected(std::move(result265.error()));
-    auto result266 = (std::move(*result265))->get("monochromeLighting");
-    if (!result266)
-        return std::unexpected(std::move(result266.error()));
-    auto result267 = (std::move(*result266)).as<bool>();
-    if (!result267)
-        return std::unexpected(std::move(result267.error()));
-    auto result269 = assets->json("/lighting.config:lighting");
-    if (!result269)
-        return std::unexpected(std::move(result269.error()));
+    auto configurationResult = this->root().configuration();
+    if (!configurationResult)
+        return std::unexpected(std::move(configurationResult.error()));
+    auto monochrome = (std::move(*configurationResult))->get("monochromeLighting");
+    if (!monochrome)
+        return std::unexpected(std::move(monochrome.error()));
+    if (auto parsed = (std::move(*monochrome)).as<bool>(); !parsed)
+        return std::unexpected(std::move(parsed.error()));
+    auto lightingResult = assets->json("/lighting.config:lighting");
+    if (!lightingResult)
+        return std::unexpected(std::move(lightingResult.error()));
     // Validate configuration by applying through calculator (includes brightnessLimit)
-    auto result270 = presentation_.gatherLighting.calculator.set_parameters(*result269);
-    if (!result270)
-        return std::unexpected(std::move(result270.error()));
-    auto result271 = assets->json("/lighting.config:intensity");
-    if (!result271)
-        return std::unexpected(std::move(result271.error()));
-    auto result272 = lightIntensityCalculator_.set_parameters((std::move(*result271)));
-    if (!result272)
-        return std::unexpected(std::move(result272.error()));
+    if (auto configured = presentation_.gatherLighting.calculator.set_parameters(*lightingResult);
+        !configured)
+        return configured;
+    auto intensityResult = assets->json("/lighting.config:intensity");
+    if (!intensityResult)
+        return std::unexpected(std::move(intensityResult.error()));
+    if (auto configured = lightIntensityCalculator_.set_parameters((std::move(*intensityResult)));
+        !configured)
+        return configured;
 
     inWorld_ = true;
     if (!headless_) {
@@ -1791,56 +1790,55 @@ WorldClient::initialize_world_(ContentSnapshot const& content,
     }
     // script contexts for both kinds of worlds
     {
-        auto result279 = clientConfig_.get<JsonObject>("worldScriptContexts");
-        if (!result279)
-            return std::unexpected(std::move(result279.error()));
-        for (auto&& p : (std::move(*result279))) {
+        auto scriptContexts = clientConfig_.get<JsonObject>("worldScriptContexts");
+        if (!scriptContexts)
+            return std::unexpected(std::move(scriptContexts.error()));
+        for (auto&& p : (std::move(*scriptContexts))) {
             auto scriptComponent = std::make_shared<ScriptComponent>(this->root());
-            auto result280 = p.second.as<JsonArray>();
-            if (!result280)
-                return std::unexpected(std::move(result280.error()));
-            auto result281 = json_decode<StringList>((std::move(*result280)));
-            if (!result281)
-                return std::unexpected(std::move(result281.error()));
-            auto result282 = scriptComponent->set_scripts((std::move(*result281)));
-            if (!result282)
-                return std::unexpected(std::move(result282.error()));
+            auto scriptArray = p.second.as<JsonArray>();
+            if (!scriptArray)
+                return std::unexpected(std::move(scriptArray.error()));
+            auto scriptPaths = json_decode<StringList>((std::move(*scriptArray)));
+            if (!scriptPaths)
+                return std::unexpected(std::move(scriptPaths.error()));
+            if (auto configured = scriptComponent->set_scripts((std::move(*scriptPaths)));
+                !configured)
+                return configured;
 
             scripts_.contexts.set(p.first, scriptComponent);
-            auto result283 = recover_lua_script_error(scriptComponent->init(*this));
-            if (!result283)
-                return std::unexpected(std::move(result283.error()));
+            if (auto invoked = recover_lua_script_error(scriptComponent->init(*this)); !invoked)
+                return invoked;
         }
     }
     {
-        auto result284 =
+        auto subWorldContexts =
             clientConfig_.get<JsonObject>(headless_ ? std::string_view("subWorldScriptContexts")
                                                     : std::string_view("mainWorldScriptContexts"));
-        if (!result284)
-            return std::unexpected(std::move(result284.error()));
-        for (auto&& p : (std::move(*result284))) {
+        if (!subWorldContexts)
+            return std::unexpected(std::move(subWorldContexts.error()));
+        for (auto&& p : (std::move(*subWorldContexts))) {
             if (scripts_.contexts.contains(p.first)) {
-                auto result285 =
-                    services().logger.error("World script context {} is already defined!", p.first);
-                if (!result285)
-                    return std::unexpected(std::move(result285.error()));
+                if (auto logged =
+                        services().logger.error("World script context {} is already defined!",
+                                                p.first);
+                    !logged)
+                    return logged;
                 continue;
             }
             auto scriptComponent = std::make_shared<ScriptComponent>(this->root());
-            auto result286 = p.second.as<JsonArray>();
-            if (!result286)
-                return std::unexpected(std::move(result286.error()));
-            auto result287 = json_decode<StringList>((std::move(*result286)));
-            if (!result287)
-                return std::unexpected(std::move(result287.error()));
-            auto result288 = scriptComponent->set_scripts((std::move(*result287)));
-            if (!result288)
-                return std::unexpected(std::move(result288.error()));
+            auto scriptArray = p.second.as<JsonArray>();
+            if (!scriptArray)
+                return std::unexpected(std::move(scriptArray.error()));
+            auto scriptPaths = json_decode<StringList>((std::move(*scriptArray)));
+            if (!scriptPaths)
+                return std::unexpected(std::move(scriptPaths.error()));
+            if (auto configured = scriptComponent->set_scripts((std::move(*scriptPaths)));
+                !configured)
+                return configured;
 
             scripts_.contexts.set(p.first, scriptComponent);
-            auto result289 = recover_lua_script_error(scriptComponent->init(*this));
-            if (!result289)
-                return std::unexpected(std::move(result289.error()));
+            if (auto invoked = recover_lua_script_error(scriptComponent->init(*this)); !invoked)
+                return invoked;
         }
     }
     return {};
@@ -2035,10 +2033,10 @@ WorldClient::weather_status_effects(Vec2F const& pos) const {
 
     if (!weather_->status_effects().empty()) {
         {
-            auto result302 = exposed_to_weather(pos);
-            if (!result302)
-                return std::unexpected(std::move(result302.error()));
-            if ((std::move(*result302))) {
+            auto exposed = exposed_to_weather(pos);
+            if (!exposed)
+                return std::unexpected(std::move(exposed.error()));
+            if ((std::move(*exposed))) {
                 return weather_->status_effects();
             }
         }
@@ -2065,32 +2063,27 @@ std::expected<bool, StarException> WorldClient::exposed_to_weather(Vec2F const& 
     if (*domain && (*layer)->get().domain == weatherDomain_ &&
         pos[1] > (*domain)->get().effectsMinHeight &&
         liquid_level(Vec2I::floor(pos)).liquid == EMPTY_LIQUID_ID) {
-        auto result303 = services().content.get<Assets>();
-        if (!result303)
-            return std::unexpected(std::move(result303.error()));
-        auto assets = (std::move(*result303));
-        auto result304 = assets->json("/weather.config:weatherRayCheckDistance");
-        if (!result304)
-            return std::unexpected(std::move(result304.error()));
-        auto result305 = (std::move(*result304)).as<float>();
-        if (!result305)
-            return std::unexpected(std::move(result305.error()));
-        float weatherRayCheckDistance = (std::move(*result305));
-        auto result306 = assets->json("/weather.config:weatherRayCheckWindInfluence");
-        if (!result306)
-            return std::unexpected(std::move(result306.error()));
-        auto result307 = (std::move(*result306)).as<float>();
-        if (!result307)
-            return std::unexpected(std::move(result307.error()));
-        float weatherRayCheckWindInfluence = (std::move(*result307));
+        auto assetsResult = services().content.get<Assets>();
+        if (!assetsResult)
+            return std::unexpected(std::move(assetsResult.error()));
+        auto assets = (std::move(*assetsResult));
+        auto rayDistance = assets->json_as<float>("/weather.config:weatherRayCheckDistance");
+        if (!rayDistance)
+            return std::unexpected(std::move(rayDistance.error()));
+        float weatherRayCheckDistance = *rayDistance;
+        auto rayWindInfluence =
+            assets->json_as<float>("/weather.config:weatherRayCheckWindInfluence");
+        if (!rayWindInfluence)
+            return std::unexpected(std::move(rayWindInfluence.error()));
+        float weatherRayCheckWindInfluence = *rayWindInfluence;
         auto offset =
             Vec2F(-weather_->wind() * weatherRayCheckWindInfluence, weatherRayCheckDistance)
                 .normalized() *
             weatherRayCheckDistance;
-        auto result308 = line_collision({pos, pos + offset});
-        if (!result308)
-            return std::unexpected(std::move(result308.error()));
-        return !(std::move(*result308));
+        auto collision = line_collision({pos, pos + offset});
+        if (!collision)
+            return std::unexpected(std::move(collision.error()));
+        return !(std::move(*collision));
     }
     return false;
 }
@@ -2209,10 +2202,10 @@ std::expected<List<ChatAction>, StarException> WorldClient::pull_pending_chat_ac
     List<ChatAction> result;
     if (worldState_.entities) {
         {
-            auto result310 = worldState_.entities->all<ChattyEntity>();
-            if (!result310)
-                return std::unexpected(std::move(result310.error()));
-            for (auto const& entity : (std::move(*result310))) {
+            auto chatEntities = worldState_.entities->all<ChattyEntity>();
+            if (!chatEntities)
+                return std::unexpected(std::move(chatEntities.error()));
+            for (auto const& entity : (std::move(*chatEntities))) {
                 result.append_range(entity->pull_pending_chat_actions());
             }
         }
@@ -2237,14 +2230,14 @@ std::expected<void, StarException> WorldClient::render_collision_debug_() {
                                                float_to_byte(b, true), 255});
     };
 
-    auto result311 =
-        for_each_collision_block(clientWindow,
-                                 [&](auto const& block) -> std::expected<void, StarException> {
-                                     logPoly(block.poly, Vec2F{}, 1.0f, 0.0f, 0.0f);
-                                     return {};
-                                 });
-    if (!result311)
-        return std::unexpected(std::move(result311.error()));
+    if (auto processed =
+            for_each_collision_block(clientWindow,
+                                     [&](auto const& block) -> std::expected<void, StarException> {
+                                         logPoly(block.poly, Vec2F{}, 1.0f, 0.0f, 0.0f);
+                                         return {};
+                                     });
+        !processed)
+        return processed;
 
     auto objects = query<TileEntity>(RectF(clientWindow));
     if (!objects)
@@ -2283,10 +2276,10 @@ std::expected<void, StarException> WorldClient::render_collision_debug_() {
 
         for (std::size_t i = 0; i < physics->moving_collision_count(); ++i) {
             {
-                auto result313 = physics->moving_collision(i);
-                if (!result313)
-                    return std::unexpected(std::move(result313.error()));
-                if (auto pmc = (std::move(*result313))) {
+                auto movingCollision = physics->moving_collision(i);
+                if (!movingCollision)
+                    return std::unexpected(std::move(movingCollision.error()));
+                if (auto pmc = (std::move(*movingCollision))) {
                     logPoly(pmc->collision, pmc->position, 1.0f, 1.0f, 1.0f);
                 }
             }

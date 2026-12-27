@@ -212,14 +212,14 @@ std::expected<void, StarException> Socket::bind(Logger& logger,
                                                 HostAddressWithPort const& addressWithPort) {
     std::unique_lock locker(mutex);
     if (auto status = check_open("Socket::bind"); !status)
-        return std::unexpected(std::move(status.error()));
+        return status;
 
     if (addressWithPort.address().mode() != networkMode)
         return std::unexpected(NetworkException("Bind address does not match socket mode"));
 
     // Ensure quick restarts don't prevent us binding
     if (auto status = impl->set_option(SOL_SOCKET, SO_REUSEADDR, 1); !status)
-        return std::unexpected(std::move(status.error()));
+        return status;
 
     sockaddr_storage storage;
     auto length = native_from_address(addressWithPort, storage);
@@ -249,7 +249,7 @@ std::expected<void, StarException> Socket::bind(Logger& logger,
 std::expected<void, StarException> Socket::listen(int backlog) {
     std::unique_lock locker(mutex);
     if (auto status = check_open("Socket::listen"); !status)
-        return std::unexpected(std::move(status.error()));
+        return status;
 
     if (::listen(impl->socketDesc, backlog) != 0)
         return std::unexpected(
@@ -261,7 +261,7 @@ std::expected<void, StarException> Socket::listen(int backlog) {
 std::expected<void, StarException> Socket::set_timeout(unsigned timeout) {
     std::shared_lock locker(mutex);
     if (auto status = check_open("Socket::set_timeout"); !status)
-        return std::unexpected(std::move(status.error()));
+        return status;
 
 #ifdef STAR_SYSTEM_FAMILY_WINDOWS
     DWORD value = timeout;
@@ -269,14 +269,14 @@ std::expected<void, StarException> Socket::set_timeout(unsigned timeout) {
     auto value = to_timeval(timeout);
 #endif
     if (auto status = impl->set_option(SOL_SOCKET, SO_RCVTIMEO, value); !status)
-        return std::unexpected(std::move(status.error()));
+        return status;
     return impl->set_option(SOL_SOCKET, SO_SNDTIMEO, value);
 }
 
 std::expected<void, StarException> Socket::set_non_blocking(bool nonBlocking) {
     std::shared_lock locker(mutex);
     if (auto status = check_open("Socket::set_non_blocking"); !status)
-        return std::unexpected(std::move(status.error()));
+        return status;
 #ifdef STAR_SYSTEM_FAMILY_WINDOWS
     unsigned long mode = nonBlocking ? 1 : 0;
     if (ioctlsocket(impl->socketDesc, FIONBIO, &mode) != 0)
@@ -353,7 +353,7 @@ Socket::Socket(NetworkMode networkMode, std::shared_ptr<SocketImpl> impl, Socket
 
 std::expected<void, StarException> Socket::configure() {
     if (auto status = set_timeout(60000); !status)
-        return std::unexpected(std::move(status.error()));
+        return status;
     return set_non_blocking(false);
 }
 

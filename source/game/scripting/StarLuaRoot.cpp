@@ -95,15 +95,12 @@ bool LuaRoot::script_loaded(String const& assetPath) const {
 std::expected<void, StarException> LuaRoot::restart() {
     auto binding = root_.content().pin();
     if (auto result = shutdown(); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
 
     auto configuration = root_.configuration();
     if (!configuration)
         return std::unexpected(std::move(configuration.error()));
-    auto safeScripts = (*configuration)->get("safeScripts");
-    if (!safeScripts)
-        return std::unexpected(std::move(safeScripts.error()));
-    auto safe = safeScripts->as<bool>();
+    auto safe = (*configuration)->get("safeScripts").and_then(&Json::as<bool>);
     if (!safe)
         return std::unexpected(std::move(safe.error()));
     auto engine = LuaEngine::create(*safe);
@@ -124,28 +121,21 @@ std::expected<void, StarException> LuaRoot::restart() {
             return (*assets)->image(path);
         });
 
-    auto recursion = (*configuration)->get("scriptRecursionLimit");
-    if (!recursion)
-        return std::unexpected(std::move(recursion.error()));
-    auto recursionLimit = recursion->as<std::uint64_t>();
+    auto recursionLimit =
+        (*configuration)->get("scriptRecursionLimit").and_then(&Json::as<std::uint64_t>);
     if (!recursionLimit)
         return std::unexpected(std::move(recursionLimit.error()));
-    auto instruction = (*configuration)->get("scriptInstructionLimit");
-    if (!instruction)
-        return std::unexpected(std::move(instruction.error()));
-    auto instructionLimit = instruction->as<std::uint64_t>();
+    auto instructionLimit =
+        (*configuration)->get("scriptInstructionLimit").and_then(&Json::as<std::uint64_t>);
     if (!instructionLimit)
         return std::unexpected(std::move(instructionLimit.error()));
-    auto profiling = (*configuration)->get("scriptProfilingEnabled");
-    if (!profiling)
-        return std::unexpected(std::move(profiling.error()));
-    auto profilingEnabled = profiling->as<bool>();
+    auto profilingEnabled =
+        (*configuration)->get("scriptProfilingEnabled").and_then(&Json::as<bool>);
     if (!profilingEnabled)
         return std::unexpected(std::move(profilingEnabled.error()));
-    auto interval = (*configuration)->get("scriptInstructionMeasureInterval");
-    if (!interval)
-        return std::unexpected(std::move(interval.error()));
-    auto measureInterval = interval->as<std::uint64_t>();
+    auto measureInterval = (*configuration)
+                               ->get("scriptInstructionMeasureInterval")
+                               .and_then(&Json::as<std::uint64_t>);
     if (!measureInterval)
         return std::unexpected(std::move(measureInterval.error()));
     (*engine)->set_recursion_limit(*recursionLimit);
@@ -204,9 +194,9 @@ std::expected<void, StarException> LuaRoot::shutdown() {
         return std::unexpected(std::move(directory.error()));
     if (!*directory) {
         if (auto logged = root_.logger().info("Creating lua storage directory"); !logged)
-            return std::unexpected(std::move(logged.error()));
+            return logged;
         if (auto result = File::create_directory(storageDirectory_); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     auto timestamp = time::local_time(std::chrono::system_clock::now());
     if (!timestamp)
@@ -217,7 +207,7 @@ std::expected<void, StarException> LuaRoot::shutdown() {
         Star::format("{:%Y-%m-%d-%H-%M-%S}-{:03d}.luaprofile", wholeSeconds, millis.count());
     String path = File::relative_to(storageDirectory_, filename);
     if (auto logged = root_.logger().info("Writing lua profile {}", filename); !logged)
-        return std::unexpected(std::move(logged.error()));
+        return logged;
     return File::write_file(*summary, path);
 }
 
@@ -264,7 +254,7 @@ LuaRoot::create_context(StringList const& scriptPaths, std::stop_token loadLifet
         make_scope_exit([&] { engine->set_promise_lifetime(std::move(previousLifetime)); });
     auto created = engine->create_context();
     if (!created)
-        return std::unexpected(std::move(created.error()));
+        return created;
     auto context = std::move(*created);
     // The proxy may outlive the global require function. Share execution marks
     // only, never the cache, environment or borrowed paths on the loading stack.
@@ -339,7 +329,7 @@ LuaRoot::create_context(StringList const& scriptPaths, std::stop_token loadLifet
                 });
                 if (auto result = environment.stack().load(environment, (*script)->span(), path);
                     !result)
-                    return std::unexpected(std::move(result.error()));
+                    return result;
                 if (!cache->current(publication))
                     return std::unexpected(
                         LuaException::format("Lua script cache changed while loading '{}'; "
@@ -390,8 +380,8 @@ LuaRoot::create_context(StringList const& scriptPaths, std::stop_token loadLifet
     for (auto const& callbacks : luaCallbacks_) {
         generation::DetailScope inherited(generation::Detail::LuaInherited,
                                           generation::Detail::LuaContext);
-        auto result = context.set_callbacks(callbacks.first, callbacks.second, loadLifetime);
-        if (!result)
+        if (auto result = context.set_callbacks(callbacks.first, callbacks.second, loadLifetime);
+            !result)
             return std::unexpected(std::move(result.error()));
     }
     return context;

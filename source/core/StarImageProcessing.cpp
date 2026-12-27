@@ -444,9 +444,10 @@ std::expected<void, StarException> parse_image_operations(
         if (end == std::string_view::npos)
             end = text.size();
         if (end != begin) {
-            auto result = outputter(image_operation_from_string(text.substr(begin, end - begin)));
-            if (!result)
-                return std::unexpected(std::move(result.error()));
+            if (auto result =
+                    outputter(image_operation_from_string(text.substr(begin, end - begin)));
+                !result)
+                return result;
         }
         begin = end + 1;
     }
@@ -914,14 +915,14 @@ ImageOperationBudget::plan(ImageOperation const& operation, Vec2U size, unsigned
             factor = factor.piecewise_max(Vec2F::filled(0.f));
         auto output = scaled_image_size(size, factor, ImageScaleExtent::LegacyDirective);
         if (!output)
-            return std::unexpected(std::move(output.error()));
+            return output;
         size = *output;
         samples = scale_samples(scale.mode);
     } else if (std::holds_alternative<BorderImageOperation>(operation)) {
         auto radius = std::get<BorderImageOperation>(operation).pixels;
         auto output = bordered_image_size(size, radius);
         if (!output)
-            return std::unexpected(std::move(output.error()));
+            return output;
         if (glyph_ && radius > 8) {
             exhausted_ = true;
             return std::unexpected(error());
@@ -1134,9 +1135,8 @@ std::expected<void, StarException> ImageOperationBudget::apply(ImageOperation co
                               ? std::optional{std::cref(std::get<BorderImageOperation>(operation))}
                               : std::nullopt)) {
         Image borderImage(*output, PixelFormat::RGBA32);
-        auto copied = borderImage.copy_into(Vec2U::filled(op->get().pixels), image);
-        if (!copied)
-            return std::unexpected(std::move(copied.error()));
+        if (auto copied = borderImage.copy_into(Vec2U::filled(op->get().pixels), image); !copied)
+            return copied;
         Vec2I borderImageSize = Vec2I(borderImage.size());
 
         borderImage.for_each_pixel([&op, &image, &borderImageSize](int x, int y, Vec4B& pixel) {

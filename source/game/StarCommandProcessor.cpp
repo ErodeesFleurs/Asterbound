@@ -283,39 +283,39 @@ CommandProcessor::create(Root& root, UniverseServer& universe) {
     auto celestialCallbacks = lua_bindings::make_celestial_callbacks(root, universe);
     if (!celestialCallbacks)
         return std::unexpected(std::move(celestialCallbacks.error()));
-    auto universeAdded = processor->scriptComponent_.add_callbacks("universe", *universeCallbacks);
-    if (!universeAdded)
+    if (auto universeAdded =
+            processor->scriptComponent_.add_callbacks("universe", *universeCallbacks);
+        !universeAdded)
         return std::unexpected(std::move(universeAdded.error()));
-    auto celestialAdded =
-        processor->scriptComponent_.add_callbacks("celestial", *celestialCallbacks);
-    if (!celestialAdded)
+    if (auto celestialAdded =
+            processor->scriptComponent_.add_callbacks("celestial", *celestialCallbacks);
+        !celestialAdded)
         return std::unexpected(std::move(celestialAdded.error()));
-    auto universeThreadAdded =
-        processor->scriptComponent_.add_thread_callbacks("universe", *universeCallbacks);
-    if (!universeThreadAdded)
+    if (auto universeThreadAdded =
+            processor->scriptComponent_.add_thread_callbacks("universe", *universeCallbacks);
+        !universeThreadAdded)
         return std::unexpected(std::move(universeThreadAdded.error()));
-    auto celestialThreadAdded =
-        processor->scriptComponent_.add_thread_callbacks("celestial", *celestialCallbacks);
-    if (!celestialThreadAdded)
+    if (auto celestialThreadAdded =
+            processor->scriptComponent_.add_thread_callbacks("celestial", *celestialCallbacks);
+        !celestialThreadAdded)
         return std::unexpected(std::move(celestialThreadAdded.error()));
     auto commandCallbacks = processor->make_command_callbacks_();
     if (!commandCallbacks)
         return std::unexpected(std::move(commandCallbacks.error()));
-    auto commandsAdded =
-        processor->scriptComponent_.add_callbacks("CommandProcessor", std::move(*commandCallbacks));
-    if (!commandsAdded)
+    if (auto commandsAdded =
+            processor->scriptComponent_.add_callbacks("CommandProcessor",
+                                                      std::move(*commandCallbacks));
+        !commandsAdded)
         return std::unexpected(std::move(commandsAdded.error()));
     auto scripts = config->get<StringList>("commandProcessorScripts");
     if (!scripts)
         return std::unexpected(std::move(scripts.error()));
-    auto scriptsSet = processor->scriptComponent_.set_scripts(std::move(*scripts));
-    if (!scriptsSet)
+    if (auto scriptsSet = processor->scriptComponent_.set_scripts(std::move(*scripts)); !scriptsSet)
         return std::unexpected(std::move(scriptsSet.error()));
-    auto rootSet = processor->scriptComponent_.set_lua_root(processor->luaRoot_);
-    if (!rootSet)
+    if (auto rootSet = processor->scriptComponent_.set_lua_root(processor->luaRoot_); !rootSet)
         return std::unexpected(std::move(rootSet.error()));
-    auto initialized = recover_lua_script_error(processor->scriptComponent_.init());
-    if (!initialized)
+    if (auto initialized = recover_lua_script_error(processor->scriptComponent_.init());
+        !initialized)
         return std::unexpected(std::move(initialized.error()));
     return processor;
 }
@@ -417,7 +417,7 @@ std::expected<String, StarException> CommandProcessor::help_(ConnectionId connec
         }
         auto heading = config->get<String>(section.heading);
         if (!heading)
-            return std::unexpected(std::move(heading.error()));
+            return heading;
         std::array<std::pair<std::string_view, std::string_view>, 1> bindings{
             {{"commands", description.utf8()}}};
         auto formatted = Star::format_tags(heading->utf8(), bindings);
@@ -428,7 +428,7 @@ std::expected<String, StarException> CommandProcessor::help_(ConnectionId connec
     }
     auto help = groups.front().get<String>("help");
     if (!help)
-        return std::unexpected(std::move(help.error()));
+        return help;
     result += *help;
     return result;
 }
@@ -468,10 +468,7 @@ std::expected<String, StarException> CommandProcessor::admin_(ConnectionId conne
     }
     if (targetClientId == SERVER_CONNECTION_ID)
         return "Invalid client state";
-    auto allowJson = (*config)->get("allowAdminCommands");
-    if (!allowJson)
-        return std::unexpected(std::move(allowJson.error()));
-    auto allow = allowJson->as<bool>();
+    auto allow = (*config)->get("allowAdminCommands").and_then(&Json::as<bool>);
     if (!allow)
         return std::unexpected(std::move(allow.error()));
     if (!*allow)
@@ -479,12 +476,11 @@ std::expected<String, StarException> CommandProcessor::admin_(ConnectionId conne
     auto wasAdmin = universe_.is_admin(targetClientId);
     if (!wasAdmin)
         return std::unexpected(std::move(wasAdmin.error()));
-    auto set = universe_.set_admin(targetClientId, !*wasAdmin);
-    if (!set)
+    if (auto set = universe_.set_admin(targetClientId, !*wasAdmin); !set)
         return std::unexpected(std::move(set.error()));
     auto nick = universe_.client_nick(targetClientId);
     if (!nick)
-        return std::unexpected(std::move(nick.error()));
+        return nick;
     if (!*wasAdmin)
         return Star::format("Admin privileges now given to {}", *nick);
     return Star::format("Admin privileges taken away from {}", *nick);
@@ -505,8 +501,7 @@ std::expected<String, StarException> CommandProcessor::server_debug_(ConnectionI
     auto enabled = universe_.server_debug(connectionId);
     if (!enabled)
         return std::unexpected(std::move(enabled.error()));
-    auto set = universe_.set_server_debug(connectionId, !*enabled);
-    if (!set)
+    if (auto set = universe_.set_server_debug(connectionId, !*enabled); !set)
         return std::unexpected(std::move(set.error()));
     return Star::format("Server debug {}",
                         !*enabled ? std::string_view("enabled") : std::string_view("disabled"));
@@ -517,8 +512,7 @@ std::expected<String, StarException> CommandProcessor::pvp_(ConnectionId connect
     auto wasPvp = universe_.is_pvp(connectionId);
     if (!wasPvp)
         return std::unexpected(std::move(wasPvp.error()));
-    auto set = universe_.set_pvp(connectionId, !*wasPvp);
-    if (!set)
+    if (auto set = universe_.set_pvp(connectionId, !*wasPvp); !set)
         return std::unexpected(std::move(set.error()));
     auto nowPvp = universe_.is_pvp(connectionId);
     if (!nowPvp)
@@ -526,11 +520,11 @@ std::expected<String, StarException> CommandProcessor::pvp_(ConnectionId connect
     if (*nowPvp != *wasPvp) {
         auto nick = universe_.client_nick(connectionId);
         if (!nick)
-            return std::unexpected(std::move(nick.error()));
-        auto sent = universe_.admin_broadcast(
-            *nowPvp ? Star::format("Player {} is now PVP", *nick)
-                    : Star::format("Player {} is a big wimp and is no longer PVP", *nick));
-        if (!sent)
+            return nick;
+        if (auto sent = universe_.admin_broadcast(
+                *nowPvp ? Star::format("Player {} is now PVP", *nick)
+                        : Star::format("Player {} is a big wimp and is no longer PVP", *nick));
+            !sent)
             return std::unexpected(std::move(sent.error()));
     }
     auto pvp = universe_.is_pvp(connectionId);
@@ -543,7 +537,7 @@ std::expected<String, StarException> CommandProcessor::whoami_(ConnectionId conn
                                                                String const&) {
     auto nick = universe_.client_nick(connectionId);
     if (!nick)
-        return std::unexpected(std::move(nick.error()));
+        return nick;
     auto admin = universe_.is_admin(connectionId);
     if (!admin)
         return std::unexpected(std::move(admin.error()));
@@ -557,17 +551,16 @@ std::expected<String, StarException> CommandProcessor::warp_(ConnectionId connec
         auto action = parse_warp_action(argumentString);
         if (!action)
             return std::unexpected(std::move(action.error()));
-        auto warped = universe_.client_warp_player(connectionId, *action);
-        if (!warped)
+        if (auto warped = universe_.client_warp_player(connectionId, *action); !warped)
             return std::unexpected(std::move(warped.error()));
         return "Lets do the space warp again";
     }();
     if (result)
         return std::move(*result);
     auto const& exception = result.error();
-    auto logged = root_.logger().warn_exception("Could not parse warp target",
-                                                ExceptionDiagnostic(exception));
-    if (!logged)
+    if (auto logged = root_.logger().warn_exception("Could not parse warp target",
+                                                    ExceptionDiagnostic(exception));
+        !logged)
         return std::unexpected(std::move(logged.error()));
     return Star::format("Could not parse the argument {} as a warp target", argumentString);
 }
@@ -634,9 +627,9 @@ std::expected<String, StarException> CommandProcessor::warp_random_(ConnectionId
             return "could not find a matching world";
         size *= 2;
     }
-    auto warped =
-        universe_.client_warp_player(connectionId, WarpToWorld(CelestialWorldId(*target)));
-    if (!warped)
+    if (auto warped =
+            universe_.client_warp_player(connectionId, WarpToWorld(CelestialWorldId(*target)));
+        !warped)
         return std::unexpected(std::move(warped.error()));
     return Star::format("warping to {}", *target);
 }
@@ -676,8 +669,7 @@ std::expected<String, StarException> CommandProcessor::timescale_(ConnectionId,
     if (!parsedScale)
         return std::unexpected(std::move(parsedScale.error()));
     float timescale = std::clamp(*parsedScale, 0.001f, 32.0f);
-    auto set = universe_.set_timescale(timescale);
-    if (!set)
+    if (auto set = universe_.set_timescale(timescale); !set)
         return std::unexpected(std::move(set.error()));
     return Star::format("Set timescale to {:6.6f}x", timescale);
 }
@@ -715,11 +707,8 @@ CommandProcessor::set_tile_protection_(ConnectionId connectionId, String const& 
     auto result = [&]() -> std::expected<String, StarException> {
         auto last = arguments.take_back();
         if (!last)
-            return std::unexpected(std::move(last.error()));
-        auto protectedJson = Json::parse(*last);
-        if (!protectedJson)
-            return std::unexpected(std::move(protectedJson.error()));
-        auto protectedValue = protectedJson->as<bool>();
+            return last;
+        auto protectedValue = Json::parse(*last).and_then(&Json::as<bool>);
         if (!protectedValue)
             return std::unexpected(std::move(protectedValue.error()));
         bool isProtected = *protectedValue;
@@ -822,17 +811,19 @@ CommandProcessor::set_dungeon_id_(ConnectionId connectionId, String const& argum
 
 std::expected<String, StarException> CommandProcessor::set_player_start_(ConnectionId connectionId,
                                                                          String const&) {
-    auto executed =
-        universe_.execute_for_client(connectionId,
-                                     [](WorldServer& world, std::shared_ptr<Player> const& player)
-                                         -> std::expected<void, StarException> {
-                                         auto feetOffset = player->feet_offset();
-                                         if (!feetOffset)
-                                             return std::unexpected(std::move(feetOffset.error()));
-                                         world.set_player_start(player->position() + *feetOffset);
-                                         return {};
-                                     });
-    if (!executed)
+    if (auto executed = universe_.execute_for_client(connectionId,
+                                                     [](WorldServer& world,
+                                                        std::shared_ptr<Player> const& player)
+                                                         -> std::expected<void, StarException> {
+                                                         auto feetOffset = player->feet_offset();
+                                                         if (!feetOffset)
+                                                             return std::unexpected(
+                                                                 std::move(feetOffset.error()));
+                                                         world.set_player_start(player->position() +
+                                                                                *feetOffset);
+                                                         return {};
+                                                     });
+        !executed)
         return std::unexpected(std::move(executed.error()));
 
     return "";
@@ -854,8 +845,7 @@ std::expected<String, StarException> item_spawn_error(Root& root, std::string_vi
         diagnostic = Star::format("Error while processing /{} command. Number expected", command);
     else
         diagnostic = Star::format("Error while processing /{} '{}' command", command, kind);
-    auto logged = root.logger().warn_exception(diagnostic, ExceptionDiagnostic(error));
-    if (!logged)
+    if (auto logged = root.logger().warn_exception(diagnostic, ExceptionDiagnostic(error)); !logged)
         return std::unexpected(std::move(logged.error()));
     if (error.is<JsonParsingException>())
         return "Could not parse item parameters";
@@ -973,9 +963,8 @@ CommandProcessor::spawn_treasure_(ConnectionId connectionId, String const& argum
                                                                                  (*aimPosition));
                                             if (!drop)
                                                 return std::unexpected(std::move(drop.error()));
-                                            auto added = world.add_entity(*drop);
-                                            if (!added)
-                                                return std::unexpected(std::move(added.error()));
+                                            if (auto added = world.add_entity(*drop); !added)
+                                                return added;
                                         }
                                         return {};
                                     });
@@ -997,8 +986,7 @@ CommandProcessor::spawn_monster_(ConnectionId connectionId, String const& argume
         if (!parsedArguments)
             return std::unexpected(std::move(parsedArguments.error()));
         arguments = std::move(*parsedArguments);
-        auto requiredArgument = arguments.at(0);
-        if (!requiredArgument)
+        if (auto requiredArgument = arguments.at(0); !requiredArgument)
             return std::unexpected(std::move(requiredArgument.error()));
 
         auto monsterDatabaseResult = root_.content().get<MonsterDatabase>();
@@ -1022,13 +1010,13 @@ CommandProcessor::spawn_monster_(ConnectionId connectionId, String const& argume
     if (result)
         return std::move(*result);
     auto const& exception = result.error();
-    auto logged =
-        root_.logger().warn_exception(Star::format("Could not spawn Monster of type '{}'",
-                                                   arguments.empty()
-                                                       ? std::string_view{}
-                                                       : std::string_view(arguments[0].utf8())),
-                                      ExceptionDiagnostic(exception));
-    if (!logged)
+    if (auto logged =
+            root_.logger().warn_exception(Star::format("Could not spawn Monster of type '{}'",
+                                                       arguments.empty()
+                                                           ? std::string_view{}
+                                                           : std::string_view(arguments[0].utf8())),
+                                          ExceptionDiagnostic(exception));
+        !logged)
         return std::unexpected(std::move(logged.error()));
     return Star::format("Could not spawn Monster of type '{}'", argumentString);
 }
@@ -1073,13 +1061,13 @@ std::expected<String, StarException> CommandProcessor::spawn_npc_(ConnectionId c
     if (result)
         return std::move(*result);
     auto const& exception = result.error();
-    auto logged =
-        root_.logger().warn_exception(Star::format("Could not spawn NPC of species '{}'",
-                                                   arguments.empty()
-                                                       ? std::string_view{}
-                                                       : std::string_view(arguments[0].utf8())),
-                                      ExceptionDiagnostic(exception));
-    if (!logged)
+    if (auto logged =
+            root_.logger().warn_exception(Star::format("Could not spawn NPC of species '{}'",
+                                                       arguments.empty()
+                                                           ? std::string_view{}
+                                                           : std::string_view(arguments[0].utf8())),
+                                          ExceptionDiagnostic(exception));
+        !logged)
         return std::unexpected(std::move(logged.error()));
     return Star::format("Could not spawn NPC of species '{}'", argumentString);
 }
@@ -1095,8 +1083,7 @@ CommandProcessor::spawn_vehicle_(ConnectionId connectionId, String const& argume
         if (!parsedArguments)
             return std::unexpected(std::move(parsedArguments.error()));
         auto& arguments = *parsedArguments;
-        auto requiredArgument = arguments.at(0);
-        if (!requiredArgument)
+        if (auto requiredArgument = arguments.at(0); !requiredArgument)
             return std::unexpected(std::move(requiredArgument.error()));
 
         auto parameters = object_argument(arguments, 1);
@@ -1110,9 +1097,9 @@ CommandProcessor::spawn_vehicle_(ConnectionId connectionId, String const& argume
     if (result)
         return std::move(*result);
     auto const& exception = result.error();
-    auto logged =
-        root_.logger().warn_exception("Could not spawn vehicle", ExceptionDiagnostic(exception));
-    if (!logged)
+    if (auto logged = root_.logger().warn_exception("Could not spawn vehicle",
+                                                    ExceptionDiagnostic(exception));
+        !logged)
         return std::unexpected(std::move(logged.error()));
     return "Could not spawn vehicle";
 }
@@ -1125,8 +1112,7 @@ CommandProcessor::spawn_stagehand_(ConnectionId connectionId, String const& argu
         if (!parsedArguments)
             return std::unexpected(std::move(parsedArguments.error()));
         arguments = std::move(*parsedArguments);
-        auto requiredArgument = arguments.at(0);
-        if (!requiredArgument)
+        if (auto requiredArgument = arguments.at(0); !requiredArgument)
             return std::unexpected(std::move(requiredArgument.error()));
 
         auto stagehandDatabaseResult = root_.content().get<StagehandDatabase>();
@@ -1145,13 +1131,13 @@ CommandProcessor::spawn_stagehand_(ConnectionId connectionId, String const& argu
     if (result)
         return std::move(*result);
     auto const& exception = result.error();
-    auto logged =
-        root_.logger().warn_exception(Star::format("Could not spawn Stagehand of type '{}'",
-                                                   arguments.empty()
-                                                       ? std::string_view{}
-                                                       : std::string_view(arguments[0].utf8())),
-                                      ExceptionDiagnostic(exception));
-    if (!logged)
+    if (auto logged =
+            root_.logger().warn_exception(Star::format("Could not spawn Stagehand of type '{}'",
+                                                       arguments.empty()
+                                                           ? std::string_view{}
+                                                           : std::string_view(arguments[0].utf8())),
+                                          ExceptionDiagnostic(exception));
+        !logged)
         return std::unexpected(std::move(logged.error()));
     return Star::format("Could not spawn Stagehand of type '{}'", argumentString);
 }
@@ -1172,11 +1158,11 @@ std::expected<String, StarException> CommandProcessor::clear_stagehand_(Connecti
                                          if (!stagehands)
                                              return std::unexpected(std::move(stagehands.error()));
                                          for (auto const& stagehand : *stagehands) {
-                                             auto removedEntity =
-                                                 world.remove_entity(stagehand->entity_id(), true);
-                                             if (!removedEntity)
-                                                 return std::unexpected(
-                                                     std::move(removedEntity.error()));
+                                             if (auto removedEntity =
+                                                     world.remove_entity(stagehand->entity_id(),
+                                                                         true);
+                                                 !removedEntity)
+                                                 return removedEntity;
                                              ++removed;
                                          }
                                          return {};
@@ -1194,8 +1180,7 @@ std::expected<String, StarException> CommandProcessor::spawn_liquid_(ConnectionI
         if (!parsedArguments)
             return std::unexpected(std::move(parsedArguments.error()));
         arguments = std::move(*parsedArguments);
-        auto requiredArgument = arguments.at(0);
-        if (!requiredArgument)
+        if (auto requiredArgument = arguments.at(0); !requiredArgument)
             return std::unexpected(std::move(requiredArgument.error()));
 
         auto liquidsDatabaseResult = root_.content().get<LiquidsDatabase>();
@@ -1227,10 +1212,11 @@ std::expected<String, StarException> CommandProcessor::spawn_liquid_(ConnectionI
                                         auto aimPosition = player->aim_position();
                                         if (!aimPosition)
                                             return std::unexpected(std::move(aimPosition.error()));
-                                        auto modified =
-                                            world.modify_tile(Vec2I((*aimPosition).floor()),
-                                                              PlaceLiquid{liquid, quantity}, true);
-                                        if (!modified)
+                                        if (auto modified =
+                                                world.modify_tile(Vec2I((*aimPosition).floor()),
+                                                                  PlaceLiquid{liquid, quantity},
+                                                                  true);
+                                            !modified)
                                             return std::unexpected(std::move(modified.error()));
                                         return {};
                                     });
@@ -1241,13 +1227,13 @@ std::expected<String, StarException> CommandProcessor::spawn_liquid_(ConnectionI
     if (result)
         return std::move(*result);
     auto const& exception = result.error();
-    auto logged =
-        root_.logger().warn_exception(Star::format("Could not spawn liquid '{}'",
-                                                   arguments.empty()
-                                                       ? std::string_view{}
-                                                       : std::string_view(arguments[0].utf8())),
-                                      ExceptionDiagnostic(exception));
-    if (!logged)
+    if (auto logged =
+            root_.logger().warn_exception(Star::format("Could not spawn liquid '{}'",
+                                                       arguments.empty()
+                                                           ? std::string_view{}
+                                                           : std::string_view(arguments[0].utf8())),
+                                          ExceptionDiagnostic(exception));
+        !logged)
         return std::unexpected(std::move(logged.error()));
     return "Could not spawn liquid.";
 }
@@ -1273,12 +1259,11 @@ std::expected<String, StarException> CommandProcessor::kick_(ConnectionId,
     if (arguments.size() == 1) {
         auto nick = universe_.client_nick(*toKick);
         if (!nick)
-            return std::unexpected(std::move(nick.error()));
+            return nick;
         arguments.push_back(*nick);
     }
 
-    auto disconnected = universe_.disconnect_client(*toKick, arguments[1]);
-    if (!disconnected)
+    if (auto disconnected = universe_.disconnect_client(*toKick, arguments[1]); !disconnected)
         return std::unexpected(std::move(disconnected.error()));
 
     return Star::
@@ -1307,7 +1292,7 @@ std::expected<String, StarException> CommandProcessor::ban_(ConnectionId,
     if (arguments.size() < 2) {
         auto nick = universe_.client_nick(*toKick);
         if (!nick)
-            return std::unexpected(std::move(nick.error()));
+            return nick;
         reason = *nick;
     } else
         reason = arguments[1];
@@ -1340,8 +1325,7 @@ std::expected<String, StarException> CommandProcessor::ban_(ConnectionId,
         banTime = *parsedTime;
     }
 
-    auto banned = universe_.ban_user(*toKick, reason, type, banTime);
-    if (!banned)
+    if (auto banned = universe_.ban_user(*toKick, reason, type, banTime); !banned)
         return std::unexpected(std::move(banned.error()));
 
     return Star::
@@ -1396,7 +1380,7 @@ std::expected<String, StarException> CommandProcessor::list_(ConnectionId, Strin
     for (auto cid : universe_.client_ids()) {
         auto nick = universe_.client_nick(cid);
         if (!nick)
-            return std::unexpected(std::move(nick.error()));
+            return nick;
         res.push_back(
             Star::format("${} : {} : ${}", cid, *nick, universe_.uuid_for_client(cid)->hex()));
     }
@@ -1434,7 +1418,7 @@ CommandProcessor::client_coordinate_(ConnectionId connectionId, String const& ar
             return std::unexpected(std::move(worldId.error()));
         auto world = Star::print_world_id(*worldId);
         if (!world)
-            return std::unexpected(std::move(world.error()));
+            return world;
         return Star::format("{} current location is {}", targetLabel, *world);
     } else {
         return "";
@@ -1443,11 +1427,9 @@ CommandProcessor::client_coordinate_(ConnectionId connectionId, String const& ar
 
 std::expected<String, StarException> CommandProcessor::server_reload_(ConnectionId, String const&) {
     auto& root = root_;
-    auto reloaded = root.reload();
-    if (!reloaded)
+    if (auto reloaded = root.reload(); !reloaded)
         return std::unexpected(std::move(reloaded.error()));
-    auto loaded = root.fully_load();
-    if (!loaded)
+    if (auto loaded = root.fully_load(); !loaded)
         return std::unexpected(std::move(loaded.error()));
     return "";
 }
@@ -1536,8 +1518,7 @@ CommandProcessor::place_dungeon_(ConnectionId connectionId, String const& argume
     if (!parsedArguments)
         return std::unexpected(std::move(parsedArguments.error()));
     auto& arguments = *parsedArguments;
-    auto requiredArgument = arguments.at(0);
-    if (!requiredArgument)
+    if (auto requiredArgument = arguments.at(0); !requiredArgument)
         return std::unexpected(std::move(requiredArgument.error()));
     String const& dungeonName = arguments[0];
 
@@ -1570,12 +1551,13 @@ CommandProcessor::place_dungeon_(ConnectionId connectionId, String const& argume
                                          auto aimPosition = player->aim_position();
                                          if (!aimPosition)
                                              return std::unexpected(std::move(aimPosition.error()));
-                                         auto placed =
-                                             world.place_dungeon(dungeonName,
-                                                                 targetPosition.value_or(
-                                                                     Vec2I::floor((*aimPosition))),
-                                                                 true);
-                                         if (!placed)
+                                         if (auto placed =
+                                                 world.place_dungeon(dungeonName,
+                                                                     targetPosition.value_or(
+                                                                         Vec2I::floor(
+                                                                             (*aimPosition))),
+                                                                     true);
+                                             !placed)
                                              return std::unexpected(std::move(placed.error()));
                                          return {};
                                      });
@@ -1591,8 +1573,7 @@ CommandProcessor::set_universe_flag_(ConnectionId, String const& argumentString)
     if (!parsedArguments)
         return std::unexpected(std::move(parsedArguments.error()));
     auto& arguments = *parsedArguments;
-    auto requiredArgument = arguments.at(0);
-    if (!requiredArgument)
+    if (auto requiredArgument = arguments.at(0); !requiredArgument)
         return std::unexpected(std::move(requiredArgument.error()));
     String const& flag = arguments[0];
     auto set = universe_.universe_settings()->set_flag(flag);
@@ -1614,8 +1595,7 @@ CommandProcessor::add_biome_region_(ConnectionId connectionId, String const& arg
     if (!parsedArguments)
         return std::unexpected(std::move(parsedArguments.error()));
     auto& arguments = *parsedArguments;
-    auto requiredArgument = arguments.at(1);
-    if (!requiredArgument)
+    if (auto requiredArgument = arguments.at(1); !requiredArgument)
         return std::unexpected(std::move(requiredArgument.error()));
 
     String const& biomeName = arguments[0];
@@ -1654,8 +1634,7 @@ CommandProcessor::expand_biome_region_(ConnectionId connectionId, String const& 
     if (!parsedArguments)
         return std::unexpected(std::move(parsedArguments.error()));
     auto& arguments = *parsedArguments;
-    auto requiredArgument = arguments.at(0);
-    if (!requiredArgument)
+    if (auto requiredArgument = arguments.at(0); !requiredArgument)
         return std::unexpected(std::move(requiredArgument.error()));
 
     auto newWidthResult = lexical_cast<int>(arguments[0]);
@@ -1688,8 +1667,7 @@ CommandProcessor::update_planet_type_(ConnectionId, String const& argumentString
     if (!parsedArguments)
         return std::unexpected(std::move(parsedArguments.error()));
     auto& arguments = *parsedArguments;
-    auto requiredArgument = arguments.at(2);
-    if (!requiredArgument)
+    if (auto requiredArgument = arguments.at(2); !requiredArgument)
         return std::unexpected(std::move(requiredArgument.error()));
 
     auto coordinateResult = CelestialCoordinate::create(Json(arguments[0]));
@@ -1977,10 +1955,7 @@ CommandProcessor::admin_check_(ConnectionId connectionId,
     if (!configResult)
         return std::unexpected(std::move(configResult.error()));
     auto config = std::move(*configResult);
-    auto allowJson = config->get("allowAdminCommands");
-    if (!allowJson)
-        return std::unexpected(std::move(allowJson.error()));
-    auto allow = allowJson->as<bool>();
+    auto allow = config->get("allowAdminCommands").and_then(&Json::as<bool>);
     if (!allow)
         return std::unexpected(std::move(allow.error()));
     if (!*allow)
@@ -2015,12 +1990,14 @@ CommandProcessor::local_check_(ConnectionId connectionId,
 
 std::expected<LuaCallbacks, StarException> CommandProcessor::make_command_callbacks_() {
     LuaCallbacks callbacks;
-    auto registered = callbacks.register_callback_with_signature<
-        std::expected<std::optional<String>, StarException>, ConnectionId,
-        String>("adminCheck", [this](ConnectionId connectionId, String const& commandDescription) {
-        return admin_check_(connectionId, commandDescription.utf8());
-    });
-    if (!registered)
+    if (auto registered =
+            callbacks.register_callback_with_signature<
+                std::expected<std::optional<String>, StarException>, ConnectionId,
+                String>("adminCheck",
+                        [this](ConnectionId connectionId, String const& commandDescription) {
+                            return admin_check_(connectionId, commandDescription.utf8());
+                        });
+        !registered)
         return std::unexpected(std::move(registered.error()));
     return callbacks;
 }

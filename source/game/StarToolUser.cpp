@@ -167,25 +167,18 @@ ToolUser::ToolUser(Root& root)
 
 [[nodiscard]] std::expected<std::shared_ptr<ToolUser>, StarException> ToolUser::create(Root& root) {
     auto user = std::shared_ptr<ToolUser>(new ToolUser(root));
-    auto initialized = user->initialize_();
-    if (!initialized)
+    if (auto initialized = user->initialize_(); !initialized)
         return std::unexpected(std::move(initialized.error()));
     return user;
 }
 
 [[nodiscard]] std::expected<void, StarException> ToolUser::initialize_() {
-    for (auto element :
-         std::initializer_list<std::reference_wrapper<NetElement>>{primaryHandItem_, altHandItem_,
-                                                                   primaryFireTimerNetState_,
-                                                                   altFireTimerNetState_,
-                                                                   primaryTimeFiringNetState_,
-                                                                   altTimeFiringNetState_,
-                                                                   primaryItemActiveNetState_,
-                                                                   altItemActiveNetState_}) {
-        auto added = add_net_element(element);
-        if (!added)
-            return std::unexpected(std::move(added.error()));
-    }
+    if (auto added = add_net_elements({primaryHandItem_, altHandItem_, primaryFireTimerNetState_,
+                                       altFireTimerNetState_, primaryTimeFiringNetState_,
+                                       altTimeFiringNetState_, primaryItemActiveNetState_,
+                                       altItemActiveNetState_});
+        !added)
+        return added;
     auto assets = root_.get().assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
@@ -222,7 +215,7 @@ ToolUser::ToolUser(Root& root)
         if (entry.second) {
             auto stored = entry.second->descriptor().disk_store(**versioning);
             if (!stored)
-                return std::unexpected(std::move(stored.error()));
+                return stored;
             data[entry.first] = std::move(*stored);
         }
     }
@@ -245,9 +238,8 @@ ToolUser::ToolUser(Root& root)
     auto alt = (*database)->disk_load(*altJson);
     if (!alt)
         return std::unexpected(std::move(alt.error()));
-    auto primarySet = primaryHandItem_.set(std::move(*primary));
-    if (!primarySet)
-        return std::unexpected(std::move(primarySet.error()));
+    if (auto primarySet = primaryHandItem_.set(std::move(*primary)); !primarySet)
+        return primarySet;
     return altHandItem_.set(std::move(*alt));
 }
 
@@ -273,9 +265,8 @@ ItemDescriptor ToolUser::alt_hand_item_descriptor() const {
 
 [[nodiscard]] std::expected<void, StarException> ToolUser::init(ToolUserEntity& user) {
     user_ = std::ref(user);
-    auto primary = init_primary_hand_item_();
-    if (!primary)
-        return std::unexpected(std::move(primary.error()));
+    if (auto primary = init_primary_hand_item_(); !primary)
+        return primary;
     if (!item_safe_two_handed(primaryHandItem_.get()))
         return init_alt_hand_item_();
     return {};
@@ -283,9 +274,8 @@ ItemDescriptor ToolUser::alt_hand_item_descriptor() const {
 
 [[nodiscard]] std::expected<void, StarException> ToolUser::uninit() {
     user_.reset();
-    auto primary = uninit_item_(primaryHandItem_.get());
-    if (!primary)
-        return std::unexpected(std::move(primary.error()));
+    if (auto primary = uninit_item_(primaryHandItem_.get()); !primary)
+        return primary;
     return uninit_item_(altHandItem_.get());
 }
 
@@ -303,17 +293,17 @@ std::expected<void, StarException> ToolUser::append_light_sources(
             auto const begin = lights.size();
             auto const alpha = renderer ? renderer->get().presentation().interpolation() : 1.f;
             if (auto result = active->get().append_light_sources(lights, alpha); !result)
-                return std::unexpected(std::move(result.error()));
+                return result;
             if (renderer && lights.size() != begin)
                 renderer->get().track_light_pose(active->get().light_pose_epoch());
         }
         if (auto flashlight = as_ref<Flashlight>(itemRef)) {
             if (auto result = flashlight->get().append_light_sources(lights); !result)
-                return std::unexpected(std::move(result.error()));
+                return result;
         }
         if (auto inspection = as_ref<InspectionTool>(itemRef)) {
             if (auto result = inspection->get().append_light_sources(lights); !result)
-                return std::unexpected(std::move(result.error()));
+                return result;
         }
     }
     rollback.release();
@@ -346,7 +336,7 @@ ToolUser::status_effects() const {
             if (auto source = as<StatusEffectItem>(item)) {
                 auto status = source->status_effects();
                 if (!status)
-                    return std::unexpected(std::move(status.error()));
+                    return status;
                 if (effects.empty())
                     effects = std::move(*status);
                 else
@@ -419,9 +409,9 @@ ToolUser::render_object_previews(Vec2F aimPosition, Direction walkingDirection, 
         for (Drawable& drawable : preview->drawables) {
             if (drawable.is_image()) {
                 drawable.image_part().image.render.part = part;
-                auto applied =
-                    drawable.image_part().add_directives(**imageMetadata, operation, true);
-                if (!applied)
+                if (auto applied =
+                        drawable.image_part().add_directives(**imageMetadata, operation, true);
+                    !applied)
                     return std::unexpected(std::move(applied.error()));
             }
             drawable.color = opacityMask;
@@ -534,14 +524,14 @@ ToolUser::setup_humanoid_hand_items(Humanoid& humanoid, Vec2F position, Vec2F ai
 
     auto primaryFacing = inner(true);
     if (!primaryFacing)
-        return std::unexpected(std::move(primaryFacing.error()));
+        return primaryFacing;
     auto overrideFacingDirection = *primaryFacing;
     if (item_safe_two_handed(primaryHandItem_.get())) {
         humanoid.set_hand_parameters(ToolHand::Alt, false, 0.0f, 0.0f, false, false, false);
     } else {
         auto altFacing = inner(false);
         if (!altFacing)
-            return std::unexpected(std::move(altFacing.error()));
+            return altFacing;
         if (!overrideFacingDirection)
             overrideFacingDirection = *altFacing;
     }
@@ -623,16 +613,14 @@ ToolUser::setup_humanoid_hand_item_drawables(Humanoid& humanoid, float interpola
         return {};
     };
 
-    auto primary = inner(true);
-    if (!primary)
-        return std::unexpected(std::move(primary.error()));
+    if (auto primary = inner(true); !primary)
+        return primary;
     if (item_safe_two_handed(primaryHandItem_.get())) {
         humanoid.set_hand_drawables(ToolHand::Alt, {});
         humanoid.set_hand_non_rotated_drawables(ToolHand::Alt, {});
     } else {
-        auto alt = inner(false);
-        if (!alt)
-            return std::unexpected(std::move(alt.error()));
+        if (auto alt = inner(false); !alt)
+            return alt;
     }
     return {};
 }
@@ -653,7 +641,7 @@ ToolUser::query_shield_hit(DamageSource const& source) const {
                     return std::unexpected(std::move(world.error()));
                 auto hit = source.intersects_with_poly(world->get().geometry(), poly);
                 if (!hit)
-                    return std::unexpected(std::move(hit.error()));
+                    return hit;
                 if (*hit)
                     return true;
             }
@@ -672,9 +660,8 @@ ToolUser::tick(float dt, bool shifting, HashSet<MoveControlType> const& moves) {
             else if (fireAlt_ && primaryHandItem_.get()->two_handed())
                 fireMode = FireMode::Alt;
         }
-        auto updated = toolUserItem->update(dt, fireMode, shifting, moves);
-        if (!updated)
-            return std::unexpected(std::move(updated.error()));
+        if (auto updated = toolUserItem->update(dt, fireMode, shifting, moves); !updated)
+            return updated;
     }
 
     if (!primaryHandItem_.get() || !primaryHandItem_.get()->two_handed()) {
@@ -682,9 +669,8 @@ ToolUser::tick(float dt, bool shifting, HashSet<MoveControlType> const& moves) {
             FireMode fireMode = FireMode::None;
             if (!suppress_.get() && fireAlt_)
                 fireMode = FireMode::Primary;
-            auto updated = toolUserItem->update(dt, fireMode, shifting, moves);
-            if (!updated)
-                return std::unexpected(std::move(updated.error()));
+            if (auto updated = toolUserItem->update(dt, fireMode, shifting, moves); !updated)
+                return updated;
         }
     }
 
@@ -703,8 +689,7 @@ ToolUser::tick(float dt, bool shifting, HashSet<MoveControlType> const& moves) {
                                           bool edge) -> std::expected<void, StarException> {
             auto fireable = as<FireableItem>(slot.get());
             if (fireable) {
-                auto fired = fireable->fire(mode, shifting, edge);
-                if (!fired)
+                if (auto fired = fireable->fire(mode, shifting, edge); !fired)
                     return fired;
             }
             // Keep the firing item alive, but activate whichever item now occupies the slot.
@@ -716,10 +701,10 @@ ToolUser::tick(float dt, bool shifting, HashSet<MoveControlType> const& moves) {
 
         bool twoHanded = item_safe_two_handed(primaryHandItem_.get());
         if (twoHanded && (fireMain_ || fireAlt_)) {
-            auto fired =
-                fireAndActivate(primaryHandItem_, fireMain_ ? FireMode::Primary : FireMode::Alt,
-                                edgeTriggeredMain || edgeTriggeredAlt);
-            if (!fired)
+            if (auto fired =
+                    fireAndActivate(primaryHandItem_, fireMain_ ? FireMode::Primary : FireMode::Alt,
+                                    edgeTriggeredMain || edgeTriggeredAlt);
+                !fired)
                 return fired;
         } else if (edgeSuppressedMain || edgeSuppressedAlt) {
             // A primary release wins when both edges are present. A two-handed item
@@ -727,44 +712,43 @@ ToolUser::tick(float dt, bool shifting, HashSet<MoveControlType> const& moves) {
             bool endPrimary = edgeSuppressedMain || twoHanded;
             auto ending = as<FireableItem>((endPrimary ? primaryHandItem_ : altHandItem_).get());
             if (ending) {
-                auto ended =
-                    ending->end_fire(endPrimary ? FireMode::Primary : FireMode::Alt, shifting);
-                if (!ended)
+                if (auto ended =
+                        ending->end_fire(endPrimary ? FireMode::Primary : FireMode::Alt, shifting);
+                    !ended)
                     return ended;
             }
 
             if (endPrimary ? fireAlt_ : fireMain_) {
-                auto fired =
-                    endPrimary
-                        ? fireAndActivate(altHandItem_, FireMode::Alt, edgeTriggeredAlt)
-                        : fireAndActivate(primaryHandItem_, FireMode::Primary, edgeTriggeredMain);
-                if (!fired)
+                if (auto fired =
+                        endPrimary ? fireAndActivate(altHandItem_, FireMode::Alt, edgeTriggeredAlt)
+                                   : fireAndActivate(primaryHandItem_, FireMode::Primary,
+                                                     edgeTriggeredMain);
+                    !fired)
                     return fired;
             }
         } else {
             if (fireMain_) {
-                auto fired =
-                    fireAndActivate(primaryHandItem_, FireMode::Primary, edgeTriggeredMain);
-                if (!fired)
+                if (auto fired =
+                        fireAndActivate(primaryHandItem_, FireMode::Primary, edgeTriggeredMain);
+                    !fired)
                     return fired;
             }
             if (fireAlt_) {
-                auto fired = fireAndActivate(altHandItem_, FireMode::Alt, edgeTriggeredAlt);
-                if (!fired)
+                if (auto fired = fireAndActivate(altHandItem_, FireMode::Alt, edgeTriggeredAlt);
+                    !fired)
                     return fired;
             }
         }
     }
     if (auto beam = as_ref<BeamItem>(optional_ref(primaryHandItem_.get()))) {
-        auto updated = beam->get().update_beam_effects(!suppress_.get());
-        if (!updated)
-            return std::unexpected(std::move(updated.error()));
+        if (auto updated = beam->get().update_beam_effects(!suppress_.get()); !updated)
+            return updated;
     }
     if (auto beam = as_ref<BeamItem>(optional_ref(altHandItem_.get()))) {
-        auto updated = beam->get().update_beam_effects(
-            !suppress_.get() && !item_safe_two_handed(primaryHandItem_.get()));
-        if (!updated)
-            return std::unexpected(std::move(updated.error()));
+        if (auto updated = beam->get().update_beam_effects(
+                !suppress_.get() && !item_safe_two_handed(primaryHandItem_.get()));
+            !updated)
+            return updated;
     }
     return {};
 }
@@ -816,7 +800,7 @@ bool ToolUser::firing_alt() const {
         if (auto toolItem = as<ToolUserItem>(item)) {
             auto sources = toolItem->damage_sources();
             if (!sources)
-                return std::unexpected(std::move(sources.error()));
+                return sources;
             if (ds.empty())
                 ds = std::move(*sources);
             else
@@ -834,7 +818,7 @@ ToolUser::force_regions() const {
             if (auto tool = as<ToolUserItem>(item)) {
                 auto regions = tool->force_regions();
                 if (!regions)
-                    return std::unexpected(std::move(regions.error()));
+                    return regions;
                 if (forces.empty())
                     forces = std::move(*regions);
                 else
@@ -856,12 +840,11 @@ ToolUser::collect_render_events(RenderCallback& renderCallback) {
             if (!particles)
                 return std::unexpected(std::move(particles.error()));
             if (!suppress_.get()) {
-                auto audioAdded = renderCallback.add_audios(std::move(*audio));
-                if (!audioAdded)
-                    return std::unexpected(std::move(audioAdded.error()));
-                auto particlesAdded = renderCallback.add_particles(std::move(*particles));
-                if (!particlesAdded)
-                    return std::unexpected(std::move(particlesAdded.error()));
+                if (auto audioAdded = renderCallback.add_audios(std::move(*audio)); !audioAdded)
+                    return audioAdded;
+                if (auto particlesAdded = renderCallback.add_particles(std::move(*particles));
+                    !particlesAdded)
+                    return particlesAdded;
             }
         }
     }
@@ -881,9 +864,8 @@ ToolUser::render(RenderCallback& renderCallback, bool shifting, EntityRenderLaye
         auto tiles = preview->preview_tiles(shifting);
         if (!tiles)
             return std::unexpected(std::move(tiles.error()));
-        auto added = renderCallback.add_tile_previews(std::move(*tiles));
-        if (!added)
-            return std::unexpected(std::move(added.error()));
+        if (auto added = renderCallback.add_tile_previews(std::move(*tiles)); !added)
+            return added;
     }
     auto snapshot = [](NetItem const& slot) {
         return std::pair{slot.get(), slot.render_part()};
@@ -891,9 +873,8 @@ ToolUser::render(RenderCallback& renderCallback, bool shifting, EntityRenderLaye
     for (auto const& [item, part] : {snapshot(primaryHandItem_), snapshot(altHandItem_)}) {
         if (auto renderable = as<RenderableItem>(item)) {
             AssetRenderScope scope(part);
-            auto rendered = renderable->render(renderCallback, renderLayer);
-            if (!rendered)
-                return std::unexpected(std::move(rendered.error()));
+            if (auto rendered = renderable->render(renderCallback, renderLayer); !rendered)
+                return rendered;
         }
     }
     for (auto const& [item, part] : {snapshot(primaryHandItem_), snapshot(altHandItem_)}) {
@@ -905,10 +886,10 @@ ToolUser::render(RenderCallback& renderCallback, bool shifting, EntityRenderLaye
             for (auto& drawable : *drawables) {
                 if (drawable.first.is_image())
                     drawable.first.image_part().image.render.part = part;
-                auto added = renderCallback.add_drawable(std::move(drawable.first),
-                                                         drawable.second.value_or(renderLayer));
-                if (!added)
-                    return std::unexpected(std::move(added.error()));
+                if (auto added = renderCallback.add_drawable(std::move(drawable.first),
+                                                             drawable.second.value_or(renderLayer));
+                    !added)
+                    return added;
             }
         }
     }
@@ -932,12 +913,10 @@ ToolUser::set_items(std::shared_ptr<Item> newPrimaryHandItem,
     if (newPrimaryHandItem == primaryHandItem_.get() && newAltHandItem == altHandItem_.get())
         return {};
 
-    auto primaryUninit = uninit_item_(primaryHandItem_.get());
-    if (!primaryUninit)
-        return std::unexpected(std::move(primaryUninit.error()));
-    auto altUninit = uninit_item_(altHandItem_.get());
-    if (!altUninit)
-        return std::unexpected(std::move(altUninit.error()));
+    if (auto primaryUninit = uninit_item_(primaryHandItem_.get()); !primaryUninit)
+        return primaryUninit;
+    if (auto altUninit = uninit_item_(altHandItem_.get()); !altUninit)
+        return altUninit;
 
     // Cancel held fire if we switch primary / alt hand items, to prevent
     // accidentally triggering a switched item without a new edge trigger.
@@ -950,15 +929,12 @@ ToolUser::set_items(std::shared_ptr<Item> newPrimaryHandItem,
     if (altHandItem_.get() != newAltHandItem)
         fireAlt_ = false;
 
-    auto primarySet = primaryHandItem_.set(std::move(newPrimaryHandItem));
-    if (!primarySet)
-        return std::unexpected(std::move(primarySet.error()));
-    auto altSet = altHandItem_.set(std::move(newAltHandItem));
-    if (!altSet)
-        return std::unexpected(std::move(altSet.error()));
-    auto primaryInit = init_primary_hand_item_();
-    if (!primaryInit)
-        return std::unexpected(std::move(primaryInit.error()));
+    if (auto primarySet = primaryHandItem_.set(std::move(newPrimaryHandItem)); !primarySet)
+        return primarySet;
+    if (auto altSet = altHandItem_.set(std::move(newAltHandItem)); !altSet)
+        return altSet;
+    if (auto primaryInit = init_primary_hand_item_(); !primaryInit)
+        return primaryInit;
     return init_alt_hand_item_();
 }
 
@@ -985,7 +961,7 @@ ToolUser::receive_message(String const& message, bool localMessage, JsonArray co
     auto bonus =
         user_->get().status_controller().status_property("bonusBeamGunRadius", 0).as<float>();
     if (!bonus)
-        return std::unexpected(std::move(bonus.error()));
+        return bonus;
     return beamGunRadius_ + *bonus;
 }
 
@@ -1004,9 +980,8 @@ ToolUser::NetItem::net_store(DataStream& ds, NetCompatibilityRules rules) const 
     if (!check_with_rules(rules))
         return {};
     const_cast<NetItem&>(*this).update_item_descriptor_();
-    auto descriptor = itemDescriptor_.net_store(ds, rules);
-    if (!descriptor)
-        return std::unexpected(std::move(descriptor.error()));
+    if (auto descriptor = itemDescriptor_.net_store(ds, rules); !descriptor)
+        return descriptor;
     if (auto netItem = item_ ? as_ref<NetElement>(*item_) : std::nullopt)
         return netItem->get().net_store(ds, rules);
     return {};
@@ -1016,9 +991,8 @@ ToolUser::NetItem::net_store(DataStream& ds, NetCompatibilityRules rules) const 
 ToolUser::NetItem::net_load(DataStream& ds, NetCompatibilityRules rules) {
     if (!check_with_rules(rules))
         return {};
-    auto descriptor = itemDescriptor_.net_load(ds, rules);
-    if (!descriptor)
-        return std::unexpected(std::move(descriptor.error()));
+    if (auto descriptor = itemDescriptor_.net_load(ds, rules); !descriptor)
+        return descriptor;
     if (auto loaded = load_descriptor_(); !loaded)
         return loaded;
     // Initialization/interpolation are virtual calls and may replace the item.
@@ -1039,9 +1013,9 @@ std::expected<void, StarException> ToolUser::NetItem::load_descriptor_() {
         if (auto netItem = item_ ? as_ref<NetElement>(*item_) : std::nullopt) {
             netItem->get().init_net_version(netVersion_);
             if (netInterpolationEnabled_) {
-                auto enabled = netItem->get().enable_net_interpolation(netExtrapolationHint_);
-                if (!enabled)
-                    return std::unexpected(std::move(enabled.error()));
+                if (auto enabled = netItem->get().enable_net_interpolation(netExtrapolationHint_);
+                    !enabled)
+                    return enabled;
             }
         }
     }
@@ -1083,21 +1057,17 @@ ToolUser::NetItem::write_net_delta(DataStream& ds, std::uint64_t fromVersion,
     buffer_.clear();
     auto descriptor = itemDescriptor_.write_net_delta(buffer_, fromVersion, rules);
     if (!descriptor)
-        return std::unexpected(std::move(descriptor.error()));
+        return descriptor;
     if (*descriptor) {
         deltaWritten = true;
-        auto code = ds.write<std::uint8_t>(1);
-        if (!code)
+        if (auto code = ds.write<std::uint8_t>(1); !code)
             return std::unexpected(std::move(code.error()));
-        auto bytes = ds.write_bytes(buffer_.data());
-        if (!bytes)
+        if (auto bytes = ds.write_bytes(buffer_.data()); !bytes)
             return std::unexpected(std::move(bytes.error()));
         if (auto netItem = item_ ? as_ref<NetElement>(*item_) : std::nullopt) {
-            auto code = ds.write<std::uint8_t>(2);
-            if (!code)
+            if (auto code = ds.write<std::uint8_t>(2); !code)
                 return std::unexpected(std::move(code.error()));
-            auto stored = netItem->get().net_store(ds, rules);
-            if (!stored)
+            if (auto stored = netItem->get().net_store(ds, rules); !stored)
                 return std::unexpected(std::move(stored.error()));
         }
     }
@@ -1106,20 +1076,17 @@ ToolUser::NetItem::write_net_delta(DataStream& ds, std::uint64_t fromVersion,
         buffer_.clear();
         auto delta = netItem->get().write_net_delta(buffer_, fromVersion, rules);
         if (!delta)
-            return std::unexpected(std::move(delta.error()));
+            return delta;
         if (*delta) {
             deltaWritten = true;
-            auto code = ds.write<std::uint8_t>(3);
-            if (!code)
+            if (auto code = ds.write<std::uint8_t>(3); !code)
                 return std::unexpected(std::move(code.error()));
-            auto bytes = ds.write_bytes(buffer_.data());
-            if (!bytes)
+            if (auto bytes = ds.write_bytes(buffer_.data()); !bytes)
                 return std::unexpected(std::move(bytes.error()));
         }
     }
     if (deltaWritten) {
-        auto code = ds.write<std::uint8_t>(0);
-        if (!code)
+        if (auto code = ds.write<std::uint8_t>(0); !code)
             return std::unexpected(std::move(code.error()));
     }
     return deltaWritten;
@@ -1137,9 +1104,8 @@ ToolUser::NetItem::read_net_delta(DataStream& ds, float interpolationTime,
         if (*code == 0)
             break;
         else if (*code == 1) {
-            auto descriptor = itemDescriptor_.read_net_delta(ds, 0.0f, rules);
-            if (!descriptor)
-                return std::unexpected(std::move(descriptor.error()));
+            if (auto descriptor = itemDescriptor_.read_net_delta(ds, 0.0f, rules); !descriptor)
+                return descriptor;
             if (!item_ || !item_->matches(itemDescriptor_.get(), true)) {
                 if (auto loaded = load_descriptor_(); !loaded)
                     return loaded;
@@ -1150,10 +1116,11 @@ ToolUser::NetItem::read_net_delta(DataStream& ds, float interpolationTime,
                 return std::unexpected(
                     IOException("Server/Client disagreement about whether an Item is a NetElement "
                                 "in NetItem::read_net_delta"));
-            auto loaded = *code == 2 ? netItem->get().net_load(ds, rules)
-                                     : netItem->get().read_net_delta(ds, interpolationTime, rules);
-            if (!loaded)
-                return std::unexpected(std::move(loaded.error()));
+            if (auto loaded = *code == 2
+                                  ? netItem->get().net_load(ds, rules)
+                                  : netItem->get().read_net_delta(ds, interpolationTime, rules);
+                !loaded)
+                return loaded;
         } else
             return std::unexpected(IOException("Improper code received in NetItem::readDelta"));
     }
@@ -1205,12 +1172,12 @@ ToolUser::NetItem::set(std::shared_ptr<Item> item) {
         item_changed_();
         if (auto netItem = item_ ? as_ref<NetElement>(*item_) : std::nullopt) {
             netItem->get().init_net_version(netVersion_);
-            auto interpolation =
-                netInterpolationEnabled_
-                    ? netItem->get().enable_net_interpolation(netExtrapolationHint_)
-                    : netItem->get().disable_net_interpolation();
-            if (!interpolation)
-                return std::unexpected(std::move(interpolation.error()));
+            if (auto interpolation =
+                    netInterpolationEnabled_
+                        ? netItem->get().enable_net_interpolation(netExtrapolationHint_)
+                        : netItem->get().disable_net_interpolation();
+                !interpolation)
+                return interpolation;
         }
         update_item_descriptor_();
     }
@@ -1231,9 +1198,8 @@ void ToolUser::NetItem::update_item_descriptor_() {
 [[nodiscard]] std::expected<void, StarException> ToolUser::init_primary_hand_item_() {
     if (user_ && primaryHandItem_.get()) {
         if (auto tool = as<ToolUserItem>(primaryHandItem_.get())) {
-            auto initialized = tool->init(user_->get(), ToolHand::Primary);
-            if (!initialized)
-                return std::unexpected(std::move(initialized.error()));
+            if (auto initialized = tool->init(user_->get(), ToolHand::Primary); !initialized)
+                return initialized;
         }
         if (auto fireable = as<FireableItem>(primaryHandItem_.get()))
             return fireable->trigger_cooldown();
@@ -1243,15 +1209,13 @@ void ToolUser::NetItem::update_item_descriptor_() {
 
 [[nodiscard]] std::expected<void, StarException> ToolUser::init_alt_hand_item_() {
     if (altHandItem_.get() == primaryHandItem_.get()) {
-        auto cleared = altHandItem_.set({});
-        if (!cleared)
-            return std::unexpected(std::move(cleared.error()));
+        if (auto cleared = altHandItem_.set({}); !cleared)
+            return cleared;
     }
     if (user_ && altHandItem_.get()) {
         if (auto tool = as<ToolUserItem>(altHandItem_.get())) {
-            auto initialized = tool->init(user_->get(), ToolHand::Alt);
-            if (!initialized)
-                return std::unexpected(std::move(initialized.error()));
+            if (auto initialized = tool->init(user_->get(), ToolHand::Alt); !initialized)
+                return initialized;
         }
         if (auto fireable = as<FireableItem>(altHandItem_.get()))
             return fireable->trigger_cooldown();
@@ -1268,14 +1232,12 @@ ToolUser::uninit_item_(std::shared_ptr<Item> const& item) {
 
 [[nodiscard]] std::expected<void, StarException> ToolUser::net_elements_need_load(bool) {
     if (primaryHandItem_.pull_new_item()) {
-        auto initialized = init_primary_hand_item_();
-        if (!initialized)
-            return std::unexpected(std::move(initialized.error()));
+        if (auto initialized = init_primary_hand_item_(); !initialized)
+            return initialized;
     }
     if (altHandItem_.pull_new_item()) {
-        auto initialized = init_alt_hand_item_();
-        if (!initialized)
-            return std::unexpected(std::move(initialized.error()));
+        if (auto initialized = init_alt_hand_item_(); !initialized)
+            return initialized;
     }
 
     if (auto fireableItem = as<FireableItem>(primaryHandItem_.get())) {

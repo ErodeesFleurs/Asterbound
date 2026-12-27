@@ -765,20 +765,20 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                            return player.set_facial_hair(*group, *type,
                                                                          *directives);
                                        if (group) {
-                                           auto changed = player.set_facial_hair_group(*group);
-                                           if (!changed)
-                                               return std::unexpected(std::move(changed.error()));
+                                           if (auto changed = player.set_facial_hair_group(*group);
+                                               !changed)
+                                               return changed;
                                        }
                                        if (type) {
-                                           auto changed = player.set_facial_hair_type(*type);
-                                           if (!changed)
-                                               return std::unexpected(std::move(changed.error()));
+                                           if (auto changed = player.set_facial_hair_type(*type);
+                                               !changed)
+                                               return changed;
                                        }
                                        if (directives) {
-                                           auto changed =
-                                               player.set_facial_hair_directives(*directives);
-                                           if (!changed)
-                                               return std::unexpected(std::move(changed.error()));
+                                           if (auto changed =
+                                                   player.set_facial_hair_directives(*directives);
+                                               !changed)
+                                               return changed;
                                        }
                                        return {};
                                    });
@@ -796,20 +796,20 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                            return player.set_facial_mask(*group, *type,
                                                                          *directives);
                                        if (group) {
-                                           auto changed = player.set_facial_mask_group(*group);
-                                           if (!changed)
-                                               return std::unexpected(std::move(changed.error()));
+                                           if (auto changed = player.set_facial_mask_group(*group);
+                                               !changed)
+                                               return changed;
                                        }
                                        if (type) {
-                                           auto changed = player.set_facial_mask_type(*type);
-                                           if (!changed)
-                                               return std::unexpected(std::move(changed.error()));
+                                           if (auto changed = player.set_facial_mask_type(*type);
+                                               !changed)
+                                               return changed;
                                        }
                                        if (directives) {
-                                           auto changed =
-                                               player.set_facial_mask_directives(*directives);
-                                           if (!changed)
-                                               return std::unexpected(std::move(changed.error()));
+                                           if (auto changed =
+                                                   player.set_facial_mask_directives(*directives);
+                                               !changed)
+                                               return changed;
                                        }
                                        return {};
                                    });
@@ -826,19 +826,19 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                        if (group && type && directives)
                                            return player.set_hair(*group, *type, *directives);
                                        if (group) {
-                                           auto changed = player.set_hair_group(*group);
-                                           if (!changed)
-                                               return std::unexpected(std::move(changed.error()));
+                                           if (auto changed = player.set_hair_group(*group);
+                                               !changed)
+                                               return changed;
                                        }
                                        if (type) {
-                                           auto changed = player.set_hair_type(*type);
-                                           if (!changed)
-                                               return std::unexpected(std::move(changed.error()));
+                                           if (auto changed = player.set_hair_type(*type); !changed)
+                                               return changed;
                                        }
                                        if (directives) {
-                                           auto changed = player.set_hair_directives(*directives);
-                                           if (!changed)
-                                               return std::unexpected(std::move(changed.error()));
+                                           if (auto changed =
+                                                   player.set_hair_directives(*directives);
+                                               !changed)
+                                               return changed;
                                        }
                                        return {};
                                    });
@@ -959,9 +959,9 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                         [&player](Json const& personalityConfig)
                                             -> std::expected<void, StarException> {
                                             Personality personality = player.identity().personality;
-                                            auto parsed =
-                                                parse_personality(personality, personalityConfig);
-                                            if (!parsed)
+                                            if (auto parsed = parse_personality(personality,
+                                                                                personalityConfig);
+                                                !parsed)
                                                 return std::unexpected(std::move(parsed.error()));
                                             return player.set_personality(personality);
                                         });
@@ -1432,9 +1432,9 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                             auto created = makeItem(item);
                                             if (!created)
                                                 return std::unexpected(std::move(created.error()));
-                                            auto changed =
-                                                player.inventory()->set_item(slot, *created);
-                                            if (!changed)
+                                            if (auto changed =
+                                                    player.inventory()->set_item(slot, *created);
+                                                !changed)
                                                 return std::unexpected(std::move(changed.error()));
                                             return {};
                                         });
@@ -1707,8 +1707,8 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                             if (!descriptor)
                                                 return std::unexpected(
                                                     std::move(descriptor.error()));
-                                            auto given = player.add_blueprint(*descriptor);
-                                            if (!given)
+                                            if (auto given = player.add_blueprint(*descriptor);
+                                                !given)
                                                 return std::unexpected(std::move(given.error()));
                                             return {};
                                         });
@@ -1929,10 +1929,11 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                             auto created = makeItem(item);
                                             if (!created)
                                                 return std::unexpected(std::move(created.error()));
-                                            auto changed =
-                                                player.inventory()->set_item(InventorySlot(*slot),
-                                                                             *created);
-                                            if (!changed)
+                                            if (auto changed =
+                                                    player.inventory()->set_item(InventorySlot(
+                                                                                     *slot),
+                                                                                 *created);
+                                                !changed)
                                                 return std::unexpected(std::move(changed.error()));
                                             return {};
                                         });
@@ -2150,8 +2151,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                                 auto value =
                                                     item->instance_value(parameterName, Json());
                                                 if (!value)
-                                                    return std::unexpected(
-                                                        std::move(value.error()));
+                                                    return value;
                                                 if (*value == parameterValue)
                                                     return item->descriptor().to_json();
                                             }
@@ -2267,8 +2267,9 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                                     return std::unexpected(std::move(id.error()));
                                                 followUp->set_world_id(*id);
                                             }
-                                            auto offered = player.quest_manager()->offer(followUp);
-                                            if (!offered)
+                                            if (auto offered =
+                                                    player.quest_manager()->offer(followUp);
+                                                !offered)
                                                 return std::unexpected(std::move(offered.error()));
                                             return followUp->quest_id();
                                         });
@@ -2609,7 +2610,7 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                                                       return drawable.to_json();
                                                                   });
                                                if (!json)
-                                                   return std::unexpected(std::move(json.error()));
+                                                   return json;
                                                result.set("portrait", std::move(*json));
                                                result.set("portraitTitle",
                                                           quest.portrait_title("Objective")
@@ -2646,11 +2647,10 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                                 return false;
                                             auto allowed = quest->can_be_abandoned();
                                             if (!allowed)
-                                                return std::unexpected(std::move(allowed.error()));
+                                                return allowed;
                                             if (!*allowed)
                                                 return false;
-                                            auto abandoned = quest->abandon();
-                                            if (!abandoned)
+                                            if (auto abandoned = quest->abandon(); !abandoned)
                                                 return std::unexpected(
                                                     std::move(abandoned.error()));
                                             return true;

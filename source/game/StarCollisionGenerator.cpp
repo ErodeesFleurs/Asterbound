@@ -67,17 +67,18 @@ CollisionGenerator::get_blocks(RectI const& region) const {
     auto partitions =
         std::span(partitions_)
             .first(SimulationBatches::partition_count(count, COLLISION_PARTITION_GRAIN));
-    auto ran = batches_.run(count, COLLISION_PARTITION_GRAIN,
-                            [&](std::size_t first, std::size_t last,
-                                std::size_t slot) -> std::expected<void, StarException> {
-                                auto& partition = partitions[slot];
-                                partition.marching.clear();
-                                partition.platforms.clear();
-                                append_marching_squares_(partition.marching, region, first, last);
-                                append_platforms_(partition.platforms, region, first, last);
-                                return {};
-                            });
-    if (!ran)
+    if (auto ran = batches_.run(count, COLLISION_PARTITION_GRAIN,
+                                [&](std::size_t first, std::size_t last,
+                                    std::size_t slot) -> std::expected<void, StarException> {
+                                    auto& partition = partitions[slot];
+                                    partition.marching.clear();
+                                    partition.platforms.clear();
+                                    append_marching_squares_(partition.marching, region, first,
+                                                             last);
+                                    append_platforms_(partition.platforms, region, first, last);
+                                    return {};
+                                });
+        !ran)
         return std::unexpected(std::move(ran.error()));
 
     std::size_t total = 0;
@@ -224,9 +225,8 @@ CollisionGenerator::populate_collision_buffer_(RectI const& region) const {
 
     if (!accessor_)
         return std::unexpected(StarException("CollisionGenerator not initialized"));
-    auto resized = collisionBuffer_.set_size(xmax - xmin, ymax - ymin);
-    if (!resized)
-        return std::unexpected(std::move(resized.error()));
+    if (auto resized = collisionBuffer_.set_size(xmax - xmin, ymax - ymin); !resized)
+        return resized;
     bufferCorner_ = {xmin, ymin};
     for (int x = xmin; x < xmax; ++x)
         for (int y = ymin; y < ymax; ++y) {

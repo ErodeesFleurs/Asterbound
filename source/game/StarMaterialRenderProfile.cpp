@@ -269,10 +269,7 @@ std::expected<void, StarException> MaterialProfileCompiler::compile_settings_(Js
         auto const& optConfig = (*opticalNode)->get();
         MaterialRenderProfile::OpticalProperties optical;
 
-        auto absorption = optConfig.get("absorption");
-        if (!absorption)
-            return std::unexpected(std::move(absorption.error()));
-        auto absVec = absorption->as<Vec3F>();
+        auto absVec = optConfig.get("absorption").and_then(&Json::as<Vec3F>);
         if (!absVec)
             return std::unexpected(std::move(absVec.error()));
         if (!is_finite((*absVec)[0]) || !is_finite((*absVec)[1]) || !is_finite((*absVec)[2]) ||
@@ -453,10 +450,7 @@ MaterialProfileCompiler::compile_placements_(Json const& spec) {
         auto pieceIndex = profile_.pieceIndices_.get(*name);
         if (!pieceIndex)
             return std::unexpected(std::move(pieceIndex.error()));
-        auto positionConfig = placement.get(1);
-        if (!positionConfig)
-            return std::unexpected(std::move(positionConfig.error()));
-        auto position = positionConfig->as<Vec2F>();
+        auto position = placement.get(1).and_then(&Json::as<Vec2F>);
         if (!position)
             return std::unexpected(std::move(position.error()));
         profile_.compiledPlacements_.push_back({pieceIndex->get(), *position});

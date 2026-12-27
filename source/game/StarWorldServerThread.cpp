@@ -100,8 +100,7 @@ std::expected<void, StarException> WorldServerThread::start() {
 
 std::expected<void, StarException> WorldServerThread::stop() {
     actor_.runtime().request_stop(std::unique_lock(actor_.runtime().control()));
-    auto joined = Thread::join();
-    if (!joined)
+    if (auto joined = Thread::join(); !joined)
         return std::unexpected(std::move(joined.error()));
     return {};
 }
@@ -208,8 +207,7 @@ WorldServerThread::spawn_target_valid(SpawnTarget const& spawnTarget) {
     auto turn = actor_.enter();
     auto valid = turn.world().spawn_target_valid(spawnTarget);
     if (!valid) {
-        auto logged = record_error_(valid.error());
-        if (!logged)
+        if (auto logged = record_error_(valid.error()); !logged)
             return std::unexpected(std::move(logged.error()));
     }
     return valid;
@@ -225,8 +223,7 @@ std::expected<bool, StarException> WorldServerThread::add_client(ConnectionId cl
         turn.world().add_client(clientId, spawnTarget, isLocal, isAdmin, netRules, subWorldId);
     if (!added) {
         publish_(turn.world(), false, {});
-        auto logged = record_error_(added.error());
-        if (!logged)
+        if (auto logged = record_error_(added.error()); !logged)
             return std::unexpected(std::move(logged.error()));
         return std::unexpected(std::move(added.error()));
     }
@@ -376,8 +373,7 @@ WorldServerThread::player_revive_position(ConnectionId clientId) const {
     if (auto player = turn.world().client_player(clientId)) {
         auto feetOffset = player->feet_offset();
         if (!feetOffset) {
-            auto logged = record_error_(feetOffset.error());
-            if (!logged)
+            if (auto logged = record_error_(feetOffset.error()); !logged)
                 return std::unexpected(std::move(logged.error()));
             return std::unexpected(std::move(feetOffset.error()));
         }
@@ -419,9 +415,8 @@ std::expected<void, StarException> WorldServerThread::unload_all(bool force) {
     auto turn = actor_.enter();
     auto unloaded = turn.world().unload_all(force);
     if (!unloaded) {
-        auto logged = record_error_(unloaded.error());
-        if (!logged)
-            return std::unexpected(std::move(logged.error()));
+        if (auto logged = record_error_(unloaded.error()); !logged)
+            return logged;
     }
     return unloaded;
 }
@@ -430,8 +425,7 @@ std::expected<WorldChunks, StarException> WorldServerThread::read_chunks() {
     auto turn = actor_.enter();
     auto chunks = turn.world().read_chunks();
     if (!chunks) {
-        auto logged = record_error_(chunks.error());
-        if (!logged)
+        if (auto logged = record_error_(chunks.error()); !logged)
             return std::unexpected(std::move(logged.error()));
     }
     return chunks;
@@ -456,7 +450,7 @@ std::expected<void, StarException> WorldServerThread::run() {
     }
     if (!result) {
         if (auto logged = record_error_(result.error()); !logged)
-            return std::unexpected(std::move(logged.error()));
+            return logged;
     }
     return result;
 }
@@ -605,18 +599,17 @@ std::expected<void, StarException> WorldServerThread::update_(WorldServerFidelit
     auto const& timing = actor_.services().timing;
     auto tick = SimulationClock::server(timing);
     if (auto set = turn.world().set_fidelity(fidelity); !set)
-        return std::unexpected(std::move(set.error()));
+        return set;
     if (actor_.runtime().should_advance(tick)) {
-        auto updated = turn.world().update(tick.delta);
-        if (!updated)
-            return std::unexpected(std::move(updated.error()));
+        if (auto updated = turn.world().update(tick.delta); !updated)
+            return updated;
     }
 
-    auto settled = turn.dispatch([&](String const& message, JsonArray const& args) {
-        return turn.world().receive_message(SERVER_CONNECTION_ID, message, args);
-    });
-    if (!settled)
-        return std::unexpected(std::move(settled.error()));
+    if (auto settled = turn.dispatch([&](String const& message, JsonArray const& args) {
+            return turn.world().receive_message(SERVER_CONNECTION_ID, message, args);
+        });
+        !settled)
+        return settled;
     for (auto clientId : clientIds) {
         if (!stillAttached(clientId))
             continue;
@@ -637,10 +630,11 @@ std::expected<void, StarException> WorldServerThread::update_(WorldServerFidelit
 
 std::expected<void, StarException> WorldServerThread::sync_() {
     auto turn = actor_.enter();
-    auto logged = actor_.services().logger.debug("WorldServer: periodic sync to disk of world {}",
-                                                 worldName_);
-    if (!logged)
-        return std::unexpected(std::move(logged.error()));
+    if (auto logged =
+            actor_.services().logger.debug("WorldServer: periodic sync to disk of world {}",
+                                           worldName_);
+        !logged)
+        return logged;
     return turn.world().request_save();
 }
 

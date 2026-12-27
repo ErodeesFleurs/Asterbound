@@ -59,17 +59,15 @@ bool EntityDamageTeam::can_damage(EntityDamageTeam victim, bool victimIsSelf) co
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator<<(DataStream& ds, EntityDamageTeam const& team) {
-    auto result = ds << team.type << team.team;
-    if (!result)
-        return std::unexpected(std::move(result.error()));
+    if (auto result = ds << team.type << team.team; !result)
+        return result;
     return std::ref(ds);
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator>>(DataStream& ds, EntityDamageTeam& team) {
-    auto result = ds >> team.type >> team.team;
-    if (!result)
-        return std::unexpected(std::move(result.error()));
+    if (auto result = ds >> team.type >> team.team; !result)
+        return result;
     return std::ref(ds);
 }
 

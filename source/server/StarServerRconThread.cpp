@@ -28,10 +28,7 @@ ServerRconClient::create(UniverseServer& universe, std::unique_ptr<TcpSocket> so
     auto configuration = universe.root().configuration();
     if (!configuration)
         return std::unexpected(std::move(configuration.error()));
-    auto password = (*configuration)->get("rconServerPassword");
-    if (!password)
-        return std::unexpected(std::move(password.error()));
-    auto text = password->as<String>();
+    auto text = (*configuration)->get("rconServerPassword").and_then(&Json::as<String>);
     if (!text)
         return std::unexpected(std::move(text.error()));
     if (auto configured = socket->set_non_blocking(true); !configured)
@@ -71,13 +68,11 @@ ServerRconClient::handle_command_(String commandLine) {
     if (command == "echo") {
         return ServerCommandResult(std::move(commandLine));
     } else if (command == "broadcast" || command == "say") {
-        auto broadcast = universe_.get().admin_broadcast(commandLine);
-        if (!broadcast)
+        if (auto broadcast = universe_.get().admin_broadcast(commandLine); !broadcast)
             return std::unexpected(std::move(broadcast.error()));
         return ServerCommandResult(String(Star::format("OK: said {}", commandLine)));
     } else if (command == "stop") {
-        auto stopped = universe_.get().stop();
-        if (!stopped)
+        if (auto stopped = universe_.get().stop(); !stopped)
             return std::unexpected(std::move(stopped.error()));
         return ServerCommandResult(String("OK: shutting down"));
     }
@@ -131,16 +126,14 @@ std::expected<void, StarException> ServerRconClient::receive_(std::size_t size) 
 std::expected<void, StarException>
 ServerRconClient::send_(std::uint32_t requestId, std::uint32_t cmd, std::string_view str) {
     response_.clear();
-    auto header = response_ << static_cast<std::uint32_t>(str.size() + 10) << requestId << cmd;
-    if (!header)
+    if (auto header = response_ << static_cast<std::uint32_t>(str.size() + 10) << requestId << cmd;
+        !header)
         return std::unexpected(std::move(header.error()));
     if (!str.empty()) {
-        auto data = response_.write_data(std::span(str));
-        if (!data)
-            return std::unexpected(std::move(data.error()));
+        if (auto data = response_.write_data(std::span(str)); !data)
+            return data;
     }
-    auto terminator = response_ << std::uint8_t{0} << std::uint8_t{0};
-    if (!terminator)
+    if (auto terminator = response_ << std::uint8_t{0} << std::uint8_t{0}; !terminator)
         return std::unexpected(std::move(terminator.error()));
     auto remaining = response_.span();
     std::optional<std::chrono::steady_clock::time_point> deadline;
@@ -218,16 +211,14 @@ std::expected<void, StarException> ServerRconClient::process_request_() {
     if (auto payload = receive_(*size); !payload)
         return payload;
     std::uint32_t requestId, cmd;
-    auto header = request_ >> requestId >> cmd;
-    if (!header)
+    if (auto header = request_ >> requestId >> cmd; !header)
         return std::unexpected(std::move(header.error()));
 
     switch (cmd) {
         case SERVERDATA_AUTH:
             {
                 String password;
-                auto decoded = request_ >> password;
-                if (!decoded)
+                if (auto decoded = request_ >> password; !decoded)
                     return std::unexpected(std::move(decoded.error()));
                 authed_ = false;
                 if (!rconPassword_.empty()) {
@@ -256,7 +247,7 @@ std::expected<void, StarException> ServerRconClient::process_request_() {
     if (auto logged = universe_.get().root().logger().info("RCON {}: {}", socket_->remote_address(),
                                                            *command);
         !logged)
-        return std::unexpected(std::move(logged.error()));
+        return logged;
 
     // The request buffer outlives command extraction and synchronous error reporting.
     auto original =
@@ -285,12 +276,12 @@ std::expected<void, StarException> ServerRconClient::flush_replies_() {
             continue;
         }
         auto const& result = **reply;
-        auto response =
-            result
-                ? send_command_response_(requestId, *result)
-                : send_command_response_(requestId, Star::format("RCON: Command promise failed: {}",
-                                                                 result.error()));
-        if (!response)
+        if (auto response =
+                result ? send_command_response_(requestId, *result)
+                       : send_command_response_(requestId,
+                                                Star::format("RCON: Command promise failed: {}",
+                                                             result.error()));
+            !response)
             return response;
         it = commandPromises_.erase(it);
     }
@@ -304,14 +295,15 @@ std::expected<void, StarException> ServerRconClient::run() {
         if (!request) {
             socket_->close();
             if (!stopToken.stop_requested() && !request.error().is<NoMoreRequests>()) {
-                auto logged =
-                    universe_.get()
-                        .root()
-                        .logger()
-                        .error("ServerRconClient error: {}",
-                               Star::output_exception(ExceptionDiagnostic(request.error()), false));
-                if (!logged)
-                    return std::unexpected(std::move(logged.error()));
+                if (auto logged =
+                        universe_.get()
+                            .root()
+                            .logger()
+                            .error("ServerRconClient error: {}",
+                                   Star::output_exception(ExceptionDiagnostic(request.error()),
+                                                          false));
+                    !logged)
+                    return logged;
             }
             break;
         }
@@ -333,16 +325,13 @@ ServerRconThread::create(UniverseServer& universe, HostAddressWithPort const& ad
             StarException::
                 format("rconServerTimeout must be a whole number of milliseconds between 0 and {}",
                        std::numeric_limits<unsigned>::max()));
-    auto password = (*configuration)->get("rconServerPassword");
-    if (!password)
-        return std::unexpected(std::move(password.error()));
-    auto text = password->as<String>();
+    auto text = (*configuration)->get("rconServerPassword").and_then(&Json::as<String>);
     if (!text)
         return std::unexpected(std::move(text.error()));
     if (text->empty()) {
-        auto logged = universe.root().logger().warn(
-            "rconServerPassword is not configured requests will NOT be processed");
-        if (!logged)
+        if (auto logged = universe.root().logger().warn(
+                "rconServerPassword is not configured requests will NOT be processed");
+            !logged)
             return std::unexpected(std::move(logged.error()));
     }
     auto server = TcpServer::create(universe.root().logger(), address);
@@ -440,17 +429,17 @@ std::expected<void, StarException> ServerRconThread::run() {
             if (stopToken.stop_requested())
                 break;
             if (auto started = (*rconClient)->start(); !started)
-                return std::unexpected(std::move(started.error()));
+                return started;
             // A displaced client stays in the local owner until after unlock.
             clients_[std::move(remoteAddress)].swap(*rconClient);
         }
         return {};
     };
     if (auto result = loop(); !result) {
-        auto logged = universe_.get().root().logger().error("ServerRconThread error: {}",
-                                                            result.error().what());
-        if (!logged)
-            return std::unexpected(std::move(logged.error()));
+        if (auto logged = universe_.get().root().logger().error("ServerRconThread error: {}",
+                                                                result.error().what());
+            !logged)
+            return logged;
     }
     return {};
 }

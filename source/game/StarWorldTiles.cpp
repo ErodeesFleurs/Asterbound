@@ -76,13 +76,14 @@ std::expected<void, StarException> ServerTile::write(DataStream& ds) const {
 }
 
 std::expected<void, StarException> ServerTile::Snapshot::write(DataStream& ds) const {
-    auto result = ds << foreground << foregroundHueShift << foregroundColorVariant << foregroundMod
-                     << foregroundModHueShift << background << backgroundHueShift
-                     << backgroundColorVariant << backgroundMod << backgroundModHueShift << liquid
-                     << std::bit_cast<float>(level) << std::bit_cast<float>(pressure) << source
-                     << collision << dungeonId << blockBiomeIndex << environmentBiomeIndex
-                     << biomeTransition << rootSource;
-    if (!result)
+    if (auto result = ds << foreground << foregroundHueShift << foregroundColorVariant
+                         << foregroundMod << foregroundModHueShift << background
+                         << backgroundHueShift << backgroundColorVariant << backgroundMod
+                         << backgroundModHueShift << liquid << std::bit_cast<float>(level)
+                         << std::bit_cast<float>(pressure) << source << collision << dungeonId
+                         << blockBiomeIndex << environmentBiomeIndex << biomeTransition
+                         << rootSource;
+        !result)
         return std::unexpected(std::move(result.error()));
     return {};
 }
@@ -95,19 +96,18 @@ std::expected<void, StarException> ServerTile::read(DataStream& ds,
                                   "with current version {}\n",
                                   serializationVersion, CURRENT_SERIALIZATION_VERSION));
 
-    auto result = ds >> foreground >> foregroundHueShift >> foregroundColorVariant >>
-                  foregroundMod >> foregroundModHueShift >> background >> backgroundHueShift >>
-                  backgroundColorVariant >> backgroundMod >> backgroundModHueShift >>
-                  liquid.liquid >> liquid.level >> liquid.pressure >> liquid.source >> collision >>
-                  dungeonId >> blockBiomeIndex >> environmentBiomeIndex;
-    if (!result)
+    if (auto result = ds >> foreground >> foregroundHueShift >> foregroundColorVariant >>
+                      foregroundMod >> foregroundModHueShift >> background >> backgroundHueShift >>
+                      backgroundColorVariant >> backgroundMod >> backgroundModHueShift >>
+                      liquid.liquid >> liquid.level >> liquid.pressure >> liquid.source >>
+                      collision >> dungeonId >> blockBiomeIndex >> environmentBiomeIndex;
+        !result)
         return std::unexpected(std::move(result.error()));
     if (serializationVersion < 417) {
         biomeTransition = false;
     } else {
-        auto transition = ds.read(biomeTransition);
-        if (!transition)
-            return std::unexpected(std::move(transition.error()));
+        if (auto transition = ds.read(biomeTransition); !transition)
+            return transition;
     }
     if (serializationVersion < 418) {
         auto legacyRoot = ds.read<std::uint8_t>();
@@ -115,9 +115,8 @@ std::expected<void, StarException> ServerTile::read(DataStream& ds,
             return std::unexpected(std::move(legacyRoot.error()));
         rootSource = {};
     } else {
-        auto source = ds.read(rootSource);
-        if (!source)
-            return std::unexpected(std::move(source.error()));
+        if (auto source = ds.read(rootSource); !source)
+            return source;
     }
     collisionCacheDirty = true;
     return {};
@@ -190,7 +189,7 @@ write_net_tile_layer(DataStream& ds, MaterialId const& material, MaterialHue con
         return ds << MaterialId{0};
 
     if (auto appearance = ds << material << hue << color; !appearance)
-        return std::unexpected(std::move(appearance.error()));
+        return appearance;
     if (mod == NO_MOD_ID)
         return ds << ModId{0};
     return ds << mod << modHue;
@@ -200,19 +199,17 @@ write_net_tile_layer(DataStream& ds, MaterialId const& material, MaterialHue con
 std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds,
                                                                             NetTile& tile) {
     auto readState = [&]() -> std::expected<std::reference_wrapper<DataStream>, StarException> {
-        auto state = ds >> tile.collision >> tile.blockBiomeIndex >> tile.environmentBiomeIndex >>
-                     tile.liquid.liquid;
-        if (!state)
-            return std::unexpected(std::move(state.error()));
+        if (auto state = ds >> tile.collision >> tile.blockBiomeIndex >>
+                         tile.environmentBiomeIndex >> tile.liquid.liquid;
+            !state)
+            return state;
         if (tile.liquid.liquid != EMPTY_LIQUID_ID) {
-            auto level = ds.read(tile.liquid.level);
-            if (!level)
+            if (auto level = ds.read(tile.liquid.level); !level)
                 return std::unexpected(std::move(level.error()));
         } else {
             tile.liquid.level = 0.0f;
         }
-        auto dungeon = ds.vuread(tile.dungeonId);
-        if (!dungeon)
+        if (auto dungeon = ds.vuread(tile.dungeonId); !dungeon)
             return std::unexpected(std::move(dungeon.error()));
         return std::ref(ds);
     };
@@ -234,23 +231,21 @@ std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(Data
                                                tile.backgroundColorVariant, tile.backgroundMod,
                                                tile.backgroundModHueShift);
         !background)
-        return std::unexpected(std::move(background.error()));
+        return background;
     if (auto foreground = write_net_tile_layer(ds, tile.foreground, tile.foregroundHueShift,
                                                tile.foregroundColorVariant, tile.foregroundMod,
                                                tile.foregroundModHueShift);
         !foreground)
-        return std::unexpected(std::move(foreground.error()));
-    auto state = ds << tile.collision << tile.blockBiomeIndex << tile.environmentBiomeIndex
-                    << tile.liquid.liquid;
-    if (!state)
-        return std::unexpected(std::move(state.error()));
+        return foreground;
+    if (auto state = ds << tile.collision << tile.blockBiomeIndex << tile.environmentBiomeIndex
+                        << tile.liquid.liquid;
+        !state)
+        return state;
     if (tile.liquid.liquid != EMPTY_LIQUID_ID) {
-        auto level = ds.write(tile.liquid.level);
-        if (!level)
+        if (auto level = ds.write(tile.liquid.level); !level)
             return std::unexpected(std::move(level.error()));
     }
-    auto dungeon = ds.vuwrite(tile.dungeonId);
-    if (!dungeon)
+    if (auto dungeon = ds.vuwrite(tile.dungeonId); !dungeon)
         return std::unexpected(std::move(dungeon.error()));
     return std::ref(ds);
 }

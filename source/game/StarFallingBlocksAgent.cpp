@@ -36,11 +36,8 @@ FallingBlocksAgent::create(Root& root, std::shared_ptr<FallingBlocksFacade> faca
     auto assets = root.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    auto config =
-        (*assets)->json("/worldserver.config:fallingBlocksImmediateUpwardPropogateProbability");
-    if (!config)
-        return std::unexpected(std::move(config.error()));
-    auto probability = config->as<double>();
+    auto probability = (*assets)->json_as<double>(
+        "/worldserver.config:fallingBlocksImmediateUpwardPropogateProbability");
     if (!probability)
         return std::unexpected(std::move(probability.error()));
     return create(std::move(facade), seed, *probability);
@@ -201,7 +198,7 @@ std::expected<ByteArray, StarException> FallingBlocksAgent::capture_replay_state
             return std::unexpected(std::move(count.error()));
         for (auto const& position : values) {
             if (auto written = ds.write(position); !written)
-                return std::unexpected(std::move(written.error()));
+                return written;
         }
         return {};
     };
@@ -230,11 +227,11 @@ FallingBlocksAgent::restore_replay_state(ByteArray const& state) {
     RandomSourceState randomState;
     for (auto& word : randomState.data)
         if (auto read = ds.read(word); !read)
-            return std::unexpected(std::move(read.error()));
+            return read;
     if (auto read = ds.read(randomState.carry); !read)
-        return std::unexpected(std::move(read.error()));
+        return read;
     if (auto read = ds.read(randomState.index); !read)
-        return std::unexpected(std::move(read.error()));
+        return read;
     auto readSet = [&](HashSet<Vec2I>& target) -> std::expected<void, StarException> {
         std::uint64_t count = 0;
         if (auto readCount = ds.read_vlq_u(count); !readCount)
@@ -250,7 +247,7 @@ FallingBlocksAgent::restore_replay_state(ByteArray const& state) {
         for (std::uint64_t i = 0; i < count; ++i) {
             Vec2I position;
             if (auto read = ds.read(position); !read)
-                return std::unexpected(std::move(read.error()));
+                return read;
             parsed.add(position);
         }
         target = std::move(parsed);
@@ -272,7 +269,7 @@ FallingBlocksAgent::restore_replay_state(ByteArray const& state) {
     for (std::uint64_t i = 0; i < positionCount; ++i) {
         Vec2I position;
         if (auto read = ds.read(position); !read)
-            return std::unexpected(std::move(read.error()));
+            return read;
         positions.push_back(position);
     }
     std::uint64_t cursor = 0;
@@ -282,12 +279,12 @@ FallingBlocksAgent::restore_replay_state(ByteArray const& state) {
         return std::unexpected(StarException("Falling blocks checkpoint cursor is invalid"));
     bool hasPreference = false;
     if (auto read = ds.read(hasPreference); !read)
-        return std::unexpected(std::move(read.error()));
+        return read;
     std::optional<bool> preferLeft;
     if (hasPreference) {
         bool value = false;
         if (auto read = ds.read(value); !read)
-            return std::unexpected(std::move(read.error()));
+            return read;
         preferLeft = value;
     }
     auto ended = ds.at_end();

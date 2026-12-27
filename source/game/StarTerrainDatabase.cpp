@@ -167,9 +167,8 @@ TerrainDatabase::create(Assets const& assets) {
         auto files = assets.scan_extension(type);
         if (!files)
             return std::unexpected(std::move(files.error()));
-        auto queued = assets.queue_jsons(files->get());
-        if (!queued)
-            return std::unexpected(std::move(queued.error()));
+        if (auto queued = assets.queue_jsons(files->get()); !queued)
+            return queued;
         for (auto const& path : files->get()) {
             if (auto indexed = indexFile(path.string(), type, composed); !indexed)
                 return std::unexpected(assets.with_asset_context(std::move(indexed.error()),
@@ -180,12 +179,10 @@ TerrainDatabase::create(Assets const& assets) {
     };
     for (std::string_view type :
          {KarstCaveSelector::NAME, WormCaveSelector::NAME, RidgeBlocksSelector::NAME}) {
-        auto scanned = scanFiles(type, false);
-        if (!scanned)
+        if (auto scanned = scanFiles(type, false); !scanned)
             return std::unexpected(std::move(scanned.error()));
     }
-    auto composed = scanFiles("terrain", true);
-    if (!composed)
+    if (auto composed = scanFiles("terrain", true); !composed)
         return std::unexpected(std::move(composed.error()));
     return result;
 }

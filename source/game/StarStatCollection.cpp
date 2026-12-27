@@ -59,8 +59,7 @@ StatCollection::create(Json const& config) {
             auto baseValue = statConfig.get<float>("baseValue", 0.0f);
             if (!baseValue)
                 return std::unexpected(std::move(baseValue.error()));
-            auto added = collection->stats_.add_stat(statName, *baseValue);
-            if (!added)
+            if (auto added = collection->stats_.add_stat(statName, *baseValue); !added)
                 return std::unexpected(std::move(added.error()));
         }
     }
@@ -89,15 +88,15 @@ StatCollection::create(Json const& config) {
             if (!delta)
                 return std::unexpected(std::move(delta.error()));
             bool hasMaximum = !std::holds_alternative<std::monostate>(*maximum);
-            auto added = collection->stats_.add_resource(resourceName, std::move(*maximum),
-                                                         std::move(*delta));
-            if (!added)
+            if (auto added = collection->stats_.add_resource(resourceName, std::move(*maximum),
+                                                             std::move(*delta));
+                !added)
                 return std::unexpected(std::move(added.error()));
             auto initial = read_resource_default_(resourceConfig, hasMaximum);
             if (!initial)
                 return std::unexpected(std::move(initial.error()));
-            auto applied = collection->apply_resource_default_(resourceName, *initial);
-            if (!applied)
+            if (auto applied = collection->apply_resource_default_(resourceName, *initial);
+                !applied)
                 return std::unexpected(std::move(applied.error()));
             auto row = collection->resourceBindings_.size();
             if (resourceName == "health")
@@ -111,8 +110,8 @@ StatCollection::create(Json const& config) {
         }
     }
 
-    auto modifiersAdded = collection->add_net_element(collection->statModifiersNetState_);
-    if (!modifiersAdded)
+    if (auto modifiersAdded = collection->add_net_element(collection->statModifiersNetState_);
+        !modifiersAdded)
         return std::unexpected(std::move(modifiersAdded.error()));
     // The wire layout is modifier groups, then value and lock for each resource
     // in name order, independent of the configuration's iteration order.
@@ -120,12 +119,8 @@ StatCollection::create(Json const& config) {
                       [](NamedBinding const& entry) -> String const& { return entry.first.get(); });
     for (auto const& entry : orderedBindings) {
         auto& binding = entry.second.get();
-        auto valueAdded = collection->add_net_element(binding.value);
-        if (!valueAdded)
-            return std::unexpected(std::move(valueAdded.error()));
-        auto lockAdded = collection->add_net_element(binding.locked);
-        if (!lockAdded)
-            return std::unexpected(std::move(lockAdded.error()));
+        if (auto added = collection->add_net_elements({binding.value, binding.locked}); !added)
+            return std::unexpected(std::move(added.error()));
     }
     return collection;
 }
@@ -224,18 +219,17 @@ std::expected<void, StarException> StatCollection::reset_resource(String const& 
 
 std::expected<void, StarException> StatCollection::reset_all_resources() {
     for (auto const& [resourceName, definition] : stats_.resources_) {
-        auto reset = reset_bound_resource_(resourceName, resourceBindings_[definition.row]);
-        if (!reset)
-            return std::unexpected(std::move(reset.error()));
+        if (auto reset = reset_bound_resource_(resourceName, resourceBindings_[definition.row]);
+            !reset)
+            return reset;
     }
     return {};
 }
 
 std::expected<void, StarException>
 StatCollection::reset_bound_resource_(String const& resourceName, ResourceBinding const& binding) {
-    auto unlocked = stats_.set_resource_locked(resourceName, false);
-    if (!unlocked)
-        return std::unexpected(std::move(unlocked.error()));
+    if (auto unlocked = stats_.set_resource_locked(resourceName, false); !unlocked)
+        return unlocked;
     return apply_resource_default_(resourceName, binding.initial);
 }
 
@@ -298,9 +292,8 @@ std::expected<void, StarException> StatCollection::net_elements_need_load(bool) 
     if (statModifiersNetState_.pull_updated()) {
         StatModifierGroupMap modifiers;
         for (auto const& [id, group] : statModifiersNetState_) {
-            auto added = modifiers.try_emplace(id, group);
-            if (!added)
-                return std::unexpected(std::move(added.error()));
+            if (auto added = modifiers.try_emplace(id, group); !added)
+                return added;
         }
         stats_.set_all_stat_modifier_groups(std::move(modifiers));
         ++modifierRevision_;

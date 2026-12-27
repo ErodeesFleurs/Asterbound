@@ -91,9 +91,9 @@ std::expected<void, StarException> ButtonWidget::Defaults::load_(GuiContext& con
             continue;
         auto list = json_decode<StringList>((*value)->get());
         if (!list) {
-            auto logged =
-                context.root().logger().warn("Ignoring malformed {}: {}", key, list.error().what());
-            if (!logged)
+            if (auto logged = context.root().logger().warn("Ignoring malformed {}: {}", key,
+                                                           list.error().what());
+                !logged)
                 return logged;
             continue;
         }
@@ -109,9 +109,9 @@ ButtonWidget::create(GuiContext& context, WidgetCallbackFunc callback, String co
                      String const& disabledImage) {
     auto button = create(context);
     if (!button)
-        return std::unexpected(std::move(button.error()));
-    auto images = (*button)->set_images(baseImage, hoverImage, pressedImage, disabledImage);
-    if (!images)
+        return button;
+    if (auto images = (*button)->set_images(baseImage, hoverImage, pressedImage, disabledImage);
+        !images)
         return std::unexpected(std::move(images.error()));
     (*button)->set_callback(std::move(callback));
     return button;
@@ -138,17 +138,17 @@ std::expected<void, StarException> ButtonWidget::render_impl() {
         image = std::cref(images.base);
     if (image && !image->get().empty()) {
         ImageScriptScope scope(images.script);
-        auto drawn =
-            context().draw_centered_interface_quad(image->get(), position, buttonBoundSize_);
-        if (!drawn)
-            return std::unexpected(std::move(drawn.error()));
+        if (auto drawn =
+                context().draw_centered_interface_quad(image->get(), position, buttonBoundSize_);
+            !drawn)
+            return drawn;
     }
     if (!overlayImage_.empty()) {
         ImageScriptScope scope(overlayScript_);
-        auto drawn =
-            context().draw_centered_interface_quad(overlayImage_, position, buttonBoundSize_);
-        if (!drawn)
-            return std::unexpected(std::move(drawn.error()));
+        if (auto drawn =
+                context().draw_centered_interface_quad(overlayImage_, position, buttonBoundSize_);
+            !drawn)
+            return drawn;
     }
     if (!text_.empty()) {
         auto& gui = context();
@@ -421,10 +421,7 @@ static std::expected<String, StarException> disabled_image(GuiContext& context, 
         auto assets = context.root().assets();
         if (!assets)
             return std::unexpected(std::move(assets.error()));
-        auto json = (*assets)->json("/interface.config:disabledButton");
-        if (!json)
-            return std::unexpected(std::move(json.error()));
-        auto value = json->as<String>();
+        auto value = (*assets)->json_as<String>("/interface.config:disabledButton");
         if (!value)
             return std::unexpected(std::move(value.error()));
         suffix = std::move(*value);

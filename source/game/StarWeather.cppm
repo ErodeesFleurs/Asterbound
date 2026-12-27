@@ -24,7 +24,6 @@ import star.particle;
 import star.weather_types;
 import star.world_geometry;
 
-import star.net_element;
 import star.net_element_basic_fields;
 import star.net_element_float_fields;
 import star.net_element_system;
@@ -54,13 +53,7 @@ struct WeatherNetState {
 
     [[nodiscard]] std::expected<void, StarException> register_fields() {
         // Wire field numbers are determined by registration order.
-        std::initializer_list<std::reference_wrapper<NetElement>> fields{pool, undergroundLevel,
-                                                                         index, intensity, wind};
-        for (auto field : fields) {
-            if (auto added = group.add_net_element(field.get()); !added)
-                return added;
-        }
-        return {};
+        return group.add_net_elements({pool, undergroundLevel, index, intensity, wind});
     }
 };
 

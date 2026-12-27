@@ -123,8 +123,7 @@ PcPlatformServicesState::PcPlatformServicesState(Logger& logger)
 std::expected<std::shared_ptr<PcPlatformServicesState>, StarException>
 PcPlatformServicesState::create(Logger& logger) {
     auto state = std::shared_ptr<PcPlatformServicesState>(new PcPlatformServicesState(logger));
-    auto initialized = state->initialize_();
-    if (!initialized)
+    if (auto initialized = state->initialize_(); !initialized)
         return std::unexpected(std::move(initialized.error()));
     return state;
 }

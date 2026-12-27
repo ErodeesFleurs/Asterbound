@@ -842,7 +842,7 @@ decode_packet_blob(ByteArray const& blob) {
         return std::unexpected(std::move(read.error()));
     auto packet = create_packet(type);
     if (!packet)
-        return std::unexpected(std::move(packet.error()));
+        return packet;
     (*packet)->set_compression_mode(mode);
     if (auto read = (*packet)->read(stream); !read)
         return std::unexpected(std::move(read.error()));
@@ -1230,7 +1230,7 @@ decode_packets(std::vector<ByteArray> const& packets) {
                                                                   Json const& json) {
     DataStreamBuffer stream;
     if (auto written = stream.write(json); !written)
-        return std::unexpected(std::move(written.error()));
+        return written;
     hash.blob(stream.data());
     return {};
 }
@@ -1395,16 +1395,13 @@ capture_fields(WorldServer& world, std::vector<WorldReplayFieldDigest>& fields) 
         add("rng.gameplay", hash);
     }
     {
-        auto metadata = WorldReplayAccess::metadata(world);
-        if (!metadata)
-            return std::unexpected(std::move(metadata.error()));
-        auto object = metadata->as<JsonObject>();
+        auto object = WorldReplayAccess::metadata(world).and_then(&Json::as<JsonObject>);
         if (!object)
             return std::unexpected(std::move(object.error()));
         for (auto const& [key, value] : *object) {
             FieldHash hash;
             if (auto hashed = hash_json(hash, value); !hashed)
-                return std::unexpected(std::move(hashed.error()));
+                return hashed;
             add(String(Star::format("metadata.{}", key.utf8())), hash);
         }
     }
@@ -1431,16 +1428,13 @@ capture_fields(WorldServer& world, std::vector<WorldReplayFieldDigest>& fields) 
         add("sky", hash);
     }
     {
-        auto weather = WorldReplayAccess::weather(world);
-        if (!weather)
-            return std::unexpected(std::move(weather.error()));
-        auto object = weather->as<JsonObject>();
+        auto object = WorldReplayAccess::weather(world).and_then(&Json::as<JsonObject>);
         if (!object)
             return std::unexpected(std::move(object.error()));
         for (auto const& [key, value] : *object) {
             FieldHash hash;
             if (auto hashed = hash_json(hash, value); !hashed)
-                return std::unexpected(std::move(hashed.error()));
+                return hashed;
             add(String(Star::format("weather.{}", key.utf8())), hash);
         }
     }
@@ -1567,7 +1561,7 @@ capture_fields(WorldServer& world, std::vector<WorldReplayFieldDigest>& fields) 
             if (!team)
                 return std::unexpected(std::move(team.error()));
             if (auto hashed = hash_json(hash, *team); !hashed)
-                return std::unexpected(std::move(hashed.error()));
+                return hashed;
             if (entity->entity_type() == EntityType::Projectile) {
                 auto projectile = as<Projectile>(entity);
                 if (!projectile)
@@ -1593,7 +1587,7 @@ capture_fields(WorldServer& world, std::vector<WorldReplayFieldDigest>& fields) 
                 if (!stored)
                     return std::unexpected(std::move(stored.error()));
                 if (auto hashed = hash_json(hash, *stored); !hashed)
-                    return std::unexpected(std::move(hashed.error()));
+                    return hashed;
             }
             add(String(Star::format("entities.{}", id)), hash);
         }
@@ -2147,7 +2141,7 @@ inline std::expected<void, StarException> WorldReplayRecorder::capture_external(
         return std::unexpected(StarException(
             "World replay external checkpoints are only representable before simulation ticks"));
     if (auto valid = replay_detail::validate_representable(*world_); !valid)
-        return std::unexpected(std::move(valid.error()));
+        return valid;
     auto checkpoint = std::make_shared<WorldReplayInitialState>();
     auto chunks = world_->read_chunks();
     if (!chunks)
@@ -2158,7 +2152,7 @@ inline std::expected<void, StarException> WorldReplayRecorder::capture_external(
         return std::unexpected(std::move(runtime.error()));
     checkpoint->runtime = std::move(*runtime);
     if (auto fields = replay_detail::capture_fields(*world_, checkpoint->fields); !fields)
-        return std::unexpected(std::move(fields.error()));
+        return fields;
     checkpoint->digest = replay_detail::fold_fields(checkpoint->fields);
     WorldReplayEvent event;
     event.kind = WorldReplayInputKind::ExternalCommit;

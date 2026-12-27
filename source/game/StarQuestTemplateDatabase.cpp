@@ -212,8 +212,7 @@ QuestTemplateDatabase::create(Assets const& assets, Logger& logger) {
     auto files = assets.scan_extension("questtemplate");
     if (!files)
         return std::unexpected(std::move(files.error()));
-    auto queued = assets.queue_jsons(files->get());
-    if (!queued)
+    if (auto queued = assets.queue_jsons(files->get()); !queued)
         return std::unexpected(std::move(queued.error()));
     for (auto const& file : files->get()) {
         auto loaded = [&]() -> std::expected<void, StarException> {
@@ -262,8 +261,7 @@ QuestTemplateDatabase::lookup_template_(String const& id) const {
     auto result = templates_.find(id);
     if (result != templates_.end())
         return result;
-    auto logged = logger_.error("No quest template found for id '{}'", id);
-    if (!logged)
+    if (auto logged = logger_.error("No quest template found for id '{}'", id); !logged)
         return std::unexpected(std::move(logged.error()));
     return result;
 }

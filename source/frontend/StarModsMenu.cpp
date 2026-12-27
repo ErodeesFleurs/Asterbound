@@ -87,7 +87,7 @@ std::expected<void, StarException> ModsMenu::init_() {
     if (!layout)
         return std::unexpected(std::move(layout.error()));
     if (auto result = reader.construct(*layout, *this); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
 
     assetsSources_ = (*assets)->asset_sources();
     auto modList = require_child<ListWidget>("mods.list");
@@ -111,7 +111,7 @@ std::expected<void, StarException> ModsMenu::init_() {
         if (!name)
             return std::unexpected(std::move(name.error()));
         if (auto result = (*modName)->set_text(*name); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         if (auto iconImage = metadata->find_ref("icon")) {
             auto image = iconImage->get().as<String>();
             if (!image)
@@ -120,7 +120,7 @@ std::expected<void, StarException> ModsMenu::init_() {
             if (!icon)
                 return std::unexpected(std::move(icon.error()));
             if (auto result = (*icon)->set_image(*image); !result)
-                return std::unexpected(std::move(result.error()));
+                return result;
         }
         rows.push_back(std::move(*listItem));
     }
@@ -162,19 +162,19 @@ std::expected<void, StarException> ModsMenu::init_() {
         static_cast<bool>(context().application_controller()->desktop_service());
     (*workshopLinkButton)->set_enabled(hasDesktopService);
     if (auto result = linkButton_->set_visibility(hasDesktopService); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = copyLinkButton_->set_visibility(!hasDesktopService); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     linkButton_->set_enabled(false);
     copyLinkButton_->set_enabled(false);
     if (auto result = (*linkLabel)->set_visibility(hasDesktopService); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     return (*copyLinkLabel)->set_visibility(!hasDesktopService);
 }
 
 std::expected<void, StarException> ModsMenu::update(float dt) {
     if (auto result = Pane::update(dt); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
 
     return refresh_selection_();
 }
@@ -188,7 +188,7 @@ std::expected<void, StarException> ModsMenu::refresh_selection_() {
         for (auto label : {std::ref(*modName_), std::ref(*modAuthor_), std::ref(*modVersion_),
                            std::ref(*modPath_), std::ref(*modDescription_)}) {
             if (auto result = label.get().set_text(""); !result)
-                return std::unexpected(std::move(result.error()));
+                return result;
         }
         displayedLink_.clear();
         linkButton_->set_enabled(false);
@@ -224,15 +224,15 @@ std::expected<void, StarException> ModsMenu::refresh_selection_() {
         if (!link)
             return std::unexpected(std::move(link.error()));
         if (auto result = modName_->set_text(*name); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         if (auto result = modAuthor_->set_text(*author); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         if (auto result = modVersion_->set_text(*version); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         if (auto result = modPath_->set_text(source->get()); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         if (auto result = modDescription_->set_text(*description); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         linkButton_->set_enabled(!link->empty());
         copyLinkButton_->set_enabled(!link->empty());
         displayedLink_ = std::move(*link);
@@ -255,7 +255,7 @@ std::expected<String, StarException> ModsMenu::best_mod_name_(JsonObject const& 
         return std::unexpected(std::move(contains.error()));
     if (*contains) {
         if (auto result = baseName.rextract("."); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     return baseName;
 }
@@ -277,10 +277,7 @@ std::expected<void, StarException> ModsMenu::open_workshop_() {
         auto assets = context().content().get<Assets>();
         if (!assets)
             return std::unexpected(std::move(assets.error()));
-        auto config = (*assets)->json("/interface/modsmenu/modsmenu.config:workshopLink");
-        if (!config)
-            return std::unexpected(std::move(config.error()));
-        auto link = config->as<String>();
+        auto link = (*assets)->json_as<String>("/interface/modsmenu/modsmenu.config:workshopLink");
         if (!link)
             return std::unexpected(std::move(link.error()));
         desktopService->open_url(*link);

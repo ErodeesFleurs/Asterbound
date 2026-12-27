@@ -32,16 +32,15 @@ static std::expected<int, StarException> pack_assets(std::span<String const> arg
     auto& optionParser = *parser;
     optionParser.set_version_name("Asset Packer");
     optionParser.set_summary("Packs asset folder into a starbound .pak file");
-    auto configParameter =
-        optionParser.add_parameter("c", "configFile", OptionParser::Optional,
-                                   "JSON file with ignore lists and ordering info");
-    if (!configParameter)
+    if (auto configParameter =
+            optionParser.add_parameter("c", "configFile", OptionParser::Optional,
+                                       "JSON file with ignore lists and ordering info");
+        !configParameter)
         return std::unexpected(std::move(configParameter.error()));
-    auto serverSwitch = optionParser.add_switch("s", "Enable server mode");
-    if (!serverSwitch)
+    if (auto serverSwitch = optionParser.add_switch("s", "Enable server mode"); !serverSwitch)
         return std::unexpected(std::move(serverSwitch.error()));
-    auto verboseSwitch = optionParser.add_switch("v", "Verbose, list each file added");
-    if (!verboseSwitch)
+    if (auto verboseSwitch = optionParser.add_switch("v", "Verbose, list each file added");
+        !verboseSwitch)
         return std::unexpected(std::move(verboseSwitch.error()));
     optionParser.add_argument("assets folder path", OptionParser::Required,
                               "Path to the assets to be packed");
@@ -100,26 +99,20 @@ static std::expected<int, StarException> pack_assets(std::span<String const> arg
         }
 
         auto readConfig = [&]() -> std::expected<void, StarException> {
-            auto globalIgnore = configFileJson->get("globalIgnore", JsonArray());
-            if (!globalIgnore)
-                return std::unexpected(std::move(globalIgnore.error()));
-            auto globalPatterns = globalIgnore->as<StringList>();
+            auto globalPatterns =
+                configFileJson->get("globalIgnore", JsonArray()).and_then(&Json::as<StringList>);
             if (!globalPatterns)
                 return std::unexpected(std::move(globalPatterns.error()));
             ignoreFiles = std::move(*globalPatterns);
             if (opts.switches.contains("s")) {
-                auto serverIgnore = configFileJson->get("serverIgnore", JsonArray());
-                if (!serverIgnore)
-                    return std::unexpected(std::move(serverIgnore.error()));
-                auto serverPatterns = serverIgnore->as<StringList>();
+                auto serverPatterns = configFileJson->get("serverIgnore", JsonArray())
+                                          .and_then(&Json::as<StringList>);
                 if (!serverPatterns)
                     return std::unexpected(std::move(serverPatterns.error()));
                 ignoreFiles.append_range(std::move(*serverPatterns));
             }
-            auto ordering = configFileJson->get("extensionOrdering", JsonArray());
-            if (!ordering)
-                return std::unexpected(std::move(ordering.error()));
-            auto extensions = ordering->as<StringList>();
+            auto extensions = configFileJson->get("extensionOrdering", JsonArray())
+                                  .and_then(&Json::as<StringList>);
             if (!extensions)
                 return std::unexpected(std::move(extensions.error()));
             extensionOrdering = std::move(*extensions);
@@ -158,9 +151,9 @@ static std::expected<int, StarException> pack_assets(std::span<String const> arg
     auto directorySource = DirectoryAssetSource::create(logger, assetsFolderPath, ignoreFiles);
     if (!directorySource)
         return std::unexpected(std::move(directorySource.error()));
-    auto built = PackedAssetSource::build(**directorySource, outputFilename, extensionOrdering,
-                                          progressCallback);
-    if (!built)
+    if (auto built = PackedAssetSource::build(**directorySource, outputFilename, extensionOrdering,
+                                              progressCallback);
+        !built)
         return std::unexpected(std::move(built.error()));
 
     if (auto written =

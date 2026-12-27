@@ -51,14 +51,12 @@ int main(int argc, char** argv) {
             lua_bindings::make_utility_callbacks(root->random(), root->logger(), root->log_map());
         if (!utilityCallbacks)
             return std::unexpected(std::move(utilityCallbacks.error()));
-        auto registered = context->set_callbacks("sb", *utilityCallbacks);
-        if (!registered)
+        if (auto registered = context->set_callbacks("sb", *utilityCallbacks); !registered)
             return std::unexpected(std::move(registered.error()));
         auto rootCallbacks = lua_bindings::make_root_callbacks(*root);
         if (!rootCallbacks)
             return std::unexpected(std::move(rootCallbacks.error()));
-        registered = context->set_callbacks("root", *rootCallbacks);
-        if (!registered)
+        if (auto registered = context->set_callbacks("root", *rootCallbacks); !registered)
             return std::unexpected(std::move(registered.error()));
 
         String code;
@@ -72,8 +70,7 @@ int main(int argc, char** argv) {
                     return std::unexpected(IOException("Failed reading code from standard input"));
                 return String(std::move(line));
             };
-            auto prompted = Star::print("{}", continuation ? ">> " : "> ");
-            if (!prompted)
+            if (auto prompted = Star::print("{}", continuation ? ">> " : "> "); !prompted)
                 return std::unexpected(std::move(prompted.error()));
             auto line = readLine();
             if (!line)

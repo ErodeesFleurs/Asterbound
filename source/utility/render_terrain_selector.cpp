@@ -52,32 +52,32 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
     rootLoader.set_summary(
         "Generate a heatmap image visualizing the output of a given terrain selector");
 
-    auto selectorParameter =
-        rootLoader.add_parameter("selector", "selector", OptionParser::Required,
-                                 "name of the terrain selector to be rendered");
-    if (!selectorParameter)
-        return std::unexpected(std::move(selectorParameter.error()));
-    auto sizeParameter = rootLoader.add_parameter("size", "size", OptionParser::Required,
-                                                  "x,y size of the region to be rendered");
-    if (!sizeParameter)
-        return std::unexpected(std::move(sizeParameter.error()));
-    auto seedParameter = rootLoader.add_parameter("seed", "seed", OptionParser::Optional,
-                                                  "seed value for the selector");
-    if (!seedParameter)
-        return std::unexpected(std::move(seedParameter.error()));
-    auto commonalityParameter =
-        rootLoader.add_parameter("commonality", "commonality", OptionParser::Optional,
-                                 "commonality value for the selector (default 1)");
-    if (!commonalityParameter)
-        return std::unexpected(std::move(commonalityParameter.error()));
-    auto scaleParameter = rootLoader.add_parameter("scale", "scale", OptionParser::Optional,
-                                                   "maximum distance from 0 for color range");
-    if (!scaleParameter)
-        return std::unexpected(std::move(scaleParameter.error()));
-    auto modeParameter = rootLoader.add_parameter("mode", "mode", OptionParser::Optional,
-                                                  "color mode: heatmap, terrain");
-    if (!modeParameter)
-        return std::unexpected(std::move(modeParameter.error()));
+    if (auto selectorParameter =
+            rootLoader.add_parameter("selector", "selector", OptionParser::Required,
+                                     "name of the terrain selector to be rendered");
+        !selectorParameter)
+        return selectorParameter;
+    if (auto sizeParameter = rootLoader.add_parameter("size", "size", OptionParser::Required,
+                                                      "x,y size of the region to be rendered");
+        !sizeParameter)
+        return sizeParameter;
+    if (auto seedParameter = rootLoader.add_parameter("seed", "seed", OptionParser::Optional,
+                                                      "seed value for the selector");
+        !seedParameter)
+        return seedParameter;
+    if (auto commonalityParameter =
+            rootLoader.add_parameter("commonality", "commonality", OptionParser::Optional,
+                                     "commonality value for the selector (default 1)");
+        !commonalityParameter)
+        return commonalityParameter;
+    if (auto scaleParameter = rootLoader.add_parameter("scale", "scale", OptionParser::Optional,
+                                                       "maximum distance from 0 for color range");
+        !scaleParameter)
+        return scaleParameter;
+    if (auto modeParameter = rootLoader.add_parameter("mode", "mode", OptionParser::Optional,
+                                                      "color mode: heatmap, terrain");
+        !modeParameter)
+        return modeParameter;
 
     auto initialized = rootLoader.command_init_or_die(argv);
     if (!initialized)
@@ -157,7 +157,7 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
     if (auto written =
             Star::print("Generating {} size image for selector with scale {}\n", size, scale);
         !written)
-        return std::unexpected(std::move(written.error()));
+        return written;
     auto outputImage = std::make_shared<Image>(size, PixelFormat::RGB24);
     for (std::size_t x = 0; x < size[0]; ++x) {
         for (std::size_t y = 0; y < size[1]; ++y) {
@@ -166,27 +166,25 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
             if (mode == "heatmap") {
                 Color color = Color::rgb(255, 0, 0);
                 color.set_hue(std::clamp(value / 2 + 0.5f, 0.0f, 1.0f));
-                auto written = outputImage->set(x, y, color.to_rgb());
-                if (!written)
-                    return std::unexpected(std::move(written.error()));
+                if (auto written = outputImage->set(x, y, color.to_rgb()); !written)
+                    return written;
             } else if (mode == "terrain") {
-                auto written = value > 0
-                                   ? outputImage->set(x, y,
-                                                      Vec3B(0, 100 + std::floor(155 * value),
-                                                            std::floor(255 * value)))
-                                   : outputImage->set(x, y, Vec3B(std::floor(255 * -value), 0, 0));
-                if (!written)
-                    return std::unexpected(std::move(written.error()));
+                if (auto written =
+                        value > 0 ? outputImage->set(x, y,
+                                                     Vec3B(0, 100 + std::floor(155 * value),
+                                                           std::floor(255 * value)))
+                                  : outputImage->set(x, y, Vec3B(std::floor(255 * -value), 0, 0));
+                    !written)
+                    return written;
             }
         }
     }
 
     File outputFile("terrain.png");
     if (auto opened = outputFile.open(IOMode::Write); !opened)
-        return std::unexpected(std::move(opened.error()));
-    auto written = outputImage->write_png(root->logger(), outputFile);
-    if (!written)
-        return std::unexpected(std::move(written.error()));
+        return opened;
+    if (auto written = outputImage->write_png(root->logger(), outputFile); !written)
+        return written;
     return outputFile.close();
 }
 

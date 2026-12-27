@@ -129,8 +129,7 @@ CelestialMasterDatabase::CelestialMasterDatabase(ConstructionKey, Root& root)
 std::expected<std::shared_ptr<CelestialMasterDatabase>, StarException>
 CelestialMasterDatabase::create(Root& root, std::optional<String> databaseFile) {
     auto database = std::make_shared<CelestialMasterDatabase>(ConstructionKey{}, root);
-    auto initialized = database->init_(databaseFile);
-    if (!initialized)
+    if (auto initialized = database->init_(databaseFile); !initialized)
         return std::unexpected(std::move(initialized.error()));
     return database;
 }
@@ -190,9 +189,8 @@ CelestialMasterDatabase::init_(std::optional<String> const& databaseFile) {
                 return std::unexpected(std::move(value.error()));
             baseInformation.enforceCoordRange = *value;
         }
-        auto validated = validate_base_information(baseInformation);
-        if (!validated)
-            return std::unexpected(std::move(validated.error()));
+        if (auto validated = validate_base_information(baseInformation); !validated)
+            return validated;
         {
             auto value = config.get<float>("systemProbability");
             if (!value)
@@ -302,8 +300,8 @@ CelestialMasterDatabase::init_(std::optional<String> const& databaseFile) {
                 }
                 type.orbitRegions.push_back(std::move(region));
             }
-            auto added = generationInformation_.systemTypes.add(pair.first, std::move(type));
-            if (!added)
+            if (auto added = generationInformation_.systemTypes.add(pair.first, std::move(type));
+                !added)
                 return std::unexpected(std::move(added.error()));
         }
         {
@@ -422,10 +420,10 @@ CelestialMasterDatabase::init_(std::optional<String> const& databaseFile) {
                 auto name = entry.get<String>(1);
                 if (!name)
                     return std::unexpected(std::move(name.error()));
-                auto inserted =
-                    generationInformation_.systemPrefixNames.insert(*weight, std::move(*name));
-                if (!inserted)
-                    return std::unexpected(std::move(inserted.error()));
+                if (auto inserted =
+                        generationInformation_.systemPrefixNames.insert(*weight, std::move(*name));
+                    !inserted)
+                    return inserted;
             }
         }
         {
@@ -439,10 +437,10 @@ CelestialMasterDatabase::init_(std::optional<String> const& databaseFile) {
                 auto name = entry.get<String>(1);
                 if (!name)
                     return std::unexpected(std::move(name.error()));
-                auto inserted =
-                    generationInformation_.systemNames.insert(*weight, std::move(*name));
-                if (!inserted)
-                    return std::unexpected(std::move(inserted.error()));
+                if (auto inserted =
+                        generationInformation_.systemNames.insert(*weight, std::move(*name));
+                    !inserted)
+                    return inserted;
             }
         }
         {
@@ -456,10 +454,10 @@ CelestialMasterDatabase::init_(std::optional<String> const& databaseFile) {
                 auto name = entry.get<String>(1);
                 if (!name)
                     return std::unexpected(std::move(name.error()));
-                auto inserted =
-                    generationInformation_.systemSuffixNames.insert(*weight, std::move(*name));
-                if (!inserted)
-                    return std::unexpected(std::move(inserted.error()));
+                if (auto inserted =
+                        generationInformation_.systemSuffixNames.insert(*weight, std::move(*name));
+                    !inserted)
+                    return inserted;
             }
         }
         return {};
@@ -470,55 +468,46 @@ CelestialMasterDatabase::init_(std::optional<String> const& databaseFile) {
                                                           "Loading celestial names"));
     if (databaseFile) {
         auto const blockSize = database_.block_size();
-        auto identified = database_.set_content_identifier("Celestial2");
-        if (!identified)
-            return std::unexpected(std::move(identified.error()));
+        if (auto identified = database_.set_content_identifier("Celestial2"); !identified)
+            return identified;
         auto file = File::open(*databaseFile, IOMode::ReadWrite);
         if (!file)
             return std::unexpected(std::move(file.error()));
-        auto device = database_.set_io_device(std::move(*file));
-        if (!device)
-            return std::unexpected(std::move(device.error()));
-        auto opened = database_.open();
-        if (!opened)
+        if (auto device = database_.set_io_device(std::move(*file)); !device)
+            return device;
+        if (auto opened = database_.open(); !opened)
             return std::unexpected(std::move(opened.error()));
         if (database_.content_identifier() != "Celestial2" || database_.key_size() != 32) {
-            auto logged = root_.logger().warn("Backing up incompatible celestial database '{}' "
-                                              "(identifier '{}', key size {})",
-                                              *databaseFile, database_.content_identifier(),
-                                              database_.key_size());
-            if (!logged)
-                return std::unexpected(std::move(logged.error()));
-            auto closed = database_.close(true);
-            if (!closed)
-                return std::unexpected(std::move(closed.error()));
-            auto restoredIdentifier = database_.set_content_identifier("Celestial2");
-            if (!restoredIdentifier)
-                return std::unexpected(std::move(restoredIdentifier.error()));
-            auto restoredKeys = database_.reset_key_size();
-            if (!restoredKeys)
-                return std::unexpected(std::move(restoredKeys.error()));
-            auto restoredBlocks = database_.set_block_size(blockSize);
-            if (!restoredBlocks)
-                return std::unexpected(std::move(restoredBlocks.error()));
-            auto renamed =
-                File::rename(*databaseFile, Star::format("{}.{}.fail", *databaseFile,
-                                                         time::milliseconds_since_epoch()));
-            if (!renamed)
-                return std::unexpected(std::move(renamed.error()));
+            if (auto logged = root_.logger().warn("Backing up incompatible celestial database '{}' "
+                                                  "(identifier '{}', key size {})",
+                                                  *databaseFile, database_.content_identifier(),
+                                                  database_.key_size());
+                !logged)
+                return logged;
+            if (auto closed = database_.close(true); !closed)
+                return closed;
+            if (auto restoredIdentifier = database_.set_content_identifier("Celestial2");
+                !restoredIdentifier)
+                return restoredIdentifier;
+            if (auto restoredKeys = database_.reset_key_size(); !restoredKeys)
+                return restoredKeys;
+            if (auto restoredBlocks = database_.set_block_size(blockSize); !restoredBlocks)
+                return restoredBlocks;
+            if (auto renamed =
+                    File::rename(*databaseFile, Star::format("{}.{}.fail", *databaseFile,
+                                                             time::milliseconds_since_epoch()));
+                !renamed)
+                return renamed;
             auto replacement = File::open(*databaseFile, IOMode::ReadWrite);
             if (!replacement)
                 return std::unexpected(std::move(replacement.error()));
-            auto replaced = database_.set_io_device(std::move(*replacement));
-            if (!replaced)
-                return std::unexpected(std::move(replaced.error()));
-            auto reopened = database_.open();
-            if (!reopened)
+            if (auto replaced = database_.set_io_device(std::move(*replacement)); !replaced)
+                return replaced;
+            if (auto reopened = database_.open(); !reopened)
                 return std::unexpected(std::move(reopened.error()));
         }
-        auto manualCommit = database_.set_auto_commit(false);
-        if (!manualCommit)
-            return std::unexpected(std::move(manualCommit.error()));
+        if (auto manualCommit = database_.set_auto_commit(false); !manualCommit)
+            return manualCommit;
     }
     {
         auto value = config.get<float>("commitInterval");
@@ -570,9 +559,8 @@ std::expected<void, StarException> CelestialMasterDatabase::cleanup_and_commit()
     lock_with_diagnostics(locker);
     chunkCache_.cleanup();
     if (database_.is_open() && commitTimer_.time_up()) {
-        auto committed = database_.commit();
-        if (!committed)
-            return std::unexpected(std::move(committed.error()));
+        if (auto committed = database_.commit(); !committed)
+            return committed;
         commitTimer_.restart(commitInterval_);
     }
     return {};
@@ -699,7 +687,7 @@ CelestialMasterDatabase::find_random_world(
         for (auto const& system : *systems) {
             auto selected = selectWorld(system);
             if (!selected)
-                return std::unexpected(std::move(selected.error()));
+                return selected;
             if (!*selected)
                 continue;
             auto const& world = **selected;
@@ -796,28 +784,30 @@ CelestialMasterDatabase::scan_systems(RectI const& region,
     std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
     List<CelestialCoordinate> systems;
-    auto visited =
-        for_each_chunk_index(region,
-                             [&](Vec2I const& location) -> std::expected<void, StarException> {
-                                 auto chunk = get_chunk_locked_(location, std::ref(locker));
-                                 if (!chunk)
-                                     return std::unexpected(std::move(chunk.error()));
-                                 for (auto const& pair : chunk->get().systemParameters) {
-                                     if (contains_system(region, pair.first.vec2())) {
-                                         if (includedTypes) {
-                                             auto type = pair.second.get_parameter("typeName", "")
-                                                             .and_then(&Json::as<String>);
-                                             if (!type)
-                                                 return std::unexpected(std::move(type.error()));
-                                             if (!includedTypes->contains(*type))
-                                                 continue;
+    if (auto visited =
+            for_each_chunk_index(region,
+                                 [&](Vec2I const& location) -> std::expected<void, StarException> {
+                                     auto chunk = get_chunk_locked_(location, std::ref(locker));
+                                     if (!chunk)
+                                         return std::unexpected(std::move(chunk.error()));
+                                     for (auto const& pair : chunk->get().systemParameters) {
+                                         if (contains_system(region, pair.first.vec2())) {
+                                             if (includedTypes) {
+                                                 auto type =
+                                                     pair.second.get_parameter("typeName", "")
+                                                         .and_then(&Json::as<String>);
+                                                 if (!type)
+                                                     return std::unexpected(
+                                                         std::move(type.error()));
+                                                 if (!includedTypes->contains(*type))
+                                                     continue;
+                                             }
+                                             systems.emplace_back(pair.first);
                                          }
-                                         systems.emplace_back(pair.first);
                                      }
-                                 }
-                                 return {};
-                             });
-    if (!visited)
+                                     return {};
+                                 });
+        !visited)
         return std::unexpected(std::move(visited.error()));
     return systems;
 }
@@ -827,19 +817,19 @@ CelestialMasterDatabase::scan_constellation_lines(RectI const& region) {
     std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
     List<std::pair<Vec2I, Vec2I>> lines;
-    auto visited =
-        for_each_chunk_index(region,
-                             [&](Vec2I const& location) -> std::expected<void, StarException> {
-                                 auto chunk = get_chunk_locked_(location);
-                                 if (!chunk)
-                                     return std::unexpected(std::move(chunk.error()));
-                                 for (auto const& constellation : chunk->get().constellations)
-                                     for (auto const& line : constellation)
-                                         if (region.intersects(Line2I(line.first, line.second)))
-                                             lines.push_back(line);
-                                 return {};
-                             });
-    if (!visited)
+    if (auto visited =
+            for_each_chunk_index(region,
+                                 [&](Vec2I const& location) -> std::expected<void, StarException> {
+                                     auto chunk = get_chunk_locked_(location);
+                                     if (!chunk)
+                                         return std::unexpected(std::move(chunk.error()));
+                                     for (auto const& constellation : chunk->get().constellations)
+                                         for (auto const& line : constellation)
+                                             if (region.intersects(Line2I(line.first, line.second)))
+                                                 lines.push_back(line);
+                                     return {};
+                                 });
+        !visited)
         return std::unexpected(std::move(visited.error()));
     return lines;
 }
@@ -866,8 +856,7 @@ CelestialMasterDatabase::update_parameters(CelestialCoordinate const& coordinate
                        : std::get<SatelliteRef>(resolved->body).get();
     auto previous = std::exchange(target, parameters);
     auto rollback = make_scope_exit([&] { target = std::move(previous); });
-    auto stored = persist_chunk_locked_(chunk_index_for(coordinate), resolved->chunk);
-    if (!stored)
+    if (auto stored = persist_chunk_locked_(chunk_index_for(coordinate), resolved->chunk); !stored)
         return stored;
     rollback.release();
     return {};
@@ -898,8 +887,7 @@ CelestialMasterDatabase::persist_chunk_locked_(Vec2I const& chunkIndex, Celestia
     });
     if (!versioned)
         return std::unexpected(std::move(versioned.error()));
-    auto stored = store_versioned_chunk_(chunkIndex, *versioned);
-    if (!stored)
+    if (auto stored = store_versioned_chunk_(chunkIndex, *versioned); !stored)
         return stored;
     chunk.persistent = true;
     return {};
@@ -909,8 +897,7 @@ std::expected<void, StarException>
 CelestialMasterDatabase::store_versioned_chunk_(Vec2I const& chunkIndex,
                                                 VersionedJson const& chunk) {
     DataStreamBuffer stream;
-    auto written = chunk.write_record(stream);
-    if (!written)
+    if (auto written = chunk.write_record(stream); !written)
         return written;
     auto key = DataStreamBuffer::serialize(chunkIndex);
     if (!key)
@@ -956,8 +943,8 @@ CelestialMasterDatabase::get_chunk_locked_(
                                         if (!upgraded)
                                             return std::unexpected(std::move(upgraded.error()));
                                         versioned = std::move(upgraded);
-                                        auto stored = store_versioned_chunk_(index, *versioned);
-                                        if (!stored)
+                                        if (auto stored = store_versioned_chunk_(index, *versioned);
+                                            !stored)
                                             return std::unexpected(std::move(stored.error()));
                                     }
                                     return CelestialChunk::create(versioned->content);
@@ -971,12 +958,11 @@ CelestialMasterDatabase::get_chunk_locked_(
                             return produce_chunk_(index);
                         });
     if (!cached)
-        return std::unexpected(std::move(cached.error()));
+        return cached;
     // Another request can win the cache insertion during unlocked generation.
     // Persist only the resident version, not the losing producer's result.
     if (chunksAlwaysPersistent_ && !cached->get().persistent && database_.is_open()) {
-        auto stored = persist_chunk_locked_(chunkIndex, cached->get());
-        if (!stored)
+        if (auto stored = persist_chunk_locked_(chunkIndex, cached->get()); !stored)
             return std::unexpected(std::move(stored.error()));
     }
     return cached;
@@ -1376,10 +1362,10 @@ CelestialSlaveDatabase::push_responses(List<CelestialResponse> responses) {
     for (auto& response : responses) {
         if (auto chunk = response.maybe_left_ref()) {
             pendingChunkRequests_.remove(chunk->get().chunkIndex);
-            auto stored =
-                chunkCache_.insert_or_assign(chunk->get().chunkIndex, std::move(chunk->get()));
-            if (!stored)
-                return std::unexpected(std::move(stored.error()));
+            if (auto stored =
+                    chunkCache_.insert_or_assign(chunk->get().chunkIndex, std::move(chunk->get()));
+                !stored)
+                return stored;
         } else if (auto objects = response.maybe_right_ref()) {
             pendingSystemRequests_.remove(objects->get().systemLocation);
             auto chunk =
@@ -1537,25 +1523,25 @@ std::expected<List<CelestialCoordinate>, StarException>
 CelestialSlaveDatabase::scan_systems(RectI const& region,
                                      std::optional<StringSet> const& includedTypes) {
     List<CelestialCoordinate> systems;
-    auto scanned =
-        scan_chunks_(region,
-                     [&](CelestialChunk const& chunk) -> std::expected<void, StarException> {
-                         for (auto const& [location, parameters] : chunk.systemParameters) {
-                             if (!contains_system(region, location.vec2()))
-                                 continue;
-                             if (includedTypes) {
-                                 auto type = parameters.get_parameter("typeName", "")
-                                                 .and_then(&Json::as<String>);
-                                 if (!type)
-                                     return std::unexpected(std::move(type.error()));
-                                 if (!includedTypes->contains(*type))
+    if (auto scanned =
+            scan_chunks_(region,
+                         [&](CelestialChunk const& chunk) -> std::expected<void, StarException> {
+                             for (auto const& [location, parameters] : chunk.systemParameters) {
+                                 if (!contains_system(region, location.vec2()))
                                      continue;
+                                 if (includedTypes) {
+                                     auto type = parameters.get_parameter("typeName", "")
+                                                     .and_then(&Json::as<String>);
+                                     if (!type)
+                                         return std::unexpected(std::move(type.error()));
+                                     if (!includedTypes->contains(*type))
+                                         continue;
+                                 }
+                                 systems.emplace_back(location);
                              }
-                             systems.emplace_back(location);
-                         }
-                         return {};
-                     });
-    if (!scanned)
+                             return {};
+                         });
+        !scanned)
         return std::unexpected(std::move(scanned.error()));
     return systems;
 }
@@ -1563,16 +1549,16 @@ CelestialSlaveDatabase::scan_systems(RectI const& region,
 std::expected<List<std::pair<Vec2I, Vec2I>>, StarException>
 CelestialSlaveDatabase::scan_constellation_lines(RectI const& region) {
     List<std::pair<Vec2I, Vec2I>> lines;
-    auto scanned =
-        scan_chunks_(region,
-                     [&](CelestialChunk const& chunk) -> std::expected<void, StarException> {
-                         for (auto const& constellation : chunk.constellations)
-                             for (auto const& line : constellation)
-                                 if (region.intersects(Line2I(line.first, line.second)))
-                                     lines.push_back(line);
-                         return {};
-                     });
-    if (!scanned)
+    if (auto scanned =
+            scan_chunks_(region,
+                         [&](CelestialChunk const& chunk) -> std::expected<void, StarException> {
+                             for (auto const& constellation : chunk.constellations)
+                                 for (auto const& line : constellation)
+                                     if (region.intersects(Line2I(line.first, line.second)))
+                                         lines.push_back(line);
+                             return {};
+                         });
+        !scanned)
         return std::unexpected(std::move(scanned.error()));
     return lines;
 }

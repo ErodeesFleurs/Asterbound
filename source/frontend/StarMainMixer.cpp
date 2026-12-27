@@ -58,7 +58,7 @@ std::expected<void, StarException> MainMixer::update(float dt, bool muteSfx, boo
             return std::unexpected(std::move(setting.error()));
         auto rawVolume = setting->as<float>();
         if (!rawVolume)
-            return std::unexpected(std::move(rawVolume.error()));
+            return rawVolume;
 
         auto& cachedSetting = volumeSettings_[settingIndex];
         if (!cachedSetting.raw || *cachedSetting.raw != *rawVolume) {
@@ -108,28 +108,26 @@ std::expected<void, StarException> MainMixer::update(float dt, bool muteSfx, boo
 
     if (currentWorld) {
         for (auto const& audioInstance : currentWorld->pull_pending_audio()) {
-            auto played = mixer_->play(audioInstance);
-            if (!played)
-                return std::unexpected(std::move(played.error()));
+            if (auto played = mixer_->play(audioInstance); !played)
+                return played;
         }
 
         for (auto const& audioInstance : currentWorld->pull_pending_music()) {
             audioInstance->set_mixer_group(MixerGroup::Music);
-            auto played = mixer_->play(audioInstance);
-            if (!played)
-                return std::unexpected(std::move(played.error()));
+            if (auto played = mixer_->play(audioInstance); !played)
+                return played;
         }
 
         if (universeClient_ && universeClient_->main_player()->underwater()) {
             if (!mixer_->resume_effect("lowpass", 0.50f)) {
-                auto effect = mixer_->add_effect("lowpass", mixer_->low_pass(32), 0.50f);
-                if (!effect)
-                    return std::unexpected(std::move(effect.error()));
+                if (auto effect = mixer_->add_effect("lowpass", mixer_->low_pass(32), 0.50f);
+                    !effect)
+                    return effect;
             }
             if (!mixer_->resume_effect("echo", 0.50f)) {
-                auto effect = mixer_->add_effect("echo", mixer_->echo(0.2f, 0.6f, 0.4f), 0.50f);
-                if (!effect)
-                    return std::unexpected(std::move(effect.error()));
+                if (auto effect = mixer_->add_effect("echo", mixer_->echo(0.2f, 0.6f, 0.4f), 0.50f);
+                    !effect)
+                    return effect;
             }
         } else {
             mixer_->remove_effect("lowpass", 0.5f);
@@ -199,28 +197,24 @@ std::expected<void, StarException> MainMixer::update(float dt, bool muteSfx, boo
         };
 
         if (voice_) {
-            auto voice = voice_->get().update(dt, attenuationFunction);
-            if (!voice)
-                return std::unexpected(std::move(voice.error()));
+            if (auto voice = voice_->get().update(dt, attenuationFunction); !voice)
+                return voice;
         }
 
-        auto mixer = mixer_->update(dt, attenuationFunction);
-        if (!mixer)
-            return std::unexpected(std::move(mixer.error()));
+        if (auto mixer = mixer_->update(dt, attenuationFunction); !mixer)
+            return mixer;
 
     } else {
         mixer_->remove_effect("lowpass", 0);
         mixer_->remove_effect("echo", 0);
 
         if (voice_) {
-            auto voice = voice_->get().update(dt);
-            if (!voice)
-                return std::unexpected(std::move(voice.error()));
+            if (auto voice = voice_->get().update(dt); !voice)
+                return voice;
         }
 
-        auto mixer = mixer_->update(dt);
-        if (!mixer)
-            return std::unexpected(std::move(mixer.error()));
+        if (auto mixer = mixer_->update(dt); !mixer)
+            return mixer;
     }
     return {};
 }

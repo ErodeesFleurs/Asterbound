@@ -21,8 +21,7 @@ std::expected<TypeHint, StarException> parse_pointer(String& buffer, String cons
     if (*character != '/')
         return std::unexpected(
             ParsingException::format("Missing leading '/' in Json pointer \"{}\"", path));
-    auto advanced = cursor.advance();
-    if (!advanced)
+    if (auto advanced = cursor.advance(); !advanced)
         return std::unexpected(std::move(advanced.error()));
     while (!cursor.at_end()) {
         character = cursor.read();
@@ -31,8 +30,7 @@ std::expected<TypeHint, StarException> parse_pointer(String& buffer, String cons
         if (*character == '/')
             break;
         if (*character == '~') {
-            advanced = cursor.advance();
-            if (!advanced)
+            if (auto advanced = cursor.advance(); !advanced)
                 return std::unexpected(std::move(advanced.error()));
             if (cursor.at_end())
                 return std::unexpected(
@@ -45,16 +43,13 @@ std::expected<TypeHint, StarException> parse_pointer(String& buffer, String cons
                 return std::unexpected(
                     ParsingException::format("Invalid escape sequence in Json pointer \"{}\"",
                                              path));
-            auto appended = buffer.append(*character == '0' ? '~' : '/');
-            if (!appended)
+            if (auto appended = buffer.append(*character == '0' ? '~' : '/'); !appended)
                 return std::unexpected(std::move(appended.error()));
         } else {
-            auto appended = buffer.append(*character);
-            if (!appended)
+            if (auto appended = buffer.append(*character); !appended)
                 return std::unexpected(std::move(appended.error()));
         }
-        advanced = cursor.advance();
-        if (!advanced)
+        if (auto advanced = cursor.advance(); !advanced)
             return std::unexpected(std::move(advanced.error()));
     }
     auto index = maybe_lexical_cast<std::size_t>(buffer);
@@ -82,8 +77,7 @@ std::expected<TypeHint, StarException> query_component(Buffer& buffer, String co
     TypeHint hint = TypeHint::Object;
     if (*character == '[') {
         hint = TypeHint::Array;
-        auto advanced = cursor.advance();
-        if (!advanced)
+        if (auto advanced = cursor.advance(); !advanced)
             return std::unexpected(std::move(advanced.error()));
         while (!cursor.at_end()) {
             character = cursor.read();
@@ -92,12 +86,10 @@ std::expected<TypeHint, StarException> query_component(Buffer& buffer, String co
             if (*character < '0' || *character > '9')
                 break;
             if constexpr (std::same_as<Buffer, String>) {
-                auto appended = buffer.append(*character);
-                if (!appended)
+                if (auto appended = buffer.append(*character); !appended)
                     return std::unexpected(std::move(appended.error()));
             }
-            advanced = cursor.advance();
-            if (!advanced)
+            if (auto advanced = cursor.advance(); !advanced)
                 return std::unexpected(std::move(advanced.error()));
         }
         if (cursor.at_end() || *character != ']')
@@ -105,8 +97,7 @@ std::expected<TypeHint, StarException> query_component(Buffer& buffer, String co
                 ParsingException::format("Array has no trailing ']' or has invalid character in "
                                          "query path \"{}\"",
                                          path));
-        advanced = cursor.advance();
-        if (!advanced)
+        if (auto advanced = cursor.advance(); !advanced)
             return std::unexpected(std::move(advanced.error()));
     } else {
         while (!cursor.at_end()) {
@@ -116,12 +107,10 @@ std::expected<TypeHint, StarException> query_component(Buffer& buffer, String co
             if (*character == '.' || *character == '[')
                 break;
             if constexpr (std::same_as<Buffer, String>) {
-                auto appended = buffer.append(*character);
-                if (!appended)
+                if (auto appended = buffer.append(*character); !appended)
                     return std::unexpected(std::move(appended.error()));
             }
-            auto advanced = cursor.advance();
-            if (!advanced)
+            if (auto advanced = cursor.advance(); !advanced)
                 return std::unexpected(std::move(advanced.error()));
         }
     }
@@ -135,8 +124,7 @@ std::expected<TypeHint, StarException> query_component(Buffer& buffer, String co
         if (!character)
             return std::unexpected(std::move(character.error()));
         if (*character == '.') {
-            auto advanced = cursor.advance();
-            if (!advanced)
+            if (auto advanced = cursor.advance(); !advanced)
                 return std::unexpected(std::move(advanced.error()));
         }
     }

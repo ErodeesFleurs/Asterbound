@@ -332,13 +332,13 @@ std::expected<void, StarException> ParticleManager::update_(float dt, RectF cons
         total = plan(0, count_);
     } else {
         std::array<Counts, SimulationBatches::MAX_PARTITIONS> counts;
-        auto planned = batches.run(count_, grain,
-                                   [&](std::size_t first, std::size_t end,
-                                       std::size_t slot) -> std::expected<void, StarException> {
-                                       counts[slot] = plan(first, end);
-                                       return {};
-                                   });
-        if (!planned)
+        if (auto planned = batches.run(count_, grain,
+                                       [&](std::size_t first, std::size_t end,
+                                           std::size_t slot) -> std::expected<void, StarException> {
+                                           counts[slot] = plan(first, end);
+                                           return {};
+                                       });
+            !planned)
             return planned;
         auto const slots = SimulationBatches::partition_count(count_, grain);
         for (std::size_t slot = 0; slot != slots; ++slot) {

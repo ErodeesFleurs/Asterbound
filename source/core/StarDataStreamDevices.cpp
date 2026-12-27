@@ -21,8 +21,8 @@ std::expected<std::size_t, StarException> DataStreamReader::read_vlq_u(std::uint
     std::uint64_t decoded = 0;
     auto count = Star::read_vlq_u(decoded, bytes);
     auto consumed = count == npos ? std::min(bytes.size(), MAX_VLQ_BYTES) : count;
-    auto advanced = buffer_.seek(static_cast<StreamOffset>(consumed), IOSeek::Relative);
-    if (!advanced)
+    if (auto advanced = buffer_.seek(static_cast<StreamOffset>(consumed), IOSeek::Relative);
+        !advanced)
         return std::unexpected(std::move(advanced.error()));
     if (count != npos) {
         value = decoded;
@@ -32,8 +32,7 @@ std::expected<std::size_t, StarException> DataStreamReader::read_vlq_u(std::uint
         return std::unexpected(DataStreamException("Error reading VLQ encoded integer!"));
     // The old byte-wise path attempts the first missing byte and keeps its error.
     std::array<char, 1> missing;
-    auto result = buffer_.read_full(missing);
-    if (!result)
+    if (auto result = buffer_.read_full(missing); !result)
         return std::unexpected(std::move(result.error()));
     return std::unexpected(DataStreamException("Error reading VLQ encoded integer!"));
 }
@@ -222,7 +221,7 @@ bool DataStreamExternalBuffer::empty() const {
 [[nodiscard]] std::expected<std::size_t, StarException> DataStreamExternalBuffer::remaining() {
     auto result = pos();
     if (!result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (*result > buffer_.data_size())
         return std::unexpected(EofException("Error, buffer position is past end"));
     return buffer_.data_size() - *result;

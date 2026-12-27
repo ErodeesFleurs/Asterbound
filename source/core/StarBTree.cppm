@@ -234,12 +234,11 @@ private:
     };
 
     [[nodiscard]] std::expected<bool, StarException> contains_(Index const& index, Key const& k);
-    [[nodiscard]] std::expected<bool, StarException> contains_(Leaf const& leaf, Key const& k);
+    [[nodiscard]] bool contains_(Leaf const& leaf, Key const& k);
 
     [[nodiscard]] std::expected<std::optional<Data>, StarException> find_(Index const& index,
                                                                           Key const& k);
-    [[nodiscard]] std::expected<std::optional<Data>, StarException> find_(Leaf const& leaf,
-                                                                          Key const& k);
+    [[nodiscard]] std::optional<Data> find_(Leaf const& leaf, Key const& k);
 
     // Returns the highest key for the last leaf we have searched
     template <typename Visitor>
@@ -583,8 +582,7 @@ template <btree_storage Storage>
 }
 
 template <btree_storage Storage>
-[[nodiscard]] std::expected<bool, StarException> BTree<Storage>::contains_(Leaf const& leaf,
-                                                                           Key const& k) {
+[[nodiscard]] bool BTree<Storage>::contains_(Leaf const& leaf, Key const& k) {
     return leaf_lower_bound_(leaf, k).second;
 }
 
@@ -606,14 +604,11 @@ template <btree_storage Storage>
 }
 
 template <btree_storage Storage>
-[[nodiscard]] auto BTree<Storage>::find_(Leaf const& leaf, Key const& k)
-    -> std::expected<std::optional<Data>, StarException> {
-    std::pair<std::size_t, bool> res = leaf_lower_bound_(leaf, k);
-    if (res.second) {
-        return std::optional<Data>(std::in_place, storage_.leaf_data(leaf, res.first));
-    } else {
-        return {};
-    }
+[[nodiscard]] auto BTree<Storage>::find_(Leaf const& leaf, Key const& k) -> std::optional<Data> {
+    auto [index, found] = leaf_lower_bound_(leaf, k);
+    if (!found)
+        return std::nullopt;
+    return std::optional<Data>(std::in_place, storage_.leaf_data(leaf, index));
 }
 
 template <btree_storage Storage>

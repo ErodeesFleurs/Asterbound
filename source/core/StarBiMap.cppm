@@ -608,8 +608,7 @@ requires fixed_name_table<std::remove_cvref_t<decltype(names)>>
     if (auto key = enum_fingerprint(bytes))
         return PerfectEnumMap<names>::find_value(bytes, *key);
     // Even a known miss must report a malformed UTF-8 suffix.
-    auto length = name.size();
-    if (!length)
+    if (auto length = name.size(); !length)
         return std::unexpected(std::move(length.error()));
     return std::nullopt;
 }

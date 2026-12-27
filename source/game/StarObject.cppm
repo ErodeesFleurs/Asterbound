@@ -344,7 +344,6 @@ private:
 
     List<std::shared_ptr<ObjectOrientation>> const& get_orientations_() const;
 
-    [[nodiscard]] std::expected<Vec2F, StarException> damage_shake_() const;
     [[nodiscard]] std::expected<Vec2F, StarException> compute_damage_shake_() const;
     Vec2F presentationDamageShake_;
 

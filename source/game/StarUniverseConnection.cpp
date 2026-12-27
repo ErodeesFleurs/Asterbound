@@ -185,7 +185,7 @@ std::expected<bool, StarException> read_into_queue(PacketSocket& socket,
                                                    Deque<std::shared_ptr<Packet>>& queue) {
     auto received = socket.read_data();
     if (!received)
-        return std::unexpected(std::move(received.error()));
+        return received;
     auto packets = socket.receive_packets();
     if (!packets)
         return std::unexpected(std::move(packets.error()));
@@ -244,12 +244,10 @@ std::expected<bool, StarException> UniverseConnection::send() {
     std::lock_guard locker(mutex_);
     if (!packetSocket_)
         return std::unexpected(UniverseConnectionException("Cannot send on an empty connection"));
-    auto prepared = flush_prepared_(*packetSocket_, {});
-    if (!prepared)
+    if (auto prepared = flush_prepared_(*packetSocket_, {}); !prepared)
         return std::unexpected(std::move(prepared.error()));
     if (preparedSendQueue_.empty()) {
-        auto queued = packetSocket_->send_packets(std::exchange(sendQueue_, {}));
-        if (!queued)
+        if (auto queued = packetSocket_->send_packets(std::exchange(sendQueue_, {})); !queued)
             return std::unexpected(std::move(queued.error()));
     }
     return write_pending_();
@@ -271,19 +269,16 @@ std::expected<bool, StarException> UniverseConnection::send_all(unsigned timeout
     if (!packetSocket_)
         return std::unexpected(UniverseConnectionException("Cannot send on an empty connection"));
     while (true) {
-        auto prepared = flush_prepared_(*packetSocket_, stop);
-        if (!prepared)
+        if (auto prepared = flush_prepared_(*packetSocket_, stop); !prepared)
             return std::unexpected(std::move(prepared.error()));
         if (stop.stop_requested())
             return false;
         if (preparedSendQueue_.empty() && !sendQueue_.empty()) {
-            auto queued = packetSocket_->send_packets(std::exchange(sendQueue_, {}));
-            if (!queued)
+            if (auto queued = packetSocket_->send_packets(std::exchange(sendQueue_, {})); !queued)
                 return std::unexpected(std::move(queued.error()));
         }
-        auto written = write_pending_();
-        if (!written)
-            return std::unexpected(std::move(written.error()));
+        if (auto written = write_pending_(); !written)
+            return written;
         if (!packetSocket_->sent_packets_pending() && preparedSendQueue_.empty())
             return true;
         if (std::chrono::steady_clock::now() >= deadline || !packetSocket_->is_open())
@@ -324,7 +319,7 @@ std::expected<bool, StarException> UniverseConnection::receive_any(unsigned time
             return false;
         auto received = read_into_queue(*packetSocket_, receiveQueue_);
         if (!received)
-            return std::unexpected(std::move(received.error()));
+            return received;
         if (!receiveQueue_.empty())
             return true;
         if (std::chrono::steady_clock::now() >= deadline || !packetSocket_->is_open())
@@ -390,17 +385,16 @@ UniverseConnectionServer::create(Logger& logger, PacketReceiveCallback packetRec
     auto server = std::shared_ptr<UniverseConnectionServer>(
         new UniverseConnectionServer(logger, std::move(packetReceiver), numWorkerThreads, limits,
                                      std::move(encodeScheduler)));
-    auto initialized = server->initialize_();
-    if (!initialized)
+    if (auto initialized = server->initialize_(); !initialized)
         return std::unexpected(std::move(initialized.error()));
     return server;
 }
 
 std::expected<void, StarException> UniverseConnectionServer::initialize_() {
-    auto logged = logger_.info("UniverseConnectionServer: Starting {} network worker threads",
-                               shards_.size());
-    if (!logged)
-        return std::unexpected(std::move(logged.error()));
+    if (auto logged = logger_.info("UniverseConnectionServer: Starting {} network worker threads",
+                                   shards_.size());
+        !logged)
+        return logged;
     processingThreads_.reserve(shards_.size());
     stopSource_ = std::stop_source{};
     auto stopToken = stopSource_.get_token();
@@ -516,8 +510,8 @@ UniverseConnectionServer::process_connections_(std::size_t i, std::stop_token st
                         connection.pausedForWatermark = true;
                     }
                 } else {
-                    auto queued = socket.send_packets(std::exchange(connection.sendQueue, {}));
-                    if (!queued)
+                    if (auto queued = socket.send_packets(std::exchange(connection.sendQueue, {}));
+                        !queued)
                         return std::unexpected(std::move(queued.error()));
                     auto written = socket.write_data();
                     if (!written)
@@ -530,7 +524,7 @@ UniverseConnectionServer::process_connections_(std::size_t i, std::stop_token st
                 dataTransmitted |= *read;
                 auto packets = socket.receive_packets();
                 if (!packets)
-                    return std::unexpected(std::move(packets.error()));
+                    return packets;
                 if (!packets->empty()) {
                     connection.lastActivityTime =
                         std::chrono::time_point_cast<std::chrono::milliseconds>(
@@ -566,12 +560,14 @@ UniverseConnectionServer::process_connections_(std::size_t i, std::stop_token st
                     connection.transfer.reset();
                 }
                 connectionLocker.unlock();
-                auto logged =
-                    logger_.error_exception(Star::format("Network error, disconnecting client '{}'",
-                                                         p.first),
-                                            ExceptionDiagnostic(transmitted.error()));
-                if (!logged)
-                    return std::unexpected(std::move(logged.error()));
+                if (auto logged =
+                        logger_
+                            .error_exception(Star::
+                                                 format("Network error, disconnecting client '{}'",
+                                                        p.first),
+                                             ExceptionDiagnostic(transmitted.error()));
+                    !logged)
+                    return logged;
                 continue;
             }
             connectionLocker.unlock();
@@ -584,13 +580,14 @@ UniverseConnectionServer::process_connections_(std::size_t i, std::stop_token st
                     if (connection.packetSocket)
                         connection.packetSocket->close();
                     connectionLocker.unlock();
-                    auto logged =
-                        logger_.error_exception(Star::format("Error handling incoming server "
-                                                             "packets, disconnecting client '{}'",
-                                                             p.first),
-                                                ExceptionDiagnostic(received.error()));
-                    if (!logged)
-                        return std::unexpected(std::move(logged.error()));
+                    if (auto logged =
+                            logger_
+                                .error_exception(Star::format("Error handling incoming server "
+                                                              "packets, disconnecting client '{}'",
+                                                              p.first),
+                                                 ExceptionDiagnostic(received.error()));
+                        !logged)
+                        return logged;
                 }
             }
         }
@@ -813,11 +810,9 @@ UniverseConnectionServer::submit_packets_(ConnectionId clientId, Connection& con
         append_packet_batch(connection.sendQueue, std::move(packets));
         if (!transmitNow)
             return {};
-        auto queued = socket->send_packets(std::exchange(connection.sendQueue, {}));
-        if (!queued)
-            return std::unexpected(std::move(queued.error()));
-        auto written = socket->write_data();
-        if (!written)
+        if (auto queued = socket->send_packets(std::exchange(connection.sendQueue, {})); !queued)
+            return queued;
+        if (auto written = socket->write_data(); !written)
             return std::unexpected(std::move(written.error()));
         return {};
     }
@@ -1042,9 +1037,10 @@ UniverseConnectionServer::enqueue_packet(ConnectionId clientId, std::shared_ptr<
                            clientId));
         List<std::shared_ptr<Packet>> packets;
         packets.push_back(std::move(packet));
-        auto submitted = submit_packets_(clientId, *connection, std::move(packets), false, true);
-        if (!submitted)
-            return std::unexpected(std::move(submitted.error()));
+        if (auto submitted =
+                submit_packets_(clientId, *connection, std::move(packets), false, true);
+            !submitted)
+            return submitted;
     }
     notify_shard_(clientId % shards_.size());
     return {};
@@ -1072,9 +1068,10 @@ UniverseConnectionServer::send_packets(ConnectionId clientId,
                 UniverseConnectionException::
                     format("No such client '{}' in UniverseConnectionServer::sendPackets",
                            clientId));
-        auto submitted = submit_packets_(clientId, *connection, std::move(packets), true, false);
-        if (!submitted)
-            return std::unexpected(std::move(submitted.error()));
+        if (auto submitted =
+                submit_packets_(clientId, *connection, std::move(packets), true, false);
+            !submitted)
+            return submitted;
     }
     notify_shard_(clientId % shards_.size());
     return {};

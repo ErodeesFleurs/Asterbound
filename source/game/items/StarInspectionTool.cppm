@@ -265,8 +265,7 @@ std::expected<std::shared_ptr<InspectionTool>, StarException>
 InspectionTool::create(Root& root, Json const& config, String const& directory,
                        Json const& parameters) {
     auto item = std::shared_ptr<InspectionTool>(new InspectionTool(root));
-    auto initialized = item->initialize(config, directory, parameters);
-    if (!initialized)
+    if (auto initialized = item->initialize(config, directory, parameters); !initialized)
         return std::unexpected(std::move(initialized.error()));
     auto image = item->instance_value("image").and_then(&Json::as<String>);
     if (!image)
@@ -438,7 +437,7 @@ InspectionTool::inspection_level_(std::shared_ptr<InspectableEntity> const& insp
         for (auto space : spaceSet) {
             auto pointLevel = point_inspection_level_(center_of_tile(space));
             if (!pointLevel)
-                return std::unexpected(std::move(pointLevel.error()));
+                return pointLevel;
             if (*pointLevel > 0) {
                 auto lineOfSight = has_line_of_sight_(space, spaceSet);
                 if (!lineOfSight)
@@ -530,7 +529,7 @@ InspectionTool::inspect_(Vec2F const& position) {
                                                                              entity->position()),
                                                                      position);
                                           if (!contained)
-                                              return std::unexpected(std::move(contained.error()));
+                                              return contained;
                                           if (!*contained)
                                               return false;
                                           auto hitPoly = entity->hit_poly();

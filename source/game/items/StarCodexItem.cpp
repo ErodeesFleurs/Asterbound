@@ -34,11 +34,9 @@ std::string_view CodexItem::dynamic_type_name() const noexcept {
 std::expected<std::shared_ptr<CodexItem>, StarException>
 CodexItem::create(Root& root, Json const& config, String const& directory, Json const& data) {
     auto item = std::make_shared<CodexItem>(ConstructionKey{}, root);
-    auto initialized = item->initialize(config, directory, data);
-    if (!initialized)
+    if (auto initialized = item->initialize(config, directory, data); !initialized)
         return std::unexpected(std::move(initialized.error()));
-    auto swingable = item->initialize_swingable(config);
-    if (!swingable)
+    if (auto swingable = item->initialize_swingable(config); !swingable)
         return std::unexpected(std::move(swingable.error()));
     item->set_windup_time(0.2f);
     item->set_cooldown_time(0.5f);
@@ -80,9 +78,9 @@ std::expected<void, StarException> CodexItem::fire_triggered() {
     auto assets = root().assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    auto message = (known ? (*assets)->json("/codex.config:messages.alreadyKnown")
-                          : (*assets)->json("/codex.config:messages.learned"))
-                       .and_then(&Json::as<String>);
+    auto message =
+        (*assets)->json_as<String>(known ? std::string_view("/codex.config:messages.alreadyKnown")
+                                         : std::string_view("/codex.config:messages.learned"));
     if (!message)
         return std::unexpected(std::move(message.error()));
 

@@ -84,9 +84,8 @@ FireableItem::FireableItem()
       mode(FireMode::None) {}
 
 std::expected<void, StarException> FireableItem::initialize_fireable(Json const& params) {
-    auto initialized = set_params(params);
-    if (!initialized)
-        return std::unexpected(std::move(initialized.error()));
+    if (auto initialized = set_params(params); !initialized)
+        return initialized;
     fireableParams = params;
     return {};
 }
@@ -114,9 +113,8 @@ FireableItem::FireableItem(FireableItem const& rhs) : ToolUserItem(rhs), StatusE
 }
 
 std::expected<void, StarException> FireableItem::init(ToolUserEntity& owner, ToolHand hand) {
-    auto initialized = ToolUserItem::init(owner, hand);
-    if (!initialized)
-        return std::unexpected(std::move(initialized.error()));
+    if (auto initialized = ToolUserItem::init(owner, hand); !initialized)
+        return initialized;
     fireWhenReady = false;
     startWhenReady = false;
     rejectedUntilPress_ = false;
@@ -132,9 +130,8 @@ std::expected<void, StarException> FireableItem::init(ToolUserEntity& owner, Too
             return std::unexpected(std::move(scripts.error()));
         if (!scriptComponent) {
             scriptComponent.emplace(owner.root());
-            auto setScripts = scriptComponent->set_scripts(std::move(*scripts));
-            if (!setScripts)
-                return std::unexpected(std::move(setScripts.error()));
+            if (auto setScripts = scriptComponent->set_scripts(std::move(*scripts)); !setScripts)
+                return setScripts;
         }
         auto item = convert_ref<Item>(*this);
         if (!item)
@@ -146,22 +143,23 @@ std::expected<void, StarException> FireableItem::init(ToolUserEntity& owner, Too
             });
         if (!configCallbacks)
             return std::unexpected(std::move(configCallbacks.error()));
-        auto addedConfig = scriptComponent->add_callbacks("config", std::move(*configCallbacks));
-        if (!addedConfig)
-            return std::unexpected(std::move(addedConfig.error()));
+        if (auto addedConfig =
+                scriptComponent->add_callbacks("config", std::move(*configCallbacks));
+            !addedConfig)
+            return addedConfig;
         auto fireableCallbacks = lua_bindings::make_fireable_item_callbacks(*this);
         if (!fireableCallbacks)
             return std::unexpected(std::move(fireableCallbacks.error()));
-        auto addedFireable =
-            scriptComponent->add_callbacks("fireableItem", std::move(*fireableCallbacks));
-        if (!addedFireable)
-            return std::unexpected(std::move(addedFireable.error()));
+        if (auto addedFireable =
+                scriptComponent->add_callbacks("fireableItem", std::move(*fireableCallbacks));
+            !addedFireable)
+            return addedFireable;
         auto itemCallbacks = lua_bindings::make_item_callbacks(item->get());
         if (!itemCallbacks)
             return std::unexpected(std::move(itemCallbacks.error()));
-        auto addedItem = scriptComponent->add_callbacks("item", std::move(*itemCallbacks));
-        if (!addedItem)
-            return std::unexpected(std::move(addedItem.error()));
+        if (auto addedItem = scriptComponent->add_callbacks("item", std::move(*itemCallbacks));
+            !addedItem)
+            return addedItem;
         auto itemWorld = world();
         if (!itemWorld)
             return std::unexpected(std::move(itemWorld.error()));
@@ -243,9 +241,8 @@ std::expected<void, StarException> FireableItem::end_fire(FireMode fireMode, boo
     attemptedFire = false;
     if (fireOnRelease && timeFiring) {
         mode = fireMode;
-        auto cooldown = trigger_cooldown();
-        if (!cooldown)
-            return std::unexpected(std::move(cooldown.error()));
+        if (auto cooldown = trigger_cooldown(); !cooldown)
+            return cooldown;
         return fire_triggered();
     }
     return {};
@@ -348,16 +345,14 @@ std::expected<void, StarException> FireableItem::update(float dt, FireMode fireM
         }
         if (startWhenReady) {
             startWhenReady = false;
-            auto started = start_triggered();
-            if (!started)
-                return std::unexpected(std::move(started.error()));
+            if (auto started = start_triggered(); !started)
+                return started;
         }
         if (fireWhenReady) {
             if (fire_timer() <= cooldown_time()) {
                 fireWhenReady = false;
-                auto fired = fire_triggered();
-                if (!fired)
-                    return std::unexpected(std::move(fired.error()));
+                if (auto fired = fire_triggered(); !fired)
+                    return fired;
             }
         }
     }

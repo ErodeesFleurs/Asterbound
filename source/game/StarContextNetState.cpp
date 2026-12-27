@@ -11,14 +11,8 @@ namespace Star {
 
 std::expected<void, StarException> ContextNetState::initialize() {
     // Wire slots 1..6, including the legacy full-state order.
-    for (auto element :
-         std::initializer_list<std::reference_wrapper<NetElement>>{orbitWarpAction, playerWorldId,
-                                                                   isAdmin, team, shipUpgrades,
-                                                                   shipCoordinate}) {
-        if (auto added = group.add_net_element(element); !added)
-            return std::unexpected(std::move(added.error()));
-    }
-    return {};
+    return group.add_net_elements(
+        {orbitWarpAction, playerWorldId, isAdmin, team, shipUpgrades, shipCoordinate});
 }
 
 std::expected<void, StarException> ContextNetState::stage_update(std::span<char const> bytes,
@@ -36,10 +30,10 @@ std::expected<void, StarException> ContextNetState::stage_update(std::span<char 
         return std::unexpected(std::move(full.error()));
     stage_ = Stage::Reading;
     NetElement& fields = group;
-    auto decoded =
-        *full ? fields.net_load(stream, rules) : fields.read_net_delta(stream, 0.0f, rules);
-    if (!decoded)
-        return std::unexpected(std::move(decoded.error()));
+    if (auto decoded =
+            *full ? fields.net_load(stream, rules) : fields.read_net_delta(stream, 0.0f, rules);
+        !decoded)
+        return decoded;
     auto end = stream.at_end();
     if (!end)
         return std::unexpected(std::move(end.error()));

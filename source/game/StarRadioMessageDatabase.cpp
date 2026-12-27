@@ -118,11 +118,11 @@ RadioMessageDatabase::create(Assets const& assets) {
                     return std::unexpected(RadioMessageDatabaseException(
                         Star::format("Duplicate radiomessage {} in file {}", pair.first, file)));
                 RadioMessageDefinition message;
-                auto parsed =
-                    result->parse_radio_message_(pair.second, result->defaults_,
-                                                 std::cref(pair.first), std::ref(message));
-                if (!parsed)
-                    return std::unexpected(std::move(parsed.error()));
+                if (auto parsed =
+                        result->parse_radio_message_(pair.second, result->defaults_,
+                                                     std::cref(pair.first), std::ref(message));
+                    !parsed)
+                    return parsed;
                 result->radioMessages_.try_emplace(pair.first, std::move(message));
             }
             return {};
@@ -159,8 +159,7 @@ RadioMessageDatabase::resolve_radio_message(Json const& config, String const& sh
         return select_payload(definition->get(), shipSpecies, playerSpecies);
     }
     RadioMessageDefinition definition;
-    auto parsed = parse_radio_message_(config, defaults_, {}, std::ref(definition));
-    if (!parsed)
+    if (auto parsed = parse_radio_message_(config, defaults_, {}, std::ref(definition)); !parsed)
         return std::unexpected(std::move(parsed.error()));
     return std::move(select_payload(definition, shipSpecies, playerSpecies));
 }
@@ -262,15 +261,16 @@ std::expected<void, StarException> RadioMessageDatabase::parse_radio_message_(
             auto nestedConfig = json_merge(*inherited, variant);
             if (overrides) {
                 RadioMessageDefinition nested;
-                auto parsed = parse_radio_message_(nestedConfig, inheritedDefaults_, messageId,
-                                                   std::ref(nested));
-                if (!parsed)
-                    return std::unexpected(std::move(parsed.error()));
+                if (auto parsed = parse_radio_message_(nestedConfig, inheritedDefaults_, messageId,
+                                                       std::ref(nested));
+                    !parsed)
+                    return parsed;
                 overrides->get().try_emplace(species, std::move(nested));
             } else {
-                auto parsed = parse_radio_message_(nestedConfig, inheritedDefaults_, messageId, {});
-                if (!parsed)
-                    return std::unexpected(std::move(parsed.error()));
+                if (auto parsed =
+                        parse_radio_message_(nestedConfig, inheritedDefaults_, messageId, {});
+                    !parsed)
+                    return parsed;
             }
         }
     }

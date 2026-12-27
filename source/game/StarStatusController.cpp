@@ -99,8 +99,7 @@ std::expected<void, StarException> StatusPropertyMap::net_store(DataStream& ds,
                                                                 NetCompatibilityRules rules) const {
     if (rules.version() > 1)
         return NetElementHashMap<String, Json>::net_store(ds, rules);
-    auto result = ds << base_map();
-    if (!result)
+    if (auto result = ds << base_map(); !result)
         return std::unexpected(std::move(result.error()));
     return {};
 }
@@ -123,8 +122,7 @@ StatusPropertyMap::write_net_delta(DataStream& ds, std::uint64_t fromVersion,
         return NetElementHashMap<String, Json>::write_net_delta(ds, fromVersion, rules);
     if (!should_write_delta(fromVersion, rules))
         return false;
-    auto result = net_store(ds, rules);
-    if (!result)
+    if (auto result = net_store(ds, rules); !result)
         return std::unexpected(std::move(result.error()));
     return true;
 }
@@ -181,14 +179,11 @@ std::expected<void, StarException> StatusController::configure_(Json const& conf
     auto animation = config.opt<String>("primaryAnimationConfig");
     if (!animation)
         return std::unexpected(std::move(animation.error()));
-    auto scriptsJson = config.get("primaryScriptSources", JsonArray());
-    if (!scriptsJson)
-        return std::unexpected(std::move(scriptsJson.error()));
-    auto scripts = scriptsJson->as<StringList>();
+    auto scripts = config.get("primaryScriptSources", JsonArray()).and_then(&Json::as<StringList>);
     if (!scripts)
         return std::unexpected(std::move(scripts.error()));
     if (auto result = primaryScript_.set_scripts(std::move(*scripts)); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     auto delta = config.get<std::uint64_t>("primaryScriptDelta", 1);
     if (!delta)
         return std::unexpected(std::move(delta.error()));
@@ -199,19 +194,14 @@ std::expected<void, StarException> StatusController::configure_(Json const& conf
     recentHitsGiven_.set_history_limit(*keepSteps);
     recentDamageGiven_.set_history_limit(*keepSteps);
     recentDamageTaken_.set_history_limit(*keepSteps);
-    if (auto result = netGroup_.add_net_element(*statCollection_); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = netGroup_.add_net_element(statusProperties_); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = netGroup_.add_net_element(parentDirectives_); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = netGroup_.add_net_element(uniqueEffectMetadata_); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = netGroup_.add_net_element(effectAnimators_); !result)
-        return std::unexpected(std::move(result.error()));
+    if (auto added =
+            netGroup_.add_net_elements({*statCollection_, statusProperties_, parentDirectives_,
+                                        uniqueEffectMetadata_, effectAnimators_});
+        !added)
+        return added;
     toolUsageSuppressed_.set_compatibility_version(12);
     if (auto result = netGroup_.add_net_element(toolUsageSuppressed_); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (*animation) {
         auto includeBack = config.get<bool>("primaryAnimationIncludeBack", false);
         if (!includeBack)
@@ -331,26 +321,26 @@ std::expected<void, StarException> StatusController::disk_load(Json const& store
     // The JSON structure is valid. Applying it can invoke Lua or otherwise fail;
     // application and script side effects are not rolled back.
     if (auto result = clear_all_persistent_effects(); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = clear_ephemeral_effects(); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     statusProperties_.reset(std::move(*properties));
     for (auto const& [name, effects] : persistentEffects) {
         if (auto result = add_persistent_effects(name.get(), effects); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     if (!ephemeralEffects->empty()) {
         EntityTraceScope loading("diskLoad", "ephemeralEffects");
         if (auto result = add_ephemeral_effects(*ephemeralEffects); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     for (auto const& [name, amount] : resourceValues) {
         if (auto result = set_resource(name.get(), amount); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     for (auto const& [name, locked] : resourceLocks) {
         if (auto result = set_resource_locked(name.get(), locked); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     return {};
 }
@@ -412,7 +402,7 @@ std::expected<bool, StarException> StatusController::consume_resource(String con
                                                                       float amount) {
     auto consumed = statCollection_->consume_resource(resourceName, amount);
     if (!consumed)
-        return std::unexpected(std::move(consumed.error()));
+        return consumed;
     if (*consumed) {
         auto notified = primaryScript_.invoke("notifyResourceConsumed", resourceName, amount);
         if (!notified && !notified.error().is<LuaScriptError>())
@@ -425,7 +415,7 @@ std::expected<bool, StarException>
 StatusController::over_consume_resource(String const& resourceName, float amount) {
     auto consumed = statCollection_->over_consume_resource(resourceName, amount);
     if (!consumed)
-        return std::unexpected(std::move(consumed.error()));
+        return consumed;
     if (*consumed) {
         auto notified = primaryScript_.invoke("notifyResourceConsumed", resourceName, amount);
         if (!notified && !notified.error().is<LuaScriptError>())
@@ -599,9 +589,10 @@ requires(std::same_as<EffectsType, StringList> ||
             [](String const&) { return true; });
         auto batches = root_.simulation_batches();
         if (category.modifierEffectsGroupId) {
-            auto result = statCollection_->set_stat_modifier_group(*category.modifierEffectsGroupId,
-                                                                    std::move(pending), batches);
-            if (!result)
+            if (auto result =
+                    statCollection_->set_stat_modifier_group(*category.modifierEffectsGroupId,
+                                                             std::move(pending), batches);
+                !result)
                 return result;
         } else {
             auto id = statCollection_->add_stat_modifier_group(std::move(pending), batches);
@@ -635,7 +626,7 @@ requires(std::same_as<EffectsType, StringList> ||
         if (auto set = statCollection_->set_stat_modifier_group(*category.modifierEffectsGroupId,
                                                                 category.statModifiers);
             !set)
-            return std::unexpected(std::move(set.error()));
+            return set;
     }
     return update_persistent_unique_effects_();
 }
@@ -648,7 +639,7 @@ StatusController::clear_persistent_effects(String const& statusEffectCategory) {
 std::expected<void, StarException> StatusController::clear_all_persistent_effects() {
     for (auto const& category : persistentEffects_.keys()) {
         if (auto result = clear_persistent_effects(category); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     return {};
 }
@@ -778,8 +769,8 @@ StatusController::add_ephemeral_effect(EphemeralStatusEffect const& effect,
         }
         return {};
     }
-    auto added = add_unique_effect_(effect.uniqueEffect, true, effect.duration, sourceEntityId);
-    if (!added)
+    if (auto added = add_unique_effect_(effect.uniqueEffect, true, effect.duration, sourceEntityId);
+        !added)
         return std::unexpected(std::move(added.error()));
     return {};
 }
@@ -789,7 +780,7 @@ StatusController::add_ephemeral_effects(List<EphemeralStatusEffect> const& effec
                                         std::optional<EntityId> sourceEntityId) {
     for (auto const& effect : effectList) {
         if (auto result = add_ephemeral_effect(effect, sourceEntityId); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     return {};
 }
@@ -809,7 +800,7 @@ std::expected<void, StarException> StatusController::clear_ephemeral_effects() {
     for (auto effects = effect_snapshot_(); auto const& instance : effects->members) {
         if (instance->active && instance->metadata->duration)
             if (auto result = remove_unique_effect_(instance); !result)
-                return std::unexpected(std::move(result.error()));
+                return result;
     }
     return {};
 }
@@ -960,8 +951,7 @@ StatusController::inflicted_hits_since(std::uint64_t since) const {
                                                       -> std::expected<Json, StarException> {
                                                       auto json = hit.second.to_json();
                                                       if (!json)
-                                                          return std::unexpected(
-                                                              std::move(json.error()));
+                                                          return json;
                                                       return json->set("targetEntityId", hit.first);
                                                   });
 }
@@ -977,7 +967,7 @@ StatusController::inflicted_damage_since(std::uint64_t since) const {
 std::expected<void, StarException>
 StatusController::init(Entity& parentEntity, ActorMovementController& movementController) {
     if (auto result = uninit(); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
 
     parentEntity_ = std::ref(parentEntity);
     movementController_ = std::ref(movementController);
@@ -988,14 +978,15 @@ StatusController::init(Entity& parentEntity, ActorMovementController& movementCo
         auto effects = effect_snapshot_();
         runEffectScripts_ = true;
         if (auto result = init_primary_script_(); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         for (auto const& instance : effects->members) {
             if (!instance->active || !instance->script)
                 continue;
-            auto result =
-                dispatch_effect_(*instance, [&] { return init_unique_effect_script_(*instance); });
-            if (!result)
-                return std::unexpected(std::move(result.error()));
+            if (auto result =
+                    dispatch_effect_(*instance,
+                                     [&] { return init_unique_effect_script_(*instance); });
+                !result)
+                return result;
         }
     }
 
@@ -1043,9 +1034,9 @@ std::expected<void, StarException> StatusController::net_load(DataStream& ds,
     if (!check_with_rules(rules))
         return {};
     if (auto result = clear_all_persistent_effects(); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = clear_ephemeral_effects(); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     parentDirectivesDirty_ = true;
     return netGroup_.net_load(ds, rules);
 }
@@ -1112,7 +1103,7 @@ std::expected<void, StarException> StatusController::tick_effects_(float dt) {
                 if (!effect)
                     return std::unexpected(std::move(effect.error()));
                 if (auto result = add_ephemeral_effect(*effect, {}); !result)
-                    return std::unexpected(std::move(result.error()));
+                    return result;
             }
         }
     }
@@ -1149,19 +1140,19 @@ std::expected<void, StarException> StatusController::tick_effects_(float dt) {
                 }
                 return {};
             };
-            auto visited = world->get().for_each_status_source(collisionBody.bounding_box(),
-                                                               std::ref(collect));
-            if (!visited)
-                return std::unexpected(std::move(visited.error()));
+            if (auto visited = world->get().for_each_status_source(collisionBody.bounding_box(),
+                                                                   std::ref(collect));
+                !visited)
+                return visited;
         }
         if (auto result = set_persistent_effects("entities", entityEffects); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         if (!statusImmune && appliesEnvironmentStatusEffects_) {
             auto values = world->get().environment_status_effects(parentEntity_->get().position());
             if (!values)
                 return std::unexpected(std::move(values.error()));
             if (auto applied = apply_persistent_effects_("environment", *values, true); !applied)
-                return std::unexpected(std::move(applied.error()));
+                return applied;
         } else if (auto cleared = clear_persistent_effects("environment"); !cleared) {
             return std::unexpected(std::move(cleared.error()));
         }
@@ -1171,7 +1162,7 @@ std::expected<void, StarException> StatusController::tick_effects_(float dt) {
                 return std::unexpected(std::move(values.error()));
             for (auto& name : *values) {
                 if (auto added = add_ephemeral_effect({std::move(name), {}}, {}); !added)
-                    return std::unexpected(std::move(added.error()));
+                    return added;
             }
         }
     }
@@ -1303,12 +1294,14 @@ const DirectivesGroup& StatusController::parent_directives() const {
 std::expected<NetworkedAnimator::LayeredDrawables, StarException>
 StatusController::layered_drawables(float interpolation) const {
     NetworkedAnimator::LayeredDrawables output;
-    auto visited = effectAnimators_.try_for_each_net_element([&](EffectAnimator const& animator) {
-        auto sample = animator.animator->sample(interpolation);
-        return sample.append_layered_drawables(output, movementController_->get().position(),
-                                               animator.includeBack);
-    });
-    if (!visited)
+    if (auto visited =
+            effectAnimators_.try_for_each_net_element([&](EffectAnimator const& animator) {
+                auto sample = animator.animator->sample(interpolation);
+                return sample.append_layered_drawables(output,
+                                                       movementController_->get().position(),
+                                                       animator.includeBack);
+            });
+        !visited)
         return std::unexpected(std::move(visited.error()));
     return output;
 }
@@ -1317,11 +1310,12 @@ std::expected<void, StarException>
 StatusController::append_light_sources(List<LightSource>& lights, float interpolation) const {
     auto firstLight = lights.size();
     auto rollback = make_scope_exit([&] { lights.resize(firstLight); });
-    auto visited = effectAnimators_.try_for_each_net_element([&](EffectAnimator const& animator) {
-        auto sample = animator.animator->sample(interpolation);
-        return sample.append_light_sources(lights, movementController_->get().position());
-    });
-    if (!visited)
+    if (auto visited =
+            effectAnimators_.try_for_each_net_element([&](EffectAnimator const& animator) {
+                auto sample = animator.animator->sample(interpolation);
+                return sample.append_light_sources(lights, movementController_->get().position());
+            });
+        !visited)
         return visited;
     rollback.release();
     return {};
@@ -1431,10 +1425,10 @@ StatusController::EffectAnimator::net_store(DataStream& ds, NetCompatibilityRule
     if (!check_with_rules(rules))
         return {};
     if (auto result = ds.write(animationConfig); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (rules.supports_effect_animator_back()) {
         if (auto result = ds.write(includeBack); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     return animator->net_store(ds, rules);
 }
@@ -1444,10 +1438,10 @@ StatusController::EffectAnimator::net_load(DataStream& ds, NetCompatibilityRules
     if (!check_with_rules(rules))
         return {};
     if (auto result = ds.read(animationConfig); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (rules.supports_effect_animator_back()) {
         if (auto result = ds.read(includeBack); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     } else {
         includeBack = false;
     }
@@ -1500,12 +1494,10 @@ StatusController::UniqueEffectMetadata::create(std::optional<UniqueStatusEffect>
                                                std::optional<float> duration,
                                                std::optional<EntityId> sourceId) {
     auto result = std::make_shared<UniqueEffectMetadata>();
-    if (auto registered = result->add_net_element(result->durationNetState); !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered = result->add_net_element(result->maxDuration); !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered = result->add_net_element(result->sourceEntityId); !registered)
-        return std::unexpected(std::move(registered.error()));
+    if (auto added = result->add_net_elements(
+            {result->durationNetState, result->maxDuration, result->sourceEntityId});
+        !added)
+        return std::unexpected(std::move(added.error()));
     result->name = std::move(name);
     result->duration = duration;
     result->maxDuration.set(duration.value_or(0.0f));
@@ -1546,7 +1538,7 @@ StarException StatusController::UniqueEffectMetadata::write_error(StarException 
 std::expected<void, StarException>
 StatusController::UniqueEffectMetadata::net_load(DataStream& ds, NetCompatibilityRules rules) {
     if (auto loaded = NetElementSyncGroup::net_load(ds, rules); !loaded)
-        return std::unexpected(std::move(loaded.error()));
+        return loaded;
     if (rules.supports_status_effect_names()) {
         auto loadedName = ds.read<std::optional<UniqueStatusEffect>>();
         if (!loadedName)
@@ -1586,8 +1578,8 @@ std::expected<void, StarException> StatusController::update_animators_(float dt)
         [&](EffectAnimator& animator) -> std::expected<void, StarException> {
             if (server)
                 return animator.animator->update(dt, std::nullopt);
-            auto updated = animator.animator->update(dt, std::ref(animator.dynamicTarget));
-            if (!updated)
+            if (auto updated = animator.animator->update(dt, std::ref(animator.dynamicTarget));
+                !updated)
                 return updated;
             animator.dynamicTarget.update_position(movementController_->get().position());
             return {};
@@ -1636,7 +1628,7 @@ std::expected<void, StarException> StatusController::update_persistent_unique_ef
         if (instance->active && !instance->metadata->duration &&
             !active.contains(instance->definition.name)) {
             if (auto result = remove_unique_effect_(instance); !result)
-                return std::unexpected(std::move(result.error()));
+                return result;
             if (revision != persistentRevision_)
                 return {};
         }
@@ -1843,12 +1835,12 @@ std::expected<void, StarException> StatusController::init_primary_script_() {
     if (!statusCallbacks)
         return std::unexpected(std::move(statusCallbacks.error()));
     if (auto result = primaryScript_.add_callbacks("status", std::move(*statusCallbacks)); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     auto entityCallbacks = lua_bindings::make_entity_callbacks(parentEntity_->get());
     if (!entityCallbacks)
         return std::unexpected(std::move(entityCallbacks.error()));
     if (auto result = primaryScript_.add_callbacks("entity", std::move(*entityCallbacks)); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (primaryAnimatorId_ != EffectAnimatorGroup::NULL_ELEMENT_ID) {
         auto animator = effectAnimators_.get_net_element(primaryAnimatorId_);
         if (!animator)
@@ -1857,11 +1849,11 @@ std::expected<void, StarException> StatusController::init_primary_script_() {
         if (!callbacks)
             return std::unexpected(std::move(callbacks.error()));
         if (auto result = primaryScript_.add_callbacks("animator", std::move(*callbacks)); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     if (auto result = primaryScript_.add_actor_movement_callbacks(movementController_->get());
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     auto world = parentEntity_->get().world();
     if (!world)
         return std::unexpected(std::move(world.error()));
@@ -1876,12 +1868,10 @@ std::expected<void, StarException> StatusController::uninit_primary_script_() {
     std::optional<StarException> error;
     if (!uninitialized && !uninitialized.error().is<LuaScriptError>())
         error = std::move(uninitialized.error());
-    if (auto result = primaryScript_.remove_callbacks("status"); !result && !error)
-        error = std::move(result.error());
-    if (auto result = primaryScript_.remove_callbacks("entity"); !result && !error)
-        error = std::move(result.error());
-    if (auto result = primaryScript_.remove_callbacks("animator"); !result && !error)
-        error = std::move(result.error());
+    for (std::string_view group : {"status", "entity", "animator"}) {
+        if (auto removed = primaryScript_.remove_callbacks(group); !removed && !error)
+            error = std::move(removed.error());
+    }
     if (auto result = primaryScript_.remove_actor_movement_callbacks(); !result && !error)
         error = std::move(result.error());
     if (error)
@@ -1896,12 +1886,12 @@ StatusController::init_unique_effect_script_(UniqueEffectInstance& uniqueEffect)
         return std::unexpected(std::move(effectCallbacks.error()));
     auto& script = *uniqueEffect.script;
     if (auto result = script.add_callbacks("effect", std::move(*effectCallbacks)); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     auto statusCallbacks = lua_bindings::make_status_controller_callbacks(*this);
     if (!statusCallbacks)
         return std::unexpected(std::move(statusCallbacks.error()));
     if (auto result = script.add_callbacks("status", std::move(*statusCallbacks)); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     auto configCallbacks =
         lua_bindings::make_config_callbacks([&uniqueEffect](String const& name, Json const& def) {
             return uniqueEffect.definition.effectConfig.query(name, def);
@@ -1909,22 +1899,22 @@ StatusController::init_unique_effect_script_(UniqueEffectInstance& uniqueEffect)
     if (!configCallbacks)
         return std::unexpected(std::move(configCallbacks.error()));
     if (auto result = script.add_callbacks("config", std::move(*configCallbacks)); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     auto entityCallbacks = lua_bindings::make_entity_callbacks(parentEntity_->get());
     if (!entityCallbacks)
         return std::unexpected(std::move(entityCallbacks.error()));
     if (auto result = script.add_callbacks("entity", std::move(*entityCallbacks)); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (uniqueEffect.animator) {
         auto callbacks =
             lua_bindings::make_networked_animator_callbacks(*uniqueEffect.animator->animator);
         if (!callbacks)
             return std::unexpected(std::move(callbacks.error()));
         if (auto result = script.add_callbacks("animator", std::move(*callbacks)); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     if (auto result = script.add_actor_movement_callbacks(movementController_->get()); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     auto world = parentEntity_->get().world();
     if (!world)
         return std::unexpected(std::move(world.error()));
@@ -1945,16 +1935,10 @@ StatusController::uninit_unique_effect_script_(UniqueEffectInstance& uniqueEffec
     std::optional<StarException> error;
     if (!uninitialized && !uninitialized.error().is<LuaScriptError>())
         error = std::move(uninitialized.error());
-    if (auto result = script.remove_callbacks("effect"); !result && !error)
-        error = std::move(result.error());
-    if (auto result = script.remove_callbacks("status"); !result && !error)
-        error = std::move(result.error());
-    if (auto result = script.remove_callbacks("config"); !result && !error)
-        error = std::move(result.error());
-    if (auto result = script.remove_callbacks("entity"); !result && !error)
-        error = std::move(result.error());
-    if (auto result = script.remove_callbacks("animator"); !result && !error)
-        error = std::move(result.error());
+    for (std::string_view group : {"effect", "status", "config", "entity", "animator"}) {
+        if (auto removed = script.remove_callbacks(group); !removed && !error)
+            error = std::move(removed.error());
+    }
     if (auto result = script.remove_actor_movement_callbacks(); !result && !error)
         error = std::move(result.error());
     for (auto group : uniqueEffect.modifierGroups)
@@ -2072,7 +2056,7 @@ StatusController::make_unique_effect_callbacks_(UniqueEffectInstance& uniqueEffe
                                                 controller.statCollection_->add_stat_modifier_group(
                                                     modifiers, controller.root_.simulation_batches());
                                             if (!id)
-                                                return std::unexpected(std::move(id.error()));
+                                                return id;
                                             uniqueEffect.modifierGroups.add(*id);
                                             return *id;
                                         });

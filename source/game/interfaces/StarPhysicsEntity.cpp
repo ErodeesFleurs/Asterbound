@@ -73,10 +73,10 @@ bool PhysicsMovingCollision::operator==(PhysicsMovingCollision const& rhs) const
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator>>(DataStream& ds, PhysicsMovingCollision& pmc) {
     PhysicsMovingCollision decoded;
-    auto read = ds >> decoded.position >> decoded.collision >> decoded.collisionKind >>
-                decoded.categoryFilter;
-    if (!read)
-        return std::unexpected(std::move(read.error()));
+    if (auto read = ds >> decoded.position >> decoded.collision >> decoded.collisionKind >>
+                    decoded.categoryFilter;
+        !read)
+        return read;
     pmc = std::move(decoded);
     return std::ref(ds);
 }
@@ -103,11 +103,9 @@ MovingCollisionId::operator bool() const {
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator>>(DataStream& ds, MovingCollisionId& mci) {
     MovingCollisionId decoded;
-    auto id = ds.read(decoded.physicsEntityId);
-    if (!id)
+    if (auto id = ds.read(decoded.physicsEntityId); !id)
         return std::unexpected(std::move(id.error()));
-    auto index = ds.read_vlq_s(decoded.collisionIndex);
-    if (!index)
+    if (auto index = ds.read_vlq_s(decoded.collisionIndex); !index)
         return std::unexpected(std::move(index.error()));
     mci = decoded;
     return std::ref(ds);
@@ -115,11 +113,9 @@ operator>>(DataStream& ds, MovingCollisionId& mci) {
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator<<(DataStream& ds, MovingCollisionId const& mci) {
-    auto id = ds.write(mci.physicsEntityId);
-    if (!id)
+    if (auto id = ds.write(mci.physicsEntityId); !id)
         return std::unexpected(std::move(id.error()));
-    auto index = ds.write_vlq_s(mci.collisionIndex);
-    if (!index)
+    if (auto index = ds.write_vlq_s(mci.collisionIndex); !index)
         return std::unexpected(std::move(index.error()));
     return std::ref(ds);
 }

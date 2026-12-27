@@ -399,6 +399,13 @@ public:
     // "/path/to/json:key1.key2.key3[4]".
     [[nodiscard]] std::expected<Json, StarException> json(String const& path) const;
 
+    // Like json(path) followed by Json::as<T>(): return an owning value without
+    // adding the provider or error context of read_json.
+    template <json_decodable T>
+    [[nodiscard]] std::expected<T, StarException> json_as(String const& path) const {
+        return json(path).and_then(&Json::as<T>);
+    }
+
     // Decode while the document and its provider generation are still together.
     // A nested asset failure keeps its own source rather than the caller's path.
     template <typename Decoder>

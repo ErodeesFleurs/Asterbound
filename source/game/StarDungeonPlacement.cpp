@@ -21,7 +21,7 @@ std::expected<bool, StarException> DungeonPlacementMap::occupied(Vec2I position,
     if (!(mask.known & bit)) {
         auto result = world_.tile_is_occupied(position, layer);
         if (!result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         if (*result)
             mask.value |= bit;
         mask.known |= bit;
@@ -55,7 +55,7 @@ std::expected<bool, StarException> DungeonPlacementMap::check_liquid(Vec2I posit
     if (!(mask.known & bit)) {
         auto result = dungeon_ocean_at(*world_.worldState_.worldTemplate, position);
         if (!result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         if (*result)
             mask.value |= bit;
         mask.known |= bit;

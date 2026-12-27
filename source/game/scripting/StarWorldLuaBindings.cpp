@@ -823,7 +823,7 @@ std::expected<Result, StarException> EntityQuery::run(World& world, LuaEngine& e
         if (selector) {
             auto selectedResult = selector(entity);
             if (!selectedResult)
-                return std::unexpected(std::move(selectedResult.error()));
+                return selectedResult;
             auto selected = std::move(*selectedResult);
             if (!selected)
                 return false;
@@ -1023,9 +1023,9 @@ std::expected<Result, StarException> EntityQuery::run(World& world, LuaEngine& e
     // query's collector instead of heap-copying its captures into EntityCallback.
     auto visitor = std::ref(collect);
     if (globalQuery) {
-        auto result = actorView ? world.for_each_actor({}, visitor, actorFilter)
-                                : world.for_all_entities(visitor);
-        if (!result)
+        if (auto result = actorView ? world.for_each_actor({}, visitor, actorFilter)
+                                    : world.for_all_entities(visitor);
+            !result)
             return std::unexpected(std::move(result.error()));
     } else {
         auto region = [&](RectF const& bounds) {
@@ -1588,9 +1588,8 @@ make_world_callbacks(World& world, LuaCallbacks callbacks,
                                                 if (!blockResult)
                                                     return std::unexpected(
                                                         std::move(blockResult.error()));
-                                                auto block = std::move(*blockResult);
-                                                auto biomeResult =
-                                                    worldTemplate->biome(block.blockBiomeIndex);
+                                                auto biomeResult = worldTemplate->biome(
+                                                    blockResult->blockBiomeIndex);
                                                 if (!biomeResult)
                                                     return std::unexpected(
                                                         std::move(biomeResult.error()));
@@ -1639,9 +1638,8 @@ make_world_callbacks(World& world, LuaCallbacks callbacks,
                                                 if (!blockResult)
                                                     return std::unexpected(
                                                         std::move(blockResult.error()));
-                                                auto block = std::move(*blockResult);
-                                                auto biomeResult =
-                                                    worldTemplate->biome(block.blockBiomeIndex);
+                                                auto biomeResult = worldTemplate->biome(
+                                                    blockResult->blockBiomeIndex);
                                                 if (!biomeResult)
                                                     return std::unexpected(
                                                         std::move(biomeResult.error()));
@@ -1670,8 +1668,7 @@ make_world_callbacks(World& world, LuaCallbacks callbacks,
                                             if (!blockResult)
                                                 return std::unexpected(
                                                     std::move(blockResult.error()));
-                                            auto block = std::move(*blockResult);
-                                            return block.to_json();
+                                            return blockResult->to_json();
                                         });
         !result)
         return std::unexpected(std::move(result.error()));
@@ -1745,14 +1742,16 @@ make_world_callbacks(World& world, LuaCallbacks callbacks,
                                        [clientWorld]()
                                            -> std::expected<List<EntityId>, StarException> {
                                            List<EntityId> playerIds;
-                                           auto queried = clientWorld->get().for_all_entities(
-                                               [&](std::shared_ptr<Entity> const& entity)
-                                                   -> std::expected<void, StarException> {
-                                                   if (entity->entity_type() == EntityType::Player)
-                                                       playerIds.emplace_back(entity->entity_id());
-                                                   return {};
-                                               });
-                                           if (!queried)
+                                           if (auto queried = clientWorld->get().for_all_entities(
+                                                   [&](std::shared_ptr<Entity> const& entity)
+                                                       -> std::expected<void, StarException> {
+                                                       if (entity->entity_type() ==
+                                                           EntityType::Player)
+                                                           playerIds.emplace_back(
+                                                               entity->entity_id());
+                                                       return {};
+                                                   });
+                                               !queried)
                                                return std::unexpected(std::move(queried.error()));
                                            return playerIds;
                                        });
@@ -1920,7 +1919,7 @@ make_world_callbacks(World& world, LuaCallbacks callbacks,
                                      auto table =
                                          engine.create_table(static_cast<int>(flags->size()), 0);
                                      if (!table)
-                                         return std::unexpected(std::move(table.error()));
+                                         return table;
                                      for (std::size_t i = 0; i < flags->size(); ++i)
                                          if (auto set = table->set(static_cast<int>(i + 1),
                                                                    (*flags)[i] != 0);
@@ -2356,9 +2355,8 @@ make_world_callbacks(World& world, LuaCallbacks callbacks,
                                                 if (!newTemplateResult)
                                                     return std::unexpected(
                                                         std::move(newTemplateResult.error()));
-                                                auto newTemplate = std::move(*newTemplateResult);
                                                 return serverWorld->get().set_template(
-                                                    std::move(newTemplate));
+                                                    std::move(*newTemplateResult));
                                             });
             !result)
             return std::unexpected(std::move(result.error()));
@@ -2371,7 +2369,7 @@ make_world_callbacks(World& world, LuaCallbacks callbacks,
                                                                               World& world) {
     auto baseCallbacks = make_world_thread_callbacks(debug, world);
     if (!baseCallbacks)
-        return std::unexpected(std::move(baseCallbacks.error()));
+        return baseCallbacks;
     return make_world_callbacks(world, std::move(*baseCallbacks), std::nullopt);
 }
 
@@ -2385,7 +2383,7 @@ std::expected<void, StarException> add_world_debug_callbacks(SpatialLogger& debu
                                                                                         color);
                                           });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback_with_signature<
                 void, Vec2F, Vec2F, Color>("debugLine",
@@ -2396,7 +2394,7 @@ std::expected<void, StarException> add_world_debug_callbacks(SpatialLogger& debu
                                                                                         color);
                                            });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       void, PolyF, Color>("debugPoly",
                                           [&debug](PolyF const& poly, Color const& color) {
@@ -2404,19 +2402,13 @@ std::expected<void, StarException> add_world_debug_callbacks(SpatialLogger& debu
                                                                                        color);
                                           });
         !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = callbacks.register_callback_with_signature<
-                      void, LuaEngine&,
-                      LuaVariadic<LuaValue>>("debugText",
-                                             [&debug](LuaEngine& engine,
-                                                      LuaVariadic<LuaValue> const& args) {
-                                                 return world_debug_callbacks::debug_text(debug,
-                                                                                          engine,
-                                                                                          args);
-                                             });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    return {};
+        return result;
+    return callbacks.register_callback_with_signature<
+        void, LuaEngine&,
+        LuaVariadic<LuaValue>>("debugText",
+                               [&debug](LuaEngine& engine, LuaVariadic<LuaValue> const& args) {
+                                   return world_debug_callbacks::debug_text(debug, engine, args);
+                               });
 }
 
 std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& callbacks,
@@ -2435,7 +2427,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
         view.set("position", json_from_vec2f(entity.position()));
         auto team = entity.get_team().to_json();
         if (!team)
-            return std::unexpected(std::move(team.error()));
+            return team;
         view.set("team", std::move(*team));
         if (details) {
             auto maximum = entity.max_health();
@@ -2459,7 +2451,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                             return Json();
                                         });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks
                 .register_callback("damageBarEntities",
@@ -2495,14 +2487,14 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                if (auto added = append(entity); !added)
                                                    return std::unexpected(std::move(added.error()));
                                        } else {
-                                           auto collected = world.for_all_entities(append);
-                                           if (!collected)
+                                           if (auto collected = world.for_all_entities(append);
+                                               !collected)
                                                return std::unexpected(std::move(collected.error()));
                                        }
                                        return views;
                                    });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
 
     // A one-entry cache bounds memory independently of the number of queried
     // entities. Animation still comes from the real portrait provider each
@@ -2565,7 +2557,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                        return std::move(*view);
                                    });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
 
     if (auto result = callbacks.register_callback_with_signature<
                       LuaTable, LuaEngine&, Vec2F, LuaValue,
@@ -2578,7 +2570,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                     std::move(options));
                                                });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback_with_signature<
                 std::size_t, LuaEngine&, Vec2F, LuaValue,
@@ -2593,7 +2585,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                                           options));
                                          });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     // Bypass the temporary options and arguments tables, not the selector:
     // notify may mutate this very table, re-enter the query or move a later hit.
     if (auto result =
@@ -2612,7 +2604,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                               return query.run<Entity, std::size_t>(world, engine, {}, {});
                           });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       LuaTable, LuaEngine&, Vec2F, LuaValue,
                       std::optional<LuaTable>>("monsterQuery",
@@ -2624,7 +2616,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                      std::move(options));
                                                });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback_with_signature<
                 LuaTable, LuaEngine&, Vec2F, LuaValue,
@@ -2639,7 +2631,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                                           options));
                                          });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       LuaTable, LuaEngine&, Vec2F, LuaValue,
                       std::optional<LuaTable>>("objectQuery",
@@ -2651,7 +2643,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                     std::move(options));
                                                });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       LuaTable, LuaEngine&, Vec2F, LuaValue,
                       std::optional<LuaTable>>("itemDropQuery",
@@ -2663,7 +2655,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                        bound, std::move(options));
                                                });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       LuaTable, LuaEngine&, Vec2F, LuaValue,
                       std::optional<LuaTable>>("playerQuery",
@@ -2675,7 +2667,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                     std::move(options));
                                                });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       LuaTable, LuaEngine&, Vec2F, LuaValue,
                       std::optional<LuaTable>>("loungeableQuery",
@@ -2687,7 +2679,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                         bound, std::move(options));
                                                });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       LuaTable, LuaEngine&, Vec2F, Vec2F,
                       std::optional<LuaTable>>("entityLineQuery",
@@ -2699,7 +2691,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                          std::move(options));
                                                });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       LuaTable, LuaEngine&, Vec2F, Vec2F,
                       std::optional<LuaTable>>("objectLineQuery",
@@ -2711,7 +2703,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                          std::move(options));
                                                });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       LuaTable, LuaEngine&, Vec2F, Vec2F,
                       std::optional<LuaTable>>("npcLineQuery",
@@ -2723,7 +2715,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                       std::move(options));
                                                });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks
                 .register_callback("objectAt",
@@ -2745,7 +2737,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                        return {};
                                    });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
 
     if (auto result =
             callbacks.register_callback_with_signature<
@@ -2759,7 +2751,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                               }
                           });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
 
     if (auto result =
             callbacks.register_callback("entities",
@@ -2769,7 +2761,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                              {});
                                         });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
 
     if (auto result = callbacks.register_callback_with_signature<
                       bool, int>("entityExists",
@@ -2777,7 +2769,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                      return world_entity_callbacks::entity_exists(world, entity);
                                  });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       std::optional<Json>,
                       EntityId>("entitySnapshot",
@@ -2785,7 +2777,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                     return world_entity_callbacks::entity_snapshot(world, entity);
                                 });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       bool, int, int>("entityCanDamage",
                                       [&world](int source, int target) {
@@ -2794,7 +2786,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                                            target);
                                       });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       Json, EntityId>("entityDamageTeam",
                                       [&world](EntityId entity) {
@@ -2802,7 +2794,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                                             entity);
                                       });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       bool, EntityId>("entityAggressive",
                                       [&world](EntityId entity) {
@@ -2810,7 +2802,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                                            entity);
                                       });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       std::optional<LuaString>, LuaEngine&,
                       int>("entityType",
@@ -2818,7 +2810,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                return world_entity_callbacks::entity_type(world, engine, entity);
                            });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks
                 .register_callback("entityPositions",
@@ -2834,7 +2826,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                      });
                                    });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       std::optional<Vec2F>,
                       int>("entityPosition",
@@ -2842,7 +2834,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                return world_entity_callbacks::entity_position(world, entity);
                            });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       std::optional<Vec2F>,
                       int>("entityVelocity",
@@ -2850,7 +2842,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                return world_entity_callbacks::entity_velocity(world, entity);
                            });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       std::optional<RectF>,
                       int>("entityMetaBoundBox",
@@ -2858,7 +2850,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                return world_entity_callbacks::entity_meta_bound_box(world, entity);
                            });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       std::optional<std::uint64_t>, EntityId,
                       String>("entityCurrency",
@@ -2867,7 +2859,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                                  currency);
                               });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       std::optional<std::uint64_t>, EntityId, Json,
                       std::optional<bool>>("entityHasCountOfItem",
@@ -2879,7 +2871,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                             exactMatch);
                                            });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       std::optional<Vec2F>,
                       EntityId>("entityHealth",
@@ -2887,7 +2879,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                     return world_entity_callbacks::entity_health(world, entity);
                                 });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       std::optional<String>,
                       EntityId>("entitySpecies",
@@ -2895,7 +2887,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                     return world_entity_callbacks::entity_species(world, entity);
                                 });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       std::optional<String>,
                       EntityId>("entityGender",
@@ -2903,7 +2895,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                     return world_entity_callbacks::entity_gender(world, entity);
                                 });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       std::optional<String>,
                       EntityId>("entityName",
@@ -2911,7 +2903,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                     return world_entity_callbacks::entity_name(world, entity);
                                 });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       std::optional<Json>,
                       EntityId>("entityNametag",
@@ -2919,7 +2911,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                     return world_entity_callbacks::entity_nametag(world, entity);
                                 });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       std::optional<String>, EntityId,
                       std::optional<String>>("entityDescription",
@@ -2929,7 +2921,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                      entity_description(world, entity, species);
                                              });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       std::optional<List<Drawable>>, EntityId,
                       String>("entityPortrait",
@@ -2938,7 +2930,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                                  mode);
                               });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       std::optional<String>, EntityId,
                       String>("entityHandItem",
@@ -2947,7 +2939,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                                   hand);
                               });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       Json, EntityId,
                       String>("entityHandItemDescriptor",
@@ -2957,7 +2949,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                                              hand);
                               });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       std::optional<String>,
                       EntityId>("entityUniqueId",
@@ -2965,7 +2957,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                     return world_entity_callbacks::entity_unique_id(world, entity);
                                 });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback_with_signature<
                 Json, EntityId, String,
@@ -2978,7 +2970,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                                              def);
                                      });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       Json, EntityId, String,
                       std::optional<Json>>("getNpcScriptParameter",
@@ -2989,7 +2981,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                             def);
                                            });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback_with_signature<
                 List<Vec2I>, EntityId>("objectSpaces",
@@ -2998,7 +2990,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                                         entity);
                                        });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       std::optional<int>,
                       EntityId>("farmableStage",
@@ -3006,7 +2998,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                     return world_entity_callbacks::farmable_stage(world, entity);
                                 });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       std::optional<int>,
                       EntityId>("containerSize",
@@ -3014,7 +3006,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                     return world_entity_callbacks::container_size(world, entity);
                                 });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       bool, EntityId>("containerClose",
                                       [&world](EntityId entity) {
@@ -3022,7 +3014,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                                          entity);
                                       });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       bool, EntityId>("containerOpen",
                                       [&world](EntityId entity) {
@@ -3030,7 +3022,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                                         entity);
                                       });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       Json, EntityId>("containerItems",
                                       [&world](EntityId entity) {
@@ -3038,7 +3030,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                                          entity);
                                       });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       Json, EntityId,
                       std::size_t>("containerItemAt",
@@ -3048,7 +3040,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                                         offset);
                                    });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       std::optional<bool>, EntityId,
                       Json>("containerConsume",
@@ -3057,7 +3049,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                                  items);
                             });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       std::optional<bool>, EntityId, std::size_t,
                       int>("containerConsumeAt",
@@ -3066,7 +3058,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                                    offset, count);
                            });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       std::optional<std::size_t>, EntityId,
                       Json>("containerAvailable",
@@ -3075,7 +3067,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                                    items);
                             });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       Json, EntityId>("containerTakeAll",
                                       [&world](EntityId entity) {
@@ -3083,7 +3075,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                                             entity);
                                       });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       Json, EntityId,
                       std::size_t>("containerTakeAt",
@@ -3093,7 +3085,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                                         offset);
                                    });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback_with_signature<
                 Json, EntityId, std::size_t,
@@ -3103,7 +3095,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                                     offset, count);
                      });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       std::optional<std::size_t>, EntityId,
                       Json>("containerItemsCanFit",
@@ -3113,7 +3105,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                                        items);
                             });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       Json, EntityId,
                       Json>("containerItemsFitWhere",
@@ -3123,7 +3115,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                                          items);
                             });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback_with_signature<
                 Json, EntityId, Json>("containerAddItems",
@@ -3133,7 +3125,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                                              items);
                                       });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       Json, EntityId,
                       Json>("containerStackItems",
@@ -3142,7 +3134,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                                      items);
                             });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback_with_signature<
                 Json, EntityId, Json,
@@ -3154,7 +3146,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                                        offset);
                              });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback_with_signature<
                 Json, EntityId, Json,
@@ -3164,7 +3156,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                                      items, offset);
                              });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback_with_signature<
                 Json, EntityId, Json, std::size_t>("containerSwapItemsNoCombine",
@@ -3177,7 +3169,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                                            offset);
                                                    });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback_with_signature<
                 Json, EntityId, Json,
@@ -3187,7 +3179,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                                      items, offset);
                              });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       std::optional<LuaValue>, EntityId, String,
                       LuaVariadic<LuaValue>>("callScriptedEntity",
@@ -3198,7 +3190,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                           args);
                                              });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       RpcPromise<Vec2F>,
                       String>("findUniqueEntity",
@@ -3207,7 +3199,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                                     uniqueId);
                               });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       RpcPromise<Json>, LuaEngine&, LuaValue, String,
                       LuaVariadic<Json>>("sendEntityMessage",
@@ -3219,7 +3211,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                      std::move(args));
                                          });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       std::optional<List<EntityId>>, EntityId,
                       std::optional<std::size_t>>("loungingEntities",
@@ -3229,7 +3221,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                           lounging_entities(world, entity, anchor);
                                                   });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       std::optional<bool>, EntityId,
                       std::optional<std::size_t>>("loungeableOccupied",
@@ -3240,7 +3232,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                               anchor);
                                                   });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       std::optional<std::size_t>,
                       EntityId>("loungeableAnchorCount",
@@ -3249,7 +3241,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                                            entity);
                                 });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback_with_signature<
                 bool, EntityId,
@@ -3260,7 +3252,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                                                                    aggressive);
                                      });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       std::optional<String>,
                       EntityId>("monsterType",
@@ -3268,7 +3260,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                     return world_entity_callbacks::monster_type(world, entity);
                                 });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       std::optional<String>,
                       EntityId>("npcType",
@@ -3276,7 +3268,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                     return world_entity_callbacks::npc_type(world, entity);
                                 });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       std::optional<String>,
                       EntityId>("stagehandType",
@@ -3284,7 +3276,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                     return world_entity_callbacks::stagehand_type(world, entity);
                                 });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback_with_signature<
                 bool, EntityId,
@@ -3293,7 +3285,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                         return world_entity_callbacks::is_npc(world, entity, team);
                                     });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback("isEntityInteractive",
                                         [&world](EntityId entityId) -> std::optional<bool> {
@@ -3303,7 +3295,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                             return {};
                                         });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback("entityAimPosition",
                                         [&world](EntityId entityId)
@@ -3318,7 +3310,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                             return {};
                                         });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback("entityMouthPosition",
                                         [&world](EntityId entityId)
@@ -3334,7 +3326,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                             return {};
                                         });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback("entityTypeName",
                                         [&world](EntityId entityId)
@@ -3355,17 +3347,12 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                                             return {};
                                         });
         !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback("itemDropItem",
-                                        [&world](EntityId const& entityId) -> Json {
-                                            if (auto itemDrop = world.get<ItemDrop>(entityId))
-                                                return itemDrop->item()->descriptor().to_json();
-                                            return {};
-                                        });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    return {};
+        return result;
+    return callbacks.register_callback("itemDropItem", [&world](EntityId const& entityId) -> Json {
+        if (auto itemDrop = world.get<ItemDrop>(entityId))
+            return itemDrop->item()->descriptor().to_json();
+        return {};
+    });
 }
 
 std::expected<void, StarException> add_world_environment_callbacks(LuaCallbacks& callbacks,
@@ -3377,7 +3364,7 @@ std::expected<void, StarException> add_world_environment_callbacks(LuaCallbacks&
                                                                                         position);
                                     });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       float, Vec2F>("windLevel",
                                     [&world](Vec2F const& position) {
@@ -3385,7 +3372,7 @@ std::expected<void, StarException> add_world_environment_callbacks(LuaCallbacks&
                                                                                        position);
                                     });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       bool, Vec2F>("breathable",
                                    [&world](Vec2F const& position) {
@@ -3393,7 +3380,7 @@ std::expected<void, StarException> add_world_environment_callbacks(LuaCallbacks&
                                                                                       position);
                                    });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       bool, Vec2F>("underground",
                                    [&world](Vec2F const& position) {
@@ -3401,7 +3388,7 @@ std::expected<void, StarException> add_world_environment_callbacks(LuaCallbacks&
                                                                                        position);
                                    });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback_with_signature<
                 LuaValue, LuaEngine&, Vec2F,
@@ -3411,7 +3398,7 @@ std::expected<void, StarException> add_world_environment_callbacks(LuaCallbacks&
                                                                          layer);
                         });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback_with_signature<
                 LuaValue, LuaEngine&, Vec2F,
@@ -3420,7 +3407,7 @@ std::expected<void, StarException> add_world_environment_callbacks(LuaCallbacks&
                             return world_environment_callbacks::mod(world, engine, position, layer);
                         });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       float, Vec2F,
                       String>("materialHueShift",
@@ -3430,7 +3417,7 @@ std::expected<void, StarException> add_world_environment_callbacks(LuaCallbacks&
                                                                                          layer);
                               });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       float, Vec2F,
                       String>("modHueShift",
@@ -3439,7 +3426,7 @@ std::expected<void, StarException> add_world_environment_callbacks(LuaCallbacks&
                                                                                     layer);
                               });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       MaterialColorVariant, Vec2F,
                       String>("materialColor",
@@ -3449,7 +3436,7 @@ std::expected<void, StarException> add_world_environment_callbacks(LuaCallbacks&
                                                                                      layer);
                               });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback_with_signature<
                 void, Vec2F, String, MaterialColorVariant>("setMaterialColor",
@@ -3462,7 +3449,7 @@ std::expected<void, StarException> add_world_environment_callbacks(LuaCallbacks&
                                                                                       layer, color);
                                                            });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
 
     if (auto result =
             callbacks
@@ -3481,11 +3468,10 @@ std::expected<void, StarException> add_world_environment_callbacks(LuaCallbacks&
                                            worldTemplate->block_info(position[0], position[1]);
                                        if (!blockResult)
                                            return std::unexpected(std::move(blockResult.error()));
-                                       auto block = std::move(*blockResult);
-                                       return block.oceanLiquidLevel;
+                                       return blockResult->oceanLiquidLevel;
                                    });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
 
     if (auto result =
             callbacks.register_callback("environmentStatusEffects",
@@ -3493,25 +3479,25 @@ std::expected<void, StarException> add_world_environment_callbacks(LuaCallbacks&
                                             return world.environment_status_effects(position);
                                         });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback("weatherStatusEffects",
                                                   [&world](Vec2F const& position) {
                                                       return world.weather_status_effects(position);
                                                   });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback("exposedToWeather",
                                                   [&world](Vec2F const& position) {
                                                       return world.exposed_to_weather(position);
                                                   });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback("activeWeather",
                                                   [&world](Vec2F const& position) {
                                                       return world.active_weather(position);
                                                   });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
 
     if (auto result =
             callbacks.register_callback_with_signature<
@@ -3529,7 +3515,7 @@ std::expected<void, StarException> add_world_environment_callbacks(LuaCallbacks&
                                                               damage, harvestLevel, sourceEntity);
                                          });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       bool, Vec2F, float, String, Vec2F, String, float, std::optional<unsigned>,
                       std::optional<EntityId>>("damageTileArea",
@@ -3544,7 +3530,7 @@ std::expected<void, StarException> add_world_environment_callbacks(LuaCallbacks&
                                                                         harvestLevel, sourceEntity);
                                                });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback_with_signature<
                 bool, Vec2I, String, String, std::optional<int>,
@@ -3556,7 +3542,7 @@ std::expected<void, StarException> add_world_environment_callbacks(LuaCallbacks&
                                                                              allowOverlap);
                       });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback_with_signature<
                 bool, List<Vec2I>, String, String, std::optional<int>,
@@ -3571,7 +3557,7 @@ std::expected<void, StarException> add_world_environment_callbacks(LuaCallbacks&
                                                                                 hue, enableDrops);
                       });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback_with_signature<
                 bool, Vec2F, float, String, String, std::optional<int>,
@@ -3585,7 +3571,7 @@ std::expected<void, StarException> add_world_environment_callbacks(LuaCallbacks&
                                                                                     enableDrops);
                       });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       bool, Vec2I, String, String, std::optional<int>,
                       bool>("placeMod",
@@ -3596,7 +3582,7 @@ std::expected<void, StarException> add_world_environment_callbacks(LuaCallbacks&
                                                                               allowOverlap);
                             });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
 
     if (auto result =
             callbacks.register_callback("radialTileQuery",
@@ -3619,7 +3605,7 @@ std::expected<void, StarException> add_world_environment_callbacks(LuaCallbacks&
                                             return tiles;
                                         });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
 
     if (auto result = callbacks.register_callback_with_signature<
                       List<std::pair<Vec2I, LiquidLevel>>, Vec2F,
@@ -3629,7 +3615,7 @@ std::expected<void, StarException> add_world_environment_callbacks(LuaCallbacks&
                                                                                        end);
                              });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       bool, Vec2I, std::optional<bool>,
                       std::optional<bool>>("tileIsOccupied",
@@ -3641,36 +3627,36 @@ std::expected<void, StarException> add_world_environment_callbacks(LuaCallbacks&
                                                                     background);
                                            });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback_with_signature<float>("threatLevel",
                                                               [&world]() -> decltype(auto) {
                                                                   return world.threat_level();
                                                               });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback_with_signature<
                 double>("time", [&world]() { return world_environment_callbacks::time(world); });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback_with_signature<
                 std::uint64_t>("day",
                                [&world]() { return world_environment_callbacks::day(world); });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback_with_signature<
                 double>("timeOfDay",
                         [&world]() { return world_environment_callbacks::time_of_day(world); });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       float>("dayLength",
                              [&world]() { return world_environment_callbacks::day_length(world); });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       std::optional<LiquidLevel>,
                       std::variant<RectF, Vec2I>>("liquidAt",
@@ -3679,7 +3665,7 @@ std::expected<void, StarException> add_world_environment_callbacks(LuaCallbacks&
                                                           liquid_at(world, std::move(bound));
                                                   });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback("gravitySamples",
                                         [&world](LuaTable const& positions) {
@@ -3689,7 +3675,7 @@ std::expected<void, StarException> add_world_environment_callbacks(LuaCallbacks&
                                                 });
                                         });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       float, Vec2F>("gravity",
                                     [&world](Vec2F const& position) {
@@ -3697,7 +3683,7 @@ std::expected<void, StarException> add_world_environment_callbacks(LuaCallbacks&
                                                                                     position);
                                     });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       bool, Vec2F, LiquidId,
                       float>("spawnLiquid",
@@ -3706,7 +3692,7 @@ std::expected<void, StarException> add_world_environment_callbacks(LuaCallbacks&
                                                                                   liquid, amount);
                              });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       std::optional<LiquidLevel>,
                       Vec2F>("destroyLiquid",
@@ -3715,17 +3701,11 @@ std::expected<void, StarException> add_world_environment_callbacks(LuaCallbacks&
                                                                                     position);
                              });
         !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                bool, Vec2F>("isTileProtected",
-                             [&world](Vec2F const& position) {
-                                 return world_environment_callbacks::is_tile_protected(world,
-                                                                                       position);
-                             });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    return {};
+        return result;
+    return callbacks.register_callback_with_signature<
+        bool, Vec2F>("isTileProtected", [&world](Vec2F const& position) {
+        return world_environment_callbacks::is_tile_protected(world, position);
+    });
 }
 
 std::expected<void, StarException> add_world_geometry_callbacks(LuaCallbacks& callbacks,
@@ -3735,7 +3715,7 @@ std::expected<void, StarException> add_world_geometry_callbacks(LuaCallbacks& ca
             callbacks.register_callback("size",
                                         [&world]() -> Vec2U { return world.geometry().size(); });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       float, Vec2F,
                       std::optional<Vec2F>>("magnitude",
@@ -3745,7 +3725,7 @@ std::expected<void, StarException> add_world_geometry_callbacks(LuaCallbacks& ca
                                                                                            other);
                                             });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       Vec2F, Vec2F, Vec2F>("distance",
                                            [&world](Vec2F const& start, Vec2F const& end) {
@@ -3754,7 +3734,7 @@ std::expected<void, StarException> add_world_geometry_callbacks(LuaCallbacks& ca
                                                                                          end);
                                            });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback_with_signature<
                 bool, PolyF, Vec2F>("polyContains",
@@ -3763,7 +3743,7 @@ std::expected<void, StarException> add_world_geometry_callbacks(LuaCallbacks& ca
                                                                                        position);
                                     });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       LuaValue, LuaEngine&,
                       LuaValue>("xwrap",
@@ -3771,22 +3751,16 @@ std::expected<void, StarException> add_world_geometry_callbacks(LuaCallbacks& ca
                                     return world_geometry_callbacks::xwrap(world, engine, position);
                                 });
         !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                LuaValue, LuaEngine&, std::variant<Vec2F, float>,
-                std::variant<Vec2F, float>>("nearestTo",
-                                            [&world](LuaEngine& engine,
-                                                     std::variant<Vec2F, float> const& source,
-                                                     std::variant<Vec2F, float> const& target) {
-                                                return world_geometry_callbacks::nearest_to(world,
-                                                                                            engine,
-                                                                                            source,
-                                                                                            target);
-                                            });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    return {};
+        return result;
+    return callbacks.register_callback_with_signature<
+        LuaValue, LuaEngine&, std::variant<Vec2F, float>,
+        std::variant<Vec2F, float>>("nearestTo",
+                                    [&world](LuaEngine& engine,
+                                             std::variant<Vec2F, float> const& source,
+                                             std::variant<Vec2F, float> const& target) {
+                                        return world_geometry_callbacks::nearest_to(world, engine,
+                                                                                    source, target);
+                                    });
 }
 
 std::expected<void, StarException> add_world_collision_callbacks(LuaCallbacks& callbacks,
@@ -3801,7 +3775,7 @@ std::expected<void, StarException> add_world_collision_callbacks(LuaCallbacks& c
                                                      rect_collision(world, rect, kinds);
                                              });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback_with_signature<
                 bool, Vec2F,
@@ -3812,7 +3786,7 @@ std::expected<void, StarException> add_world_collision_callbacks(LuaCallbacks& c
                                                      point_tile_collision(world, point, kinds);
                                              });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback_with_signature<
                 bool, Vec2F, Vec2F,
@@ -3823,7 +3797,7 @@ std::expected<void, StarException> add_world_collision_callbacks(LuaCallbacks& c
                                                      line_tile_collision(world, start, end, kinds);
                                              });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback_with_signature<
                 std::optional<std::pair<Vec2F, Vec2I>>, Vec2F, Vec2F,
@@ -3835,7 +3809,7 @@ std::expected<void, StarException> add_world_collision_callbacks(LuaCallbacks& c
                                                                                kinds);
                                              });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback_with_signature<
                 bool, RectF,
@@ -3846,7 +3820,7 @@ std::expected<void, StarException> add_world_collision_callbacks(LuaCallbacks& c
                                                      rect_tile_collision(world, rect, kinds);
                                              });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       bool, RectD, std::optional<double>>("rectTileSupported",
                                                           [&world](RectD const& bounds,
@@ -3856,7 +3830,7 @@ std::expected<void, StarException> add_world_collision_callbacks(LuaCallbacks& c
                                                                                       limit);
                                                           });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     // Keep the tile and liquid reads on the world owner. Translate in Lua's
     // double precision before the separate floor and body projections.
     if (auto result =
@@ -3880,13 +3854,12 @@ std::expected<void, StarException> add_world_collision_callbacks(LuaCallbacks& c
                                                                               Vec2F(position),
                                                                               target, {});
                                                       if (!blocked)
-                                                          return std::unexpected(
-                                                              std::move(blocked.error()));
+                                                          return blocked;
                                                       return !*blocked;
                                                   });
                                    });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback_with_signature<
                 bool, Vec2F,
@@ -3899,7 +3872,7 @@ std::expected<void, StarException> add_world_collision_callbacks(LuaCallbacks& c
                                                                           DEFAULT_COLLISION_SET));
                                              });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback_with_signature<
                 LuaTupleReturn<std::optional<Vec2F>, std::optional<Vec2F>>, Vec2F, Vec2F,
@@ -3910,7 +3883,7 @@ std::expected<void, StarException> add_world_collision_callbacks(LuaCallbacks& c
                                                      line_collision(world, start, end, kinds);
                                              });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback_with_signature<
                 bool, PolyF, std::optional<Vec2F>,
@@ -3922,7 +3895,7 @@ std::expected<void, StarException> add_world_collision_callbacks(LuaCallbacks& c
                                                      poly_collision(world, poly, position, kinds);
                                              });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       List<Vec2I>, Vec2F, Vec2F, std::optional<CollisionSet>,
                       std::optional<int>>("collisionBlocksAlongLine",
@@ -3934,22 +3907,16 @@ std::expected<void, StarException> add_world_collision_callbacks(LuaCallbacks& c
                                                                               kinds, limit);
                                           });
         !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                std::optional<Vec2F>, PolyF, Vec2F, float,
-                std::optional<CollisionSet>>("resolvePolyCollision",
-                                             [&world](PolyF&& poly, Vec2F const& position,
-                                                      float correction,
-                                                      std::optional<CollisionSet> const& kinds) {
-                                                 return world_collision_callbacks::
-                                                     resolve_poly_collision(world, std::move(poly),
-                                                                            position, correction,
-                                                                            kinds);
-                                             });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    return {};
+        return result;
+    return callbacks.register_callback_with_signature<
+        std::optional<Vec2F>, PolyF, Vec2F, float,
+        std::optional<CollisionSet>>("resolvePolyCollision",
+                                     [&world](PolyF&& poly, Vec2F const& position, float correction,
+                                              std::optional<CollisionSet> const& kinds) {
+                                         return world_collision_callbacks::
+                                             resolve_poly_collision(world, std::move(poly),
+                                                                    position, correction, kinds);
+                                     });
 }
 
 std::expected<float, StarException> world_geometry_callbacks::magnitude(World& world, Vec2F pos1,
@@ -4072,7 +4039,7 @@ world_collision_callbacks::rect_tile_supported(World& world, RectD const& bounds
     RectF body(bounds);
     auto blocked = world.rect_tile_collision(RectI::integral(body), OBSTACLES);
     if (!blocked)
-        return std::unexpected(std::move(blocked.error()));
+        return blocked;
     if (*blocked)
         return false;
     RectF floor(body.x_min(), static_cast<float>(bounds.y_min() - 1.0), body.x_max(), body.y_min());
@@ -4130,17 +4097,17 @@ world_collision_callbacks::resolve_poly_collision(
     poly.translate(position);
     List<CollisionPoly> collisions;
     CollisionSet collisionSet = maybeCollisionSet.value_or(DEFAULT_COLLISION_SET);
-    auto blocksResult =
-        world.for_each_collision_block(RectI::integral(
-                                           poly.bounding_box().padded(maximumCorrection + 1.0f)),
-                                       [&](auto const& block)
-                                           -> std::expected<void, StarException> {
-                                           if (collisionSet.contains(block.kind))
-                                               collisions.push_back(
-                                                   {block.poly, Vec2F(block.space), 0.0f});
-                                           return {};
-                                       });
-    if (!blocksResult)
+    if (auto blocksResult =
+            world.for_each_collision_block(RectI::integral(poly.bounding_box().padded(
+                                               maximumCorrection + 1.0f)),
+                                           [&](auto const& block)
+                                               -> std::expected<void, StarException> {
+                                               if (collisionSet.contains(block.kind))
+                                                   collisions.push_back(
+                                                       {block.poly, Vec2F(block.space), 0.0f});
+                                               return {};
+                                           });
+        !blocksResult)
         return std::unexpected(std::move(blocksResult.error()));
 
     auto resolveCollision = [&](std::optional<Vec2F> direction, float maximumDistance,
@@ -4203,35 +4170,35 @@ world_collision_callbacks::resolve_poly_collision(
 std::expected<List<std::pair<Vec2I, LiquidLevel>>, StarException>
 world_environment_callbacks::liquid_along_line(World& world, Vec2F const& start, Vec2F const& end) {
     List<std::pair<Vec2I, LiquidLevel>> levels;
-    auto traversed =
-        for_each_block_along_line(start, world.geometry().diff(end, start),
-                                  [&world, &levels](int x,
-                                                    int y) -> std::expected<bool, StarException> {
-                                      Vec2I const cell{x, y};
-                                      // Both borders must be exact in binary32. Larger coordinates can
-                                      // round the old float rectangle to zero width or span extra cells.
-                                      constexpr int EXACT_INTEGER_LIMIT{1 << 24};
-                                      if (x > -EXACT_INTEGER_LIMIT && x < EXACT_INTEGER_LIMIT &&
-                                          y > -EXACT_INTEGER_LIMIT && y < EXACT_INTEGER_LIMIT) {
-                                          auto liquid = world.liquid_level(cell);
-                                          if (liquid.liquid != EMPTY_LIQUID_ID) {
-                                              // The region sampler caps per-tile volume and only reports positive levels.
-                                              liquid.level = std::min(1.0f, liquid.level);
-                                              if (liquid.level > 0.0f)
-                                                  levels.emplace_back(cell, liquid);
+    if (auto traversed =
+            for_each_block_along_line(start, world.geometry().diff(end, start),
+                                      [&world, &levels](int x, int y)
+                                          -> std::expected<bool, StarException> {
+                                          Vec2I const cell{x, y};
+                                          // Both borders must be exact in binary32. Larger coordinates can
+                                          // round the old float rectangle to zero width or span extra cells.
+                                          constexpr int EXACT_INTEGER_LIMIT{1 << 24};
+                                          if (x > -EXACT_INTEGER_LIMIT && x < EXACT_INTEGER_LIMIT &&
+                                              y > -EXACT_INTEGER_LIMIT && y < EXACT_INTEGER_LIMIT) {
+                                              auto liquid = world.liquid_level(cell);
+                                              if (liquid.liquid != EMPTY_LIQUID_ID) {
+                                                  // The region sampler caps per-tile volume and only reports positive levels.
+                                                  liquid.level = std::min(1.0f, liquid.level);
+                                                  if (liquid.level > 0.0f)
+                                                      levels.emplace_back(cell, liquid);
+                                              }
+                                              return true;
                                           }
-                                          return true;
-                                      }
 
-                                      auto level = world.liquid_level(
-                                          RectF::with_size(Vec2F(cell), Vec2F(1, 1)));
-                                      if (!level)
-                                          return std::unexpected(std::move(level.error()));
-                                      if (level->liquid != EMPTY_LIQUID_ID)
-                                          levels.emplace_back(cell, std::move(*level));
-                                      return true;
-                                  });
-    if (!traversed)
+                                          auto level = world.liquid_level(
+                                              RectF::with_size(Vec2F(cell), Vec2F(1, 1)));
+                                          if (!level)
+                                              return std::unexpected(std::move(level.error()));
+                                          if (level->liquid != EMPTY_LIQUID_ID)
+                                              levels.emplace_back(cell, std::move(*level));
+                                          return true;
+                                      });
+        !traversed)
         return std::unexpected(std::move(traversed.error()));
     return levels;
 }
@@ -4324,9 +4291,9 @@ std::expected<std::optional<EntityId>, StarException> world_callbacks::spawn_ite
     };
     auto result = spawn();
     if (emptyItem) {
-        auto logged = world.services().logger.warn(
-            "Could not spawn item, item empty in WorldCallbacks::spawnItem");
-        if (!logged)
+        if (auto logged = world.services().logger.warn(
+                "Could not spawn item, item empty in WorldCallbacks::spawnItem");
+            !logged)
             return std::unexpected(std::move(logged.error()));
     }
     if (!result) {
@@ -4370,7 +4337,7 @@ world_callbacks::spawn_treasure(World& world, Vec2F const& position, String cons
             auto entity = std::move(*entityResult);
             entities.push_back(entity->entity_id());
             if (auto operation = world.add_entity(entity); !operation)
-                return std::unexpected(std::move(operation.error()));
+                return operation;
         }
         return {};
     };
@@ -4513,11 +4480,10 @@ std::expected<std::optional<EntityId>, StarException> world_callbacks::spawn_pro
         auto projectileDatabaseResult = binding.snapshot().get<ProjectileDatabase>();
         if (!projectileDatabaseResult)
             return std::unexpected(std::move(projectileDatabaseResult.error()));
-        auto projectileDatabase = std::move(*projectileDatabaseResult);
         auto projectileResult =
-            projectileDatabase->create_projectile(projectileType, projectileParameters
-                                                                      ? projectileParameters
-                                                                      : JsonObject());
+            (*projectileDatabaseResult)
+                ->create_projectile(projectileType,
+                                    projectileParameters ? projectileParameters : JsonObject());
         if (!projectileResult)
             return std::unexpected(std::move(projectileResult.error()));
         auto projectile = std::move(*projectileResult);
@@ -4550,8 +4516,7 @@ world_callbacks::spawn_vehicle(World& world, String const& vehicleName, Vec2F co
     auto vehicleDatabaseResult = binding.snapshot().get<VehicleDatabase>();
     if (!vehicleDatabaseResult)
         return std::unexpected(std::move(vehicleDatabaseResult.error()));
-    auto vehicleDatabase = std::move(*vehicleDatabaseResult);
-    auto vehicleResult = vehicleDatabase->create(vehicleName, extraConfig);
+    auto vehicleResult = (*vehicleDatabaseResult)->create(vehicleName, extraConfig);
     if (!vehicleResult)
         return std::unexpected(std::move(vehicleResult.error()));
     auto vehicle = std::move(*vehicleResult);
@@ -4629,8 +4594,7 @@ world_environment_callbacks::destroy_liquid(World& world, Vec2F const& position)
                               PlaceLiquid{.liquid = EMPTY_LIQUID_ID, .liquidLevel = 0}, true);
         if (!modifiedResult)
             return std::unexpected(std::move(modifiedResult.error()));
-        auto modified = std::move(*modifiedResult);
-        if (modified)
+        if (*modifiedResult)
             return liquidLevel;
     }
     return {};
@@ -4728,8 +4692,7 @@ server_world_callbacks::force_destroy_liquid(WorldServer& world, Vec2F const& po
                                     PlaceLiquid{.liquid = EMPTY_LIQUID_ID, .liquidLevel = 0}, true);
         if (!modifiedResult)
             return std::unexpected(std::move(modifiedResult.error()));
-        auto modified = std::move(*modifiedResult);
-        if (modified)
+        if (*modifiedResult)
             return liquidLevel;
     }
     return {};
@@ -4865,8 +4828,7 @@ world_debug_callbacks::debug_text(SpatialLogger& debug, LuaEngine& engine,
         format_lua(format, std::span<LuaValue const>(args).subspan(1, args.size() - 3));
     if (!textResult)
         return std::unexpected(std::move(textResult.error()));
-    auto text = std::move(*textResult);
-    debug.log_text("world", std::move(text), position, color.to_rgba());
+    debug.log_text("world", std::move(*textResult), position, color.to_rgba());
     return {};
 }
 
@@ -4896,8 +4858,7 @@ world_entity_callbacks::object_query(World& world, LuaEngine& engine, Vec2F cons
         auto nameResult = options->get<std::optional<String>>("name");
         if (!nameResult)
             return std::unexpected(std::move(nameResult.error()));
-        auto name = std::move(*nameResult);
-        objectName = std::move(name).value_or(String{});
+        objectName = std::move(*nameResult).value_or(String{});
     }
 
     if (objectName.empty())
@@ -4933,8 +4894,7 @@ world_entity_callbacks::loungeable_query(World& world, LuaEngine& engine, Vec2F 
         auto nameResult = options->get<std::optional<String>>("orientation");
         if (!nameResult)
             return std::unexpected(std::move(nameResult.error()));
-        auto name = std::move(*nameResult);
-        orientationName = std::move(name).value_or(String{});
+        orientationName = std::move(*nameResult).value_or(String{});
     }
 
     LoungeOrientation orientation = LoungeOrientation::None;
@@ -5170,8 +5130,7 @@ world_entity_callbacks::entity_health(World& world, EntityId entityId) {
         auto maximumResult = entity->max_health();
         if (!maximumResult)
             return std::unexpected(std::move(maximumResult.error()));
-        auto maximum = std::move(*maximumResult);
-        return Vec2F(entity->health(), maximum);
+        return Vec2F(entity->health(), *maximumResult);
     }
     return {};
 }
@@ -5256,7 +5215,7 @@ world_entity_callbacks::entity_description(World& world, EntityId entityId,
             if (species) {
                 auto descriptionResult = inspectableEntity->inspection_description(*species);
                 if (!descriptionResult)
-                    return std::unexpected(std::move(descriptionResult.error()));
+                    return descriptionResult;
                 auto description = std::move(*descriptionResult);
                 return description;
             }
@@ -5346,9 +5305,8 @@ world_entity_callbacks::get_object_parameter(World& world, EntityId entityId,
     if (auto objectEntity = as<Object>(world.entity(entityId))) {
         auto parameterResult = objectEntity->config_value(parameterName);
         if (!parameterResult)
-            return std::unexpected(std::move(parameterResult.error()));
-        auto parameter = std::move(*parameterResult);
-        val = std::move(parameter);
+            return parameterResult;
+        val = std::move(*parameterResult);
         if (!val && defaultValue)
             val = *defaultValue;
     }
@@ -5365,9 +5323,8 @@ world_entity_callbacks::get_npc_script_parameter(World& world, EntityId entityId
     if (auto npcEntity = as<Npc>(world.entity(entityId))) {
         auto parameterResult = npcEntity->script_config_parameter(parameterName);
         if (!parameterResult)
-            return std::unexpected(std::move(parameterResult.error()));
-        auto parameter = std::move(*parameterResult);
-        val = std::move(parameter);
+            return parameterResult;
+        val = std::move(*parameterResult);
         if (!val && defaultValue)
             val = *defaultValue;
     }
@@ -5436,9 +5393,8 @@ std::expected<Json, StarException> world_entity_callbacks::container_items(World
         auto itemDbResult = world.services().content.get<ItemDatabase>();
         if (!itemDbResult)
             return std::unexpected(std::move(itemDbResult.error()));
-        auto itemDb = std::move(*itemDbResult);
         for (auto const& item : container->item_bag()->items())
-            res.push_back(itemDb->to_json(item));
+            res.push_back((*itemDbResult)->to_json(item));
         return res;
     }
 
@@ -5471,8 +5427,7 @@ world_entity_callbacks::container_consume(World& world, EntityId entityId, Json 
         auto promiseResult = container->consume_items(toConsume);
         if (!promiseResult)
             return std::unexpected(std::move(promiseResult.error()));
-        auto promise = std::move(*promiseResult);
-        return promise.result();
+        return promiseResult->result();
     }
 
     return {};
@@ -5486,8 +5441,7 @@ world_entity_callbacks::container_consume_at(World& world, EntityId entityId, st
             auto promiseResult = container->consume_items(offset, count);
             if (!promiseResult)
                 return std::unexpected(std::move(promiseResult.error()));
-            auto promise = std::move(*promiseResult);
-            return promise.result();
+            return promiseResult->result();
         }
     }
 
@@ -5518,8 +5472,7 @@ std::expected<Json, StarException> world_entity_callbacks::container_take_all(Wo
         auto promiseResult = container->clear_container();
         if (!promiseResult)
             return std::unexpected(std::move(promiseResult.error()));
-        auto promise = std::move(*promiseResult);
-        auto itemListResult = promise.result();
+        auto itemListResult = promiseResult->result();
         if (!itemListResult)
             return std::unexpected(std::move(itemListResult.error()));
         auto itemList = std::move(*itemListResult);
@@ -5544,8 +5497,7 @@ world_entity_callbacks::container_take_at(World& world, EntityId entityId, std::
             auto promiseResult = container->take_items(offset);
             if (!promiseResult)
                 return std::unexpected(std::move(promiseResult.error()));
-            auto promise = std::move(*promiseResult);
-            auto resResult = promise.result();
+            auto resResult = promiseResult->result();
             if (!resResult)
                 return std::unexpected(std::move(resResult.error()));
             auto res = std::move(*resResult);
@@ -5568,8 +5520,7 @@ world_entity_callbacks::container_take_num_items_at(World& world, EntityId entit
             auto promiseResult = container->take_items(offset, count);
             if (!promiseResult)
                 return std::unexpected(std::move(promiseResult.error()));
-            auto promise = std::move(*promiseResult);
-            auto resResult = promise.result();
+            auto resResult = promiseResult->result();
             if (!resResult)
                 return std::unexpected(std::move(resResult.error()));
             auto res = std::move(*resResult);
@@ -5615,7 +5566,7 @@ world_entity_callbacks::container_items_fit_where(World& world, EntityId entityI
         auto res = itemBag->items_fit_where(optional_ref(toSearch));
         auto slotsResult = json_from_list<std::size_t>(res.slots);
         if (!slotsResult)
-            return std::unexpected(std::move(slotsResult.error()));
+            return slotsResult;
         auto slots = std::move(*slotsResult);
         return JsonObject{{"leftover", res.leftover}, {"slots", std::move(slots)}};
     }
@@ -5637,8 +5588,7 @@ world_entity_callbacks::container_add_items(World& world, EntityId entityId, Jso
         auto promiseResult = container->add_items(toInsert);
         if (!promiseResult)
             return std::unexpected(std::move(promiseResult.error()));
-        auto promise = std::move(*promiseResult);
-        auto resResult = promise.result();
+        auto resResult = promiseResult->result();
         if (!resResult)
             return std::unexpected(std::move(resResult.error()));
         auto res = std::move(*resResult);
@@ -5662,8 +5612,7 @@ world_entity_callbacks::container_stack_items(World& world, EntityId entityId, J
         auto promiseResult = container->add_items(toInsert);
         if (!promiseResult)
             return std::unexpected(std::move(promiseResult.error()));
-        auto promise = std::move(*promiseResult);
-        auto resResult = promise.result();
+        auto resResult = promiseResult->result();
         if (!resResult)
             return std::unexpected(std::move(resResult.error()));
         auto res = std::move(*resResult);
@@ -5689,8 +5638,7 @@ world_entity_callbacks::container_put_items_at(World& world, EntityId entityId, 
             auto promiseResult = container->put_items(offset, toInsert);
             if (!promiseResult)
                 return std::unexpected(std::move(promiseResult.error()));
-            auto promise = std::move(*promiseResult);
-            auto resResult = promise.result();
+            auto resResult = promiseResult->result();
             if (!resResult)
                 return std::unexpected(std::move(resResult.error()));
             auto res = std::move(*resResult);
@@ -5717,8 +5665,7 @@ world_entity_callbacks::container_swap_items(World& world, EntityId entityId, Js
             auto promiseResult = container->swap_items(offset, toInsert, true);
             if (!promiseResult)
                 return std::unexpected(std::move(promiseResult.error()));
-            auto promise = std::move(*promiseResult);
-            auto resResult = promise.result();
+            auto resResult = promiseResult->result();
             if (!resResult)
                 return std::unexpected(std::move(resResult.error()));
             auto res = std::move(*resResult);
@@ -5745,8 +5692,7 @@ world_entity_callbacks::container_swap_items_no_combine(World& world, EntityId e
             auto promiseResult = container->swap_items(offset, toInsert, false);
             if (!promiseResult)
                 return std::unexpected(std::move(promiseResult.error()));
-            auto promise = std::move(*promiseResult);
-            auto resResult = promise.result();
+            auto resResult = promiseResult->result();
             if (!resResult)
                 return std::unexpected(std::move(resResult.error()));
             auto res = std::move(*resResult);
@@ -5773,8 +5719,7 @@ world_entity_callbacks::container_item_apply(World& world, EntityId entityId, Js
             auto promiseResult = container->swap_items(offset, toInsert, false);
             if (!promiseResult)
                 return std::unexpected(std::move(promiseResult.error()));
-            auto promise = std::move(*promiseResult);
-            auto resResult = promise.result();
+            auto resResult = promiseResult->result();
             if (!resResult)
                 return std::unexpected(std::move(resResult.error()));
             auto res = std::move(*resResult);
@@ -5817,8 +5762,7 @@ world_entity_callbacks::send_entity_message(World& world, LuaEngine& engine, Lua
     auto idResult = engine.lua_to<EntityId>(targetId);
     if (!idResult)
         return std::unexpected(std::move(idResult.error()));
-    auto id = std::move(*idResult);
-    return world.send_script_message(id, message, arguments);
+    return world.send_script_message(*idResult, message, arguments);
 }
 
 std::expected<std::optional<List<EntityId>>, StarException>
@@ -5828,8 +5772,7 @@ world_entity_callbacks::lounging_entities(World& world, EntityId entityId,
         auto entitiesResult = entity->entities_lounging_in(anchorIndex.value_or(std::size_t{}));
         if (!entitiesResult)
             return std::unexpected(std::move(entitiesResult.error()));
-        auto entities = std::move(*entitiesResult);
-        return entities.values();
+        return entitiesResult->values();
     }
     return {};
 }
@@ -5843,8 +5786,7 @@ world_entity_callbacks::loungeable_occupied(World& world, EntityId entityId,
         auto entitiesResult = entity->entities_lounging_in(anchor);
         if (!entitiesResult)
             return std::unexpected(std::move(entitiesResult.error()));
-        auto entities = std::move(*entitiesResult);
-        return !entities.empty();
+        return !entitiesResult->empty();
     }
     return {};
 }
@@ -6188,7 +6130,7 @@ std::expected<bool, StarException> world_environment_callbacks::replace_material
     for (auto pos : tilePositions) {
         auto connectableResult = world.is_tile_connectable(pos, placeMaterial.layer, true);
         if (!connectableResult)
-            return std::unexpected(std::move(connectableResult.error()));
+            return connectableResult;
         auto connectable = std::move(*connectableResult);
         if (!connectable)
             continue;
@@ -6209,8 +6151,7 @@ std::expected<bool, StarException> world_environment_callbacks::replace_material
     auto failedResult = world.replace_tiles(modifications, damage);
     if (!failedResult)
         return std::unexpected(std::move(failedResult.error()));
-    auto failed = std::move(*failedResult);
-    return failed.empty();
+    return failedResult->empty();
 }
 
 std::expected<bool, StarException> world_environment_callbacks::replace_material_area(

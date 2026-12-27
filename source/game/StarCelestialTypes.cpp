@@ -42,23 +42,23 @@ operator>>(DataStream& ds, CelestialPlanet& planet) {
     if (!parameters)
         return std::unexpected(std::move(parameters.error()));
     decoded.planetParameters = std::move(*parameters);
-    auto satellites =
-        ds.read_map_container(decoded.satelliteParameters,
-                              [](DataStream& stream, int& orbit, CelestialParameters& parameters)
-                                  -> std::expected<void, StarException> {
-                                  auto readOrbit = stream.read(orbit);
-                                  if (!readOrbit)
-                                      return std::unexpected(std::move(readOrbit.error()));
-                                  auto bytes = stream.read<ByteArray>();
-                                  if (!bytes)
-                                      return std::unexpected(std::move(bytes.error()));
-                                  auto decoded = CelestialParameters::create(std::move(*bytes));
-                                  if (!decoded)
-                                      return std::unexpected(std::move(decoded.error()));
-                                  parameters = std::move(*decoded);
-                                  return {};
-                              });
-    if (!satellites)
+    if (auto satellites =
+            ds.read_map_container(decoded.satelliteParameters,
+                                  [](DataStream& stream, int& orbit,
+                                     CelestialParameters& parameters)
+                                      -> std::expected<void, StarException> {
+                                      if (auto readOrbit = stream.read(orbit); !readOrbit)
+                                          return readOrbit;
+                                      auto bytes = stream.read<ByteArray>();
+                                      if (!bytes)
+                                          return std::unexpected(std::move(bytes.error()));
+                                      auto decoded = CelestialParameters::create(std::move(*bytes));
+                                      if (!decoded)
+                                          return std::unexpected(std::move(decoded.error()));
+                                      parameters = std::move(*decoded);
+                                      return {};
+                                  });
+        !satellites)
         return std::unexpected(std::move(satellites.error()));
     planet = std::move(decoded);
     return std::ref(ds);
@@ -72,20 +72,19 @@ operator<<(DataStream& ds, CelestialPlanet const& planet) {
     auto parameters = ds.write(*bytes);
     if (!parameters)
         return std::unexpected(std::move(parameters.error()));
-    auto satellites =
-        ds.write_map_container(planet.satelliteParameters,
-                               [](DataStream& stream, int orbit,
-                                  CelestialParameters const& parameters)
-                                   -> std::expected<void, StarException> {
-                                   auto writtenOrbit = stream.write(orbit);
-                                   if (!writtenOrbit)
-                                       return std::unexpected(std::move(writtenOrbit.error()));
-                                   auto bytes = parameters.net_store();
-                                   if (!bytes)
-                                       return std::unexpected(std::move(bytes.error()));
-                                   return stream.write(*bytes);
-                               });
-    if (!satellites)
+    if (auto satellites =
+            ds.write_map_container(planet.satelliteParameters,
+                                   [](DataStream& stream, int orbit,
+                                      CelestialParameters const& parameters)
+                                       -> std::expected<void, StarException> {
+                                       if (auto writtenOrbit = stream.write(orbit); !writtenOrbit)
+                                           return writtenOrbit;
+                                       auto bytes = parameters.net_store();
+                                       if (!bytes)
+                                           return std::unexpected(std::move(bytes.error()));
+                                       return stream.write(*bytes);
+                                   });
+        !satellites)
         return std::unexpected(std::move(satellites.error()));
     return std::ref(ds);
 }
@@ -93,9 +92,8 @@ operator<<(DataStream& ds, CelestialPlanet const& planet) {
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator>>(DataStream& ds, CelestialSystemObjects& systemObjects) {
     CelestialSystemObjects decoded;
-    auto fields = ds >> decoded.systemLocation >> decoded.planets;
-    if (!fields)
-        return std::unexpected(std::move(fields.error()));
+    if (auto fields = ds >> decoded.systemLocation >> decoded.planets; !fields)
+        return fields;
     systemObjects = std::move(decoded);
     return std::ref(ds);
 }
@@ -204,13 +202,12 @@ std::expected<CelestialChunk, StarException> CelestialChunk::create(Json const& 
                 auto satelliteParameters = CelestialParameters::create(*satelliteJson);
                 if (!satelliteParameters)
                     return std::unexpected(std::move(satelliteParameters.error()));
-                auto added = planet.satelliteParameters.add(*satelliteOrbit,
-                                                            std::move(*satelliteParameters));
-                if (!added)
+                if (auto added = planet.satelliteParameters.add(*satelliteOrbit,
+                                                                std::move(*satelliteParameters));
+                    !added)
                     return std::unexpected(std::move(added.error()));
             }
-            auto added = systemObjects.add(*orbit, std::move(planet));
-            if (!added)
+            if (auto added = systemObjects.add(*orbit, std::move(planet)); !added)
                 return std::unexpected(std::move(added.error()));
         }
         chunk.systemObjects[*location] = std::move(systemObjects);
@@ -233,7 +230,7 @@ std::expected<Json, StarException> CelestialChunk::to_json() const {
     for (auto const& pair : systemParameters) {
         auto parameters = pair.second.disk_store();
         if (!parameters)
-            return std::unexpected(std::move(parameters.error()));
+            return parameters;
         systemParametersStore.push_back(
             JsonArray{json_from_vec3i(pair.first), std::move(*parameters)});
     }
@@ -248,12 +245,12 @@ std::expected<Json, StarException> CelestialChunk::to_json() const {
             for (auto const& satellite : planet.second.satelliteParameters) {
                 auto parameters = satellite.second.disk_store();
                 if (!parameters)
-                    return std::unexpected(std::move(parameters.error()));
+                    return parameters;
                 satellitesStore.push_back(JsonArray{satellite.first, std::move(*parameters)});
             }
             auto parameters = planet.second.planetParameters.disk_store();
             if (!parameters)
-                return std::unexpected(std::move(parameters.error()));
+                return parameters;
             planetsStore.push_back(
                 JsonArray{planet.first, JsonObject{{"parameters", std::move(*parameters)},
                                                    {"satellites", std::move(satellitesStore)}}});
@@ -271,30 +268,27 @@ std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(Data
                                                                             CelestialChunk& chunk) {
     CelestialChunk decoded;
     decoded.persistent = chunk.persistent;
-    auto prefix = ds >> decoded.chunkIndex >> decoded.constellations;
-    if (!prefix)
-        return std::unexpected(std::move(prefix.error()));
-    auto systems =
-        ds.read_map_container(decoded.systemParameters,
-                              [](DataStream& stream, Vec3I& location,
-                                 CelestialParameters& parameters)
-                                  -> std::expected<void, StarException> {
-                                  auto readLocation = stream.read(location);
-                                  if (!readLocation)
-                                      return std::unexpected(std::move(readLocation.error()));
-                                  auto bytes = stream.read<ByteArray>();
-                                  if (!bytes)
-                                      return std::unexpected(std::move(bytes.error()));
-                                  auto decoded = CelestialParameters::create(std::move(*bytes));
-                                  if (!decoded)
-                                      return std::unexpected(std::move(decoded.error()));
-                                  parameters = std::move(*decoded);
-                                  return {};
-                              });
-    if (!systems)
+    if (auto prefix = ds >> decoded.chunkIndex >> decoded.constellations; !prefix)
+        return prefix;
+    if (auto systems =
+            ds.read_map_container(decoded.systemParameters,
+                                  [](DataStream& stream, Vec3I& location,
+                                     CelestialParameters& parameters)
+                                      -> std::expected<void, StarException> {
+                                      if (auto readLocation = stream.read(location); !readLocation)
+                                          return readLocation;
+                                      auto bytes = stream.read<ByteArray>();
+                                      if (!bytes)
+                                          return std::unexpected(std::move(bytes.error()));
+                                      auto decoded = CelestialParameters::create(std::move(*bytes));
+                                      if (!decoded)
+                                          return std::unexpected(std::move(decoded.error()));
+                                      parameters = std::move(*decoded);
+                                      return {};
+                                  });
+        !systems)
         return std::unexpected(std::move(systems.error()));
-    auto objects = ds.read(decoded.systemObjects);
-    if (!objects)
+    if (auto objects = ds.read(decoded.systemObjects); !objects)
         return std::unexpected(std::move(objects.error()));
     chunk = std::move(decoded);
     return std::ref(ds);
@@ -302,23 +296,22 @@ std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(Data
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator<<(DataStream& ds, CelestialChunk const& chunk) {
-    auto prefix = ds << chunk.chunkIndex << chunk.constellations;
-    if (!prefix)
-        return std::unexpected(std::move(prefix.error()));
-    auto systems =
-        ds.write_map_container(chunk.systemParameters,
-                               [](DataStream& stream, Vec3I const& location,
-                                  CelestialParameters const& parameters)
-                                   -> std::expected<void, StarException> {
-                                   auto writtenLocation = stream.write(location);
-                                   if (!writtenLocation)
-                                       return std::unexpected(std::move(writtenLocation.error()));
-                                   auto bytes = parameters.net_store();
-                                   if (!bytes)
-                                       return std::unexpected(std::move(bytes.error()));
-                                   return stream.write(*bytes);
-                               });
-    if (!systems)
+    if (auto prefix = ds << chunk.chunkIndex << chunk.constellations; !prefix)
+        return prefix;
+    if (auto systems =
+            ds.write_map_container(chunk.systemParameters,
+                                   [](DataStream& stream, Vec3I const& location,
+                                      CelestialParameters const& parameters)
+                                       -> std::expected<void, StarException> {
+                                       if (auto writtenLocation = stream.write(location);
+                                           !writtenLocation)
+                                           return writtenLocation;
+                                       auto bytes = parameters.net_store();
+                                       if (!bytes)
+                                           return std::unexpected(std::move(bytes.error()));
+                                       return stream.write(*bytes);
+                                   });
+        !systems)
         return std::unexpected(std::move(systems.error()));
     return ds << chunk.systemObjects;
 }
@@ -326,10 +319,10 @@ operator<<(DataStream& ds, CelestialChunk const& chunk) {
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator>>(DataStream& ds, CelestialBaseInformation& celestialInformation) {
     CelestialBaseInformation decoded{};
-    auto fields = ds >> decoded.planetOrbitalLevels >> decoded.satelliteOrbitalLevels >>
-                  decoded.chunkSize >> decoded.xyCoordRange >> decoded.zCoordRange;
-    if (!fields)
-        return std::unexpected(std::move(fields.error()));
+    if (auto fields = ds >> decoded.planetOrbitalLevels >> decoded.satelliteOrbitalLevels >>
+                      decoded.chunkSize >> decoded.xyCoordRange >> decoded.zCoordRange;
+        !fields)
+        return fields;
     celestialInformation.planetOrbitalLevels = decoded.planetOrbitalLevels;
     celestialInformation.satelliteOrbitalLevels = decoded.satelliteOrbitalLevels;
     celestialInformation.chunkSize = decoded.chunkSize;

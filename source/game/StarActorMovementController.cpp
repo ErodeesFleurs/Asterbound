@@ -99,16 +99,16 @@ ActorJumpProfile::ActorJumpProfile() = default;
 std::expected<ActorJumpProfile, StarException> ActorJumpProfile::create(Json const& config) {
     using namespace json_fields;
     ActorJumpProfile value;
-    auto fields = read_fields(config, optional("jumpSpeed", value.jumpSpeed),
-                              optional("jumpControlForce", value.jumpControlForce),
-                              optional("jumpInitialPercentage", value.jumpInitialPercentage),
-                              optional("jumpHoldTime", value.jumpHoldTime),
-                              optional("jumpTotalHoldTime", value.jumpTotalHoldTime),
-                              optional("multiJump", value.multiJump),
-                              optional("reJumpDelay", value.reJumpDelay),
-                              optional("autoJump", value.autoJump),
-                              optional("collisionCancelled", value.collisionCancelled));
-    if (!fields)
+    if (auto fields = read_fields(config, optional("jumpSpeed", value.jumpSpeed),
+                                  optional("jumpControlForce", value.jumpControlForce),
+                                  optional("jumpInitialPercentage", value.jumpInitialPercentage),
+                                  optional("jumpHoldTime", value.jumpHoldTime),
+                                  optional("jumpTotalHoldTime", value.jumpTotalHoldTime),
+                                  optional("multiJump", value.multiJump),
+                                  optional("reJumpDelay", value.reJumpDelay),
+                                  optional("autoJump", value.autoJump),
+                                  optional("collisionCancelled", value.collisionCancelled));
+        !fields)
         return std::unexpected(std::move(fields.error()));
     return value;
 }
@@ -186,21 +186,22 @@ ActorMovementParameters::create(Json const& config) {
         return value;
 
     Json collision, standing, crouching;
-    auto physics =
-        read_fields(config, optional("mass", value.mass),
-                    optional("gravityMultiplier", value.gravityMultiplier),
-                    optional("liquidBuoyancy", value.liquidBuoyancy),
-                    optional("airBuoyancy", value.airBuoyancy),
-                    optional("bounceFactor", value.bounceFactor),
-                    optional("stopOnFirstBounce", value.stopOnFirstBounce),
-                    optional("enableSurfaceSlopeCorrection", value.enableSurfaceSlopeCorrection),
-                    optional("slopeSlidingFactor", value.slopeSlidingFactor),
-                    optional("maxMovementPerStep", value.maxMovementPerStep),
-                    optional("maximumCorrection", value.maximumCorrection),
-                    optional("speedLimit", value.speedLimit),
-                    if_present("collisionPoly", collision), if_present("standingPoly", standing),
-                    if_present("crouchingPoly", crouching));
-    if (!physics)
+    if (auto physics = read_fields(config, optional("mass", value.mass),
+                                   optional("gravityMultiplier", value.gravityMultiplier),
+                                   optional("liquidBuoyancy", value.liquidBuoyancy),
+                                   optional("airBuoyancy", value.airBuoyancy),
+                                   optional("bounceFactor", value.bounceFactor),
+                                   optional("stopOnFirstBounce", value.stopOnFirstBounce),
+                                   optional("enableSurfaceSlopeCorrection",
+                                            value.enableSurfaceSlopeCorrection),
+                                   optional("slopeSlidingFactor", value.slopeSlidingFactor),
+                                   optional("maxMovementPerStep", value.maxMovementPerStep),
+                                   optional("maximumCorrection", value.maximumCorrection),
+                                   optional("speedLimit", value.speedLimit),
+                                   if_present("collisionPoly", collision),
+                                   if_present("standingPoly", standing),
+                                   if_present("crouchingPoly", crouching));
+        !physics)
         return std::unexpected(std::move(physics.error()));
 
     // Decode only the selected polygons, standing first. Both poses may use the same fallback.
@@ -217,37 +218,40 @@ ActorMovementParameters::create(Json const& config) {
         value.crouchingPoly = std::move(*crouchingPoly);
     }
 
-    auto movement =
-        read_fields(config, optional("stickyCollision", value.stickyCollision),
-                    optional("stickyForce", value.stickyForce),
-                    optional("walkSpeed", value.walkSpeed), optional("runSpeed", value.runSpeed),
-                    optional("flySpeed", value.flySpeed),
-                    optional("airFriction", value.airFriction),
-                    optional("liquidFriction", value.liquidFriction),
-                    optional("minimumLiquidPercentage", value.minimumLiquidPercentage),
-                    optional("liquidImpedance", value.liquidImpedance),
-                    optional("normalGroundFriction", value.normalGroundFriction),
-                    optional("ambulatingGroundFriction", value.ambulatingGroundFriction),
-                    optional("groundForce", value.groundForce),
-                    optional("airForce", value.airForce),
-                    optional("liquidForce", value.liquidForce),
-                    defaulted("airJumpProfile", value.airJumpProfile, {}, ActorJumpProfile::create),
-                    defaulted("liquidJumpProfile", value.liquidJumpProfile, {},
-                              ActorJumpProfile::create),
-                    optional("fallStatusSpeedMin", value.fallStatusSpeedMin),
-                    optional("fallThroughSustainFrames", value.fallThroughSustainFrames),
-                    optional("maximumPlatformCorrection", value.maximumPlatformCorrection),
-                    optional("maximumPlatformCorrectionVelocityFactor",
-                             value.maximumPlatformCorrectionVelocityFactor),
-                    optional("physicsEffectCategories", value.physicsEffectCategories),
-                    optional("groundMovementMinimumSustain", value.groundMovementMinimumSustain),
-                    optional("groundMovementMaximumSustain", value.groundMovementMaximumSustain),
-                    optional("groundMovementCheckDistance", value.groundMovementCheckDistance),
-                    optional("collisionEnabled", value.collisionEnabled),
-                    optional("frictionEnabled", value.frictionEnabled),
-                    optional("gravityEnabled", value.gravityEnabled),
-                    optional("pathExploreRate", value.pathExploreRate));
-    if (!movement)
+    if (auto movement =
+            read_fields(config, optional("stickyCollision", value.stickyCollision),
+                        optional("stickyForce", value.stickyForce),
+                        optional("walkSpeed", value.walkSpeed),
+                        optional("runSpeed", value.runSpeed), optional("flySpeed", value.flySpeed),
+                        optional("airFriction", value.airFriction),
+                        optional("liquidFriction", value.liquidFriction),
+                        optional("minimumLiquidPercentage", value.minimumLiquidPercentage),
+                        optional("liquidImpedance", value.liquidImpedance),
+                        optional("normalGroundFriction", value.normalGroundFriction),
+                        optional("ambulatingGroundFriction", value.ambulatingGroundFriction),
+                        optional("groundForce", value.groundForce),
+                        optional("airForce", value.airForce),
+                        optional("liquidForce", value.liquidForce),
+                        defaulted("airJumpProfile", value.airJumpProfile, {},
+                                  ActorJumpProfile::create),
+                        defaulted("liquidJumpProfile", value.liquidJumpProfile, {},
+                                  ActorJumpProfile::create),
+                        optional("fallStatusSpeedMin", value.fallStatusSpeedMin),
+                        optional("fallThroughSustainFrames", value.fallThroughSustainFrames),
+                        optional("maximumPlatformCorrection", value.maximumPlatformCorrection),
+                        optional("maximumPlatformCorrectionVelocityFactor",
+                                 value.maximumPlatformCorrectionVelocityFactor),
+                        optional("physicsEffectCategories", value.physicsEffectCategories),
+                        optional("groundMovementMinimumSustain",
+                                 value.groundMovementMinimumSustain),
+                        optional("groundMovementMaximumSustain",
+                                 value.groundMovementMaximumSustain),
+                        optional("groundMovementCheckDistance", value.groundMovementCheckDistance),
+                        optional("collisionEnabled", value.collisionEnabled),
+                        optional("frictionEnabled", value.frictionEnabled),
+                        optional("gravityEnabled", value.gravityEnabled),
+                        optional("pathExploreRate", value.pathExploreRate));
+        !movement)
         return std::unexpected(std::move(movement.error()));
     return value;
 }
@@ -255,14 +259,14 @@ ActorMovementParameters::create(Json const& config) {
 std::expected<Json, StarException> ActorMovementParameters::to_json() const {
     auto standingPolyJson = json_from_optional(standingPoly, json_from_polyf);
     if (!standingPolyJson)
-        return std::unexpected(std::move(standingPolyJson.error()));
+        return standingPolyJson;
     auto crouchingPolyJson = json_from_optional(crouchingPoly, json_from_polyf);
     if (!crouchingPolyJson)
-        return std::unexpected(std::move(crouchingPolyJson.error()));
+        return crouchingPolyJson;
     auto physicsEffectCategoriesJson =
         json_from_optional(physicsEffectCategories, json_from_string_set);
     if (!physicsEffectCategoriesJson)
-        return std::unexpected(std::move(physicsEffectCategoriesJson.error()));
+        return physicsEffectCategoriesJson;
 
     return JsonObject{{"mass", json_from_optional(mass)},
                       {"gravityMultiplier", json_from_optional(gravityMultiplier)},
@@ -465,17 +469,18 @@ ActorMovementModifiers::create(Json const& config) {
     if (config.is_null())
         return value;
 
-    auto fields =
-        read_fields(config, defaulted("groundMovementModifier", value.groundMovementModifier, 1.0f),
-                    defaulted("liquidMovementModifier", value.liquidMovementModifier, 1.0f),
-                    defaulted("speedModifier", value.speedModifier, 1.0f),
-                    defaulted("airJumpModifier", value.airJumpModifier, 1.0f),
-                    defaulted("liquidJumpModifier", value.liquidJumpModifier, 1.0f),
-                    defaulted("runningSuppressed", value.runningSuppressed, false),
-                    defaulted("jumpingSuppressed", value.jumpingSuppressed, false),
-                    defaulted("facingSuppressed", value.facingSuppressed, false),
-                    defaulted("movementSuppressed", value.movementSuppressed, false));
-    if (!fields)
+    if (auto fields =
+            read_fields(config,
+                        defaulted("groundMovementModifier", value.groundMovementModifier, 1.0f),
+                        defaulted("liquidMovementModifier", value.liquidMovementModifier, 1.0f),
+                        defaulted("speedModifier", value.speedModifier, 1.0f),
+                        defaulted("airJumpModifier", value.airJumpModifier, 1.0f),
+                        defaulted("liquidJumpModifier", value.liquidJumpModifier, 1.0f),
+                        defaulted("runningSuppressed", value.runningSuppressed, false),
+                        defaulted("jumpingSuppressed", value.jumpingSuppressed, false),
+                        defaulted("facingSuppressed", value.facingSuppressed, false),
+                        defaulted("movementSuppressed", value.movementSuppressed, false));
+        !fields)
         return std::unexpected(std::move(fields.error()));
     return value;
 }
@@ -534,36 +539,17 @@ ActorMovementController::ActorMovementController(ConstructionKey, Root& root)
 std::expected<std::shared_ptr<ActorMovementController>, StarException>
 ActorMovementController::create(Root& root, ActorMovementParameters const& parameters) {
     auto controller = std::make_shared<ActorMovementController>(ConstructionKey{}, root);
-    auto initialized = controller->initialize({});
-    if (!initialized)
+    if (auto initialized = controller->initialize({}); !initialized)
         return std::unexpected(std::move(initialized.error()));
-    if (auto result = controller->add_net_element(controller->walking_); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = controller->add_net_element(controller->running_); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = controller->add_net_element(controller->movingDirection_); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = controller->add_net_element(controller->facingDirection_); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = controller->add_net_element(controller->crouching_); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = controller->add_net_element(controller->flying_); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = controller->add_net_element(controller->falling_); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = controller->add_net_element(controller->canJump_); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = controller->add_net_element(controller->jumping_); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = controller->add_net_element(controller->groundMovement_); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = controller->add_net_element(controller->liquidMovement_); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = controller->add_net_element(controller->anchorState_); !result)
-        return std::unexpected(std::move(result.error()));
+    if (auto added = controller->add_net_elements(
+            {controller->walking_, controller->running_, controller->movingDirection_,
+             controller->facingDirection_, controller->crouching_, controller->flying_,
+             controller->falling_, controller->canJump_, controller->jumping_,
+             controller->groundMovement_, controller->liquidMovement_, controller->anchorState_});
+        !added)
+        return std::unexpected(std::move(added.error()));
 
-    auto configured = controller->reset_base_parameters(parameters);
-    if (!configured)
+    if (auto configured = controller->reset_base_parameters(parameters); !configured)
         return std::unexpected(std::move(configured.error()));
     return controller;
 }
@@ -630,9 +616,8 @@ std::expected<Json, StarException> ActorMovementController::store_state() const 
 }
 
 std::expected<void, StarException> ActorMovementController::load_state(Json const& state) {
-    auto loaded = MovementController::load_state(state);
-    if (!loaded)
-        return std::unexpected(std::move(loaded.error()));
+    if (auto loaded = MovementController::load_state(state); !loaded)
+        return loaded;
     auto movingName = state.get<String>("movingDirection");
     if (!movingName)
         return std::unexpected(std::move(movingName.error()));
@@ -998,8 +983,7 @@ ActorMovementController::Navigation::advance(ActorMovementController& actor,
     // A search that just found its first edge still takes a normal physics tick.
     if (searching)
         return false;
-    auto applied = actor.apply_path_step_(parameters, run, action, facing);
-    if (!applied)
+    if (auto applied = actor.apply_path_step_(parameters, run, action, facing); !applied)
         return std::unexpected(std::move(applied.error()));
     return true;
 }
@@ -1039,9 +1023,9 @@ ActorMovementController::apply_path_step_(ActorMovementParameters const& paramet
     apply_mc_parameters_(parameters);
     // Path movement replaces integration, but not liquid and force-region sampling.
     if (auto result = update_liquid_percentage(); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = update_force_regions(); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     set_on_ground(onGround);
     return {};
 }
@@ -1272,7 +1256,7 @@ std::expected<void, StarException> ActorMovementController::tick_master(float dt
     if (newAnchor)
         entityAnchor_ = newAnchor;
     else if (auto result = reset_anchor_state(); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
 
     if (entityAnchor_) {
         navigation_.cancel();
@@ -1288,7 +1272,7 @@ std::expected<void, StarException> ActorMovementController::tick_master(float dt
 
         set_velocity((entityAnchor_->position - MovementController::position()) / dt);
         if (auto result = MovementController::tick_master(dt); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         set_position(entityAnchor_->position);
     } else {
         auto const merged = intent_.parameters.transform(
@@ -1329,7 +1313,7 @@ std::expected<void, StarException> ActorMovementController::tick_slave(float dt)
         return std::unexpected(std::move(activeWorld.error()));
     World& worldRef = activeWorld->get();
     if (auto result = MovementController::tick_slave(dt); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
 
     entityAnchor_.reset();
     if (auto anchorState = anchorState_.get()) {
@@ -1715,7 +1699,7 @@ PathController::find_path(ActorMovementController& movementController,
             return std::unexpected(std::move(bridge.error()));
         auto bridged = (*bridge)->explore(rate);
         if (!bridged)
-            return std::unexpected(std::move(bridged.error()));
+            return bridged;
         if (!bridged->value_or(false)) {
             reset();
             return {};
@@ -1900,30 +1884,30 @@ PathController::validate_edge_(ActorMovementController& movementController,
     poly.translate(edge.target.position);
     auto worldCollision = world_.get().poly_collision(poly);
     if (!worldCollision)
-        return std::unexpected(std::move(worldCollision.error()));
+        return worldCollision;
     bool collided = *worldCollision;
     if (!collided) {
         auto moving = moving_collision_(movementController, poly);
         if (!moving)
-            return std::unexpected(std::move(moving.error()));
+            return moving;
         collided = *moving;
     }
     if (collided) {
         auto bounds = RectI::integral(poly.bounding_box());
         auto tileCollision = world_.get().rect_tile_collision(bounds);
         if (!tileCollision)
-            return std::unexpected(std::move(tileCollision.error()));
+            return tileCollision;
         if (!*tileCollision)
             return false;
         auto solid = world_.get().rect_tile_collision(bounds, solidCollision);
         if (!solid)
-            return std::unexpected(std::move(solid.error()));
+            return solid;
         if (*solid)
             return false;
         if (!openingDoor) {
             auto opened = openDoors(poly.bounding_box());
             if (!opened)
-                return std::unexpected(std::move(opened.error()));
+                return opened;
             if (!*opened)
                 return false;
             openingDoor = true;
@@ -1950,7 +1934,7 @@ PathController::validate_edge_(ActorMovementController& movementController,
                 auto grounded =
                     on_ground_(movementController, edge.target.position, groundCollision);
                 if (!grounded)
-                    return std::unexpected(std::move(grounded.error()));
+                    return grounded;
                 if (*grounded)
                     return true;
                 return inLiquid(edge.target.position);
@@ -1960,13 +1944,11 @@ PathController::validate_edge_(ActorMovementController& movementController,
                 auto grounded =
                     on_ground_(movementController, edge.source.position, groundCollision);
                 if (!grounded)
-                    return std::unexpected(std::move(grounded.error()));
+                    return grounded;
                 if (!*grounded)
                     return false;
-                auto solid = on_ground_(movementController, edge.source.position, solidCollision);
-                if (!solid)
-                    return std::unexpected(std::move(solid.error()));
-                return !*solid;
+                return on_ground_(movementController, edge.source.position, solidCollision)
+                    .transform([](auto const& solid) { return !solid; });
             }
         default:
             return true;
@@ -1977,19 +1959,19 @@ std::expected<bool, StarException>
 PathController::moving_collision_(ActorMovementController& movementController,
                                   PolyF const& collisionPoly) {
     bool collided = false;
-    auto scanned =
-        movementController.for_each_moving_collision(collisionPoly.bounding_box(),
-                                                     [&](MovingCollisionId, CollisionKind,
-                                                         PolyF const& poly, RectF const&)
-                                                         -> std::expected<bool, StarException> {
-                                                         if (poly.intersects(collisionPoly)) {
-                                                             // set collided and stop iterating
-                                                             collided = true;
-                                                             return false;
-                                                         }
-                                                         return true;
-                                                     });
-    if (!scanned)
+    if (auto scanned =
+            movementController.for_each_moving_collision(collisionPoly.bounding_box(),
+                                                         [&](MovingCollisionId, CollisionKind,
+                                                             PolyF const& poly, RectF const&)
+                                                             -> std::expected<bool, StarException> {
+                                                             if (poly.intersects(collisionPoly)) {
+                                                                 // set collided and stop iterating
+                                                                 collided = true;
+                                                                 return false;
+                                                             }
+                                                             return true;
+                                                         });
+        !scanned)
         return std::unexpected(std::move(scanned.error()));
     return collided;
 }

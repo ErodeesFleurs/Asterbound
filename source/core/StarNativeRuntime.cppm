@@ -46,8 +46,7 @@ private:
 [[nodiscard]] inline std::expected<Star::NativeRuntime, Star::StarException>
 Star::NativeRuntime::create(StandardStreams streams) {
     if (streams == StandardStreams::Optional) {
-        auto prepared = prepare_standard_streams_();
-        if (!prepared)
+        if (auto prepared = prepare_standard_streams_(); !prepared)
             return std::unexpected(std::move(prepared.error()));
     }
     return std::expected<NativeRuntime, StarException>(std::in_place, ConstructionKey{});

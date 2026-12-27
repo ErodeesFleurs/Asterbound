@@ -244,31 +244,32 @@ FunctionDatabase::create(Assets const& assets) {
     };
 
     auto result = std::make_shared<FunctionDatabase>(ConstructionKey{});
-    auto registered =
-        registerFiles(functions->get(), result->functions_, "Named Function",
-                      [](Json const& descriptor) {
-                          return parse_curve_(descriptor).and_then(StoredFunction::create);
-                      });
-    if (!registered)
-        return std::unexpected(std::move(registered.error()));
-    registered =
-        registerFiles(functions2d->get(), result->functions2d_, "Named 2-ary Function",
-                      [](Json const& descriptor) {
-                          return parse_grid_(descriptor).transform([](MultiTable2D&& data) {
-                              return std::make_shared<StoredFunction2>(std::move(data));
+    if (auto registered =
+            registerFiles(functions->get(), result->functions_, "Named Function",
+                          [](Json const& descriptor) {
+                              return parse_curve_(descriptor).and_then(StoredFunction::create);
                           });
-                      });
-    if (!registered)
+        !registered)
         return std::unexpected(std::move(registered.error()));
-    registered =
-        registerFiles(configFunctions->get(), result->configFunctions_, "Named config function",
-                      [](Json const& descriptor) {
-                          return parse_config_table_(descriptor)
-                              .transform([](ParametricTable<int, Json>&& data) {
-                                  return std::make_shared<StoredConfigFunction>(std::move(data));
+    if (auto registered =
+            registerFiles(functions2d->get(), result->functions2d_, "Named 2-ary Function",
+                          [](Json const& descriptor) {
+                              return parse_grid_(descriptor).transform([](MultiTable2D&& data) {
+                                  return std::make_shared<StoredFunction2>(std::move(data));
                               });
-                      });
-    if (!registered)
+                          });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered =
+            registerFiles(configFunctions->get(), result->configFunctions_, "Named config function",
+                          [](Json const& descriptor) {
+                              return parse_config_table_(descriptor)
+                                  .transform([](ParametricTable<int, Json>&& data) {
+                                      return std::make_shared<StoredConfigFunction>(
+                                          std::move(data));
+                                  });
+                          });
+        !registered)
         return std::unexpected(std::move(registered.error()));
     return result;
 }
@@ -422,7 +423,7 @@ std::expected<std::reference_wrapper<JsonArray const>, StarException>
 point_pair(Json const& entry) {
     auto pair = entry.array_ref();
     if (!pair)
-        return std::unexpected(std::move(pair.error()));
+        return pair;
     if (pair->get().size() != 2)
         return std::unexpected(StoredFunctionException("Each point must be a list of size 2"));
     return pair;
@@ -562,8 +563,7 @@ std::expected<MultiTable2D, StarException> FunctionDatabase::parse_grid_(Json co
         if (!modes)
             return std::unexpected(std::move(modes.error()));
         MultiTable2D table;
-        auto assigned = table.assign(std::move(ranges), std::move(points));
-        if (!assigned)
+        if (auto assigned = table.assign(std::move(ranges), std::move(points)); !assigned)
             return std::unexpected(std::move(assigned.error()));
         table.set_interpolation_mode(modes->interpolation);
         table.set_bound_mode(modes->bound);

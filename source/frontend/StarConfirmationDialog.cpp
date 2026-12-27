@@ -72,8 +72,7 @@ ConfirmationDialog::ConfirmationDialog(GuiContext& guiContext)
 std::expected<std::shared_ptr<ConfirmationDialog>, StarException>
 ConfirmationDialog::create(GuiContext& guiContext) {
     auto pane = std::shared_ptr<ConfirmationDialog>(new ConfirmationDialog(guiContext));
-    auto initialized = pane->initialize_pane();
-    if (!initialized)
+    if (auto initialized = pane->initialize_pane(); !initialized)
         return std::unexpected(std::move(initialized.error()));
     return pane;
 }
@@ -124,9 +123,8 @@ ConfirmationDialog::display_confirmation(Json const& dialogConfig, WidgetCallbac
         layoutPath->value_or("/interface/windowconfig/confirmation.config:paneLayout"));
     if (!layout)
         return std::unexpected(std::move(layout.error()));
-    auto constructed = reader.construct(*layout, *this);
-    if (!constructed)
-        return std::unexpected(std::move(constructed.error()));
+    if (auto constructed = reader.construct(*layout, *this); !constructed)
+        return constructed;
     std::shared_ptr<ImageWidget> titleIcon;
     auto icon = config.find("icon");
     if (!icon)
@@ -146,9 +144,8 @@ ConfirmationDialog::display_confirmation(Json const& dialogConfig, WidgetCallbac
     auto subtitle = config.get<String>("subtitle", "");
     if (!subtitle)
         return std::unexpected(std::move(subtitle.error()));
-    auto titled = set_title(std::move(titleIcon), *title, *subtitle);
-    if (!titled)
-        return std::unexpected(std::move(titled.error()));
+    if (auto titled = set_title(std::move(titleIcon), *title, *subtitle); !titled)
+        return titled;
     auto message = config.get<String>("message");
     if (!message)
         return std::unexpected(std::move(message.error()));
@@ -157,9 +154,8 @@ ConfirmationDialog::display_confirmation(Json const& dialogConfig, WidgetCallbac
         return std::unexpected(std::move(label.error()));
     if (!*label)
         return std::unexpected(GUIBuilderException("Missing confirmation message label"));
-    auto text = (*label)->set_text(*message);
-    if (!text)
-        return std::unexpected(std::move(text.error()));
+    if (auto text = (*label)->set_text(*message); !text)
+        return text;
     auto okCaption = config.opt<String>("okCaption");
     if (!okCaption)
         return std::unexpected(std::move(okCaption.error()));
@@ -229,18 +225,14 @@ ConfirmationDialog::display_confirmation(Json const& dialogConfig, WidgetCallbac
             auto value = entry.second.as<String>();
             if (!value)
                 return std::unexpected(std::move(value.error()));
-            auto set = (*widget)->set_text(*value);
-            if (!set)
-                return std::unexpected(std::move(set.error()));
+            if (auto set = (*widget)->set_text(*value); !set)
+                return set;
         }
     }
-    auto shown = show();
-    if (!shown)
-        return std::unexpected(std::move(shown.error()));
-    auto soundsJson = (*assets)->json("/interface/windowconfig/confirmation.config:onShowSound");
-    if (!soundsJson)
-        return std::unexpected(std::move(soundsJson.error()));
-    auto sounds = soundsJson->as<JsonArray>();
+    if (auto shown = show(); !shown)
+        return shown;
+    auto sounds =
+        (*assets)->json_as<JsonArray>("/interface/windowconfig/confirmation.config:onShowSound");
     if (!sounds)
         return std::unexpected(std::move(sounds.error()));
     auto sound = context().root().random().sample_value(*sounds, "").and_then(&Json::as<String>);
@@ -278,9 +270,8 @@ std::expected<void, StarException> ConfirmationDialog::dismissed() {
 std::expected<void, StarException> ConfirmationDialog::ok_() {
     if (!okCallback_)
         return std::unexpected(StarException("Confirmation dialog has no confirmation callback"));
-    auto confirmed = okCallback_(*this);
-    if (!confirmed)
-        return std::unexpected(std::move(confirmed.error()));
+    if (auto confirmed = okCallback_(*this); !confirmed)
+        return confirmed;
     confirmed_ = true;
     dismiss();
     return {};

@@ -125,8 +125,7 @@ std::expected<void, StarException> FuelWidget::render_impl() {
     if (auto drawn = gui.draw_quad(markings, uv, screen); !drawn)
         return drawn;
 
-    auto applied = gui.set_text_style(textStyle_, scale);
-    if (!applied)
+    if (auto applied = gui.set_text_style(textStyle_, scale); !applied)
         return std::unexpected(std::move(applied.error()));
     auto text = gui.render_text(caption_, {bounds.center() * scale, HorizontalAnchor::HMidAnchor,
                                            VerticalAnchor::VMidAnchor});

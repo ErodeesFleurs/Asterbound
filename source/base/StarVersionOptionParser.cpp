@@ -23,16 +23,14 @@ void VersionOptionParser::set_version_name(String name) {
 
 std::expected<VersionOptionParser, StarException> VersionOptionParser::create() {
     VersionOptionParser parser;
-    auto initialized = parser.initialize();
-    if (!initialized)
+    if (auto initialized = parser.initialize(); !initialized)
         return std::unexpected(std::move(initialized.error()));
     return parser;
 }
 
 std::expected<void, StarException> VersionOptionParser::initialize() {
-    auto help = add_switch("help", "Show help text");
-    if (!help)
-        return std::unexpected(std::move(help.error()));
+    if (auto help = add_switch("help", "Show help text"); !help)
+        return help;
     return add_switch("version", "Print version info");
 }
 

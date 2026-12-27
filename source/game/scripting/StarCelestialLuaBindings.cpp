@@ -250,35 +250,38 @@ lua_bindings::make_celestial_callbacks(Root& root,
                                        };
                                        if (auto terrestrial = as<TerrestrialWorldParameters>(
                                                visitableParameters)) {
-                                           auto primaryOres = addOres(terrestrial->primaryBiome);
-                                           if (!primaryOres)
+                                           if (auto primaryOres =
+                                                   addOres(terrestrial->primaryBiome);
+                                               !primaryOres)
                                                return std::unexpected(
                                                    std::move(primaryOres.error()));
-                                           auto surfaceOres = addOres(
-                                               terrestrial->surfaceLayer.primaryRegion.biome);
-                                           if (!surfaceOres)
+                                           if (auto surfaceOres = addOres(
+                                                   terrestrial->surfaceLayer.primaryRegion.biome);
+                                               !surfaceOres)
                                                return std::unexpected(
                                                    std::move(surfaceOres.error()));
-                                           auto subsurfaceOres = addOres(
-                                               terrestrial->subsurfaceLayer.primaryRegion.biome);
-                                           if (!subsurfaceOres)
+                                           if (auto subsurfaceOres =
+                                                   addOres(terrestrial->subsurfaceLayer
+                                                               .primaryRegion.biome);
+                                               !subsurfaceOres)
                                                return std::unexpected(
                                                    std::move(subsurfaceOres.error()));
                                            for (auto const& layer :
                                                 terrestrial->undergroundLayers) {
-                                               auto layerOres = addOres(layer.primaryRegion.biome);
-                                               if (!layerOres)
+                                               if (auto layerOres =
+                                                       addOres(layer.primaryRegion.biome);
+                                                   !layerOres)
                                                    return std::unexpected(
                                                        std::move(layerOres.error()));
                                            }
-                                           auto coreOres =
-                                               addOres(terrestrial->coreLayer.primaryRegion.biome);
-                                           if (!coreOres)
+                                           if (auto coreOres = addOres(
+                                                   terrestrial->coreLayer.primaryRegion.biome);
+                                               !coreOres)
                                                return std::unexpected(std::move(coreOres.error()));
                                        } else if (auto asteroid = as<AsteroidsWorldParameters>(
                                                       visitableParameters)) {
-                                           auto asteroidOres = addOres(asteroid->asteroidBiome);
-                                           if (!asteroidOres)
+                                           if (auto asteroidOres = addOres(asteroid->asteroidBiome);
+                                               !asteroidOres)
                                                return std::unexpected(
                                                    std::move(asteroidOres.error()));
                                        }
@@ -437,7 +440,7 @@ std::expected<LuaCallbacks, StarException>
 lua_bindings::make_celestial_callbacks(Root& root, Universe& universe) {
     auto createdCallbacks = make_celestial_callbacks(root, universe.celestial_database());
     if (!createdCallbacks)
-        return std::unexpected(std::move(createdCallbacks.error()));
+        return createdCallbacks;
     LuaCallbacks callbacks = std::move(*createdCallbacks);
 
     if (auto client = as_ref<UniverseClient>(universe)) {

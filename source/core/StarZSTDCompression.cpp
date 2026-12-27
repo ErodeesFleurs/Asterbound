@@ -41,8 +41,7 @@ concept codec_operation = requires(Operation& operation, ByteArray& output) {
 template <codec_operation Operation>
 std::expected<ByteArray, StarException> owning_result(Operation&& operation) {
     ByteArray output;
-    auto result = std::invoke(operation, output);
-    if (!result)
+    if (auto result = std::invoke(operation, output); !result)
         return std::unexpected(std::move(result.error()));
     // Small native bounds are cheap to retain; large high-ratio frames are not.
     if (output.capacity() > 256 && output.capacity() - output.size() > output.size())

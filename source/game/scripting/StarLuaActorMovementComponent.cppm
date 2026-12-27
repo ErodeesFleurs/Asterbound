@@ -89,7 +89,7 @@ LuaScriptMovement::add_actor_movement_callbacks(ActorMovementController& control
                                             self.movementController_->get().set_velocity(velocity);
                                         });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     callbacks.remove_callback("setXVelocity");
     if (auto result =
             callbacks.register_callback("setXVelocity",
@@ -99,7 +99,7 @@ LuaScriptMovement::add_actor_movement_callbacks(ActorMovementController& control
                                                 velocity);
                                         });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     callbacks.remove_callback("setYVelocity");
     if (auto result =
             callbacks.register_callback("setYVelocity",
@@ -109,7 +109,7 @@ LuaScriptMovement::add_actor_movement_callbacks(ActorMovementController& control
                                                 velocity);
                                         });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     callbacks.remove_callback("addMomentum");
     if (auto result =
             callbacks.register_callback("addMomentum",
@@ -118,7 +118,7 @@ LuaScriptMovement::add_actor_movement_callbacks(ActorMovementController& control
                                             self.movementController_->get().add_momentum(momentum);
                                         });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     callbacks.remove_callback("setRotation");
     if (auto result =
             callbacks.register_callback("setRotation",
@@ -127,7 +127,7 @@ LuaScriptMovement::add_actor_movement_callbacks(ActorMovementController& control
                                             self.movementController_->get().set_rotation(rotation);
                                         });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback("setAnchorState",
                                         [&self = *this](EntityId entity, std::size_t position) {
@@ -135,14 +135,14 @@ LuaScriptMovement::add_actor_movement_callbacks(ActorMovementController& control
                                                 {.entityId = entity, .positionIndex = position});
                                         });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback("resetAnchorState",
                                                   [&self = *this]() {
                                                       return self.movementController_->get()
                                                           .reset_anchor_state();
                                                   });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks
                 .register_callback("anchorState",
@@ -155,28 +155,28 @@ LuaScriptMovement::add_actor_movement_callbacks(ActorMovementController& control
                                        return LuaVariadic<LuaValue>{};
                                    });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback("baseParameters",
                                                   [&self = *this]() {
                                                       return self.movementController_->get()
                                                           .base_parameters();
                                                   });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback("walking",
                                         [&self = *this]() {
                                             return self.movementController_->get().walking();
                                         });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback("running",
                                         [&self = *this]() {
                                             return self.movementController_->get().running();
                                         });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback("movingDirection",
                                         [&self = *this]() {
@@ -184,7 +184,7 @@ LuaScriptMovement::add_actor_movement_callbacks(ActorMovementController& control
                                                 self.movementController_->get().moving_direction());
                                         });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback("facingDirection",
                                         [&self = *this]() {
@@ -192,81 +192,81 @@ LuaScriptMovement::add_actor_movement_callbacks(ActorMovementController& control
                                                 self.movementController_->get().facing_direction());
                                         });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback("crouching",
                                         [&self = *this]() {
                                             return self.movementController_->get().crouching();
                                         });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback("flying",
                                         [&self = *this]() {
                                             return self.movementController_->get().flying();
                                         });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback("falling",
                                         [&self = *this]() {
                                             return self.movementController_->get().falling();
                                         });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback("canJump",
                                         [&self = *this]() {
                                             return self.movementController_->get().can_jump();
                                         });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback("jumping",
                                         [&self = *this]() {
                                             return self.movementController_->get().jumping();
                                         });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback("groundMovement",
                                                   [&self = *this]() {
                                                       return self.movementController_->get()
                                                           .ground_movement();
                                                   });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback("liquidMovement",
                                                   [&self = *this]() {
                                                       return self.movementController_->get()
                                                           .liquid_movement();
                                                   });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback("controlRotation",
                                                   [&intent = intent_](float rotation) {
                                                       intent.rotation += rotation;
                                                   });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback("controlAcceleration",
                                                   [&intent = intent_](Vec2F const& acceleration) {
                                                       intent.acceleration += acceleration;
                                                   });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback("controlForce",
                                                   [&intent = intent_](Vec2F const& force) {
                                                       intent.force += force;
                                                   });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback("controlApproachVelocity",
                                         [&intent = intent_](Vec2F const& velocity, float force) {
                                             intent.approach.emplace(velocity, force);
                                         });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback("controlApproachVelocityAlongAngle",
                                         [&intent = intent_](float angle, float velocity,
@@ -275,7 +275,7 @@ LuaScriptMovement::add_actor_movement_callbacks(ActorMovementController& control
                                                                               force, positive);
                                         });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback("controlApproachXVelocity",
                                         [&intent = intent_](float velocity, float force) {
@@ -283,7 +283,7 @@ LuaScriptMovement::add_actor_movement_callbacks(ActorMovementController& control
                                                                               false);
                                         });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback("controlApproachYVelocity",
                                         [&intent = intent_](float velocity, float force) {
@@ -293,21 +293,21 @@ LuaScriptMovement::add_actor_movement_callbacks(ActorMovementController& control
                                                                               false);
                                         });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback("controlParameters",
                                         [&intent = intent_](ActorMovementParameters patch) {
                                             intent.patch(std::move(patch));
                                         });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback("controlModifiers",
                                                   [&intent = intent_](
                                                       ActorMovementModifiers const& modifiers) {
                                                       intent.modify(modifiers);
                                                   });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback("controlMove",
                                         [&self = *this](std::optional<float> const& direction,
@@ -318,7 +318,7 @@ LuaScriptMovement::add_actor_movement_callbacks(ActorMovementController& control
                                                                           run.value_or(true));
                                         });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback("controlFace",
                                         [&self = *this](std::optional<float> const& direction) {
@@ -327,31 +327,31 @@ LuaScriptMovement::add_actor_movement_callbacks(ActorMovementController& control
                                                 self.intent_.face = *value;
                                         });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback("controlDown",
                                                   [&intent = intent_]() { intent.down = true; });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback("controlCrouch",
                                                   [&intent = intent_]() { intent.crouch = true; });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback("controlJump",
                                         [&intent = intent_](bool jump) { intent.jump = jump; });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback("controlHoldJump",
                                         [&intent = intent_]() { intent.holdJump = true; });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback("controlFly",
                                                   [&intent = intent_](Vec2F const& velocity) {
                                                       intent.fly = velocity;
                                                   });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback("controlPathMove",
                                         [&self = *this](Vec2F const& position,
@@ -365,32 +365,32 @@ LuaScriptMovement::add_actor_movement_callbacks(ActorMovementController& control
                                                               std::move(parameters));
                                         });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback("pathfinding",
                                         [&self = *this]() {
                                             return self.movementController_->get().pathfinding();
                                         });
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback_with_signature<
                 bool>("autoClearControls",
                       std::bind_front(&LuaScriptMovement::auto_clear_controls, std::ref(*this)));
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = callbacks.register_callback_with_signature<
                       void, bool>("setAutoClearControls",
                                   std::bind_front(&LuaScriptMovement::set_auto_clear_controls,
                                                   std::ref(*this)));
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result =
             callbacks.register_callback_with_signature<void>("clearControls",
                                                              std::bind_front(&ActorIntent::clear,
                                                                              std::ref(intent_)));
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     auto previous = movementController_;
     movementController_ = std::ref(controller);
     if (auto added = host_.add_callbacks("mcontroller", std::move(callbacks)); !added) {
@@ -402,8 +402,7 @@ LuaScriptMovement::add_actor_movement_callbacks(ActorMovementController& control
 
 [[nodiscard]] inline std::expected<void, StarException>
 LuaScriptMovement::remove_actor_movement_callbacks() {
-    auto removed = host_.remove_callbacks("mcontroller");
-    if (!removed)
+    if (auto removed = host_.remove_callbacks("mcontroller"); !removed)
         return std::unexpected(std::move(removed.error()));
     movementController_.reset();
     return {};
@@ -515,14 +514,12 @@ protected:
     using LuaBaseComponent::set_lua_root;
     [[nodiscard]] std::expected<void, StarException> context_setup() override {
         if (auto result = LuaBaseComponent::context_setup(); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         if (auto result = update_.context_setup(); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         if (auto result = storage_.context_setup(); !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result = messages_.context_setup(); !result)
-            return std::unexpected(std::move(result.error()));
-        return {};
+            return result;
+        return messages_.context_setup();
     }
     [[nodiscard]] std::expected<void, StarException> context_shutdown() override {
         messages_.context_shutdown();
@@ -536,7 +533,7 @@ protected:
     [[nodiscard]] std::expected<LuaCallbacks, StarException> make_threads_callbacks() override {
         auto callbacks = LuaBaseComponent::make_threads_callbacks();
         if (!callbacks)
-            return std::unexpected(std::move(callbacks.error()));
+            return callbacks;
         if (auto result = update_.add_threads_callbacks(*callbacks); !result)
             return std::unexpected(std::move(result.error()));
         return callbacks;
@@ -625,14 +622,12 @@ protected:
     using LuaBaseComponent::set_lua_root;
     [[nodiscard]] std::expected<void, StarException> context_setup() override {
         if (auto result = LuaBaseComponent::context_setup(); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         if (auto result = storage_.context_setup(); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         if (auto result = update_.context_setup(); !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result = messages_.context_setup(); !result)
-            return std::unexpected(std::move(result.error()));
-        return {};
+            return result;
+        return messages_.context_setup();
     }
     [[nodiscard]] std::expected<void, StarException> context_shutdown() override {
         messages_.context_shutdown();
@@ -646,7 +641,7 @@ protected:
     [[nodiscard]] std::expected<LuaCallbacks, StarException> make_threads_callbacks() override {
         auto callbacks = LuaBaseComponent::make_threads_callbacks();
         if (!callbacks)
-            return std::unexpected(std::move(callbacks.error()));
+            return callbacks;
         if (auto result = update_.add_threads_callbacks(*callbacks); !result)
             return std::unexpected(std::move(result.error()));
         return callbacks;
@@ -725,12 +720,10 @@ protected:
     using LuaBaseComponent::set_lua_root;
     [[nodiscard]] std::expected<void, StarException> context_setup() override {
         if (auto result = LuaBaseComponent::context_setup(); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         if (auto result = update_.context_setup(); !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result = messages_.context_setup(); !result)
-            return std::unexpected(std::move(result.error()));
-        return {};
+            return result;
+        return messages_.context_setup();
     }
     [[nodiscard]] std::expected<void, StarException> context_shutdown() override {
         messages_.context_shutdown();
@@ -742,7 +735,7 @@ protected:
     [[nodiscard]] std::expected<LuaCallbacks, StarException> make_threads_callbacks() override {
         auto callbacks = LuaBaseComponent::make_threads_callbacks();
         if (!callbacks)
-            return std::unexpected(std::move(callbacks.error()));
+            return callbacks;
         if (auto result = update_.add_threads_callbacks(*callbacks); !result)
             return std::unexpected(std::move(result.error()));
         return callbacks;

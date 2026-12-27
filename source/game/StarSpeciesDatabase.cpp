@@ -43,8 +43,7 @@ SpeciesDatabase::create(ResourceInputs<SpeciesDatabase> const& inputs, Root& roo
     auto files = assets.scan_extension("species");
     if (!files)
         return std::unexpected(std::move(files.error()));
-    auto queued = assets.queue_jsons(files->get());
-    if (!queued)
+    if (auto queued = assets.queue_jsons(files->get()); !queued)
         return std::unexpected(std::move(queued.error()));
     result->species_.reserve(files->get().size());
     for (auto const& file : files->get()) {
@@ -93,21 +92,18 @@ SpeciesDatabase::create_script_context_(
     auto context = luaRoot_->create_context(scripts);
     if (!context)
         return std::unexpected(std::move(context.error()));
-    auto removed = context->remove("root");
-    if (!removed)
+    if (auto removed = context->remove("root"); !removed)
         return std::unexpected(std::move(removed.error()));
     auto rootCallbacks = lua_bindings::make_root_callbacks(root_, itemCatalog);
     if (!rootCallbacks)
         return std::unexpected(std::move(rootCallbacks.error()));
-    auto installed = context->set_callbacks("root", *rootCallbacks);
-    if (!installed)
+    if (auto installed = context->set_callbacks("root", *rootCallbacks); !installed)
         return std::unexpected(std::move(installed.error()));
     auto utility =
         lua_bindings::make_utility_callbacks(root_.random(), root_.logger(), root_.log_map());
     if (!utility)
         return std::unexpected(std::move(utility.error()));
-    installed = context->set_callbacks("sb", *utility);
-    if (!installed)
+    if (auto installed = context->set_callbacks("sb", *utility); !installed)
         return std::unexpected(std::move(installed.error()));
     return ScriptContext{std::move(locker), std::move(*context)};
 }
@@ -123,14 +119,14 @@ std::expected<Json, StarException> SpeciesDatabase::humanoid_config(
         return config;
     auto baseConfig = (*definition)->humanoid_config();
     if (!baseConfig)
-        return std::unexpected(std::move(baseConfig.error()));
+        return baseConfig;
     if (!scripts.empty()) {
         auto scope = create_script_context_(scripts, itemCatalog);
         if (!scope)
             return std::unexpected(std::move(scope.error()));
         auto identityJson = identity.to_json();
         if (!identityJson)
-            return std::unexpected(std::move(identityJson.error()));
+            return identityJson;
         return scope->context.invoke_path<Json>("build", *identityJson, parameters, *baseConfig,
                                                 config);
     }
@@ -374,8 +370,7 @@ std::expected<List<Value>, StarException> read_defaulted_list(Json const& config
 std::expected<std::shared_ptr<SpeciesDefinition const>, StarException>
 SpeciesDefinition::create(ContentRuntime& content, Assets const& assets, Json const& config) {
     auto result = std::make_shared<SpeciesDefinition>(ConstructionKey{}, content);
-    auto initialized = result->init_(assets, config);
-    if (!initialized)
+    if (auto initialized = result->init_(assets, config); !initialized)
         return std::unexpected(std::move(initialized.error()));
     return std::shared_ptr<SpeciesDefinition const>(std::move(result));
 }
@@ -417,9 +412,9 @@ std::expected<void, StarException> SpeciesDefinition::init_(Assets const& assets
         return {};
     };
     if (auto build = readStrings("buildScripts", buildScripts_); !build)
-        return std::unexpected(std::move(build.error()));
+        return build;
     if (auto creation = readStrings("createScripts", creationScripts_); !creation)
-        return std::unexpected(std::move(creation.error()));
+        return creation;
 
     auto tooltip = config.get("charCreationTooltip");
     if (!tooltip)
@@ -441,7 +436,7 @@ std::expected<void, StarException> SpeciesDefinition::init_(Assets const& assets
         return std::unexpected(std::move(nameList.error()));
     nameGen_ = std::move(*nameList);
     if (auto labels = readStrings("charGenTextLabels", charGenTextLabels_); !labels)
-        return std::unexpected(std::move(labels.error()));
+        return labels;
     auto skull = config.get<String>("skull", "/humanoid/any/dead.png");
     if (!skull)
         return std::unexpected(std::move(skull.error()));
@@ -503,25 +498,25 @@ std::expected<void, StarException> SpeciesDefinition::init_(Assets const& assets
         return {};
     };
     if (auto value = readBool("headOptionAsHairColor", options_.headOptionAsHairColor); !value)
-        return std::unexpected(std::move(value.error()));
+        return value;
     if (auto value = readBool("headOptionAsFacialhair", options_.headOptionAsFacialhair); !value)
-        return std::unexpected(std::move(value.error()));
+        return value;
     if (auto value = readBool("altOptionAsUndyColor", options_.altOptionAsUndyColor); !value)
-        return std::unexpected(std::move(value.error()));
+        return value;
     if (auto value = readBool("altOptionAsHairColor", options_.altOptionAsHairColor); !value)
-        return std::unexpected(std::move(value.error()));
+        return value;
     if (auto value = readBool("altOptionAsFacialMask", options_.altOptionAsFacialMask); !value)
-        return std::unexpected(std::move(value.error()));
+        return value;
     if (auto value = readBool("hairColorAsBodySubColor", options_.hairColorAsBodySubColor); !value)
-        return std::unexpected(std::move(value.error()));
+        return value;
     if (auto value =
             readBool("bodyColorAsFacialMaskSubColor", options_.bodyColorAsFacialMaskSubColor);
         !value)
-        return std::unexpected(std::move(value.error()));
+        return value;
     if (auto value =
             readBool("altColorAsFacialMaskSubColor", options_.altColorAsFacialMaskSubColor);
         !value)
-        return std::unexpected(std::move(value.error()));
+        return value;
 
     auto readColors = [&](String const& key) -> std::expected<StringList, StarException> {
         auto value = config.find(key);

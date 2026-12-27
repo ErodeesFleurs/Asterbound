@@ -1233,8 +1233,8 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
                                     [&](std::shared_ptr<Entity> const& entity)
                                         -> std::expected<bool, StarException> {
                                         if (auto container = accessible_container(*entity)) {
-                                            auto result = container->get().container_close();
-                                            if (!result)
+                                            if (auto result = container->get().container_close();
+                                                !result)
                                                 return std::unexpected(std::move(result.error()));
                                             return true;
                                         }
@@ -1248,8 +1248,8 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
                                     [&](std::shared_ptr<Entity> const& entity)
                                         -> std::expected<bool, StarException> {
                                         if (auto container = accessible_container(*entity)) {
-                                            auto result = container->get().container_open();
-                                            if (!result)
+                                            if (auto result = container->get().container_open();
+                                                !result)
                                                 return std::unexpected(std::move(result.error()));
                                             return true;
                                         }
@@ -1470,7 +1470,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
                                                     optional_ref(*item));
                                             auto slots = json_from_list<std::size_t>(result.slots);
                                             if (!slots)
-                                                return std::unexpected(std::move(slots.error()));
+                                                return slots;
                                             return JsonObject{{"leftover", result.leftover},
                                                               {"slots", std::move(*slots)}};
                                         }

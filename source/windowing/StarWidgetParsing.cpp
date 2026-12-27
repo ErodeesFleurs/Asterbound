@@ -279,9 +279,8 @@ std::expected<void, StarException> WidgetParser::construct_impl(Json const& conf
                   });
     }
     for (auto const& res : widgets) {
-        auto added = widget.add_child(res.name, res.obj);
-        if (!added)
-            return std::unexpected(std::move(added.error()));
+        if (auto added = widget.add_child(res.name, res.obj); !added)
+            return added;
         if (res.obj->focused)
             batch_->get().focus.emplace_back(res.obj);
     }
@@ -505,10 +504,10 @@ create_button(GuiContext& context, ButtonWidget::Defaults& defaults,
               ButtonWidget::Images&& selected = {}) {
     auto button = ButtonWidget::create(context, defaults);
     if (!button)
-        return std::unexpected(std::move(button.error()));
+        return button;
     (*button)->set_callback(callback);
-    auto setup = (*button)->set_images(std::move(normal), std::move(selected), defaults);
-    if (!setup)
+    if (auto setup = (*button)->set_images(std::move(normal), std::move(selected), defaults);
+        !setup)
         return std::unexpected(std::move(setup.error()));
     return button;
 }
@@ -722,9 +721,9 @@ WidgetParser::image_handler(String const& name, Json const& config) {
             layout.*limit = *size;
         }
     }
-    auto set = imagePath ? image->set_image(imagePath->get(), layout)
-                         : image->set_drawables(std::move(drawables), layout);
-    if (!set)
+    if (auto set = imagePath ? image->set_image(imagePath->get(), layout)
+                             : image->set_drawables(std::move(drawables), layout);
+        !set)
         return std::unexpected(std::move(set.error()));
     return finish_widget(std::move(image), name, config);
 }
@@ -838,15 +837,16 @@ create_radio_button(GuiContext& context, std::shared_ptr<ButtonGroupWidget> cons
             WidgetParserException::format("Radio button id {} out of range", id));
     auto created = ButtonWidget::create(context, defaults);
     if (!created)
-        return std::unexpected(std::move(created.error()));
+        return created;
     auto& button = **created;
     if (auto joined = button.set_button_group(group, static_cast<int>(id)); !joined)
         return std::unexpected(std::move(joined.error()));
     auto paths = button_images(config, ButtonKind::Radio, images);
     if (!paths)
         return std::unexpected(std::move(paths.error()));
-    auto setup = button.set_images(std::move(paths->normal), std::move(paths->selected), defaults);
-    if (!setup)
+    if (auto setup =
+            button.set_images(std::move(paths->normal), std::move(paths->selected), defaults);
+        !setup)
         return std::unexpected(std::move(setup.error()));
     button.set_overlay_image(overlay);
     auto disabled = config.get<bool>("disabled", false);
@@ -902,8 +902,9 @@ WidgetParser::radio_group_handler(String const& name, Json const& config) {
             return std::unexpected(std::move(button.error()));
         if (auto applied = apply_common(**button, buttonConfig); !applied)
             return std::unexpected(std::move(applied.error()));
-        auto added = buttonGroup->add_child(Star::to_string((*button)->button_group_id()), *button);
-        if (!added)
+        if (auto added =
+                buttonGroup->add_child(Star::to_string((*button)->button_group_id()), *button);
+            !added)
             return std::unexpected(std::move(added.error()));
     }
     // Install only after loading every button to avoid callbacks during parsing.
@@ -1124,7 +1125,7 @@ std::expected<void, StarException> apply_item_display(auto& widget, Json const& 
     if (auto result = read_fields(config, defaulted("showBackingImageWhenFull", showFull, false),
                                   defaulted("showBackingImageWhenEmpty", showEmpty, true));
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     widget.set_backing_image_affinity(showFull, showEmpty);
     auto showDurability = config.get<bool>("showDurability", false);
     if (!showDurability)
@@ -1314,9 +1315,8 @@ std::expected<WidgetConstructResult, StarException> WidgetParser::list_handler(S
     auto columns = config.get<std::uint64_t>("columns", 1);
     if (!columns)
         return std::unexpected(std::move(columns.error()));
-    auto result2 = list->set_columns(*columns);
-    if (!result2)
-        return std::unexpected(std::move(result2.error()));
+    if (auto updated = list->set_columns(*columns); !updated)
+        return std::unexpected(std::move(updated.error()));
     return finish_widget(std::move(list), name, config);
 }
 
@@ -1389,8 +1389,7 @@ WidgetParser::large_char_plate_handler(String const& name, Json const& config) {
     auto charPlateResult = LargeCharPlateWidget::create(context, callbackFunc->get());
     if (!charPlateResult)
         return std::unexpected(std::move(charPlateResult.error()));
-    auto charPlate = std::move(*charPlateResult);
-    return apply_and_finish_(std::move(charPlate), name, config);
+    return apply_and_finish_(std::move(*charPlateResult), name, config);
 }
 
 std::expected<WidgetConstructResult, StarException>
@@ -1471,10 +1470,10 @@ WidgetParser::tab_set_handler(String const& name, Json const& config) {
         auto tabTitle = json_detail::string_field(entry, "tabTitle");
         if (!tabTitle)
             return std::unexpected(std::move(tabTitle.error()));
-        auto result3 = tabSet->add_tab(tabName->get(), std::move(*widget), tabTitle->get(),
-                                       batch_->get().defaults());
-        if (!result3)
-            return std::unexpected(std::move(result3.error()));
+        if (auto added = tabSet->add_tab(tabName->get(), std::move(*widget), tabTitle->get(),
+                                         batch_->get().defaults());
+            !added)
+            return std::unexpected(std::move(added.error()));
     }
     return finish_widget(std::move(tabSet), name, config);
 }
@@ -1489,7 +1488,7 @@ std::expected<WidgetConstructResult, StarException>
 WidgetParser::container_handler(String const& name, Json const& config) {
     auto widget = widget_handler(name, config);
     if (!widget)
-        return std::unexpected(std::move(widget.error()));
+        return widget;
     widget->obj->disable_scissoring();
     widget->obj->mark_as_container();
     return std::move(*widget);
@@ -1595,8 +1594,7 @@ WidgetParser::fuel_gauge_handler(String const& name, Json const& config) {
     auto fuelGaugeResult = FuelWidget::create(context);
     if (!fuelGaugeResult)
         return std::unexpected(std::move(fuelGaugeResult.error()));
-    auto fuelGauge = std::move(*fuelGaugeResult);
-    return apply_and_finish_(std::move(fuelGauge), name, config);
+    return apply_and_finish_(std::move(*fuelGaugeResult), name, config);
 }
 
 std::expected<WidgetConstructResult, StarException>
@@ -1684,8 +1682,9 @@ WidgetParser::stack_handler(String const& name, Json const& config) {
             auto page = construct_page_(widgetCfg);
             if (!page)
                 return std::unexpected(std::move(page.error()));
-            auto added = stack->add_child(Star::to_string(stack->num_children()), std::move(*page));
-            if (!added)
+            if (auto added =
+                    stack->add_child(Star::to_string(stack->num_children()), std::move(*page));
+                !added)
                 return std::unexpected(std::move(added.error()));
         }
     }
@@ -1704,8 +1703,7 @@ WidgetParser::scroll_area_handler(String const& name, Json const& config) {
     if (!children)
         return std::unexpected(std::move(children.error()));
     if (*children) {
-        auto constructed = construct_impl((*children)->get(), *scrollArea);
-        if (!constructed)
+        if (auto constructed = construct_impl((*children)->get(), *scrollArea); !constructed)
             return std::unexpected(std::move(constructed.error()));
     }
     auto horizontal = config.find("horizontalScroll");
@@ -1772,14 +1770,14 @@ std::expected<void, StarException> WidgetParser::apply_common(Widget& widget, Js
         if (!value)
             return std::unexpected(std::move(value.error()));
         if (auto applied = widget.set_visibility(*value); !applied)
-            return std::unexpected(std::move(applied.error()));
+            return applied;
     }
     auto focus = boolean("focus", false);
     if (!focus)
         return std::unexpected(std::move(focus.error()));
     if (*focus) {
         if (auto focused = widget.focus(); !focused)
-            return std::unexpected(std::move(focused.error()));
+            return focused;
     }
     if (auto data = fields.find_ref("data"))
         widget.set_data(data->get());

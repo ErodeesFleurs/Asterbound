@@ -65,9 +65,8 @@ struct EffectEmitter::PendingEvents {
             auto names = definitions[particleStage];
             for (; particleIndex < names.size(); ++particleIndex) {
                 if (rejectedParticle) {
-                    auto added = sink.add_particle(std::move(*rejectedParticle));
-                    if (!added)
-                        return std::unexpected(std::move(added.error()));
+                    if (auto added = sink.add_particle(std::move(*rejectedParticle)); !added)
+                        return added;
                     rejectedParticle.reset();
                 } else {
                     if (!database) {
@@ -103,13 +102,11 @@ struct EffectEmitter::PendingEvents {
             }
             particleIndex = 0;
         }
-        auto prepared = source.prepare_sounds_(stages, audio, position);
-        if (!prepared)
-            return std::unexpected(std::move(prepared.error()));
+        if (auto prepared = source.prepare_sounds_(stages, audio, position); !prepared)
+            return prepared;
         for (; audioIndex < audio.sounds.size(); ++audioIndex) {
-            auto added = sink.add_audio(audio.sounds[audioIndex]);
-            if (!added)
-                return std::unexpected(std::move(added.error()));
+            if (auto added = sink.add_audio(audio.sounds[audioIndex]); !added)
+                return added;
         }
         source.finish_stages_(stages);
         return {};
@@ -121,8 +118,7 @@ EffectEmitter::~EffectEmitter() = default;
 
 std::expected<std::shared_ptr<EffectEmitter>, StarException> EffectEmitter::create(Root& root) {
     auto emitter = std::make_shared<EffectEmitter>(ConstructionKey{}, root);
-    auto registered = emitter->add_net_element(emitter->activeSources_);
-    if (!registered)
+    if (auto registered = emitter->add_net_element(emitter->activeSources_); !registered)
         return std::unexpected(std::move(registered.error()));
     return emitter;
 }
@@ -178,8 +174,7 @@ std::expected<void, StarException> EffectEmitter::tick(float dt, EntityMode mode
         reconcile_ = true;
     }
     if (reconcile_) {
-        auto reconciled = reconcile_sources_();
-        if (!reconciled)
+        if (auto reconciled = reconcile_sources_(); !reconciled)
             return reconciled;
         reconcile_ = false;
     }
@@ -257,8 +252,7 @@ EffectEmitter::collect_render_events(RenderCallback& renderCallback) {
     collectsEvents_ = true;
     std::shared_ptr<ParticleDatabase const> database;
     if (pendingEvents_) {
-        auto submitted = pendingEvents_->submit(root_, renderCallback, database);
-        if (!submitted)
+        if (auto submitted = pendingEvents_->submit(root_, renderCallback, database); !submitted)
             return submitted;
         pendingEvents_.reset();
     }
@@ -299,7 +293,7 @@ std::expected<Json, StarException> EffectEmitter::to_json() const {
             return JsonObject{{"position", entry.first}, {"source", entry.second}};
         });
     if (!sources)
-        return std::unexpected(std::move(sources.error()));
+        return sources;
     return JsonObject{{"activeSources", std::move(*sources)}};
 }
 

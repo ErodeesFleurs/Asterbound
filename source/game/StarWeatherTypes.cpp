@@ -196,7 +196,7 @@ std::expected<Json, StarException> WeatherType::to_json() const {
     for (auto const& pc : particles) {
         auto particle = pc.particle.to_json();
         if (!particle)
-            return std::unexpected(std::move(particle.error()));
+            return particle;
         particleConfigs.push_back(JsonObject{{"particle", std::move(*particle)},
                                              {"density", pc.density},
                                              {"autoRotate", pc.autoRotate}});
@@ -224,28 +224,30 @@ std::expected<Json, StarException> WeatherType::to_json() const {
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator>>(DataStream& ds, WeatherType& weatherType) {
     WeatherType decoded;
-    auto name = ds.read(decoded.name);
-    if (!name)
+    if (auto name = ds.read(decoded.name); !name)
         return std::unexpected(std::move(name.error()));
-    auto particles = ds.read_container(decoded.particles, [](DataStream& input,
-                                                             WeatherType::ParticleConfig& pc) {
-        return (input >> pc.particle >> pc.density >> pc.autoRotate).transform([](auto) {});
-    });
-    if (!particles)
+    if (auto particles =
+            ds.read_container(decoded.particles,
+                              [](DataStream& input, WeatherType::ParticleConfig& pc) {
+                                  return (input >> pc.particle >> pc.density >> pc.autoRotate)
+                                      .transform([](auto) {});
+                              });
+        !particles)
         return std::unexpected(std::move(particles.error()));
-    auto projectiles =
-        ds.read_container(decoded.projectiles, [](DataStream& input,
-                                                  WeatherType::ProjectileConfig& pc) {
-            return (input >> pc.projectile >> pc.parameters >> pc.velocity >> pc.ratePerX >>
-                    pc.spawnAboveRegion >> pc.spawnHorizontalPad >> pc.windAffectAmount)
-                .transform([](auto) {});
-        });
-    if (!projectiles)
+    if (auto projectiles =
+            ds.read_container(decoded.projectiles,
+                              [](DataStream& input, WeatherType::ProjectileConfig& pc) {
+                                  return (input >> pc.projectile >> pc.parameters >> pc.velocity >>
+                                          pc.ratePerX >> pc.spawnAboveRegion >>
+                                          pc.spawnHorizontalPad >> pc.windAffectAmount)
+                                      .transform([](auto) {});
+                              });
+        !projectiles)
         return std::unexpected(std::move(projectiles.error()));
-    auto result = ds >> decoded.maximumWind >> decoded.duration >> decoded.weatherNoises >>
-                  decoded.statusEffects;
-    if (!result)
-        return std::unexpected(std::move(result.error()));
+    if (auto result = ds >> decoded.maximumWind >> decoded.duration >> decoded.weatherNoises >>
+                      decoded.statusEffects;
+        !result)
+        return result;
     // Legacy records carry no parallax; keep the destination's local asset selection.
     decoded.parallax = std::move(weatherType.parallax);
     weatherType = std::move(decoded);
@@ -254,24 +256,25 @@ operator>>(DataStream& ds, WeatherType& weatherType) {
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator<<(DataStream& ds, WeatherType const& weatherType) {
-    auto name = ds.write(weatherType.name);
-    if (!name)
+    if (auto name = ds.write(weatherType.name); !name)
         return std::unexpected(std::move(name.error()));
-    auto particles =
-        ds.write_container(weatherType.particles, [](DataStream& output,
-                                                     WeatherType::ParticleConfig const& pc) {
-            return (output << pc.particle << pc.density << pc.autoRotate).transform([](auto) {});
-        });
-    if (!particles)
+    if (auto particles =
+            ds.write_container(weatherType.particles,
+                               [](DataStream& output, WeatherType::ParticleConfig const& pc) {
+                                   return (output << pc.particle << pc.density << pc.autoRotate)
+                                       .transform([](auto) {});
+                               });
+        !particles)
         return std::unexpected(std::move(particles.error()));
-    auto projectiles =
-        ds.write_container(weatherType.projectiles, [](DataStream& output,
-                                                       WeatherType::ProjectileConfig const& pc) {
-            return (output << pc.projectile << pc.parameters << pc.velocity << pc.ratePerX
-                           << pc.spawnAboveRegion << pc.spawnHorizontalPad << pc.windAffectAmount)
-                .transform([](auto) {});
-        });
-    if (!projectiles)
+    if (auto projectiles =
+            ds.write_container(weatherType.projectiles,
+                               [](DataStream& output, WeatherType::ProjectileConfig const& pc) {
+                                   return (output << pc.projectile << pc.parameters << pc.velocity
+                                                  << pc.ratePerX << pc.spawnAboveRegion
+                                                  << pc.spawnHorizontalPad << pc.windAffectAmount)
+                                       .transform([](auto) {});
+                               });
+        !projectiles)
         return std::unexpected(std::move(projectiles.error()));
     return ds << weatherType.maximumWind << weatherType.duration << weatherType.weatherNoises
               << weatherType.statusEffects;

@@ -102,8 +102,7 @@ std::expected<std::shared_ptr<TeleporterObject>, StarException>
 TeleporterObject::create(Root& rootContext, std::shared_ptr<ObjectConfig const> config,
                          Json const& parameters) {
     auto object = std::make_shared<TeleporterObject>(ConstructionKey{}, rootContext);
-    auto initialized = object->initialize(std::move(config), parameters);
-    if (!initialized)
+    if (auto initialized = object->initialize(std::move(config), parameters); !initialized)
         return std::unexpected(std::move(initialized.error()));
     auto idConfig = object->config_value("uniqueId", Uuid(rootContext.random()).hex());
     if (!idConfig)

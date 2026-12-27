@@ -93,35 +93,36 @@ std::expected<MovementParameters, StarException> MovementParameters::create(Json
         return value;
 
     using namespace json_fields;
-    auto read =
-        read_fields(config, optional("mass", value.mass),
-                    optional("gravityMultiplier", value.gravityMultiplier),
-                    optional("liquidBuoyancy", value.liquidBuoyancy),
-                    optional("airBuoyancy", value.airBuoyancy),
-                    optional("bounceFactor", value.bounceFactor),
-                    optional("stopOnFirstBounce", value.stopOnFirstBounce),
-                    optional("enableSurfaceSlopeCorrection", value.enableSurfaceSlopeCorrection),
-                    optional("slopeSlidingFactor", value.slopeSlidingFactor),
-                    optional("maxMovementPerStep", value.maxMovementPerStep),
-                    optional("maximumCorrection", value.maximumCorrection),
-                    optional("speedLimit", value.speedLimit),
-                    optional("discontinuityThreshold", value.discontinuityThreshold),
-                    optional("collisionPoly", value.collisionPoly),
-                    optional("stickyCollision", value.stickyCollision),
-                    optional("stickyForce", value.stickyForce),
-                    optional("airFriction", value.airFriction),
-                    optional("liquidFriction", value.liquidFriction),
-                    optional("groundFriction", value.groundFriction),
-                    optional("collisionEnabled", value.collisionEnabled),
-                    optional("frictionEnabled", value.frictionEnabled),
-                    optional("gravityEnabled", value.gravityEnabled),
-                    optional("ignorePlatformCollision", value.ignorePlatformCollision),
-                    optional("maximumPlatformCorrection", value.maximumPlatformCorrection),
-                    optional("maximumPlatformCorrectionVelocityFactor",
-                             value.maximumPlatformCorrectionVelocityFactor),
-                    optional("physicsEffectCategories", value.physicsEffectCategories),
-                    optional("restDuration", value.restDuration));
-    if (!read)
+    if (auto read =
+            read_fields(config, optional("mass", value.mass),
+                        optional("gravityMultiplier", value.gravityMultiplier),
+                        optional("liquidBuoyancy", value.liquidBuoyancy),
+                        optional("airBuoyancy", value.airBuoyancy),
+                        optional("bounceFactor", value.bounceFactor),
+                        optional("stopOnFirstBounce", value.stopOnFirstBounce),
+                        optional("enableSurfaceSlopeCorrection",
+                                 value.enableSurfaceSlopeCorrection),
+                        optional("slopeSlidingFactor", value.slopeSlidingFactor),
+                        optional("maxMovementPerStep", value.maxMovementPerStep),
+                        optional("maximumCorrection", value.maximumCorrection),
+                        optional("speedLimit", value.speedLimit),
+                        optional("discontinuityThreshold", value.discontinuityThreshold),
+                        optional("collisionPoly", value.collisionPoly),
+                        optional("stickyCollision", value.stickyCollision),
+                        optional("stickyForce", value.stickyForce),
+                        optional("airFriction", value.airFriction),
+                        optional("liquidFriction", value.liquidFriction),
+                        optional("groundFriction", value.groundFriction),
+                        optional("collisionEnabled", value.collisionEnabled),
+                        optional("frictionEnabled", value.frictionEnabled),
+                        optional("gravityEnabled", value.gravityEnabled),
+                        optional("ignorePlatformCollision", value.ignorePlatformCollision),
+                        optional("maximumPlatformCorrection", value.maximumPlatformCorrection),
+                        optional("maximumPlatformCorrectionVelocityFactor",
+                                 value.maximumPlatformCorrectionVelocityFactor),
+                        optional("physicsEffectCategories", value.physicsEffectCategories),
+                        optional("restDuration", value.restDuration));
+        !read)
         return std::unexpected(std::move(read.error()));
     return value;
 }
@@ -212,10 +213,10 @@ MovementParameters MovementParameters::merge(MovementParameters const& patch) co
 std::expected<Json, StarException> MovementParameters::to_json() const {
     auto collisionPolyJson = json_from_optional(collisionPoly, json_from_polyf);
     if (!collisionPolyJson)
-        return std::unexpected(std::move(collisionPolyJson.error()));
+        return collisionPolyJson;
     auto categoriesJson = json_from_optional(physicsEffectCategories, json_from_string_set);
     if (!categoriesJson)
-        return std::unexpected(std::move(categoriesJson.error()));
+        return categoriesJson;
 
     return JsonObject{{"mass", json_from_optional(mass)},
                       {"gravityMultiplier", json_from_optional(gravityMultiplier)},
@@ -248,114 +249,40 @@ std::expected<Json, StarException> MovementParameters::to_json() const {
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator>>(DataStream& ds, MovementParameters& movementParameters) {
-    if (auto result = ds.read(movementParameters.mass); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.read(movementParameters.gravityMultiplier); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.read(movementParameters.liquidBuoyancy); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.read(movementParameters.airBuoyancy); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.read(movementParameters.stopOnFirstBounce); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.read(movementParameters.enableSurfaceSlopeCorrection); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.read(movementParameters.slopeSlidingFactor); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.read(movementParameters.maxMovementPerStep); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.read(movementParameters.maximumCorrection); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.read(movementParameters.speedLimit); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.read(movementParameters.discontinuityThreshold); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.read(movementParameters.collisionPoly); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.read(movementParameters.stickyCollision); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.read(movementParameters.stickyForce); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.read(movementParameters.airFriction); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.read(movementParameters.liquidFriction); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.read(movementParameters.groundFriction); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.read(movementParameters.collisionEnabled); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.read(movementParameters.frictionEnabled); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.read(movementParameters.gravityEnabled); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.read(movementParameters.ignorePlatformCollision); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.read(movementParameters.maximumPlatformCorrection); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.read(movementParameters.maximumPlatformCorrectionVelocityFactor); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.read(movementParameters.physicsEffectCategories); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.read(movementParameters.restDuration); !result)
-        return std::unexpected(std::move(result.error()));
-
-    return std::ref(ds);
+    return ds >> movementParameters.mass >> movementParameters.gravityMultiplier >>
+           movementParameters.liquidBuoyancy >> movementParameters.airBuoyancy >>
+           movementParameters.stopOnFirstBounce >>
+           movementParameters.enableSurfaceSlopeCorrection >>
+           movementParameters.slopeSlidingFactor >> movementParameters.maxMovementPerStep >>
+           movementParameters.maximumCorrection >> movementParameters.speedLimit >>
+           movementParameters.discontinuityThreshold >> movementParameters.collisionPoly >>
+           movementParameters.stickyCollision >> movementParameters.stickyForce >>
+           movementParameters.airFriction >> movementParameters.liquidFriction >>
+           movementParameters.groundFriction >> movementParameters.collisionEnabled >>
+           movementParameters.frictionEnabled >> movementParameters.gravityEnabled >>
+           movementParameters.ignorePlatformCollision >>
+           movementParameters.maximumPlatformCorrection >>
+           movementParameters.maximumPlatformCorrectionVelocityFactor >>
+           movementParameters.physicsEffectCategories >> movementParameters.restDuration;
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator<<(DataStream& ds, MovementParameters const& movementParameters) {
-    if (auto result = ds.write(movementParameters.mass); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.write(movementParameters.gravityMultiplier); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.write(movementParameters.liquidBuoyancy); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.write(movementParameters.airBuoyancy); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.write(movementParameters.stopOnFirstBounce); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.write(movementParameters.enableSurfaceSlopeCorrection); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.write(movementParameters.slopeSlidingFactor); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.write(movementParameters.maxMovementPerStep); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.write(movementParameters.maximumCorrection); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.write(movementParameters.speedLimit); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.write(movementParameters.discontinuityThreshold); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.write(movementParameters.collisionPoly); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.write(movementParameters.stickyCollision); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.write(movementParameters.stickyForce); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.write(movementParameters.airFriction); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.write(movementParameters.liquidFriction); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.write(movementParameters.groundFriction); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.write(movementParameters.collisionEnabled); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.write(movementParameters.frictionEnabled); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.write(movementParameters.gravityEnabled); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.write(movementParameters.ignorePlatformCollision); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.write(movementParameters.maximumPlatformCorrection); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.write(movementParameters.maximumPlatformCorrectionVelocityFactor); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.write(movementParameters.physicsEffectCategories); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = ds.write(movementParameters.restDuration); !result)
-        return std::unexpected(std::move(result.error()));
-
-    return std::ref(ds);
+    return ds << movementParameters.mass << movementParameters.gravityMultiplier
+              << movementParameters.liquidBuoyancy << movementParameters.airBuoyancy
+              << movementParameters.stopOnFirstBounce
+              << movementParameters.enableSurfaceSlopeCorrection
+              << movementParameters.slopeSlidingFactor << movementParameters.maxMovementPerStep
+              << movementParameters.maximumCorrection << movementParameters.speedLimit
+              << movementParameters.discontinuityThreshold << movementParameters.collisionPoly
+              << movementParameters.stickyCollision << movementParameters.stickyForce
+              << movementParameters.airFriction << movementParameters.liquidFriction
+              << movementParameters.groundFriction << movementParameters.collisionEnabled
+              << movementParameters.frictionEnabled << movementParameters.gravityEnabled
+              << movementParameters.ignorePlatformCollision
+              << movementParameters.maximumPlatformCorrection
+              << movementParameters.maximumPlatformCorrectionVelocityFactor
+              << movementParameters.physicsEffectCategories << movementParameters.restDuration;
 }
 
 MovementController::MovementController(Root& root) : root_(root) {
@@ -386,8 +313,7 @@ MovementController::create(Root& root, MovementParameters const& parameters) {
         explicit MakeShared(Root& root) : MovementController(root) {}
     };
     auto controller = std::make_shared<MakeShared>(root);
-    auto initialized = controller->initialize(parameters);
-    if (!initialized)
+    if (auto initialized = controller->initialize(parameters); !initialized)
         return std::unexpected(std::move(initialized.error()));
     return controller;
 }
@@ -416,41 +342,11 @@ MovementController::from_template(Root& root,
 }
 
 std::expected<void, StarException> MovementController::initialize_net_fields_() {
-    if (auto result = add_net_element(collisionPoly_); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = add_net_element(mass_); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = add_net_element(xPosition_); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = add_net_element(yPosition_); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = add_net_element(xVelocity_); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = add_net_element(yVelocity_); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = add_net_element(rotation_); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = add_net_element(colliding_); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = add_net_element(collisionStuck_); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = add_net_element(nullColliding_); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = add_net_element(stickingDirection_); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = add_net_element(onGround_); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = add_net_element(zeroG_); !result)
-        return std::unexpected(std::move(result.error()));
-
-    if (auto result = add_net_element(surfaceMovingCollision_); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = add_net_element(xRelativeSurfaceMovingCollisionPosition_); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = add_net_element(yRelativeSurfaceMovingCollisionPosition_); !result)
-        return std::unexpected(std::move(result.error()));
-
-    return {};
+    return add_net_elements({collisionPoly_, mass_, xPosition_, yPosition_, xVelocity_, yVelocity_,
+                             rotation_, colliding_, collisionStuck_, nullColliding_,
+                             stickingDirection_, onGround_, zeroG_, surfaceMovingCollision_,
+                             xRelativeSurfaceMovingCollisionPosition_,
+                             yRelativeSurfaceMovingCollisionPosition_});
 }
 
 MovementParameters const& MovementController::parameters() const {
@@ -1023,7 +919,7 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
             };
             auto stamp = islandStamp();
             if (auto query = query_collisions_(queryBounds); !query)
-                return std::unexpected(std::move(query.error()));
+                return query;
             if (motion_.native_flight_()) {
                 bool eligible =
                     !workingCollisions_.empty() && workingCollisions_.size() <= ISLAND_LIMIT;
@@ -1144,7 +1040,7 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
     auto const finalPos = position();
     auto const finalBounds = environmentBounds(finalPos);
     if (auto result = environment_.sample_liquid(worldRef, finalPos, finalBounds); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
 
     auto currentSurfacePos = surface_position(worldRef, currentSurfaceId);
     if (!currentSurfacePos)
@@ -1172,7 +1068,7 @@ std::expected<void, StarException> MovementController::tick_master(float dt) {
     auto calculateFinalGravity = [&]() -> std::expected<float, StarException> {
         auto gravityValue = worldRef.gravity(finalPos);
         if (!gravityValue)
-            return std::unexpected(std::move(gravityValue.error()));
+            return gravityValue;
         if (passive && same(passive->input.gravity, *gravityValue))
             return passive->gravity;
         return effectiveGravity(*gravityValue);
@@ -1244,16 +1140,17 @@ MovementController::for_each_moving_collision(RectF const& region,
     World& worldRef = activeWorld->get();
     auto geometry = worldRef.geometry();
     SmallList<std::shared_ptr<PhysicsEntity>, 8> physicsEntities;
-    auto scanned =
-        worldRef.for_each_physics_candidate(region,
-                                            [&](std::shared_ptr<Entity> const& candidate)
-                                                -> std::expected<void, StarException> {
-                                                if (auto physics = as<PhysicsEntity>(candidate))
-                                                    physicsEntities.push_back(std::move(physics));
-                                                return {};
-                                            });
-    if (!scanned)
-        return std::unexpected(std::move(scanned.error()));
+    if (auto scanned =
+            worldRef.for_each_physics_candidate(region,
+                                                [&](std::shared_ptr<Entity> const& candidate)
+                                                    -> std::expected<void, StarException> {
+                                                    if (auto physics = as<PhysicsEntity>(candidate))
+                                                        physicsEntities.push_back(
+                                                            std::move(physics));
+                                                    return {};
+                                                });
+        !scanned)
+        return scanned;
     static StringSet const emptyCategories;
     for (auto const& entity : physicsEntities) {
         if (ignorePhysicsEntities_.contains(entity->entity_id()))
@@ -1395,24 +1292,25 @@ MovementController::apply_force_regions_(World& worldRef, Vec2F const& pos, Rect
     // Keep the snapshot alive across force callbacks, but don't allocate a
     // result vector for the common self-only or sparse query.
     SmallList<std::shared_ptr<PhysicsEntity>, 8> entities;
-    auto scanned =
-        worldRef.for_each_physics_candidate(bounds,
-                                            [&](std::shared_ptr<Entity> const& entity)
-                                                -> std::expected<void, StarException> {
-                                                if (!ignorePhysicsEntities_.contains(
-                                                        entity->entity_id()))
-                                                    if (auto physics = as<PhysicsEntity>(entity))
-                                                        entities.push_back(std::move(physics));
-                                                return {};
-                                            });
-    if (!scanned)
-        return std::unexpected(std::move(scanned.error()));
+    if (auto scanned =
+            worldRef.for_each_physics_candidate(bounds,
+                                                [&](std::shared_ptr<Entity> const& entity)
+                                                    -> std::expected<void, StarException> {
+                                                    if (!ignorePhysicsEntities_.contains(
+                                                            entity->entity_id()))
+                                                        if (auto physics =
+                                                                as<PhysicsEntity>(entity))
+                                                            entities.push_back(std::move(physics));
+                                                    return {};
+                                                });
+        !scanned)
+        return scanned;
     for (auto const& entity : entities) {
         auto forces = entity->force_regions();
         if (!forces)
             return std::unexpected(std::move(forces.error()));
         if (auto result = applyForces(*forces); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
     return applyForces(worldRef.force_regions());
 }
@@ -1849,13 +1747,13 @@ std::expected<Contact, StarException> first_contact(std::size_t first, std::size
                 return hit;
         } else {
             std::array<Contact, SimulationBatches::MAX_PARTITIONS> contacts;
-            auto ran = batches.run(count, CONTACT_GRAIN,
-                                   [&](std::size_t begin, std::size_t limit,
-                                       std::size_t slot) -> std::expected<void, StarException> {
-                                       contacts[slot] = search(begin, limit);
-                                       return {};
-                                   });
-            if (!ran)
+            if (auto ran = batches.run(count, CONTACT_GRAIN,
+                                       [&](std::size_t begin, std::size_t limit,
+                                           std::size_t slot) -> std::expected<void, StarException> {
+                                           contacts[slot] = search(begin, limit);
+                                           return {};
+                                       });
+                !ran)
                 return std::unexpected(std::move(ran.error()));
             for (auto const& hit : std::span(contacts).first(
                      SimulationBatches::partition_count(count, CONTACT_GRAIN)))
@@ -2168,9 +2066,10 @@ std::expected<void, StarException> MovementController::query_collisions_(RectF c
         candidate.collisionKind = block.kind;
         return {};
     };
-    auto blocks = worldRef.for_each_collision_block(RectI::integral(region.padded(1)), appendBlock);
-    if (!blocks)
-        return std::unexpected(std::move(blocks.error()));
+    if (auto blocks =
+            worldRef.for_each_collision_block(RectI::integral(region.padded(1)), appendBlock);
+        !blocks)
+        return blocks;
     while (candidates.size() > terrainCount) {
         auto& candidate = candidates.back();
         if (!candidate.movingCollisionId)
@@ -2178,21 +2077,22 @@ std::expected<void, StarException> MovementController::query_collisions_(RectF c
         candidates.pop_back();
     }
 
-    auto moving =
-        for_each_moving_collision(region,
-                                  [&](MovingCollisionId id, CollisionKind kind, PolyF&& poly,
-                                      RectF const& bounds) -> std::expected<bool, StarException> {
-                                      auto center = poly.center();
-                                      candidates.emplace_back(CollisionPoly{std::move(poly),
-                                                                            bounds,
-                                                                            center,
-                                                                            id,
-                                                                            kind,
-                                                                            {}});
-                                      return true;
-                                  });
-    if (!moving)
-        return std::unexpected(std::move(moving.error()));
+    if (auto moving =
+            for_each_moving_collision(region,
+                                      [&](MovingCollisionId id, CollisionKind kind, PolyF&& poly,
+                                          RectF const& bounds)
+                                          -> std::expected<bool, StarException> {
+                                          auto center = poly.center();
+                                          candidates.emplace_back(CollisionPoly{std::move(poly),
+                                                                                bounds,
+                                                                                center,
+                                                                                id,
+                                                                                kind,
+                                                                                {}});
+                                          return true;
+                                      });
+        !moving)
+        return moving;
     workingCollisions_ = std::move(candidates);
     return {};
 }

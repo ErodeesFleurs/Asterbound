@@ -25,8 +25,7 @@ CollectionDatabase::create(Assets const& assets, ContentRuntime& content) {
     auto files = assets.scan_extension("collection");
     if (!files)
         return std::unexpected(std::move(files.error()));
-    auto queued = assets.queue_jsons(files->get());
-    if (!queued)
+    if (auto queued = assets.queue_jsons(files->get()); !queued)
         return std::unexpected(std::move(queued.error()));
     for (auto const& assetFile : files->get()) {
         auto const& file = assetFile.string();
@@ -212,7 +211,7 @@ std::expected<Collectable, StarException>
 CollectionDatabase::parse_monster_(String const& name, Json const& config) const {
     auto collectable = parse_generic(name, config);
     if (!collectable)
-        return std::unexpected(std::move(collectable.error()));
+        return collectable;
     auto monsterType = config.get<String>("monsterType");
     if (!monsterType)
         return std::unexpected(std::move(monsterType.error()));
@@ -231,7 +230,7 @@ std::expected<Collectable, StarException>
 CollectionDatabase::parse_item_(String const& name, Json const& config, ItemCatalog catalog) const {
     auto collectable = parse_generic(name, config);
     if (!collectable)
-        return std::unexpected(std::move(collectable.error()));
+        return collectable;
     std::shared_ptr<ItemDatabase const> catalogOwner;
     if (!catalog) {
         auto loaded = content_.get<ItemDatabase>();

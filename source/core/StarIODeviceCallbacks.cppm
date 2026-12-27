@@ -42,8 +42,7 @@ namespace Star {
 
 std::expected<IODeviceCallbacks, StarException> IODeviceCallbacks::create(IODevice& device) {
     if (!device.is_open()) {
-        auto opened = device.open(IOMode::Read);
-        if (!opened)
+        if (auto opened = device.open(IOMode::Read); !opened)
             return std::unexpected(std::move(opened.error()));
     }
     return IODeviceCallbacks(device);

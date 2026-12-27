@@ -265,7 +265,7 @@ private:
         std::uint64_t offset = 0;
         std::shared_ptr<Packet> packet;
     private:
-        [[nodiscard]] std::expected<std::size_t, StarException> read_(std::span<char> output);
+        [[nodiscard]] std::size_t read_(std::span<char> output);
 
         std::span<char const> input_;
         bool final_ = false;

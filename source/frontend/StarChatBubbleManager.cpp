@@ -156,8 +156,7 @@ ChatBubbleManager::ChatBubbleManager(ConstructionKey, GuiContext& context)
 std::expected<std::unique_ptr<ChatBubbleManager>, StarException>
 ChatBubbleManager::create(GuiContext& context) {
     auto manager = std::make_unique<ChatBubbleManager>(ConstructionKey{}, context);
-    auto initialized = manager->initialize_();
-    if (!initialized)
+    if (auto initialized = manager->initialize_(); !initialized)
         return std::unexpected(std::move(initialized.error()));
     return manager;
 }
@@ -172,78 +171,53 @@ std::expected<void, StarException> ChatBubbleManager::initialize_() {
     if (!config)
         return std::unexpected(std::move(config.error()));
     cachedInterfaceScale_ = context.interface_scale();
-    auto colorJson = config->get("textColor");
-    if (!colorJson)
-        return std::unexpected(std::move(colorJson.error()));
-    auto color = colorJson->as<Color>();
+    auto color = config->get("textColor").and_then(&Json::as<Color>);
     if (!color)
         return std::unexpected(std::move(color.error()));
     textStyle_.color = color->to_rgba();
     auto styleJson = config->get("textStyle");
     if (!styleJson)
         return std::unexpected(std::move(styleJson.error()));
-    auto style = textStyle_.load_json(*styleJson);
-    if (!style)
-        return std::unexpected(std::move(style.error()));
+    if (auto style = textStyle_.load_json(*styleJson); !style)
+        return style;
     {
-        auto json = config->get("textPadding");
-        if (!json)
-            return std::unexpected(std::move(json.error()));
-        auto value = json->as<Vec2F>();
+        auto value = config->get("textPadding").and_then(&Json::as<Vec2F>);
         if (!value)
             return std::unexpected(std::move(value.error()));
         textPadding_ = *value;
     }
     {
-        auto json = config->get("bubbleOffset");
-        if (!json)
-            return std::unexpected(std::move(json.error()));
-        auto value = json->as<Vec2F>();
+        auto value = config->get("bubbleOffset").and_then(&Json::as<Vec2F>);
         if (!value)
             return std::unexpected(std::move(value.error()));
         bubbleOffset_ = *value;
     }
     {
-        auto json = config->get("portraitMorePosition");
-        if (!json)
-            return std::unexpected(std::move(json.error()));
-        auto value = json->as<Vec2I>();
+        auto value = config->get("portraitMorePosition").and_then(&Json::as<Vec2I>);
         if (!value)
             return std::unexpected(std::move(value.error()));
         portraitMorePosition_ = *value;
     }
     {
-        auto json = config->get("portraitBackgroundSize");
-        if (!json)
-            return std::unexpected(std::move(json.error()));
-        auto value = json->as<Vec2I>();
+        auto value = config->get("portraitBackgroundSize").and_then(&Json::as<Vec2I>);
         if (!value)
             return std::unexpected(std::move(value.error()));
         portraitBackgroundSize_ = *value;
     }
     {
-        auto json = config->get("portraitPosition");
-        if (!json)
-            return std::unexpected(std::move(json.error()));
-        auto value = json->as<Vec2I>();
+        auto value = config->get("portraitPosition").and_then(&Json::as<Vec2I>);
         if (!value)
             return std::unexpected(std::move(value.error()));
         portraitPosition_ = *value;
     }
     {
-        auto json = config->get("portraitSize");
-        if (!json)
-            return std::unexpected(std::move(json.error()));
-        auto value = json->as<Vec2I>();
+        auto value = config->get("portraitSize").and_then(&Json::as<Vec2I>);
         if (!value)
             return std::unexpected(std::move(value.error()));
         portraitSize_ = *value;
     }
     {
-        auto json = config->get("portraitTextPosition");
-        if (!json)
-            return std::unexpected(std::move(json.error()));
-        auto value = json->as<Vec2I>();
+        auto value = config->get("portraitTextPosition").and_then(&Json::as<Vec2I>);
         if (!value)
             return std::unexpected(std::move(value.error()));
         portraitTextPosition_ = *value;
@@ -365,15 +339,15 @@ std::expected<void, StarException> ChatBubbleManager::set_camera(WorldCamera con
     cachedInterfaceScale_ = guiContext_.get().interface_scale();
     if (camera_.pixel_ratio() != oldPixelRatio || cachedInterfaceScale_ != oldInterfaceScale) {
         List<ChatAction> actions;
-        auto collected = bubbles_.for_each(
-            [&actions](BubbleState<Bubble> const& state,
-                       Bubble const& bubble) -> std::expected<void, StarException> {
-                actions.push_back(SayChatAction{bubble.entity, bubble.text, state.idealDestination,
-                                                bubble.config});
-                return {};
-            });
-        if (!collected)
-            return std::unexpected(std::move(collected.error()));
+        if (auto collected = bubbles_.for_each(
+                [&actions](BubbleState<Bubble> const& state,
+                           Bubble const& bubble) -> std::expected<void, StarException> {
+                    actions.push_back(SayChatAction{bubble.entity, bubble.text,
+                                                    state.idealDestination, bubble.config});
+                    return {};
+                });
+            !collected)
+            return collected;
         bubbles_.clear();
         for (auto& portraitBubble : portraitBubbles_)
             actions.push_back(PortraitChatAction{portraitBubble.entity, portraitBubble.portrait,
@@ -394,35 +368,35 @@ ChatBubbleManager::update(float dt, std::shared_ptr<WorldClient> const& world) {
         portraitBubbles_.filter([](PortraitBubble const& bubble) { return !bubble.instance; });
         world_ = world;
     }
-    auto updated = bubbles_.update_destinations([this, dt, &world](BubbleState<Bubble>& bubbleState,
-                                                                   Bubble& bubble)
-                                                    -> std::expected<void, StarException> {
-        bubble.age += dt;
-        if (auto entity = world->get<ChattyEntity>(bubble.entity)) {
-            if (bubble.instance && bubble.instance->lock() != entity)
-                return {};
-            if (!bubble.instance)
-                bubble.instance = entity;
-            if (bubble.presentationEpoch != entity->presentation_epoch()) {
-                bubbleState.reset_presentation();
-                bubble.presentationEpoch = entity->presentation_epoch();
-            }
-            auto onscreen =
-                camera_.world_geometry().rect_intersects_rect(camera_.world_screen_rect(),
+    if (auto updated = bubbles_.update_destinations(
+            [this, dt, &world](BubbleState<Bubble>& bubbleState,
+                               Bubble& bubble) -> std::expected<void, StarException> {
+                bubble.age += dt;
+                if (auto entity = world->get<ChattyEntity>(bubble.entity)) {
+                    if (bubble.instance && bubble.instance->lock() != entity)
+                        return {};
+                    if (!bubble.instance)
+                        bubble.instance = entity;
+                    if (bubble.presentationEpoch != entity->presentation_epoch()) {
+                        bubbleState.reset_presentation();
+                        bubble.presentationEpoch = entity->presentation_epoch();
+                    }
+                    auto onscreen = camera_.world_geometry()
+                                        .rect_intersects_rect(camera_.world_screen_rect(),
                                                               entity->meta_bound_box().translated(
                                                                   entity->position()));
-            if (!onscreen)
-                return std::unexpected(std::move(onscreen.error()));
-            bubble.onscreen = *onscreen;
-            auto mouth = entity->mouth_position();
-            if (!mouth)
-                return std::unexpected(std::move(mouth.error()));
-            bubbleState.idealDestination = camera_.world_to_screen(*mouth + bubbleOffset_);
-        }
-        return {};
-    });
-    if (!updated)
-        return std::unexpected(std::move(updated.error()));
+                    if (!onscreen)
+                        return std::unexpected(std::move(onscreen.error()));
+                    bubble.onscreen = *onscreen;
+                    auto mouth = entity->mouth_position();
+                    if (!mouth)
+                        return std::unexpected(std::move(mouth.error()));
+                    bubbleState.idealDestination = camera_.world_to_screen(*mouth + bubbleOffset_);
+                }
+                return {};
+            });
+        !updated)
+        return updated;
 
     for (auto& portraitBubble : portraitBubbles_) {
         portraitBubble.age += dt;
@@ -504,10 +478,7 @@ std::expected<void, StarException> ChatBubbleManager::render(WorldClient const& 
     auto configuration = guiContext_.get().root().configuration();
     if (!configuration)
         return std::unexpected(std::move(configuration.error()));
-    auto setting = (*configuration)->get("speechBubbles");
-    if (!setting)
-        return std::unexpected(std::move(setting.error()));
-    auto enabled = setting->as<bool>();
+    auto enabled = (*configuration)->get("speechBubbles").and_then(&Json::as<bool>);
     if (!enabled)
         return std::unexpected(std::move(enabled.error()));
     if (!*enabled)
@@ -516,10 +487,10 @@ std::expected<void, StarException> ChatBubbleManager::render(WorldClient const& 
     auto binding = guiContext_.get().content().pin();
     float pixelRatio = guiContext_.get().interface_scale();
 
-    auto rendered =
-        bubbles_.for_each([this, &world, &camera, presentation,
-                           pixelRatio](BubbleState<Bubble> const& state,
-                                       Bubble const& bubble) -> std::expected<void, StarException> {
+    if (auto rendered = bubbles_.for_each([this, &world, &camera, presentation,
+                                           pixelRatio](BubbleState<Bubble> const& state,
+                                                       Bubble const& bubble)
+                                              -> std::expected<void, StarException> {
             if (bubble.onscreen) {
                 auto entity = world.entity(bubble.entity);
                 if (!entity || !bubble.instance || bubble.instance->lock() != entity)
@@ -537,23 +508,23 @@ std::expected<void, StarException> ChatBubbleManager::render(WorldClient const& 
                 int alpha = *fade;
                 if (alpha) {
                     for (auto const& bubbleImage : bubble.backgroundImages) {
-                        auto drawn =
-                            draw_bubble_image_(screenPosition, bubbleImage, pixelRatio, alpha);
-                        if (!drawn)
-                            return std::unexpected(std::move(drawn.error()));
+                        if (auto drawn =
+                                draw_bubble_image_(screenPosition, bubbleImage, pixelRatio, alpha);
+                            !drawn)
+                            return drawn;
                     }
                     for (auto const& bubbleText : bubble.bubbleText) {
-                        auto drawn =
-                            draw_bubble_text_(screenPosition, bubbleText, pixelRatio, alpha, false);
-                        if (!drawn)
-                            return std::unexpected(std::move(drawn.error()));
+                        if (auto drawn = draw_bubble_text_(screenPosition, bubbleText, pixelRatio,
+                                                           alpha, false);
+                            !drawn)
+                            return drawn;
                     }
                 }
             }
             return {};
         });
-    if (!rendered)
-        return std::unexpected(std::move(rendered.error()));
+        !rendered)
+        return rendered;
 
     for (auto const& portraitBubble : portraitBubbles_) {
         auto entity = world.entity(portraitBubble.entity);
@@ -572,18 +543,18 @@ std::expected<void, StarException> ChatBubbleManager::render(WorldClient const& 
                     std::get<0>(bubbleImage).replace("<frame>", Star::to_string(frame));
                 if (!frameImage)
                     return std::unexpected(std::move(frameImage.error()));
-                auto drawn = draw_bubble_image_(screenPos,
-                                                std::make_tuple(std::move(*frameImage),
-                                                                std::get<1>(bubbleImage)),
-                                                pixelRatio, 255);
-                if (!drawn)
-                    return std::unexpected(std::move(drawn.error()));
+                if (auto drawn = draw_bubble_image_(screenPos,
+                                                    std::make_tuple(std::move(*frameImage),
+                                                                    std::get<1>(bubbleImage)),
+                                                    pixelRatio, 255);
+                    !drawn)
+                    return drawn;
             }
             // 255 here because portrait bubbles are always full opacity
             for (auto const& bubbleText : portraitBubble.bubbleText) {
-                auto drawn = draw_bubble_text_(screenPos, bubbleText, pixelRatio, 255, true);
-                if (!drawn)
-                    return std::unexpected(std::move(drawn.error()));
+                if (auto drawn = draw_bubble_text_(screenPos, bubbleText, pixelRatio, 255, true);
+                    !drawn)
+                    return drawn;
             }
         }
     }
@@ -626,12 +597,10 @@ std::expected<void, StarException> ChatBubbleManager::add_chat_actions(List<Chat
             auto styleJson = config.get("style", Json());
             if (!styleJson)
                 return std::unexpected(std::move(styleJson.error()));
-            auto loadedStyle = textStyle.load_json(*styleJson);
-            if (!loadedStyle)
-                return std::unexpected(std::move(loadedStyle.error()));
+            if (auto loadedStyle = textStyle.load_json(*styleJson); !loadedStyle)
+                return loadedStyle;
             // Size the bubble using the same final style and wrap width as drawing.
-            auto styled = guiContext_.get().set_text_style(textStyle, pixelRatio);
-            if (!styled)
+            if (auto styled = guiContext_.get().set_text_style(textStyle, pixelRatio); !styled)
                 return std::unexpected(std::move(styled.error()));
             TextPositioning tp = scaled_positioning_(textTemplate_, pixelRatio);
             auto result = guiContext_.get().determine_text_size(sayAction.text, tp);
@@ -837,9 +806,8 @@ std::expected<void, StarException> ChatBubbleManager::add_chat_actions(List<Chat
                     return std::unexpected(std::move(pitch.error()));
                 audioInstance->set_volume(*volume);
                 audioInstance->set_pitch_multiplier(*pitch);
-                auto played = guiContext_.get().play_audio(audioInstance);
-                if (!played)
-                    return std::unexpected(std::move(played.error()));
+                if (auto played = guiContext_.get().play_audio(audioInstance); !played)
+                    return played;
             }
         }
     }
@@ -861,8 +829,7 @@ std::expected<void, StarException> ChatBubbleManager::draw_bubble_text_(Vec2F sc
                                                                         bool isPortrait) {
     TextStyle style = std::get<1>(text);
     style.color[3] *= (static_cast<float>(alpha) / 255.f);
-    auto styled = guiContext_.get().set_text_style(style, pixelRatio);
-    if (!styled)
+    if (auto styled = guiContext_.get().set_text_style(style, pixelRatio); !styled)
         return std::unexpected(std::move(styled.error()));
     TextPositioning tp = isPortrait ? portraitTextTemplate_ : textTemplate_;
     tp.pos = screenPos + std::get<3>(text) * pixelRatio;

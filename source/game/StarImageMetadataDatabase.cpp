@@ -136,9 +136,10 @@ auto ImageMetadataDatabase::cached_image_layout_(AssetPath const& path,
     // The result still belongs to this reader. A concurrent reader may
     // already have switched this shared cache to a different generation.
     if (revision == cachedRevision_) {
-        auto stored =
-            sizeCache_.insert_or_assign(path, Cached<ImageLayout>{*size, std::move(inputs), trace});
-        if (!stored)
+        if (auto stored =
+                sizeCache_.insert_or_assign(path,
+                                            Cached<ImageLayout>{*size, std::move(inputs), trace});
+            !stored)
             return std::unexpected(std::move(stored.error()));
     }
     return *size;
@@ -491,7 +492,7 @@ auto ImageMetadataDatabase::calculate_image_size_(Assets const& assets, AssetPat
 
     auto base = cached_image_layout_({path.basePath, {}, {}}, trace);
     if (!base)
-        return std::unexpected(std::move(base.error()));
+        return base;
     auto [size, format] = *base;
     if (path.subPath) {
         auto frames = assets.image_frames(path.basePath);

@@ -63,9 +63,8 @@ SwingableItem::SwingableItem() {
 }
 
 std::expected<void, StarException> SwingableItem::initialize_swingable(Json const& params) {
-    auto initialized = initialize_fireable(params);
-    if (!initialized)
-        return std::unexpected(std::move(initialized.error()));
+    if (auto initialized = initialize_fireable(params); !initialized)
+        return initialized;
     return set_params(params);
 }
 

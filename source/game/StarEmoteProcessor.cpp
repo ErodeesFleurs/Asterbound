@@ -72,8 +72,7 @@ EmoteProcessor::detect_emotes(String const& chatter) const {
     }
     if (!ascii) {
         // Reject a malformed message even when every binding misses or matches before the error.
-        auto length = chatter.length();
-        if (!length)
+        if (auto length = chatter.length(); !length)
             return std::unexpected(std::move(length.error()));
     }
     auto result = bytes.empty()      ? HumanoidEmote::Idle

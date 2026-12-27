@@ -82,11 +82,12 @@ template <universe_bookmark_target T>
 std::expected<Bookmark<T>, StarException> Bookmark<T>::from_json(Json const& json) {
     using namespace json_fields;
     Bookmark result;
-    auto parsed =
-        read_fields(json, required("target", result.target, bookmark_target_from_json<T>),
-                    required("targetName", result.targetName),
-                    required("bookmarkName", result.bookmarkName), required("icon", result.icon));
-    if (!parsed)
+    if (auto parsed =
+            read_fields(json, required("target", result.target, bookmark_target_from_json<T>),
+                        required("targetName", result.targetName),
+                        required("bookmarkName", result.bookmarkName),
+                        required("icon", result.icon));
+        !parsed)
         return std::unexpected(std::move(parsed.error()));
     return result;
 }
@@ -129,7 +130,7 @@ std::expected<Json, StarException> PlayerUniverseMap::to_json() const {
     for (auto const& [uuid, universe] : universeMaps_) {
         auto map = universe.to_json();
         if (!map)
-            return std::unexpected(std::move(map.error()));
+            return map;
         json.set(uuid.hex(), std::move(*map));
     }
     return json;
@@ -224,8 +225,8 @@ std::expected<void, StarException>
 PlayerUniverseMap::invalidate_warp_action(WarpAction const& warpAction) {
     if (std::holds_alternative<WarpToWorld>(warpAction)) {
         auto const& warp = std::get<WarpToWorld>(warpAction);
-        auto removed = remove_teleport_bookmark({{warp.world, warp.target}, {}, {}, {}});
-        if (!removed)
+        if (auto removed = remove_teleport_bookmark({{warp.world, warp.target}, {}, {}, {}});
+            !removed)
             return std::unexpected(std::move(removed.error()));
     }
     return {};
@@ -423,10 +424,7 @@ PlayerUniverseMap::UniverseMap::from_json(Json const& json) {
     if (!systems)
         return std::unexpected(std::move(systems.error()));
     for (auto const& value : **systems) {
-        auto locationJson = value.get(0);
-        if (!locationJson)
-            return std::unexpected(std::move(locationJson.error()));
-        auto location = locationJson->as<Vec3I>();
+        auto location = value.get(0).and_then(&Json::as<Vec3I>);
         if (!location)
             return std::unexpected(std::move(location.error()));
         auto systemJson = value.get(1);
@@ -455,7 +453,7 @@ std::expected<Json, StarException> PlayerUniverseMap::UniverseMap::to_json() con
     for (auto const& [location, value] : systems) {
         auto system = value.to_json();
         if (!system)
-            return std::unexpected(std::move(system.error()));
+            return system;
         storedSystems.push_back(JsonArray{json_from_vec3i(location), std::move(*system)});
     }
     auto bookmarks = bookmark_array(teleportBookmarks);

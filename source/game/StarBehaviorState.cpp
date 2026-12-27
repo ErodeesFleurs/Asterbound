@@ -66,14 +66,12 @@ std::expected<void, StarException> Blackboard::set(NodeParameterType type, Strin
     }
     slot->second.value = value;
     for (auto const& input : snapshot->fields) {
-        auto updated = input.table.set(input.key, value);
-        if (!updated)
-            return std::unexpected(std::move(updated.error()));
+        if (auto updated = input.table.set(input.key, value); !updated)
+            return updated;
     }
     for (auto const& input : snapshot->components) {
-        auto updated = input.table.set(input.key, value);
-        if (!updated)
-            return std::unexpected(std::move(updated.error()));
+        if (auto updated = input.table.set(input.key, value); !updated)
+            return updated;
     }
     return {};
 }
@@ -95,7 +93,7 @@ Blackboard::parameters(StringMap<NodeParameter> const& parameters, std::uint64_t
         return found->second.table;
     auto created = luaContext_.engine().create_table();
     if (!created)
-        return std::unexpected(std::move(created.error()));
+        return created;
     LuaTable table = std::move(*created);
 
     struct PendingInput {
@@ -118,8 +116,7 @@ Blackboard::parameters(StringMap<NodeParameter> const& parameters, std::uint64_t
             if (!initial)
                 return std::unexpected(std::move(initial.error()));
             if (!std::holds_alternative<LuaNilType>(*initial)) {
-                auto updated = table.set(*fieldKey, *initial);
-                if (!updated)
+                if (auto updated = table.set(*fieldKey, *initial); !updated)
                     return std::unexpected(std::move(updated.error()));
             }
             pending.push_back({{type, key}, table, std::move(*fieldKey)});
@@ -130,8 +127,7 @@ Blackboard::parameters(StringMap<NodeParameter> const& parameters, std::uint64_t
         if (value.is_null())
             continue;
         if (type != NodeParameterType::Vec2) {
-            auto updated = table.set(field, value);
-            if (!updated)
+            if (auto updated = table.set(field, value); !updated)
                 return std::unexpected(std::move(updated.error()));
             continue;
         }
@@ -144,7 +140,7 @@ Blackboard::parameters(StringMap<NodeParameter> const& parameters, std::uint64_t
                              field)));
         auto componentTable = luaContext_.engine().create_table();
         if (!componentTable)
-            return std::unexpected(std::move(componentTable.error()));
+            return componentTable;
         for (int i = 0; i < 2; ++i) {
             auto const& component = (**vector)[i];
             if (component.is_type(Json::Type::String)) {
@@ -155,20 +151,17 @@ Blackboard::parameters(StringMap<NodeParameter> const& parameters, std::uint64_t
                 if (!initial)
                     return std::unexpected(std::move(initial.error()));
                 if (!std::holds_alternative<LuaNilType>(*initial)) {
-                    auto updated = componentTable->set(i + 1, *initial);
-                    if (!updated)
+                    if (auto updated = componentTable->set(i + 1, *initial); !updated)
                         return std::unexpected(std::move(updated.error()));
                 }
                 pending.push_back(
                     {{NodeParameterType::Number, std::move(*key)}, *componentTable, i + 1});
             } else {
-                auto updated = componentTable->set(i + 1, component);
-                if (!updated)
+                if (auto updated = componentTable->set(i + 1, component); !updated)
                     return std::unexpected(std::move(updated.error()));
             }
         }
-        auto updated = table.set(field, *componentTable);
-        if (!updated)
+        if (auto updated = table.set(field, *componentTable); !updated)
             return std::unexpected(std::move(updated.error()));
     }
 
@@ -237,9 +230,8 @@ std::expected<void, StarException> Blackboard::set_output(ActionNode const& node
         // set publishes the board value before notifying Lua, which can fail.
         if (binding.ephemeral)
             ephemeral_.emplace(binding.type, *binding.key);
-        auto updated = set(binding.type, *binding.key, std::move(*value));
-        if (!updated)
-            return std::unexpected(std::move(updated.error()));
+        if (auto updated = set(binding.type, *binding.key, std::move(*value)); !updated)
+            return updated;
     }
     return {};
 }
@@ -467,8 +459,7 @@ auto BehaviorState::run(float dt) -> NodeResult {
         ownedBoard_->begin_ephemerals();
     auto status = run_node_(*tree_->root, rootState_);
     if (status && ownedBoard_) {
-        auto cleared = ownedBoard_->clear_ephemerals();
-        if (!cleared)
+        if (auto cleared = ownedBoard_->clear_ephemerals(); !cleared)
             return std::unexpected(std::move(cleared.error()));
     }
     return status;
@@ -526,9 +517,8 @@ std::expected<LuaThread, StarException> BehaviorState::node_thread_(LuaFunction 
     // Reusing it would let a script resume or close an unrelated node.
     auto thread = luaContext_.engine().create_thread();
     if (!thread)
-        return std::unexpected(std::move(thread.error()));
-    auto pushed = thread->push_function(function);
-    if (!pushed)
+        return thread;
+    if (auto pushed = thread->push_function(function); !pushed)
         return std::unexpected(std::move(pushed.error()));
     return thread;
 }
@@ -597,8 +587,7 @@ auto BehaviorState::execute_(ActionNode const& node, NodeState& state) -> NodeRe
             state.value.emplace<ActionState>(ActionState{std::move(thread), std::move(label)});
         }
         if (result && std::get<1>(*result).table) {
-            auto output = board->set_output(node, *std::get<1>(*result).table);
-            if (!output)
+            if (auto output = board->set_output(node, *std::get<1>(*result).table); !output)
                 return std::unexpected(std::move(output.error()));
         }
         return status;
@@ -690,7 +679,7 @@ auto BehaviorState::execute_(DecoratorNode const& node, NodeState& state) -> Nod
     if (auto simple = std::get_if<SimpleDecorator>(&state.value)) {
         auto child = run_child_(*node.child, simple->child);
         if (!child)
-            return std::unexpected(std::move(child.error()));
+            return child;
         if (*child != NodeStatus::Success && *child != NodeStatus::Failure)
             return NodeStatus::Running;
         if (simple->policy == Policy::Invert)
@@ -703,7 +692,7 @@ auto BehaviorState::execute_(DecoratorNode const& node, NodeState& state) -> Nod
     for (;;) {
         auto child = run_child_(*node.child, decorator.child);
         if (!child)
-            return std::unexpected(std::move(child.error()));
+            return child;
         if (*child != NodeStatus::Success && *child != NodeStatus::Failure)
             return NodeStatus::Running;
         auto resumed = resume_node<NodeStatus>(decorator.thread, *child);
@@ -754,7 +743,7 @@ auto BehaviorState::execute_(ParallelNode const& node, NodeState& state) -> Node
     for (std::size_t i = 0; i < node.children.size(); ++i) {
         auto status = run_branch_(node.children, branch, i);
         if (!status)
-            return std::unexpected(std::move(status.error()));
+            return status;
         if (*status == NodeStatus::Success)
             ++succeeded;
         else if (*status == NodeStatus::Failure)
@@ -776,7 +765,7 @@ auto BehaviorState::execute_(DynamicNode const& node, NodeState& state) -> NodeR
     for (std::size_t i = 0; i <= branch.index; ++i) {
         auto status = run_branch_(node.children, branch, i);
         if (!status)
-            return std::unexpected(std::move(status.error()));
+            return status;
         if (i == branch.index && *status == NodeStatus::Failure) {
             if (++branch.index == node.children.size())
                 return NodeStatus::Failure;

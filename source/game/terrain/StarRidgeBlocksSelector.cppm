@@ -83,18 +83,18 @@ std::expected<float, StarException> RidgeBlocksSelector::get(int x, int y) const
         return 0.0f;
     auto xNoise = noisePerlin.get(x, y);
     if (!xNoise)
-        return std::unexpected(std::move(xNoise.error()));
+        return xNoise;
     x += *xNoise;
     auto yNoise = noisePerlin.get(y, x);
     if (!yNoise)
-        return std::unexpected(std::move(yNoise.error()));
+        return yNoise;
     y += *yNoise;
     auto first = ridgePerlin1.get(x, y);
     if (!first)
-        return std::unexpected(std::move(first.error()));
+        return first;
     auto second = ridgePerlin2.get(x, y);
     if (!second)
-        return std::unexpected(std::move(second.error()));
+        return second;
     return (*first - *second) * commonality + bias;
 }
 

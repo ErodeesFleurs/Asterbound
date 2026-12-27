@@ -159,14 +159,11 @@ std::expected<std::shared_ptr<ObjectItem>, StarException>
 ObjectItem::create(Root& root, Json const& config, String const& directory,
                    Json const& objectParameters) {
     auto item = std::make_shared<ObjectItem>(ConstructionKey{}, root);
-    auto initialized = item->initialize(config, directory, objectParameters);
-    if (!initialized)
+    if (auto initialized = item->initialize(config, directory, objectParameters); !initialized)
         return std::unexpected(std::move(initialized.error()));
-    auto fireable = item->initialize_fireable(config);
-    if (!fireable)
+    if (auto fireable = item->initialize_fireable(config); !fireable)
         return std::unexpected(std::move(fireable.error()));
-    auto beam = item->initialize_beam(config);
-    if (!beam)
+    if (auto beam = item->initialize_beam(config); !beam)
         return std::unexpected(std::move(beam.error()));
     auto twoHanded = config.get<bool>("twoHanded", true);
     if (!twoHanded)
@@ -182,8 +179,7 @@ ObjectItem::create(Root& root, Json const& config, String const& directory,
         if (!storage)
             return std::unexpected(std::move(storage.error()));
         if (storage->is_null()) {
-            auto stored = item->set_instance_value("scriptStorage", JsonObject());
-            if (!stored)
+            if (auto stored = item->set_instance_value("scriptStorage", JsonObject()); !stored)
                 return std::unexpected(std::move(stored.error()));
         }
     }
@@ -196,23 +192,18 @@ std::expected<std::shared_ptr<Item>, StarException> ObjectItem::clone() const {
 }
 
 std::expected<void, StarException> ObjectItem::init(ToolUserEntity& owner, ToolHand hand) {
-    auto initialized = FireableItem::init(owner, hand);
-    if (!initialized)
-        return std::unexpected(std::move(initialized.error()));
+    if (auto initialized = FireableItem::init(owner, hand); !initialized)
+        return initialized;
     return BeamItem::init(owner, hand);
 }
 
 std::expected<void, StarException> ObjectItem::update(float dt, FireMode fireMode, bool shifting,
                                                       HashSet<MoveControlType> const& moves) {
-    auto fireable = FireableItem::update(dt, fireMode, shifting, moves);
-    if (!fireable)
-        return std::unexpected(std::move(fireable.error()));
+    if (auto fireable = FireableItem::update(dt, fireMode, shifting, moves); !fireable)
+        return fireable;
     set_end(BeamItem::EndType::Object);
     shifting_ = shifting;
-    auto beam = BeamItem::update(dt, fireMode, shifting, moves);
-    if (!beam)
-        return std::unexpected(std::move(beam.error()));
-    return {};
+    return BeamItem::update(dt, fireMode, shifting, moves);
 }
 
 std::expected<bool, StarException> ObjectItem::beam_can_place() const {
@@ -258,7 +249,7 @@ std::expected<bool, StarException> ObjectItem::place_in_world(FireMode, bool) {
         return false;
     auto inRange = placement_in_range_();
     if (!inRange)
-        return std::unexpected(std::move(inRange.error()));
+        return inRange;
     if (!*inRange)
         return false;
     auto itemOwner = owner();
@@ -295,18 +286,17 @@ std::expected<bool, StarException> ObjectItem::place_in_world(FireMode, bool) {
         // World insertion may initialize scripts. Keep the reserved unit only
         // after the insertion commits.
         auto restoreCount = make_scope_exit([&] { set_count(originalCount, true); });
-        auto added = itemWorld->get().add_entity(*object);
-        if (!added)
+        if (auto added = itemWorld->get().add_entity(*object); !added)
             return std::unexpected(std::move(added.error()));
         restoreCount.release();
         return true;
     }();
     if (attempted)
         return *attempted;
-    auto logged =
-        root().logger().error_exception(Star::format("Failed to place object '{}'", *name),
-                                        ExceptionDiagnostic(attempted.error()));
-    if (!logged)
+    if (auto logged =
+            root().logger().error_exception(Star::format("Failed to place object '{}'", *name),
+                                            ExceptionDiagnostic(attempted.error()));
+        !logged)
         return std::unexpected(std::move(logged.error()));
     if (root().logger().loggable(LogLevel::Debug)) {
         auto representation = parameters->repr(0, true);

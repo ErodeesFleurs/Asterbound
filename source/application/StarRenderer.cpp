@@ -155,7 +155,7 @@ render_output_settings_from_json(Json const& config) {
 std::expected<double, StarException> validated_render_fps_limit(Json const& value) {
     auto rate = value.as<double>();
     if (!rate)
-        return std::unexpected(std::move(rate.error()));
+        return rate;
     // Exact signed zero is unlimited. Positive values must survive the
     // controller's double-to-float-to-double path, including denormal flushing.
     // Materialize the integer representation so Clang cannot fold the zero

@@ -66,10 +66,7 @@ WormCaveSelector::create_sector_(Vec2I sector) const {
     SmallVector<Worm, 16> worms;
 
     auto readRange = [&](String const& name) -> std::expected<Vec2F, StarException> {
-        auto value = config.get(name);
-        if (!value)
-            return std::unexpected(std::move(value.error()));
-        return value->as<Vec2F>();
+        return config.get(name).and_then(&Json::as<Vec2F>);
     };
     auto countRange = readRange("numberOfWormsPerSectorRange");
     if (!countRange)

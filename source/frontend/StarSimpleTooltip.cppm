@@ -67,35 +67,32 @@ namespace Star {
 std::expected<std::shared_ptr<Pane>, StarException>
 simple_tooltip_builder::build_tooltip(GuiContext& context, String const& text) {
     auto binding = context.content().pin();
-    auto createResult895 = Pane::create(context);
-    if (!createResult895)
-        return std::unexpected(std::move(createResult895.error()));
-    std::shared_ptr<Pane> tooltip = std::move(*createResult895);
+    auto pane = Pane::create(context);
+    if (!pane)
+        return pane;
+    std::shared_ptr<Pane> tooltip = std::move(*pane);
     tooltip->remove_all_children();
     GuiReader reader(context);
-    auto assetsResult896 = binding.snapshot().get<Assets>();
-    if (!assetsResult896)
-        return std::unexpected(std::move(assetsResult896.error()));
-    auto jsonResult897 =
-        std::move(*assetsResult896)->json("/interface/tooltips/simpletooltip.tooltip");
-    if (!jsonResult897)
-        return std::unexpected(std::move(jsonResult897.error()));
-    auto constructResult898 = reader.construct(std::move(*jsonResult897), *tooltip);
-    if (!constructResult898)
-        return std::unexpected(std::move(constructResult898.error()));
-    auto setLabelResult899 = tooltip->set_label("contentLabel", text);
-    if (!setLabelResult899)
-        return std::unexpected(std::move(setLabelResult899.error()));
+    auto assets = binding.snapshot().get<Assets>();
+    if (!assets)
+        return std::unexpected(std::move(assets.error()));
+    auto layout = (*assets)->json("/interface/tooltips/simpletooltip.tooltip");
+    if (!layout)
+        return std::unexpected(std::move(layout.error()));
+    if (auto built = reader.construct(std::move(*layout), *tooltip); !built)
+        return std::unexpected(std::move(built.error()));
+    if (auto updated = tooltip->set_label("contentLabel", text); !updated)
+        return std::unexpected(std::move(updated.error()));
 
-    auto fetchChildResult900 = tooltip->fetch_child<Widget>("stretchBackground");
-    if (!fetchChildResult900)
-        return std::unexpected(std::move(fetchChildResult900.error()));
-    auto stretchBackground = std::move(*fetchChildResult900);
-    auto fetchChildResult901 = tooltip->fetch_child<Widget>("contentLabel");
-    if (!fetchChildResult901)
-        return std::unexpected(std::move(fetchChildResult901.error()));
+    auto background = tooltip->fetch_child<Widget>("stretchBackground");
+    if (!background)
+        return std::unexpected(std::move(background.error()));
+    auto stretchBackground = std::move(*background);
+    auto contentLabelResult = tooltip->fetch_child<Widget>("contentLabel");
+    if (!contentLabelResult)
+        return std::unexpected(std::move(contentLabelResult.error()));
     stretchBackground->set_size(
-        Vec2I{std::move(*fetchChildResult901)->size()[0] + 8, stretchBackground->size()[1]});
+        Vec2I{(*contentLabelResult)->size()[0] + 8, stretchBackground->size()[1]});
     tooltip->set_size(stretchBackground->size());
 
     return tooltip;

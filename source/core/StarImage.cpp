@@ -501,8 +501,7 @@ std::expected<Image, StarException> Image::sub_image(Vec2U const& pos, Vec2U con
                 auto pixel = get(pos + Vec2U(x, y));
                 if (!pixel)
                     return std::unexpected(std::move(pixel.error()));
-                auto assigned = sub.set(x, y, *pixel);
-                if (!assigned)
+                if (auto assigned = sub.set(x, y, *pixel); !assigned)
                     return std::unexpected(std::move(assigned.error()));
             }
     }
@@ -552,9 +551,8 @@ std::expected<void, StarException> Image::copy_into(Vec2U const& pos, Image cons
             auto pixel = image.get(x, y);
             if (!pixel)
                 return std::unexpected(std::move(pixel.error()));
-            auto assigned = set(pos[0] + x, pos[1] + y, *pixel);
-            if (!assigned)
-                return std::unexpected(std::move(assigned.error()));
+            if (auto assigned = set(pos[0] + x, pos[1] + y, *pixel); !assigned)
+                return assigned;
         }
     return {};
 }
@@ -594,9 +592,8 @@ std::expected<void, StarException> Image::draw_into(Vec2U const& pos, Image cons
                 over[channel] = source_over_channel((*source)[channel], (*destination)[channel],
                                                     sourceWeight, destinationWeight);
             over[3] = source_over_alpha((*source)[3], destinationWeight);
-            auto assigned = set(pos[0] + x, pos[1] + y, over);
-            if (!assigned)
-                return std::unexpected(std::move(assigned.error()));
+            if (auto assigned = set(pos[0] + x, pos[1] + y, over); !assigned)
+                return assigned;
         }
     return {};
 }

@@ -123,7 +123,7 @@ std::expected<double, StarException> tree_attachment_number(Json const& attachme
                                                             String const& key) {
     auto value = attachment.get<double>(key);
     if (!value)
-        return std::unexpected(std::move(value.error()));
+        return value;
     if (!is_finite(*value))
         return std::unexpected(PlantException::format("Tree attachment '{}' must be finite", key));
     return *value;
@@ -270,7 +270,7 @@ std::expected<void, StarException> Plant::initialize_(TreeVariant const& config,
     auto stemFile = [&](Json const& part) -> std::expected<String, StarException> {
         auto name = part.get<String>("image");
         if (!name)
-            return std::unexpected(std::move(name.error()));
+            return name;
         return AssetPath::relative_to(config.stemDirectory, *name);
     };
     auto applyAttachment = [&](Json const& attachment, String const& x,
@@ -296,7 +296,7 @@ std::expected<void, StarException> Plant::initialize_(TreeVariant const& config,
         if (!attachment)
             return std::unexpected(std::move(attachment.error()));
         if (auto result = applyAttachment(*attachment, "bx", "by"); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         auto file = stemFile(part);
         if (!file)
             return std::unexpected(std::move(file.error()));
@@ -312,9 +312,9 @@ std::expected<void, StarException> Plant::initialize_(TreeVariant const& config,
         addPiece(*file, config.stemHueShift, offset, true, Stem, 0.0f, DontRotate, nextRotation());
         LeafPool leaves;
         if (auto result = addLeaves(leaves, "baseLeaves", key, offset, RotateLeaves); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         if (auto result = applyAttachment(*attachment, "x", "y"); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         ++segment;
     }
 
@@ -363,7 +363,7 @@ std::expected<void, StarException> Plant::initialize_(TreeVariant const& config,
             if (!attachment)
                 return std::unexpected(std::move(attachment.error()));
             if (auto result = applyAttachment(*attachment, "bx", "by"); !result)
-                return std::unexpected(std::move(result.error()));
+                return result;
             auto file = stemFile(part);
             if (!file)
                 return std::unexpected(std::move(file.error()));
@@ -371,9 +371,9 @@ std::expected<void, StarException> Plant::initialize_(TreeVariant const& config,
                      nextRotation());
             if (auto result = addLeaves(trunkLeaves, "trunkLeaves", key, offset, RotateLeaves);
                 !result)
-                return std::unexpected(std::move(result.error()));
+                return result;
             if (auto result = applyAttachment(*attachment, "x", "y"); !result)
-                return std::unexpected(std::move(result.error()));
+                return result;
 
             while (branches && !branches->empty() && offset.y() >= branchY) {
                 if (branchPool.empty())
@@ -431,7 +431,7 @@ std::expected<void, StarException> Plant::initialize_(TreeVariant const& config,
                     if (auto result = addLeaves(branchLeaves, "branchLeaves", branchKey,
                                                 *branchPosition, RotateLeaves, phase);
                         !result)
-                        return std::unexpected(std::move(result.error()));
+                        return result;
                 }
             }
         }
@@ -446,7 +446,7 @@ std::expected<void, StarException> Plant::initialize_(TreeVariant const& config,
         if (!attachment)
             return std::unexpected(std::move(attachment.error()));
         if (auto result = applyAttachment(*attachment, "bx", "by"); !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
         float phase = nextRotation();
         auto file = stemFile(part);
         if (!file)
@@ -456,24 +456,24 @@ std::expected<void, StarException> Plant::initialize_(TreeVariant const& config,
         LeafPool leaves;
         if (auto result = addLeaves(leaves, "crownLeaves", key, offset, RotateCrownLeaves, phase);
             !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
 
     // Preserve the original sort (including its order for equal z levels).
     std::sort(pieces_.begin(), pieces_.end(),
               [](PlantPiece const& a, PlantPiece const& b) { return a.zLevel < b.zLevel; });
     if (auto result = initialize_piece_geometry_(); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     return setup_net_states_();
 }
 
 std::expected<Json, StarException> Plant::disk_store() const {
     auto damage = tileDamageParameters_.to_json();
     if (!damage)
-        return std::unexpected(std::move(damage.error()));
+        return damage;
     auto pieces = write_pieces_to_json_();
     if (!pieces)
-        return std::unexpected(std::move(pieces.error()));
+        return pieces;
     return JsonObject{
         {"tilePosition", json_from_vec2i(tilePosition_)},
         {"ceiling", ceiling_},
@@ -503,7 +503,7 @@ std::expected<ByteArray, StarException> Plant::net_store(NetCompatibilityRules r
         return std::unexpected(std::move(result.error()));
     auto pieces = write_pieces_();
     if (!pieces)
-        return std::unexpected(std::move(pieces.error()));
+        return pieces;
     if (auto result = ds.write(*pieces); !result)
         return std::unexpected(std::move(result.error()));
     return ds.take_data();
@@ -551,7 +551,7 @@ std::expected<void, StarException> Plant::initialize_(GrassVariant const& config
     piece.offset = offset;
     piece.structuralSegment = true;
     if (auto result = initialize_piece_geometry_(); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     return setup_net_states_();
 }
 
@@ -611,7 +611,7 @@ std::expected<void, StarException> Plant::initialize_(BushVariant const& config,
         }
     }
     if (auto result = initialize_piece_geometry_(); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     return setup_net_states_();
 }
 
@@ -675,7 +675,7 @@ std::expected<void, StarException> Plant::initialize_(Json const& diskStore) {
     if (!pieces)
         return std::unexpected(std::move(pieces.error()));
     if (auto result = read_pieces_from_json_(*pieces); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     return setup_net_states_();
 }
 
@@ -694,22 +694,22 @@ std::expected<void, StarException> Plant::initialize_(ByteArray const& netStore,
     DataStreamReader ds(netStore.span());
     ds.set_stream_compatibility_version(rules);
     if (auto result = ds.viread(tilePosition_[0]); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = ds.viread(tilePosition_[1]); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     if (auto result = ds >> ceiling_ >> stemDropConfig_ >> foliageDropConfig_ >>
                       saplingDropConfig_ >> descriptions_ >> ephemeral_ >> tileDamageParameters_ >>
                       fallsWhenDead_;
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result = tileDamageStatus_->net_load(ds, rules); !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     auto pieces = ds.read<ByteArray>();
     if (!pieces)
         return std::unexpected(std::move(pieces.error()));
     if (auto result = pieces->empty() ? initialize_piece_geometry_() : read_pieces_(*pieces);
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     return setup_net_states_();
 }
 
@@ -759,7 +759,7 @@ void Plant::describe_entity(ExceptionSummary::EntityDetail& detail) const {
 
 std::expected<void, StarException> Plant::init(World& world, EntityId entityId, EntityMode mode) {
     if (auto initialized = Entity::init(world, entityId, mode); !initialized)
-        return std::unexpected(std::move(initialized.error()));
+        return initialized;
     tilePosition_ = world.geometry().xwrap(tilePosition_);
     return {};
 }
@@ -772,7 +772,7 @@ Plant::write_net_state(std::uint64_t fromVersion, NetCompatibilityRules rules) {
 std::expected<void, StarException>
 Plant::read_net_state(ByteArray const& data, float interpolationTime, NetCompatibilityRules rules) {
     if (auto read = netGroup_.read_net_state(data, interpolationTime, rules); !read)
-        return std::unexpected(std::move(read.error()));
+        return read;
     if (piecesUpdatePending_)
         return load_net_states_();
     return {};
@@ -853,7 +853,7 @@ std::expected<bool, StarException> Plant::check_broken() {
 
     auto supported = all_spaces_occupied(pieceGeometry_.roots);
     if (!supported)
-        return std::unexpected(std::move(supported.error()));
+        return supported;
     if (!*supported && fallsWhenDead_) {
         auto currentWorld = world();
         if (!currentWorld)
@@ -868,7 +868,7 @@ std::expected<bool, StarException> Plant::check_broken() {
     if (*supported) {
         auto obstructed = any_spaces_occupied(pieceGeometry_.spaces);
         if (!obstructed)
-            return std::unexpected(std::move(obstructed.error()));
+            return obstructed;
         broken_ = *obstructed;
     } else {
         broken_ = true;
@@ -1000,7 +1000,7 @@ std::expected<void, StarException> Plant::update(float dt, std::uint64_t) {
         windLevel_ += damageEffect * 20;
     }
     if (auto ticked = netGroup_.tick_net_interpolation(dt); !ticked)
-        return std::unexpected(std::move(ticked.error()));
+        return ticked;
     if (piecesUpdatePending_)
         return load_net_states_();
     return {};
@@ -1092,9 +1092,11 @@ std::expected<bool, StarException> Plant::submit_damage_effect_(RenderCallback& 
     };
     if (!effect.particlesPrepared) {
         if (auto prepared = prepareParticles(); !prepared) {
-            auto recovered = recover_event_error<PlantException>(
-                root().logger(), "Preparing plant damage particles", std::move(prepared.error()));
-            if (!recovered)
+            if (auto recovered =
+                    recover_event_error<PlantException>(root().logger(),
+                                                        "Preparing plant damage particles",
+                                                        std::move(prepared.error()));
+                !recovered)
                 return std::unexpected(std::move(recovered.error()));
         }
         effect.particlesPrepared = true;
@@ -1129,9 +1131,10 @@ std::expected<bool, StarException> Plant::submit_damage_effect_(RenderCallback& 
             }
             auto particle = database->particle(spec);
             if (!particle) {
-                auto recovered = recover_event_error(
-                    root().logger(), "Creating plant damage particle", std::move(particle.error()));
-                if (!recovered)
+                if (auto recovered =
+                        recover_event_error(root().logger(), "Creating plant damage particle",
+                                            std::move(particle.error()));
+                    !recovered)
                     return std::unexpected(std::move(recovered.error()));
                 effect.selectedParticle.reset();
                 // No other sample in a single-option burst can succeed.
@@ -1160,9 +1163,9 @@ std::expected<bool, StarException> Plant::submit_damage_effect_(RenderCallback& 
         return false;
 
     if (!effect.pendingAudio) {
-        auto prepared = prepare_sound_(root(), stemDropConfig_, "damageTree", effect.selectedSound,
-                                       effect.pendingAudio);
-        if (!prepared)
+        if (auto prepared = prepare_sound_(root(), stemDropConfig_, "damageTree",
+                                           effect.selectedSound, effect.pendingAudio);
+            !prepared)
             return std::unexpected(std::move(prepared.error()));
         if (!effect.pendingAudio)
             return true;
@@ -1265,7 +1268,7 @@ std::expected<void, StarException> Plant::render(RenderCallback& renderCallback)
         drawable.translate(worldPosition);
         if (auto result = renderCallback.add_drawable(std::move(drawable), RENDER_LAYER_PLANT);
             !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
 
     return {};
@@ -1278,30 +1281,30 @@ std::expected<void, StarException> Plant::read_pieces_(ByteArray const& pieces) 
 
     List<PlantPiece> decoded;
     DataStreamReader ds(pieces.span());
-    auto read =
-        ds.read_container(decoded,
-                          [](DataStream& stream,
-                             PlantPiece& piece) -> std::expected<void, StarException> {
-                              if (auto result = stream.read(piece.image); !result)
-                                  return std::unexpected(std::move(result.error()));
-                              if (auto result = stream.read(piece.offset[0]); !result)
-                                  return std::unexpected(std::move(result.error()));
-                              if (auto result = stream.read(piece.offset[1]); !result)
-                                  return std::unexpected(std::move(result.error()));
-                              if (auto result = stream.read(piece.rotationType); !result)
-                                  return std::unexpected(std::move(result.error()));
-                              if (auto result = stream.read(piece.rotationOffset); !result)
-                                  return std::unexpected(std::move(result.error()));
-                              if (auto result = stream.read(piece.structuralSegment); !result)
-                                  return std::unexpected(std::move(result.error()));
-                              if (auto result = stream.read(piece.kind); !result)
-                                  return std::unexpected(std::move(result.error()));
-                              if (auto result = stream.read(piece.segmentIdx); !result)
-                                  return std::unexpected(std::move(result.error()));
-                              return stream.read(piece.flip);
-                          });
-    if (!read)
-        return std::unexpected(std::move(read.error()));
+    if (auto read =
+            ds.read_container(decoded,
+                              [](DataStream& stream,
+                                 PlantPiece& piece) -> std::expected<void, StarException> {
+                                  if (auto result = stream.read(piece.image); !result)
+                                      return result;
+                                  if (auto result = stream.read(piece.offset[0]); !result)
+                                      return result;
+                                  if (auto result = stream.read(piece.offset[1]); !result)
+                                      return result;
+                                  if (auto result = stream.read(piece.rotationType); !result)
+                                      return result;
+                                  if (auto result = stream.read(piece.rotationOffset); !result)
+                                      return result;
+                                  if (auto result = stream.read(piece.structuralSegment); !result)
+                                      return result;
+                                  if (auto result = stream.read(piece.kind); !result)
+                                      return result;
+                                  if (auto result = stream.read(piece.segmentIdx); !result)
+                                      return result;
+                                  return stream.read(piece.flip);
+                              });
+        !read)
+        return read;
     return replace_pieces_(std::move(decoded));
 }
 
@@ -1311,21 +1314,21 @@ std::expected<ByteArray, StarException> Plant::write_pieces_() const {
                             [](DataStream& stream,
                                PlantPiece const& piece) -> std::expected<void, StarException> {
                                 if (auto result = stream.write(piece.image); !result)
-                                    return std::unexpected(std::move(result.error()));
+                                    return result;
                                 if (auto result = stream.write(piece.offset[0]); !result)
-                                    return std::unexpected(std::move(result.error()));
+                                    return result;
                                 if (auto result = stream.write(piece.offset[1]); !result)
-                                    return std::unexpected(std::move(result.error()));
+                                    return result;
                                 if (auto result = stream.write(piece.rotationType); !result)
-                                    return std::unexpected(std::move(result.error()));
+                                    return result;
                                 if (auto result = stream.write(piece.rotationOffset); !result)
-                                    return std::unexpected(std::move(result.error()));
+                                    return result;
                                 if (auto result = stream.write(piece.structuralSegment); !result)
-                                    return std::unexpected(std::move(result.error()));
+                                    return result;
                                 if (auto result = stream.write(piece.kind); !result)
-                                    return std::unexpected(std::move(result.error()));
+                                    return result;
                                 if (auto result = stream.write(piece.segmentIdx); !result)
-                                    return std::unexpected(std::move(result.error()));
+                                    return result;
                                 return stream.write(piece.flip);
                             });
 }
@@ -1339,10 +1342,7 @@ std::expected<void, StarException> Plant::read_pieces_from_json_(Json const& pie
                                      if (!image)
                                          return std::unexpected(std::move(image.error()));
                                      piece.image = std::move(*image);
-                                     auto offset = value.get("offset");
-                                     if (!offset)
-                                         return std::unexpected(std::move(offset.error()));
-                                     auto position = offset->as<Vec2F>();
+                                     auto position = value.get("offset").and_then(&Json::as<Vec2F>);
                                      if (!position)
                                          return std::unexpected(std::move(position.error()));
                                      piece.offset = *position;
@@ -1405,16 +1405,11 @@ std::expected<Json, StarException> Plant::write_pieces_to_json_() const {
 }
 
 std::expected<void, StarException> Plant::setup_net_states_() {
-    if (auto result = netGroup_.add_net_element(*tileDamageStatus_); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = netGroup_.add_net_element(piecesNetState_); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = netGroup_.add_net_element(tileDamageXNetState_); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = netGroup_.add_net_element(tileDamageYNetState_); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = netGroup_.add_net_element(tileDamageEventNetState_); !result)
-        return std::unexpected(std::move(result.error()));
+    if (auto added =
+            netGroup_.add_net_elements({*tileDamageStatus_, piecesNetState_, tileDamageXNetState_,
+                                        tileDamageYNetState_, tileDamageEventNetState_});
+        !added)
+        return added;
     netGroup_.set_needs_store_callback([this]() { return store_net_states_(); });
     netGroup_.set_needs_load_callback([this](bool) { return load_net_states_(); });
     return {};
@@ -1425,7 +1420,7 @@ std::expected<void, StarException> Plant::load_net_states_() {
     piecesUpdatePending_ |= piecesNetState_.pull_updated();
     if (piecesUpdatePending_) {
         if (auto read = read_pieces_(piecesNetState_.get()); !read)
-            return std::unexpected(std::move(read.error()));
+            return read;
         piecesUpdatePending_ = false;
     }
 

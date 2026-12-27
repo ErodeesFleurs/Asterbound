@@ -200,8 +200,7 @@ std::expected<void, StarException> Object::initialize(std::shared_ptr<ObjectConf
         auto objectParametersResult = parameters.as<JsonObject>();
         if (!objectParametersResult)
             return std::unexpected(std::move(objectParametersResult.error()));
-        auto objectParameters = std::move(*objectParametersResult);
-        parameters_.reset(std::move(objectParameters));
+        parameters_.reset(std::move(*objectParametersResult));
     }
     auto custom = ObjectDatabase::parse_custom_orientations_(root(), *config_, parameters, true);
     if (!custom)
@@ -218,19 +217,16 @@ std::expected<void, StarException> Object::initialize(std::shared_ptr<ObjectConf
     auto actionResult = config_value("interactAction", Json());
     if (!actionResult)
         return std::unexpected(std::move(actionResult.error()));
-    auto action = std::move(*actionResult);
-    interactive.set(!action.is_null());
+    interactive.set(!actionResult->is_null());
     unbreakable_ = config_->unbreakable;
     if (!unbreakable_) {
         auto unbreakableConfigResult = config_value("unbreakable", false);
         if (!unbreakableConfigResult)
             return std::unexpected(std::move(unbreakableConfigResult.error()));
-        auto unbreakableConfig = std::move(*unbreakableConfigResult);
-        auto unbreakableResult = unbreakableConfig.as<bool>();
+        auto unbreakableResult = unbreakableConfigResult->as<bool>();
         if (!unbreakableResult)
             return std::unexpected(std::move(unbreakableResult.error()));
-        auto unbreakable = std::move(*unbreakableResult);
-        unbreakable_ = unbreakable;
+        unbreakable_ = *unbreakableResult;
     }
     direction_.set(Direction::Left);
     health_.set(config_->health);
@@ -240,8 +236,7 @@ std::expected<void, StarException> Object::initialize(std::shared_ptr<ObjectConf
             NetworkedAnimator::create(root(), config_->animationConfig, config_->path);
         if (!animatorResult)
             return std::unexpected(std::move(animatorResult.error()));
-        auto animator = std::move(*animatorResult);
-        networkedAnimator_ = std::move(animator);
+        networkedAnimator_ = std::move(*animatorResult);
     } else {
         auto animator = NetworkedAnimator::create(root());
         if (!animator)
@@ -281,15 +276,14 @@ std::expected<void, StarException> Object::initialize(std::shared_ptr<ObjectConf
     };
     if (auto input = initializeNodes(WireDirection::Input, "inputNodes", "inputNodesConfig");
         !input)
-        return std::unexpected(std::move(input.error()));
+        return input;
     if (auto output = initializeNodes(WireDirection::Output, "outputNodes", "outputNodesConfig");
         !output)
-        return std::unexpected(std::move(output.error()));
+        return output;
     auto offeredConfigResult = config_value("offeredQuests", JsonArray());
     if (!offeredConfigResult)
         return std::unexpected(std::move(offeredConfigResult.error()));
-    auto offeredConfig = std::move(*offeredConfigResult);
-    auto offeredResult = offeredConfig.as<JsonArray>();
+    auto offeredResult = offeredConfigResult->as<JsonArray>();
     if (!offeredResult)
         return std::unexpected(std::move(offeredResult.error()));
     auto offered = std::move(*offeredResult);
@@ -299,26 +293,22 @@ std::expected<void, StarException> Object::initialize(std::shared_ptr<ObjectConf
         auto questResult = QuestArcDescriptor::from_json(root(), entry);
         if (!questResult)
             return std::unexpected(std::move(questResult.error()));
-        auto quest = std::move(*questResult);
-        quests.push_back(std::move(quest));
+        quests.push_back(std::move(*questResult));
     }
     offeredQuests_.set(std::move(quests));
     auto turnInConfigResult = config_value("turnInQuests", JsonArray());
     if (!turnInConfigResult)
         return std::unexpected(std::move(turnInConfigResult.error()));
-    auto turnInConfig = std::move(*turnInConfigResult);
-    auto turnInResult = turnInConfig.as<StringSet>();
+    auto turnInResult = turnInConfigResult->as<StringSet>();
     if (!turnInResult)
         return std::unexpected(std::move(turnInResult.error()));
-    auto turnIn = std::move(*turnInResult);
-    turnInQuests_.set(std::move(turnIn));
+    turnInQuests_.set(std::move(*turnInResult));
     if (offeredQuests_.get() || !turnInQuests_.get().empty())
         interactive.set(true);
     auto colorConfigResult = config_value("color", "default");
     if (!colorConfigResult)
         return std::unexpected(std::move(colorConfigResult.error()));
-    auto colorConfig = std::move(*colorConfigResult);
-    auto colorResult = colorConfig.as<String>();
+    auto colorResult = colorConfigResult->as<String>();
     if (!colorResult)
         return std::unexpected(std::move(colorResult.error()));
     auto color = std::move(*colorResult);
@@ -326,8 +316,7 @@ std::expected<void, StarException> Object::initialize(std::shared_ptr<ObjectConf
     auto keysConfigResult = config_value("imageKeys", JsonObject());
     if (!keysConfigResult)
         return std::unexpected(std::move(keysConfigResult.error()));
-    auto keysConfig = std::move(*keysConfigResult);
-    auto keysResult = keysConfig.as<JsonObject>();
+    auto keysResult = keysConfigResult->as<JsonObject>();
     if (!keysResult)
         return std::unexpected(std::move(keysResult.error()));
     auto keys = std::move(*keysResult);
@@ -341,95 +330,33 @@ std::expected<void, StarException> Object::initialize(std::shared_ptr<ObjectConf
     auto uniqueIdConfigResult = config_value("uniqueId");
     if (!uniqueIdConfigResult)
         return std::unexpected(std::move(uniqueIdConfigResult.error()));
-    auto uniqueIdConfig = std::move(*uniqueIdConfigResult);
-    auto uniqueIdResult = uniqueIdConfig.opt<String>();
+    auto uniqueIdResult = uniqueIdConfigResult->opt<String>();
     if (!uniqueIdResult)
         return std::unexpected(std::move(uniqueIdResult.error()));
-    auto uniqueId = std::move(*uniqueIdResult);
-    set_unique_id(std::move(uniqueId));
-    auto operation2 = netGroup.add_net_element(parameters_);
-    if (!operation2)
-        return std::unexpected(std::move(operation2.error()));
-    auto operation3 = netGroup.add_net_element(uniqueIdNetState_);
-    if (!operation3)
-        return std::unexpected(std::move(operation3.error()));
-    auto operation4 = netGroup.add_net_element(interactive);
-    if (!operation4)
-        return std::unexpected(std::move(operation4.error()));
-    auto operation5 = netGroup.add_net_element(materialSpaces_);
-    if (!operation5)
-        return std::unexpected(std::move(operation5.error()));
-    auto operation6 = netGroup.add_net_element(xTilePosition_);
-    if (!operation6)
-        return std::unexpected(std::move(operation6.error()));
-    auto operation7 = netGroup.add_net_element(yTilePosition_);
-    if (!operation7)
-        return std::unexpected(std::move(operation7.error()));
-    auto operation8 = netGroup.add_net_element(direction_);
-    if (!operation8)
-        return std::unexpected(std::move(operation8.error()));
-    auto operation9 = netGroup.add_net_element(health_);
-    if (!operation9)
-        return std::unexpected(std::move(operation9.error()));
-    auto operation10 = netGroup.add_net_element(orientationIndexNetState_);
-    if (!operation10)
-        return std::unexpected(std::move(operation10.error()));
-    auto operation11 = netGroup.add_net_element(netImageKeys_);
-    if (!operation11)
-        return std::unexpected(std::move(operation11.error()));
-    auto operation12 = netGroup.add_net_element(soundEffectEnabled_);
-    if (!operation12)
-        return std::unexpected(std::move(operation12.error()));
-    auto operation13 = netGroup.add_net_element(lightSourceColor_);
-    if (!operation13)
-        return std::unexpected(std::move(operation13.error()));
-    auto operation14 = netGroup.add_net_element(newChatMessageEvent_);
-    if (!operation14)
-        return std::unexpected(std::move(operation14.error()));
-    auto operation15 = netGroup.add_net_element(chatMessage_);
-    if (!operation15)
-        return std::unexpected(std::move(operation15.error()));
-    auto operation16 = netGroup.add_net_element(chatPortrait_);
-    if (!operation16)
-        return std::unexpected(std::move(operation16.error()));
-    auto operation17 = netGroup.add_net_element(chatConfig_);
-    if (!operation17)
-        return std::unexpected(std::move(operation17.error()));
+    set_unique_id(std::move(*uniqueIdResult));
+    if (auto added = netGroup.add_net_elements(
+            {parameters_, uniqueIdNetState_, interactive, materialSpaces_, xTilePosition_,
+             yTilePosition_, direction_, health_, orientationIndexNetState_, netImageKeys_,
+             soundEffectEnabled_, lightSourceColor_, newChatMessageEvent_, chatMessage_,
+             chatPortrait_, chatConfig_});
+        !added)
+        return added;
     for (auto& node : inputNodes_) {
-        auto operation18 = netGroup.add_net_element(node.connections);
-        if (!operation18)
-            return std::unexpected(std::move(operation18.error()));
-        auto operation19 = netGroup.add_net_element(node.state);
-        if (!operation19)
-            return std::unexpected(std::move(operation19.error()));
+        if (auto added = netGroup.add_net_elements({node.connections, node.state}); !added)
+            return added;
     }
     for (auto& node : outputNodes_) {
-        auto operation20 = netGroup.add_net_element(node.connections);
-        if (!operation20)
-            return std::unexpected(std::move(operation20.error()));
-        auto operation21 = netGroup.add_net_element(node.state);
-        if (!operation21)
-            return std::unexpected(std::move(operation21.error()));
+        if (auto added = netGroup.add_net_elements({node.connections, node.state}); !added)
+            return added;
     }
-    auto operation22 = netGroup.add_net_element(offeredQuests_);
-    if (!operation22)
-        return std::unexpected(std::move(operation22.error()));
-    auto operation23 = netGroup.add_net_element(turnInQuests_);
-    if (!operation23)
-        return std::unexpected(std::move(operation23.error()));
-    auto operation24 = netGroup.add_net_element(damageSources_);
-    if (!operation24)
-        return std::unexpected(std::move(operation24.error()));
+    if (auto added = netGroup.add_net_elements({offeredQuests_, turnInQuests_, damageSources_});
+        !added)
+        return added;
     // Scripted animation parameters deliberately do not interpolate.
-    auto operation25 = netGroup.add_net_element(scriptedAnimationParameters_, false);
-    if (!operation25)
-        return std::unexpected(std::move(operation25.error()));
-    auto operation26 = netGroup.add_net_element(*tileDamageStatus_);
-    if (!operation26)
-        return std::unexpected(std::move(operation26.error()));
-    auto operation27 = netGroup.add_net_element(*networkedAnimator_);
-    if (!operation27)
-        return std::unexpected(std::move(operation27.error()));
+    if (auto added = netGroup.add_net_element(scriptedAnimationParameters_, false); !added)
+        return added;
+    if (auto added = netGroup.add_net_elements({*tileDamageStatus_, *networkedAnimator_}); !added)
+        return added;
     netGroup.set_needs_load_callback([this](bool initial) { return get_net_states(initial); });
     netGroup.set_needs_store_callback([this]() { return set_net_states(); });
     auto modeConfigResult = config_value("clientEntityMode", "ClientSlaveOnly");
@@ -448,20 +375,17 @@ std::expected<void, StarException> Object::initialize(std::shared_ptr<ObjectConf
 std::expected<Json, StarException> Object::disk_store() const {
     auto storedResult = write_stored_data();
     if (!storedResult)
-        return std::unexpected(std::move(storedResult.error()));
-    auto stored = std::move(*storedResult);
-    return stored.set_all({{"name", config_->name}, {"parameters", parameters_.base_map()}});
+        return storedResult;
+    return storedResult->set_all({{"name", config_->name}, {"parameters", parameters_.base_map()}});
 }
 
 std::expected<ByteArray, StarException> Object::net_store(NetCompatibilityRules rules) {
     DataStreamBuffer ds;
     ds.set_stream_compatibility_version(rules);
-    auto operation28 = ds.write(config_->name);
-    if (!operation28)
-        return std::unexpected(std::move(operation28.error()));
-    auto operation29 = ds.write<Json>(parameters_.base_map());
-    if (!operation29)
-        return std::unexpected(std::move(operation29.error()));
+    if (auto written = ds.write(config_->name); !written)
+        return std::unexpected(std::move(written.error()));
+    if (auto written = ds.write<Json>(parameters_.base_map()); !written)
+        return std::unexpected(std::move(written.error()));
     return ds.take_data();
 }
 
@@ -488,14 +412,12 @@ ClientEntityMode Object::client_entity_mode() const {
 }
 
 std::expected<void, StarException> Object::init(World& world, EntityId entityId, EntityMode mode) {
-    auto operation1 = Entity::init(world, entityId, mode);
-    if (!operation1)
-        return std::unexpected(std::move(operation1.error()));
+    if (auto initialized = Entity::init(world, entityId, mode); !initialized)
+        return initialized;
     auto initialized = [&]() -> std::expected<void, StarException> {
         if (orientationIndex_ == npos) {
-            auto operation2 = update_orientation();
-            if (!operation2)
-                return std::unexpected(std::move(operation2.error()));
+            if (auto updated = update_orientation(); !updated)
+                return updated;
         } else if (auto orientation = current_orientation()) {
             if (orientation->directionAffinity)
                 direction_.set(*orientation->directionAffinity);
@@ -506,8 +428,7 @@ std::expected<void, StarException> Object::init(World& world, EntityId entityId,
         auto colorConfigResult = config_value("color", "default");
         if (!colorConfigResult)
             return std::unexpected(std::move(colorConfigResult.error()));
-        auto colorConfig = std::move(*colorConfigResult);
-        auto colorResult = colorConfig.as<String>();
+        auto colorResult = colorConfigResult->as<String>();
         if (!colorResult)
             return std::unexpected(std::move(colorResult.error()));
         auto color = std::move(*colorResult);
@@ -536,16 +457,14 @@ std::expected<void, StarException> Object::init(World& world, EntityId entityId,
             auto directiveStringResult = directives.as<String>();
             if (!directiveStringResult)
                 return std::unexpected(std::move(directiveStringResult.error()));
-            auto directiveString = std::move(*directiveStringResult);
-            directives_ = Directives(std::move(directiveString));
+            directives_ = Directives(std::move(*directiveStringResult));
         }
         if (is_master()) {
             set_image_key("color", colorName);
             auto keysConfigResult = config_value("imageKeys", JsonObject());
             if (!keysConfigResult)
                 return std::unexpected(std::move(keysConfigResult.error()));
-            auto keysConfig = std::move(*keysConfigResult);
-            auto keysResult = keysConfig.as<JsonObject>();
+            auto keysResult = keysConfigResult->as<JsonObject>();
             if (!keysResult)
                 return std::unexpected(std::move(keysResult.error()));
             auto keys = std::move(*keysResult);
@@ -567,12 +486,10 @@ std::expected<void, StarException> Object::init(World& world, EntityId entityId,
             auto keepAliveConfigResult = config_value("keepAlive", false);
             if (!keepAliveConfigResult)
                 return std::unexpected(std::move(keepAliveConfigResult.error()));
-            auto keepAliveConfig = std::move(*keepAliveConfigResult);
-            auto keepAliveResult = keepAliveConfig.as<bool>();
+            auto keepAliveResult = keepAliveConfigResult->as<bool>();
             if (!keepAliveResult)
                 return std::unexpected(std::move(keepAliveResult.error()));
-            auto keepAlive = std::move(*keepAliveResult);
-            set_keep_alive(keepAlive);
+            set_keep_alive(*keepAliveResult);
             auto scriptsConfigResult = config_value("scripts", JsonArray());
             if (!scriptsConfigResult)
                 return std::unexpected(std::move(scriptsConfigResult.error()));
@@ -585,23 +502,19 @@ std::expected<void, StarException> Object::init(World& world, EntityId entityId,
                 std::ranges::for_each(scripts, [&](String& script) {
                     script = AssetPath::relative_to(config_->path, script);
                 });
-                auto operation3 = scriptComponent.set_scripts(std::move(scripts));
-                if (!operation3)
-                    return std::unexpected(std::move(operation3.error()));
+                if (auto configured = scriptComponent.set_scripts(std::move(scripts)); !configured)
+                    return configured;
             } else {
-                auto operation4 = scriptComponent.set_scripts(config_->scripts);
-                if (!operation4)
-                    return std::unexpected(std::move(operation4.error()));
+                if (auto configured = scriptComponent.set_scripts(config_->scripts); !configured)
+                    return configured;
             }
             auto deltaConfigResult = config_value("scriptDelta", 5);
             if (!deltaConfigResult)
                 return std::unexpected(std::move(deltaConfigResult.error()));
-            auto deltaConfig = std::move(*deltaConfigResult);
-            auto deltaResult = deltaConfig.as<std::int64_t>();
+            auto deltaResult = deltaConfigResult->as<std::int64_t>();
             if (!deltaResult)
                 return std::unexpected(std::move(deltaResult.error()));
-            auto delta = std::move(*deltaResult);
-            scriptComponent.set_update_delta(delta);
+            scriptComponent.set_update_delta(*deltaResult);
             auto deferred = scriptComponent.defer_empty(world);
             if (!deferred)
                 return std::unexpected(std::move(deferred.error()));
@@ -611,9 +524,9 @@ std::expected<void, StarException> Object::init(World& world, EntityId entityId,
             }
         }
         if (world.is_client()) {
-            auto operation10 = scriptedAnimator.set_scripts(config_->animationScripts);
-            if (!operation10)
-                return std::unexpected(std::move(operation10.error()));
+            if (auto configured = scriptedAnimator.set_scripts(config_->animationScripts);
+                !configured)
+                return configured;
             auto animationCallbacksResult = lua_bindings::
                 make_scripted_animator_callbacks(*networkedAnimator_,
                                                  [this](String const& name, Json const& def)
@@ -623,44 +536,43 @@ std::expected<void, StarException> Object::init(World& world, EntityId entityId,
                                                  });
             if (!animationCallbacksResult)
                 return std::unexpected(std::move(animationCallbacksResult.error()));
-            auto animationCallbacks = std::move(*animationCallbacksResult);
-            auto operation11 =
-                scriptedAnimator.add_callbacks("animationConfig", std::move(animationCallbacks));
-            if (!operation11)
-                return std::unexpected(std::move(operation11.error()));
+            if (auto installed =
+                    scriptedAnimator.add_callbacks("animationConfig",
+                                                   std::move(*animationCallbacksResult));
+                !installed)
+                return installed;
             auto objectAnimatorCallbacksResult = make_animator_object_callbacks_();
             if (!objectAnimatorCallbacksResult)
                 return std::unexpected(std::move(objectAnimatorCallbacksResult.error()));
-            auto objectAnimatorCallbacks = std::move(*objectAnimatorCallbacksResult);
-            auto operation12 = scriptedAnimator.add_callbacks("objectAnimator",
-                                                              std::move(objectAnimatorCallbacks));
-            if (!operation12)
-                return std::unexpected(std::move(operation12.error()));
+            if (auto installed =
+                    scriptedAnimator.add_callbacks("objectAnimator",
+                                                   std::move(*objectAnimatorCallbacksResult));
+                !installed)
+                return installed;
             auto configCallbacksResult = lua_bindings::make_config_callbacks(
                 [this](String const& name, Json const& def) { return config_value(name, def); });
             if (!configCallbacksResult)
                 return std::unexpected(std::move(configCallbacksResult.error()));
-            auto configCallbacks = std::move(*configCallbacksResult);
-            auto operation13 = scriptedAnimator.add_callbacks("config", std::move(configCallbacks));
-            if (!operation13)
-                return std::unexpected(std::move(operation13.error()));
+            if (auto installed =
+                    scriptedAnimator.add_callbacks("config", std::move(*configCallbacksResult));
+                !installed)
+                return installed;
             auto entityCallbacksResult = lua_bindings::make_entity_callbacks(*this);
             if (!entityCallbacksResult)
                 return std::unexpected(std::move(entityCallbacksResult.error()));
-            auto entityCallbacks = std::move(*entityCallbacksResult);
-            auto operation14 = scriptedAnimator.add_callbacks("entity", std::move(entityCallbacks));
-            if (!operation14)
-                return std::unexpected(std::move(operation14.error()));
-            auto operation15 = recover_lua_script_error(scriptedAnimator.init(world, *this));
-            if (!operation15)
-                return std::unexpected(std::move(operation15.error()));
+            if (auto installed =
+                    scriptedAnimator.add_callbacks("entity", std::move(*entityCallbacksResult));
+                !installed)
+                return installed;
+            if (auto invoked = recover_lua_script_error(scriptedAnimator.init(world, *this));
+                !invoked)
+                return invoked;
         }
         xTilePosition_.set(world.geometry().xwrap(static_cast<int>(xTilePosition_.get())));
         auto partsConfigResult = config_value("animationParts", JsonObject());
         if (!partsConfigResult)
             return std::unexpected(std::move(partsConfigResult.error()));
-        auto partsConfig = std::move(*partsConfigResult);
-        auto partsResult = partsConfig.as<JsonObject>();
+        auto partsResult = partsConfigResult->as<JsonObject>();
         if (!partsResult)
             return std::unexpected(std::move(partsResult.error()));
         auto parts = std::move(*partsResult);
@@ -674,8 +586,7 @@ std::expected<void, StarException> Object::init(World& world, EntityId entityId,
         auto animationPositionConfigResult = config_value("animationPosition", JsonArray{0, 0});
         if (!animationPositionConfigResult)
             return std::unexpected(std::move(animationPositionConfigResult.error()));
-        auto animationPositionConfig = std::move(*animationPositionConfigResult);
-        auto animationPositionResult = animationPositionConfig.as<Vec2F>();
+        auto animationPositionResult = animationPositionConfigResult->as<Vec2F>();
         if (!animationPositionResult)
             return std::unexpected(std::move(animationPositionResult.error()));
         auto animationPosition = std::move(*animationPositionResult);
@@ -692,16 +603,13 @@ std::expected<void, StarException> Object::init(World& world, EntityId entityId,
         auto boundsResult = Drawable::bound_box_all(*imageMetadata, drawables, false);
         if (!boundsResult)
             return std::unexpected(std::move(boundsResult.error()));
-        auto bounds = std::move(*boundsResult);
-        auto centerConfigResult = config_value("animationCenterLine", bounds.center()[0]);
+        auto centerConfigResult = config_value("animationCenterLine", boundsResult->center()[0]);
         if (!centerConfigResult)
             return std::unexpected(std::move(centerConfigResult.error()));
-        auto centerConfig = std::move(*centerConfigResult);
-        auto centerResult = centerConfig.as<float>();
+        auto centerResult = centerConfigResult->as<float>();
         if (!centerResult)
             return std::unexpected(std::move(centerResult.error()));
-        auto center = std::move(*centerResult);
-        animationCenterLine_ = center;
+        animationCenterLine_ = *centerResult;
         networkedAnimator_->set_flipped(direction() == Direction::Left, animationCenterLine_);
         // Do not animate initial state transitions unless explicitly requested.
         auto finishResult = config_value("forceFinishAnimationsInInit", true);
@@ -709,9 +617,8 @@ std::expected<void, StarException> Object::init(World& world, EntityId entityId,
             return std::unexpected(std::move(finishResult.error()));
         auto finish = std::move(*finishResult);
         if (finish != false) {
-            auto operation16 = networkedAnimator_->finish_animations();
-            if (!operation16)
-                return std::unexpected(std::move(operation16.error()));
+            if (auto result = networkedAnimator_->finish_animations(); !result)
+                return result;
         }
         return {};
     }();
@@ -740,14 +647,14 @@ std::expected<void, StarException> Object::init_master_script_(World& world) {
     auto animator = lua_bindings::make_networked_animator_callbacks(*networkedAnimator_);
     if (!animator)
         return std::unexpected(std::move(animator.error()));
-    if (auto added = scriptComponent.add_callbacks("object", std::move(*object)); !added)
-        return added;
-    if (auto added = scriptComponent.add_callbacks("config", std::move(*config)); !added)
-        return added;
-    if (auto added = scriptComponent.add_callbacks("entity", std::move(*entity)); !added)
-        return added;
-    if (auto added = scriptComponent.add_callbacks("animator", std::move(*animator)); !added)
-        return added;
+    using Group = std::pair<std::string_view, std::reference_wrapper<LuaCallbacks>>;
+    for (auto const& [name, callbacks] : std::initializer_list<Group>{{"object", *object},
+                                                                      {"config", *config},
+                                                                      {"entity", *entity},
+                                                                      {"animator", *animator}}) {
+        if (auto added = scriptComponent.add_callbacks(name, std::move(callbacks.get())); !added)
+            return added;
+    }
     return recover_lua_script_error(scriptComponent.init(world, *this));
 }
 
@@ -771,17 +678,13 @@ std::expected<void, StarException> Object::uninit() {
     };
     if (is_master()) {
         remember(recover_lua_script_error(scriptComponent.uninit()));
-        remember(scriptComponent.remove_callbacks("object"));
-        remember(scriptComponent.remove_callbacks("config"));
-        remember(scriptComponent.remove_callbacks("entity"));
-        remember(scriptComponent.remove_callbacks("animator"));
+        for (std::string_view group : {"object", "config", "entity", "animator"})
+            remember(scriptComponent.remove_callbacks(group));
     }
     if (auto attachedWorld = maybe_world(); attachedWorld && attachedWorld->get().is_client()) {
         remember(recover_lua_script_error(scriptedAnimator.uninit()));
-        remember(scriptedAnimator.remove_callbacks("animationConfig"));
-        remember(scriptedAnimator.remove_callbacks("objectAnimator"));
-        remember(scriptedAnimator.remove_callbacks("config"));
-        remember(scriptedAnimator.remove_callbacks("entity"));
+        for (std::string_view group : {"animationConfig", "objectAnimator", "config", "entity"})
+            remember(scriptedAnimator.remove_callbacks(group));
     }
     if (emission_.loop)
         emission_.loop->stop();
@@ -796,7 +699,7 @@ std::expected<void, StarException> Object::uninit() {
 std::expected<List<LightSource>, StarException> Object::light_sources() const {
     auto lights = networkedAnimator_->light_sources(position() + animationPosition_);
     if (!lights)
-        return std::unexpected(std::move(lights.error()));
+        return lights;
     append_configured_light_source_(*lights);
     return lights;
 }
@@ -889,7 +792,7 @@ std::expected<void, StarException> Object::update_orientation() {
     if (!index)
         return std::unexpected(std::move(index.error()));
     if (auto changed = set_orientation_index(*index); !changed)
-        return std::unexpected(std::move(changed.error()));
+        return changed;
     if (auto orientation = current_orientation()) {
         if (orientation->directionAffinity)
             direction_.set(*orientation->directionAffinity);
@@ -1030,16 +933,17 @@ std::expected<void, StarException> Object::update(float dt, std::uint64_t) {
         if (auto result = tick_master_(dt, false); !result)
             return result;
     } else {
-        auto operation4 = networkedAnimator_->update(dt, std::ref(networkedAnimatorDynamicTarget_));
-        if (!operation4)
-            return std::unexpected(std::move(operation4.error()));
+        if (auto updated =
+                networkedAnimator_->update(dt, std::ref(networkedAnimatorDynamicTarget_));
+            !updated)
+            return updated;
         networkedAnimatorDynamicTarget_.update_position(position() + animationPosition_);
         emission_.advance(dt);
     }
     if (currentWorld.is_client()) {
-        auto operation5 = recover_lua_script_error(scriptedAnimator.update());
-        if (!operation5)
-            return std::unexpected(std::move(operation5.error()));
+        auto invoked = recover_lua_script_error(scriptedAnimator.update());
+        if (!invoked)
+            return std::unexpected(std::move(invoked.error()));
     }
     return {};
 }
@@ -1126,10 +1030,7 @@ std::expected<void, StarException> Object::render(RenderCallback& renderCallback
     };
     if (!networkedAnimator_->const_parts().empty()) {
         auto sample = networkedAnimator_->sample(renderCallback.presentation().interpolation());
-        auto shakeResult = damage_shake_();
-        if (!shakeResult)
-            return std::unexpected(std::move(shakeResult.error()));
-        auto shake = std::move(*shakeResult);
+        auto const shake = presentationDamageShake_;
         auto drawablesResult = sample.drawables(position() + animationPosition_ + shake);
         if (!drawablesResult)
             return std::unexpected(std::move(drawablesResult.error()));
@@ -1137,17 +1038,15 @@ std::expected<void, StarException> Object::render(RenderCallback& renderCallback
         // For multipart sprites, only the authored fullbright parts are sources.
         if (drawables.size() == 1)
             markLightSourceSprite(drawables.front());
-        auto operation5 = renderCallback.add_drawables(std::move(drawables), render_layer_());
-        if (!operation5)
-            return std::unexpected(std::move(operation5.error()));
+        if (auto added = renderCallback.add_drawables(std::move(drawables), render_layer_());
+            !added)
+            return added;
     } else if (orientationIndex_ != npos) {
         auto layers = orientation_layers_(orientationIndex_);
         if (!layers)
             return std::unexpected(std::move(layers.error()));
-        auto shake = damage_shake_();
-        if (!shake)
-            return std::unexpected(std::move(shake.error()));
-        auto const localOffset = get_orientations_()[orientationIndex_]->imagePosition + *shake;
+        auto const localOffset =
+            get_orientations_()[orientationIndex_]->imagePosition + presentationDamageShake_;
         auto const worldPosition = position();
         auto const layer = render_layer_();
         // Keep the current layers alive even if a sink invalidates the cache.
@@ -1159,15 +1058,15 @@ std::expected<void, StarException> Object::render(RenderCallback& renderCallback
             if (singleSprite)
                 markLightSourceSprite(drawable);
             if (auto added = renderCallback.add_drawable(std::move(drawable), layer); !added)
-                return std::unexpected(std::move(added.error()));
+                return added;
         }
     }
     auto const& drawables = scriptedAnimator.drawables();
     for (auto const& pair : drawables) {
-        auto operation7 =
-            renderCallback.add_drawable(pair.first, pair.second.value_or(render_layer_()));
-        if (!operation7)
-            return std::unexpected(std::move(operation7.error()));
+        if (auto added =
+                renderCallback.add_drawable(pair.first, pair.second.value_or(render_layer_()));
+            !added)
+            return added;
     }
     return {};
 }
@@ -1178,11 +1077,11 @@ std::expected<void, StarException> Object::render_light_sources(RenderCallback& 
         auto sample = networkedAnimator_->sample(renderCallback.presentation().interpolation());
         if (auto appended = sample.append_light_sources(lights, position() + animationPosition_);
             !appended)
-            return std::unexpected(std::move(appended.error()));
+            return appended;
     }
     append_configured_light_source_(lights);
     if (auto added = renderCallback.add_light_sources(lights); !added)
-        return std::unexpected(std::move(added.error()));
+        return added;
     return renderCallback.add_light_sources(scriptedAnimator.light_sources());
 }
 
@@ -1209,7 +1108,7 @@ std::expected<bool, StarException> Object::check_broken() {
             auto& currentWorld = currentWorldResult->get();
             auto validResult = orientation->anchors_valid(currentWorld, tile_position());
             if (!validResult)
-                return std::unexpected(std::move(validResult.error()));
+                return validResult;
             auto valid = std::move(*validResult);
             if (!valid)
                 broken_ = true;
@@ -1231,18 +1130,15 @@ Object::destroy(std::optional<std::reference_wrapper<RenderCallback>> renderCall
         auto smashConfigResult = config_value("smashOnBreak", config_->smashOnBreak);
         if (!smashConfigResult)
             return std::unexpected(std::move(smashConfigResult.error()));
-        auto smashConfig = std::move(*smashConfigResult);
-        auto smashResult = smashConfig.as<bool>();
+        auto smashResult = smashConfigResult->as<bool>();
         if (!smashResult)
             return std::unexpected(std::move(smashResult.error()));
-        auto smash = std::move(*smashResult);
-        doSmash = smash;
+        doSmash = *smashResult;
     }
     if (is_master()) {
-        auto operation1 =
-            recover_lua_script_error(scriptComponent.invoke("die", health_.get() <= 0));
-        if (!operation1)
-            return std::unexpected(std::move(operation1.error()));
+        auto invoked = recover_lua_script_error(scriptComponent.invoke("die", health_.get() <= 0));
+        if (!invoked)
+            return std::unexpected(std::move(invoked.error()));
         auto dropped = [&]() -> std::expected<void, StarException> {
             auto currentWorldResult = world();
             if (!currentWorldResult)
@@ -1255,10 +1151,8 @@ Object::destroy(std::optional<std::reference_wrapper<RenderCallback>> renderCall
                 auto dropResult = ItemDrop::create_randomized_drop(root(), item, position());
                 if (!dropResult)
                     return std::unexpected(std::move(dropResult.error()));
-                auto drop = std::move(*dropResult);
-                auto operation2 = currentWorld.add_entity(std::move(drop));
-                if (!operation2)
-                    return std::unexpected(std::move(operation2.error()));
+                if (auto added = currentWorld.add_entity(std::move(*dropResult)); !added)
+                    return std::unexpected(std::move(added.error()));
                 return {};
             };
             auto dropItems = [&](auto const& items) -> std::expected<void, StarException> {
@@ -1303,19 +1197,16 @@ Object::destroy(std::optional<std::reference_wrapper<RenderCallback>> renderCall
                                                        config_->retainObjectParametersInItem);
                 if (!retainConfigResult)
                     return std::unexpected(std::move(retainConfigResult.error()));
-                auto retainConfig = std::move(*retainConfigResult);
-                auto retainResult = retainConfig.opt<bool>();
+                auto retainResult = retainConfigResult->opt<bool>();
                 if (!retainResult)
                     return std::unexpected(std::move(retainResult.error()));
-                auto retain = std::move(*retainResult);
-                if (retain.value_or(false)) {
+                if (retainResult->value_or(false)) {
                     auto parameters = parameters_.base_map();
                     parameters.remove("owner");
                     auto storageResult = scriptComponent.get_script_storage();
                     if (!storageResult)
                         return std::unexpected(std::move(storageResult.error()));
-                    auto storage = std::move(*storageResult);
-                    parameters["scriptStorage"] = std::move(storage);
+                    parameters["scriptStorage"] = std::move(*storageResult);
                     auto retained = item.apply_parameters(parameters);
                     if (!retained)
                         return std::unexpected(std::move(retained.error()));
@@ -1326,14 +1217,14 @@ Object::destroy(std::optional<std::reference_wrapper<RenderCallback>> renderCall
             return {};
         }();
         if (!dropped) {
-            auto operation8 =
-                root()
-                    .logger()
-                    .warn_exception(Star::format("Failed to create treasure for object '{}'",
-                                                 config_->name),
-                                    ExceptionDiagnostic(dropped.error()));
-            if (!operation8)
-                return std::unexpected(std::move(operation8.error()));
+            if (auto logged =
+                    root()
+                        .logger()
+                        .warn_exception(Star::format("Failed to create treasure for object '{}'",
+                                                     config_->name),
+                                        ExceptionDiagnostic(dropped.error()));
+                !logged)
+                return logged;
         }
     }
     if (renderCallback && doSmash && !config_->smashSoundOptions.empty()) {
@@ -1423,20 +1314,18 @@ std::expected<String, StarException> Object::short_description() const {
     auto valueResult = config_value("shortdescription", config_->name);
     if (!valueResult)
         return std::unexpected(std::move(valueResult.error()));
-    auto value = std::move(*valueResult);
-    return value.as<String>();
+    return valueResult->as<String>();
 }
 
 std::expected<String, StarException> Object::description() const {
     auto fallbackResult = short_description();
     if (!fallbackResult)
-        return std::unexpected(std::move(fallbackResult.error()));
+        return fallbackResult;
     auto fallback = std::move(*fallbackResult);
     auto valueResult = config_value("description", fallback);
     if (!valueResult)
         return std::unexpected(std::move(valueResult.error()));
-    auto value = std::move(*valueResult);
-    return value.as<String>();
+    return valueResult->as<String>();
 }
 
 bool Object::inspectable() const {
@@ -1447,10 +1336,9 @@ std::expected<std::optional<String>, StarException> Object::inspection_log_name(
     auto valueResult = config_value("inspectionLogName");
     if (!valueResult)
         return std::unexpected(std::move(valueResult.error()));
-    auto value = std::move(*valueResult);
-    auto nameResult = value.opt<String>();
+    auto nameResult = valueResult->opt<String>();
     if (!nameResult)
-        return std::unexpected(std::move(nameResult.error()));
+        return nameResult;
     auto name = std::move(*nameResult);
     return name.value_or(config_->name);
 }
@@ -1460,18 +1348,16 @@ Object::inspection_description(String const& species) const {
     auto generalConfigResult = config_value("inspectionDescription");
     if (!generalConfigResult)
         return std::unexpected(std::move(generalConfigResult.error()));
-    auto generalConfig = std::move(*generalConfigResult);
-    auto generalResult = generalConfig.opt<String>();
+    auto generalResult = generalConfigResult->opt<String>();
     if (!generalResult)
-        return std::unexpected(std::move(generalResult.error()));
+        return generalResult;
     auto general = std::move(*generalResult);
     auto specificConfigResult = config_value(Star::format("{}Description", species));
     if (!specificConfigResult)
         return std::unexpected(std::move(specificConfigResult.error()));
-    auto specificConfig = std::move(*specificConfigResult);
-    auto specificResult = specificConfig.opt<String>();
+    auto specificResult = specificConfigResult->opt<String>();
     if (!specificResult)
-        return std::unexpected(std::move(specificResult.error()));
+        return specificResult;
     auto specific = std::move(*specificResult);
     auto fallbackResult = description();
     if (!fallbackResult)
@@ -1511,8 +1397,7 @@ std::expected<List<Drawable>, StarException> Object::cursor_hint_drawables() con
             config_value("placementImagePosition", json_from_vec2f(Vec2F()));
         if (!positionConfigResult)
             return std::unexpected(std::move(positionConfigResult.error()));
-        auto positionConfig = std::move(*positionConfigResult);
-        auto imagePositionResult = positionConfig.as<Vec2F>();
+        auto imagePositionResult = positionConfigResult->as<Vec2F>();
         if (!imagePositionResult)
             return std::unexpected(std::move(imagePositionResult.error()));
         auto imagePosition = std::move(*imagePositionResult);
@@ -1539,9 +1424,8 @@ std::expected<List<Drawable>, StarException> Object::cursor_hint_drawables() con
             *orientations[i]->directionAffinity == direction_.get()) {
             auto drawablesResult = orientation_drawables_(i);
             if (!drawablesResult)
-                return std::unexpected(std::move(drawablesResult.error()));
-            auto drawables = std::move(*drawablesResult);
-            result = std::move(drawables);
+                return drawablesResult;
+            result = std::move(*drawablesResult);
             break;
         }
     }
@@ -1553,9 +1437,8 @@ std::expected<List<Drawable>, StarException> Object::cursor_hint_drawables() con
 std::expected<void, StarException> Object::get_net_states(bool initial) {
     set_unique_id(uniqueIdNetState_.get());
     if (orientationIndex_ != orientationIndexNetState_.get()) {
-        auto operation1 = set_orientation_index(orientationIndexNetState_.get());
-        if (!operation1)
-            return std::unexpected(std::move(operation1.error()));
+        if (auto updated = set_orientation_index(orientationIndexNetState_.get()); !updated)
+            return updated;
     }
     if (newChatMessageEvent_.pull_occurred() && !initial) {
         auto mouthResult = mouth_position();
@@ -1603,7 +1486,7 @@ std::expected<Vec2F, StarException> Object::quest_indicator_position() const {
         if (configPosition) {
             auto offsetResult = configPosition.as<Vec2F>();
             if (!offsetResult)
-                return std::unexpected(std::move(offsetResult.error()));
+                return offsetResult;
             auto offset = std::move(*offsetResult);
             if (direction_.get() == Direction::Left)
                 offset[0] = -offset[0];
@@ -1657,19 +1540,16 @@ std::expected<void, StarException> Object::read_stored_data(Json const& diskStor
     auto idResult = diskStore.opt<String>("uniqueId");
     if (!idResult)
         return std::unexpected(std::move(idResult.error()));
-    auto id = std::move(*idResult);
-    set_unique_id(std::move(id));
+    set_unique_id(std::move(*idResult));
     auto positionConfigResult = diskStore.get("tilePosition");
     if (!positionConfigResult)
         return std::unexpected(std::move(positionConfigResult.error()));
-    auto positionConfig = std::move(*positionConfigResult);
-    auto positionResult = positionConfig.as<Vec2I>();
+    auto positionResult = positionConfigResult->as<Vec2I>();
     if (!positionResult)
         return std::unexpected(std::move(positionResult.error()));
     auto position = std::move(*positionResult);
-    auto operation1 = set_tile_position(position);
-    if (!operation1)
-        return std::unexpected(std::move(operation1.error()));
+    if (auto updated = set_tile_position(position); !updated)
+        return updated;
     auto orientationConfigResult = diskStore.get("orientationIndex");
     if (!orientationConfigResult)
         return std::unexpected(std::move(orientationConfigResult.error()));
@@ -1677,10 +1557,8 @@ std::expected<void, StarException> Object::read_stored_data(Json const& diskStor
     auto indexResult = json_to_size(orientationConfig);
     if (!indexResult)
         return std::unexpected(std::move(indexResult.error()));
-    auto index = std::move(*indexResult);
-    auto operation2 = set_orientation_index(index);
-    if (!operation2)
-        return std::unexpected(std::move(operation2.error()));
+    if (auto updated = set_orientation_index(*indexResult); !updated)
+        return updated;
     auto directionResult = diskStore.get<String>("direction");
     if (!directionResult)
         return std::unexpected(std::move(directionResult.error()));
@@ -1693,19 +1571,15 @@ std::expected<void, StarException> Object::read_stored_data(Json const& diskStor
     auto actionResult = config_value("interactAction", Json());
     if (!actionResult)
         return std::unexpected(std::move(actionResult.error()));
-    auto action = std::move(*actionResult);
-    auto interactiveResult = diskStore.get<bool>("interactive", !action.is_null());
+    auto interactiveResult = diskStore.get<bool>("interactive", !actionResult->is_null());
     if (!interactiveResult)
         return std::unexpected(std::move(interactiveResult.error()));
-    auto enabled = std::move(*interactiveResult);
-    interactive.set(enabled);
+    interactive.set(*interactiveResult);
     auto storageResult = diskStore.get<JsonObject>("scriptStorage", JsonObject());
     if (!storageResult)
         return std::unexpected(std::move(storageResult.error()));
-    auto storage = std::move(*storageResult);
-    auto operation3 = scriptComponent.set_script_storage(std::move(storage));
-    if (!operation3)
-        return std::unexpected(std::move(operation3.error()));
+    if (auto written = scriptComponent.set_script_storage(std::move(*storageResult)); !written)
+        return written;
     auto readNodes = [&](WireDirection direction,
                          String const& key) -> std::expected<void, StarException> {
         auto storedNodes = diskStore.get<JsonArray>(key);
@@ -1740,7 +1614,7 @@ std::expected<void, StarException> Object::read_stored_data(Json const& diskStor
         return {};
     };
     if (auto input = readNodes(WireDirection::Input, "inputWireNodes"); !input)
-        return std::unexpected(std::move(input.error()));
+        return input;
     return readNodes(WireDirection::Output, "outputWireNodes");
 }
 
@@ -1845,7 +1719,7 @@ std::expected<LuaTable, StarException> Object::node_ids_(LuaEngine& engine,
                                                          WireNode wireNode) const {
     auto table = engine.create_table();
     if (!table)
-        return std::unexpected(std::move(table.error()));
+        return table;
     auto entry = node_(wireNode);
     if (!entry)
         return std::unexpected(std::move(entry.error()));
@@ -1911,16 +1785,15 @@ std::expected<void, StarException> Object::evaluate(WireCoordinator& coordinator
             auto stateResult = coordinator.read_input_connection(connection);
             if (!stateResult)
                 return std::unexpected(std::move(stateResult.error()));
-            auto state = std::move(*stateResult);
-            nextState |= state;
+            nextState |= *stateResult;
         }
         if (node.state.get() != nextState) {
             node.state.set(nextState);
-            auto operation1 = recover_lua_script_error(
+            auto invoked = recover_lua_script_error(
                 scriptComponent.invoke("onInputNodeChange",
                                        JsonObject{{"node", i}, {"level", nextState}}));
-            if (!operation1)
-                return std::unexpected(std::move(operation1.error()));
+            if (!invoked)
+                return std::unexpected(std::move(invoked.error()));
         }
     }
     return {};
@@ -1991,343 +1864,379 @@ bool Object::biome_placed() const {
 
 std::expected<LuaCallbacks, StarException> Object::make_object_callbacks_() {
     LuaCallbacks callbacks;
-    auto operation1 = callbacks.register_callback("name", [this]() { return name(); });
-    if (!operation1)
-        return std::unexpected(std::move(operation1.error()));
-    auto operation2 = callbacks.register_callback("direction", [this]() {
-        return numerical_direction(direction());
-    });
-    if (!operation2)
-        return std::unexpected(std::move(operation2.error()));
-    auto operation3 = callbacks.register_callback("position", [this]() { return position(); });
-    if (!operation3)
-        return std::unexpected(std::move(operation3.error()));
-    auto operation4 = callbacks.register_callback("uniqueId", [this]() { return unique_id(); });
-    if (!operation4)
-        return std::unexpected(std::move(operation4.error()));
-    auto operation5 = callbacks.register_callback("boundBox", [this]() {
-        return meta_bound_box().translated(position());
-    });
-    if (!operation5)
-        return std::unexpected(std::move(operation5.error()));
-    auto operation6 = callbacks.register_callback("spaces", [this]() { return spaces(); });
-    if (!operation6)
-        return std::unexpected(std::move(operation6.error()));
-    auto operation7 =
-        callbacks.register_callback("getLightColor", [this]() { return lightSourceColor_.get(); });
-    if (!operation7)
-        return std::unexpected(std::move(operation7.error()));
-    auto operation8 =
-        callbacks.register_callback("inputNodeCount", [this]() { return inputNodes_.size(); });
-    if (!operation8)
-        return std::unexpected(std::move(operation8.error()));
-    auto operation9 =
-        callbacks.register_callback("outputNodeCount", [this]() { return outputNodes_.size(); });
-    if (!operation9)
-        return std::unexpected(std::move(operation9.error()));
-    auto operation10 = callbacks.register_callback("health", [this]() { return health_.get(); });
-    if (!operation10)
-        return std::unexpected(std::move(operation10.error()));
-    auto operation11 = callbacks.register_callback("setInteractive", [this](bool enabled) {
-        interactive.set(enabled);
-    });
-    if (!operation11)
-        return std::unexpected(std::move(operation11.error()));
-    auto operation12 = callbacks.register_callback("setUniqueId", [this](std::optional<String> id) {
-        if (auto current = maybe_world();
-            current && !current->get().has_world_permission(WorldPermissionType::Build))
-            return;
-        set_unique_id(std::move(id));
-    });
-    if (!operation12)
-        return std::unexpected(std::move(operation12.error()));
-    auto operation13 =
-        callbacks.register_image_callback("setProcessingDirectives", [this](
-                                                                         String const& directives) {
-            networkedAnimator_->set_processing_directives(directives);
-        });
-    if (!operation13)
-        return std::unexpected(std::move(operation13.error()));
-    auto operation14 = callbacks.register_callback("setSoundEffectEnabled", [this](bool enabled) {
-        soundEffectEnabled_.set(enabled);
-    });
-    if (!operation14)
-        return std::unexpected(std::move(operation14.error()));
-    auto operation15 = callbacks.register_callback("setLightColor", [this](Color const& color) {
-        lightSourceColor_.set(color);
-    });
-    if (!operation15)
-        return std::unexpected(std::move(operation15.error()));
-    auto operation16 = callbacks.register_callback("setTurnInQuests",
-                                                   [this](std::optional<StringList> const& quests) {
-                                                       turnInQuests_.set(StringSet::from(
-                                                           quests.value_or(StringList{})));
-                                                   });
-    if (!operation16)
-        return std::unexpected(std::move(operation16.error()));
-    auto operation17 =
-        callbacks.register_callback("setConfigParameter", [this](String key, Json value) {
-            parameters_.set(std::move(key), std::move(value));
-        });
-    if (!operation17)
-        return std::unexpected(std::move(operation17.error()));
-    auto operation18 =
-        callbacks.register_callback("setAnimationParameter", [this](String key, Json value) {
-            scriptedAnimationParameters_.set(std::move(key), std::move(value));
-        });
-    if (!operation18)
-        return std::unexpected(std::move(operation18.error()));
-    auto operation19 = callbacks.register_callback("setHealth", [this](float health) {
-        if (auto current = maybe_world();
-            current && !current->get().has_world_permission(WorldPermissionType::Build))
-            return;
-        health_.set(health);
-    });
-    if (!operation19)
-        return std::unexpected(std::move(operation19.error()));
-    auto operation20 =
-        callbacks.register_callback("smash",
-                                    [this](std::optional<bool> smash)
-                                        -> std::expected<void, StarException> {
-                                        if (auto current = maybe_world();
-                                            current && !current->get().has_world_permission(
-                                                           WorldPermissionType::Build))
-                                            return {};
-                                        return break_object(smash.value_or(false));
-                                    });
-    if (!operation20)
-        return std::unexpected(std::move(operation20.error()));
-    auto operation21 =
-        callbacks.register_callback("level", [this]() -> std::expected<Json, StarException> {
-            auto currentWorldResult = world();
-            if (!currentWorldResult)
-                return std::unexpected(std::move(currentWorldResult.error()));
-            auto& currentWorld = currentWorldResult->get();
-            auto levelResult = currentWorld.threat_level();
-            if (!levelResult)
-                return std::unexpected(std::move(levelResult.error()));
-            auto level = std::move(*levelResult);
-            return config_value("level", level);
-        });
-    if (!operation21)
-        return std::unexpected(std::move(operation21.error()));
-    auto operation22 = callbacks.register_callback("toAbsolutePosition", [this](Vec2F const& p) {
-        return p + position();
-    });
-    if (!operation22)
-        return std::unexpected(std::move(operation22.error()));
-    auto operation23 =
-        callbacks
-            .register_callback("say",
-                               [this](String line, std::optional<StringMap<String>> const& tags,
-                                      Json const& config) -> std::expected<bool, StarException> {
-                                   if (tags)
-                                       line = line.replace_tags(*tags, false);
-                                   if (!line.empty()) {
-                                       auto operation1 = add_chat_message_(line, config);
-                                       if (!operation1)
-                                           return std::unexpected(std::move(operation1.error()));
-                                       return true;
-                                   }
-                                   return false;
-                               });
-    if (!operation23)
-        return std::unexpected(std::move(operation23.error()));
-    auto operation24 =
-        callbacks
-            .register_callback("sayPortrait",
-                               [this](String line, String portrait,
-                                      std::optional<StringMap<String>> const& tags,
-                                      Json const& config) -> std::expected<bool, StarException> {
-                                   if (tags)
-                                       line = line.replace_tags(*tags, false);
-                                   if (!line.empty()) {
-                                       auto operation1 = add_chat_message_(line, config, portrait);
-                                       if (!operation1)
-                                           return std::unexpected(std::move(operation1.error()));
-                                       return true;
-                                   }
-                                   return false;
-                               });
-    if (!operation24)
-        return std::unexpected(std::move(operation24.error()));
-    auto operation25 =
-        callbacks.register_callback("isTouching",
-                                    [this](
-                                        EntityId entityId) -> std::expected<bool, StarException> {
-                                        auto currentWorldResult = world();
-                                        if (!currentWorldResult)
-                                            return std::unexpected(
-                                                std::move(currentWorldResult.error()));
-                                        auto& currentWorld = currentWorldResult->get();
-                                        if (auto entity = currentWorld.entity(entityId))
-                                            return !entity->collision_area()
-                                                        .overlap(volume().bounding_box())
-                                                        .is_empty();
-                                        return false;
-                                    });
-    if (!operation25)
-        return std::unexpected(std::move(operation25.error()));
-    auto operation26 = callbacks.register_callback("getInputNodePosition", [this](std::size_t i) {
-        return node_position(WireNode{WireDirection::Input, i});
-    });
-    if (!operation26)
-        return std::unexpected(std::move(operation26.error()));
-    auto operation27 = callbacks.register_callback("getInputNodeLevel", [this](std::size_t i) {
-        return node_state(WireNode{WireDirection::Input, i});
-    });
-    if (!operation27)
-        return std::unexpected(std::move(operation27.error()));
-    auto operation28 = callbacks.register_callback("isInputNodeConnected", [this](std::size_t i) {
-        return node_connected({WireDirection::Input, i});
-    });
-    if (!operation28)
-        return std::unexpected(std::move(operation28.error()));
-    auto operation29 =
-        callbacks.register_callback("getInputNodeIds", [this](LuaEngine& engine, std::size_t i) {
-            return node_ids_(engine, {WireDirection::Input, i});
-        });
-    if (!operation29)
-        return std::unexpected(std::move(operation29.error()));
-    auto operation30 = callbacks.register_callback("getOutputNodePosition", [this](std::size_t i) {
-        return node_position(WireNode{WireDirection::Output, i});
-    });
-    if (!operation30)
-        return std::unexpected(std::move(operation30.error()));
-    auto operation31 = callbacks.register_callback("getOutputNodeLevel", [this](std::size_t i) {
-        return node_state(WireNode{WireDirection::Output, i});
-    });
-    if (!operation31)
-        return std::unexpected(std::move(operation31.error()));
-    auto operation32 = callbacks.register_callback("isOutputNodeConnected", [this](std::size_t i) {
-        return node_connected({WireDirection::Output, i});
-    });
-    if (!operation32)
-        return std::unexpected(std::move(operation32.error()));
-    auto operation33 =
-        callbacks.register_callback("getOutputNodeIds", [this](LuaEngine& engine, std::size_t i) {
-            return node_ids_(engine, {WireDirection::Output, i});
-        });
-    if (!operation33)
-        return std::unexpected(std::move(operation33.error()));
-    auto operation34 =
-        callbacks.register_callback("setOutputNodeLevel",
-                                    [this](std::size_t i,
-                                           bool level) -> std::expected<void, StarException> {
-                                        auto nodeResult = node_({WireDirection::Output, i});
-                                        if (!nodeResult)
-                                            return std::unexpected(std::move(nodeResult.error()));
-                                        auto& node = nodeResult->get();
-                                        node.state.set(level);
-                                        return {};
-                                    });
-    if (!operation34)
-        return std::unexpected(std::move(operation34.error()));
-    auto operation35 = callbacks.register_callback("setAllOutputNodes", [this](bool level) {
-        for (auto& node : outputNodes_)
-            node.state.set(level);
-    });
-    if (!operation35)
-        return std::unexpected(std::move(operation35.error()));
-    auto operation36 =
-        callbacks.register_callback("setOfferedQuests",
-                                    [this](std::optional<JsonArray> const& offeredQuests)
-                                        -> std::expected<void, StarException> {
-                                        List<QuestArcDescriptor> quests;
-                                        if (offeredQuests) {
-                                            quests.reserve(offeredQuests->size());
-                                            for (auto const& entry : *offeredQuests) {
-                                                auto questResult =
-                                                    QuestArcDescriptor::from_json(root(), entry);
-                                                if (!questResult)
+    if (auto registered = callbacks.register_callback("name", [this]() { return name(); });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered =
+            callbacks.register_callback("direction",
+                                        [this]() { return numerical_direction(direction()); });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered = callbacks.register_callback("position", [this]() { return position(); });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered = callbacks.register_callback("uniqueId", [this]() { return unique_id(); });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered =
+            callbacks.register_callback("boundBox",
+                                        [this]() {
+                                            return meta_bound_box().translated(position());
+                                        });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered = callbacks.register_callback("spaces", [this]() { return spaces(); });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered = callbacks.register_callback("getLightColor",
+                                                      [this]() { return lightSourceColor_.get(); });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered =
+            callbacks.register_callback("inputNodeCount", [this]() { return inputNodes_.size(); });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered = callbacks.register_callback("outputNodeCount",
+                                                      [this]() { return outputNodes_.size(); });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered = callbacks.register_callback("health", [this]() { return health_.get(); });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered =
+            callbacks.register_callback("setInteractive",
+                                        [this](bool enabled) { interactive.set(enabled); });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered =
+            callbacks.register_callback("setUniqueId",
+                                        [this](std::optional<String> id) {
+                                            if (auto current = maybe_world();
+                                                current && !current->get().has_world_permission(
+                                                               WorldPermissionType::Build))
+                                                return;
+                                            set_unique_id(std::move(id));
+                                        });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered =
+            callbacks.register_image_callback("setProcessingDirectives",
+                                              [this](String const& directives) {
+                                                  networkedAnimator_->set_processing_directives(
+                                                      directives);
+                                              });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered =
+            callbacks.register_callback("setSoundEffectEnabled",
+                                        [this](bool enabled) { soundEffectEnabled_.set(enabled); });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered = callbacks.register_callback("setLightColor",
+                                                      [this](Color const& color) {
+                                                          lightSourceColor_.set(color);
+                                                      });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered =
+            callbacks.register_callback("setTurnInQuests",
+                                        [this](std::optional<StringList> const& quests) {
+                                            turnInQuests_.set(
+                                                StringSet::from(quests.value_or(StringList{})));
+                                        });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered = callbacks.register_callback("setConfigParameter",
+                                                      [this](String key, Json value) {
+                                                          parameters_.set(std::move(key),
+                                                                          std::move(value));
+                                                      });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered =
+            callbacks.register_callback("setAnimationParameter",
+                                        [this](String key, Json value) {
+                                            scriptedAnimationParameters_.set(std::move(key),
+                                                                             std::move(value));
+                                        });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered =
+            callbacks.register_callback("setHealth",
+                                        [this](float health) {
+                                            if (auto current = maybe_world();
+                                                current && !current->get().has_world_permission(
+                                                               WorldPermissionType::Build))
+                                                return;
+                                            health_.set(health);
+                                        });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered =
+            callbacks.register_callback("smash",
+                                        [this](std::optional<bool> smash)
+                                            -> std::expected<void, StarException> {
+                                            if (auto current = maybe_world();
+                                                current && !current->get().has_world_permission(
+                                                               WorldPermissionType::Build))
+                                                return {};
+                                            return break_object(smash.value_or(false));
+                                        });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered =
+            callbacks.register_callback("level",
+                                        [this]() -> std::expected<Json, StarException> {
+                                            auto currentWorldResult = world();
+                                            if (!currentWorldResult)
+                                                return std::unexpected(
+                                                    std::move(currentWorldResult.error()));
+                                            auto& currentWorld = currentWorldResult->get();
+                                            auto levelResult = currentWorld.threat_level();
+                                            if (!levelResult)
+                                                return std::unexpected(
+                                                    std::move(levelResult.error()));
+                                            auto level = std::move(*levelResult);
+                                            return config_value("level", level);
+                                        });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered =
+            callbacks.register_callback("toAbsolutePosition",
+                                        [this](Vec2F const& p) { return p + position(); });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered =
+            callbacks
+                .register_callback("say",
+                                   [this](String line, std::optional<StringMap<String>> const& tags,
+                                          Json const& config)
+                                       -> std::expected<bool, StarException> {
+                                       if (tags)
+                                           line = line.replace_tags(*tags, false);
+                                       if (!line.empty()) {
+                                           if (auto added = add_chat_message_(line, config); !added)
+                                               return std::unexpected(std::move(added.error()));
+                                           return true;
+                                       }
+                                       return false;
+                                   });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered =
+            callbacks.register_callback("sayPortrait",
+                                        [this](String line, String portrait,
+                                               std::optional<StringMap<String>> const& tags,
+                                               Json const& config)
+                                            -> std::expected<bool, StarException> {
+                                            if (tags)
+                                                line = line.replace_tags(*tags, false);
+                                            if (!line.empty()) {
+                                                if (auto added =
+                                                        add_chat_message_(line, config, portrait);
+                                                    !added)
                                                     return std::unexpected(
-                                                        std::move(questResult.error()));
-                                                quests.push_back(std::move(*questResult));
+                                                        std::move(added.error()));
+                                                return true;
                                             }
-                                        }
-                                        offeredQuests_.set(std::move(quests));
-                                        return {};
-                                    });
-    if (!operation36)
-        return std::unexpected(std::move(operation36.error()));
-    auto operation37 =
-        callbacks.register_callback("setMaterialSpaces",
-                                    [this](std::optional<JsonArray> const& newSpaces)
-                                        -> std::expected<void, StarException> {
-                                        List<MaterialSpace> spaces;
-                                        auto materialsResult =
-                                            root().content().get<MaterialDatabase>();
-                                        if (!materialsResult)
-                                            return std::unexpected(
-                                                std::move(materialsResult.error()));
-                                        auto materials = std::move(*materialsResult);
-                                        for (auto const& space : newSpaces.value_or(JsonArray{})) {
-                                            auto positionConfigResult = space.get(0);
-                                            if (!positionConfigResult)
+                                            return false;
+                                        });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered =
+            callbacks.register_callback("isTouching",
+                                        [this](EntityId entityId)
+                                            -> std::expected<bool, StarException> {
+                                            auto currentWorldResult = world();
+                                            if (!currentWorldResult)
                                                 return std::unexpected(
-                                                    std::move(positionConfigResult.error()));
-                                            auto positionConfig = std::move(*positionConfigResult);
-                                            auto positionResult = positionConfig.as<Vec2I>();
-                                            if (!positionResult)
+                                                    std::move(currentWorldResult.error()));
+                                            auto& currentWorld = currentWorldResult->get();
+                                            if (auto entity = currentWorld.entity(entityId))
+                                                return !entity->collision_area()
+                                                            .overlap(volume().bounding_box())
+                                                            .is_empty();
+                                            return false;
+                                        });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered =
+            callbacks.register_callback("getInputNodePosition",
+                                        [this](std::size_t i) {
+                                            return node_position(WireNode{WireDirection::Input, i});
+                                        });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered =
+            callbacks.register_callback("getInputNodeLevel",
+                                        [this](std::size_t i) {
+                                            return node_state(WireNode{WireDirection::Input, i});
+                                        });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered =
+            callbacks.register_callback("isInputNodeConnected",
+                                        [this](std::size_t i) {
+                                            return node_connected({WireDirection::Input, i});
+                                        });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered =
+            callbacks.register_callback("getInputNodeIds",
+                                        [this](LuaEngine& engine, std::size_t i) {
+                                            return node_ids_(engine, {WireDirection::Input, i});
+                                        });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered = callbacks.register_callback("getOutputNodePosition",
+                                                      [this](std::size_t i) {
+                                                          return node_position(
+                                                              WireNode{WireDirection::Output, i});
+                                                      });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered =
+            callbacks.register_callback("getOutputNodeLevel",
+                                        [this](std::size_t i) {
+                                            return node_state(WireNode{WireDirection::Output, i});
+                                        });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered =
+            callbacks.register_callback("isOutputNodeConnected",
+                                        [this](std::size_t i) {
+                                            return node_connected({WireDirection::Output, i});
+                                        });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered =
+            callbacks.register_callback("getOutputNodeIds",
+                                        [this](LuaEngine& engine, std::size_t i) {
+                                            return node_ids_(engine, {WireDirection::Output, i});
+                                        });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered =
+            callbacks.register_callback("setOutputNodeLevel",
+                                        [this](std::size_t i,
+                                               bool level) -> std::expected<void, StarException> {
+                                            auto nodeResult = node_({WireDirection::Output, i});
+                                            if (!nodeResult)
                                                 return std::unexpected(
-                                                    std::move(positionResult.error()));
-                                            auto position = std::move(*positionResult);
-                                            auto nameResult = space.get<String>(1);
-                                            if (!nameResult)
+                                                    std::move(nodeResult.error()));
+                                            auto& node = nodeResult->get();
+                                            node.state.set(level);
+                                            return {};
+                                        });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered = callbacks.register_callback("setAllOutputNodes",
+                                                      [this](bool level) {
+                                                          for (auto& node : outputNodes_)
+                                                              node.state.set(level);
+                                                      });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered =
+            callbacks.register_callback("setOfferedQuests",
+                                        [this](std::optional<JsonArray> const& offeredQuests)
+                                            -> std::expected<void, StarException> {
+                                            List<QuestArcDescriptor> quests;
+                                            if (offeredQuests) {
+                                                quests.reserve(offeredQuests->size());
+                                                for (auto const& entry : *offeredQuests) {
+                                                    auto questResult =
+                                                        QuestArcDescriptor::from_json(root(),
+                                                                                      entry);
+                                                    if (!questResult)
+                                                        return std::unexpected(
+                                                            std::move(questResult.error()));
+                                                    quests.push_back(std::move(*questResult));
+                                                }
+                                            }
+                                            offeredQuests_.set(std::move(quests));
+                                            return {};
+                                        });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered =
+            callbacks.register_callback("setMaterialSpaces",
+                                        [this](std::optional<JsonArray> const& newSpaces)
+                                            -> std::expected<void, StarException> {
+                                            List<MaterialSpace> spaces;
+                                            auto materialsResult =
+                                                root().content().get<MaterialDatabase>();
+                                            if (!materialsResult)
                                                 return std::unexpected(
-                                                    std::move(nameResult.error()));
-                                            auto name = std::move(*nameResult);
-                                            auto materialResult = materials->material_id(name);
-                                            if (!materialResult)
-                                                return std::unexpected(
-                                                    std::move(materialResult.error()));
-                                            auto material = std::move(*materialResult);
-                                            spaces.push_back({position, material});
-                                        }
-                                        set_material_spaces_(spaces);
-                                        return {};
-                                    });
-    if (!operation37)
-        return std::unexpected(std::move(operation37.error()));
-    auto operation38 = callbacks.register_callback("setDamageSources",
-                                                   [this](std::optional<JsonArray> damageSources)
-                                                       -> std::expected<void, StarException> {
-                                                       List<DamageSource> sources;
-                                                       for (auto const& entry :
-                                                            damageSources.value_or(JsonArray{})) {
-                                                           auto sourceResult =
-                                                               DamageSource::create(entry);
-                                                           if (!sourceResult)
-                                                               return std::unexpected(
-                                                                   std::move(sourceResult.error()));
-                                                           auto source = std::move(*sourceResult);
-                                                           sources.push_back(std::move(source));
-                                                       }
-                                                       damageSources_.set(std::move(sources));
-                                                       refresh_damage_emitter_();
-                                                       return {};
-                                                   });
-    if (!operation38)
-        return std::unexpected(std::move(operation38.error()));
+                                                    std::move(materialsResult.error()));
+                                            auto materials = std::move(*materialsResult);
+                                            for (auto const& space :
+                                                 newSpaces.value_or(JsonArray{})) {
+                                                auto positionConfigResult = space.get(0);
+                                                if (!positionConfigResult)
+                                                    return std::unexpected(
+                                                        std::move(positionConfigResult.error()));
+                                                auto positionResult =
+                                                    positionConfigResult->as<Vec2I>();
+                                                if (!positionResult)
+                                                    return std::unexpected(
+                                                        std::move(positionResult.error()));
+                                                auto position = std::move(*positionResult);
+                                                auto nameResult = space.get<String>(1);
+                                                if (!nameResult)
+                                                    return std::unexpected(
+                                                        std::move(nameResult.error()));
+                                                auto name = std::move(*nameResult);
+                                                auto materialResult = materials->material_id(name);
+                                                if (!materialResult)
+                                                    return std::unexpected(
+                                                        std::move(materialResult.error()));
+                                                auto material = std::move(*materialResult);
+                                                spaces.push_back({position, material});
+                                            }
+                                            set_material_spaces_(spaces);
+                                            return {};
+                                        });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered =
+            callbacks.register_callback("setDamageSources",
+                                        [this](std::optional<JsonArray> damageSources)
+                                            -> std::expected<void, StarException> {
+                                            List<DamageSource> sources;
+                                            for (auto const& entry :
+                                                 damageSources.value_or(JsonArray{})) {
+                                                auto sourceResult = DamageSource::create(entry);
+                                                if (!sourceResult)
+                                                    return std::unexpected(
+                                                        std::move(sourceResult.error()));
+                                                sources.push_back(std::move(*sourceResult));
+                                            }
+                                            damageSources_.set(std::move(sources));
+                                            refresh_damage_emitter_();
+                                            return {};
+                                        });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
     return callbacks;
 }
 
 std::expected<LuaCallbacks, StarException> Object::make_animator_object_callbacks_() {
     LuaCallbacks callbacks;
-    auto operation1 =
-        callbacks.register_callback("getParameter", [this](String const& name, Json const& def) {
-            return config_value(name, def);
-        });
-    if (!operation1)
-        return std::unexpected(std::move(operation1.error()));
-    auto operation2 = callbacks.register_callback("direction", [this]() {
-        return numerical_direction(direction());
-    });
-    if (!operation2)
-        return std::unexpected(std::move(operation2.error()));
-    auto operation3 = callbacks.register_callback("position", [this]() { return position(); });
-    if (!operation3)
-        return std::unexpected(std::move(operation3.error()));
+    if (auto registered = callbacks.register_callback("getParameter",
+                                                      [this](String const& name, Json const& def) {
+                                                          return config_value(name, def);
+                                                      });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered =
+            callbacks.register_callback("direction",
+                                        [this]() { return numerical_direction(direction()); });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
+    if (auto registered = callbacks.register_callback("position", [this]() { return position(); });
+        !registered)
+        return std::unexpected(std::move(registered.error()));
     return callbacks;
 }
 
@@ -2392,8 +2301,7 @@ Object::query_hit(DamageSource const& source) const {
     auto intersectsResult = source.intersects_with_poly(currentWorld.geometry(), poly);
     if (!intersectsResult)
         return std::unexpected(std::move(intersectsResult.error()));
-    auto intersects = std::move(*intersectsResult);
-    if (intersects)
+    if (*intersectsResult)
         return HitType::Hit;
     return std::nullopt;
 }
@@ -2505,7 +2413,7 @@ std::expected<Vec2F, StarException> Object::mouth_position() const {
         if (configPosition) {
             auto offsetResult = configPosition.as<Vec2F>();
             if (!offsetResult)
-                return std::unexpected(std::move(offsetResult.error()));
+                return offsetResult;
             auto offset = std::move(*offsetResult);
             if (direction_.get() == Direction::Left)
                 offset[0] = -offset[0];
@@ -2550,12 +2458,10 @@ Object::orientation_drawables_(std::size_t orientationIndex) const {
     auto layers = orientation_layers_(orientationIndex);
     if (!layers)
         return std::unexpected(std::move(layers.error()));
-    auto shake = damage_shake_();
-    if (!shake)
-        return std::unexpected(std::move(shake.error()));
+    auto const shake = presentationDamageShake_;
     List<Drawable> drawables(std::from_range, **layers);
     Drawable::translate_all(drawables,
-                            get_orientations_()[orientationIndex]->imagePosition + *shake);
+                            get_orientations_()[orientationIndex]->imagePosition + shake);
     return drawables;
 }
 
@@ -2680,11 +2586,12 @@ std::expected<void, StarException> Object::collect_particles_(RenderCallback& re
             if (emitter.particleEmissionRate <= 0.0f || !timer || !timer->ready())
                 continue;
             if (emitter.placeInSpaces && orientation->spaces.empty()) {
-                auto skipped = recover_event_error<ObjectException>(
-                    root().logger(), "Skipping object particle emitter",
-                    ObjectException::format("Cannot emit particle {} in empty spaces of '{}'",
-                                            events.nextItem, config_->name));
-                if (!skipped)
+                if (auto skipped = recover_event_error<
+                        ObjectException>(root().logger(), "Skipping object particle emitter",
+                                         ObjectException::format("Cannot emit particle {} in empty "
+                                                                 "spaces of '{}'",
+                                                                 events.nextItem, config_->name));
+                    !skipped)
                     return skipped;
                 emission_.arm(events.nextItem, std::nullopt);
                 continue;
@@ -2751,7 +2658,7 @@ std::expected<void, StarException> Object::collect_sounds_(RenderCallback& rende
             return std::unexpected(std::move(audio.error()));
         auto sound = AudioInstance::create(**audio);
         if (!sound)
-            return std::unexpected(std::move(sound.error()));
+            return sound;
         (*sound)->set_loops(-1);
         auto duration = (*sound)->total_time();
         if (!duration)
@@ -2784,10 +2691,6 @@ List<std::shared_ptr<ObjectOrientation>> const& Object::get_orientations_() cons
     return orientations_ ? *orientations_ : config_->orientations;
 }
 
-std::expected<Vec2F, StarException> Object::damage_shake_() const {
-    return presentationDamageShake_;
-}
-
 std::expected<Vec2F, StarException> Object::compute_damage_shake_() const {
     if (tileDamageStatus_->damaged() && !tileDamageStatus_->damage_protected()) {
         auto xResult = root().random().uniform_float(-1, 1);
@@ -2797,8 +2700,7 @@ std::expected<Vec2F, StarException> Object::compute_damage_shake_() const {
         auto yResult = root().random().uniform_float(-1, 1);
         if (!yResult)
             return std::unexpected(std::move(yResult.error()));
-        auto y = std::move(*yResult);
-        return Vec2F(x, y) * tileDamageStatus_->damage_effect_percentage() *
+        return Vec2F(x, *yResult) * tileDamageStatus_->damage_effect_percentage() *
                config_->damageShakeMagnitude;
     }
     return Vec2F();

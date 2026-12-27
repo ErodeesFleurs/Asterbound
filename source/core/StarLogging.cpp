@@ -128,9 +128,10 @@ FileLogSink::create(String const& filename, LogLevel level, bool truncate, std::
                     unsigned backups, std::optional<String> backupFilename) {
     auto sink = std::make_shared<FileLogSink>(ConstructionKey{}, filename, sizeLimit, backups,
                                               std::move(backupFilename).value_or(filename));
-    auto opened = sink->output_.open(truncate ? IOMode::Write | IOMode::Append | IOMode::Truncate
-                                              : IOMode::Write | IOMode::Append);
-    if (!opened)
+    if (auto opened =
+            sink->output_.open(truncate ? IOMode::Write | IOMode::Append | IOMode::Truncate
+                                        : IOMode::Write | IOMode::Append);
+        !opened)
         return std::unexpected(std::move(opened.error()));
     if (sizeLimit && !truncate) {
         auto size = sink->output_.size();
@@ -168,13 +169,13 @@ std::expected<void, StarException> FileLogSink::log(std::string_view msg, LogLev
             size_ = static_cast<std::uint64_t>(*size);
         }
         if (*size_ && (*size_ >= sizeLimit_ || line.size() > sizeLimit_ - *size_)) {
-            auto backup =
-                File::backup_file_in_sequence(output_.file_name(), backupFilename_, backups_);
-            if (!backup)
-                return std::unexpected(std::move(backup.error()));
-            auto opened = output_.open(IOMode::Write | IOMode::Append | IOMode::Truncate);
-            if (!opened)
-                return std::unexpected(std::move(opened.error()));
+            if (auto backup =
+                    File::backup_file_in_sequence(output_.file_name(), backupFilename_, backups_);
+                !backup)
+                return backup;
+            if (auto opened = output_.open(IOMode::Write | IOMode::Append | IOMode::Truncate);
+                !opened)
+                return opened;
             size_ = 0;
         }
     }

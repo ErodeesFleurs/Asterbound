@@ -218,17 +218,12 @@ std::expected<std::shared_ptr<Songbook>, StarException> Songbook::create(Root& r
                                                                          String const& species) {
     auto songbook = std::make_shared<Songbook>(ConstructionKey{}, root, species);
     // Legacy wire order; NPCs additionally gate the group at version 6.
-    for (auto element :
-         std::initializer_list<std::reference_wrapper<NetElement>>{songbook->songNetState_,
-                                                                   songbook
-                                                                       ->timeSourceEpochNetState_,
-                                                                   songbook->timeSourceNetState_,
-                                                                   songbook->activeNetState_,
-                                                                   songbook->instrumentNetState_}) {
-        auto added = songbook->add_net_element(element);
-        if (!added)
-            return std::unexpected(std::move(added.error()));
-    }
+    if (auto added =
+            songbook->add_net_elements({songbook->songNetState_, songbook->timeSourceEpochNetState_,
+                                        songbook->timeSourceNetState_, songbook->activeNetState_,
+                                        songbook->instrumentNetState_});
+        !added)
+        return std::unexpected(std::move(added.error()));
     return songbook;
 }
 
@@ -438,11 +433,11 @@ Songbook::create_note_audio_(Assets const& assets, String const& file) {
         sampleCache_.try_emplace(file, CachedSample{std::move(audio), bytes});
         sampleBytes_ += bytes;
     };
-    auto reject = [&](StarException error)
-        -> std::expected<std::shared_ptr<AudioInstance>, StarException> {
-        auto skipped = recover_event_error(root_.logger(), "Skipping instrument sample",
-                                           std::move(error).with_context(file.utf8()));
-        if (!skipped)
+    auto reject =
+        [&](StarException error) -> std::expected<std::shared_ptr<AudioInstance>, StarException> {
+        if (auto skipped = recover_event_error(root_.logger(), "Skipping instrument sample",
+                                               std::move(error).with_context(file.utf8()));
+            !skipped)
             return std::unexpected(std::move(skipped.error()));
         // Negative entries share the same bounded cache and reload epoch.
         remember({}, 0);
@@ -567,9 +562,8 @@ std::expected<void, StarException> Songbook::collect_render_events(RenderCallbac
         // Hold only the current instance across the callback. stop/play/update can
         // replace the queue, but cannot recreate this instance's identity.
         auto audio = pendingAudio_.front();
-        auto added = renderCallback.add_audio(audio);
-        if (!added)
-            return std::unexpected(std::move(added.error()));
+        if (auto added = renderCallback.add_audio(audio); !added)
+            return added;
         if (pendingAudio_.empty() || pendingAudio_.front() != audio)
             break;
         pendingAudio_.pop_front();
@@ -726,8 +720,7 @@ std::expected<AbcTiming, StarException> abc_timing(std::string_view meter, std::
 std::expected<List<Songbook::Note>, StarException> Songbook::parse_abc_(String const& abc) {
     std::string_view remaining = abc.utf8();
     // Do not advance RNG for a song whose UTF-8 is invalid, even in a comment.
-    auto validUtf8 = utf8_length(remaining);
-    if (!validUtf8)
+    if (auto validUtf8 = utf8_length(remaining); !validUtf8)
         return std::unexpected(std::move(validUtf8.error()));
     List<Note> result;
 
@@ -785,8 +778,9 @@ std::expected<List<Songbook::Note>, StarException> Songbook::parse_abc_(String c
         for (;;) {
             auto signature = keyConfig->find(key);
             if (signature == keyConfig->end()) {
-                auto logged = root_.logger().info("Failed to find key {}, falling back to C", key);
-                if (!logged)
+                if (auto logged =
+                        root_.logger().info("Failed to find key {}, falling back to C", key);
+                    !logged)
                     return std::unexpected(std::move(logged.error()));
                 key = "c";
                 signature = keyConfig->find(key);

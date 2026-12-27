@@ -55,8 +55,7 @@ std::expected<ByteArray, StarException> DataStream::read_bytes(std::size_t len) 
     if (len > std::size_t(std::numeric_limits<std::ptrdiff_t>::max()))
         return std::unexpected(DataStreamException("Byte stream request exceeds addressable size"));
     ByteArray bytes;
-    auto result = read_payload(*this, bytes, len);
-    if (!result)
+    if (auto result = read_payload(*this, bytes, len); !result)
         return std::unexpected(std::move(result.error()));
     return bytes;
 }
@@ -70,8 +69,8 @@ std::expected<std::reference_wrapper<DataStream>, StarException> write_number(Da
                                                                               T value) {
     if constexpr (sizeof(T) > 1)
         value = to_byte_order(stream.byte_order(), value);
-    auto result = stream.write_data({reinterpret_cast<char const*>(&value), sizeof(value)});
-    if (!result)
+    if (auto result = stream.write_data({reinterpret_cast<char const*>(&value), sizeof(value)});
+        !result)
         return std::unexpected(std::move(result.error()));
     return std::ref(stream);
 }
@@ -79,8 +78,8 @@ template <byte_order_value T>
 std::expected<std::reference_wrapper<DataStream>, StarException> read_number(DataStream& stream,
                                                                              T& value) {
     T decoded;
-    auto result = stream.read_data({reinterpret_cast<char*>(&decoded), sizeof(decoded)});
-    if (!result)
+    if (auto result = stream.read_data({reinterpret_cast<char*>(&decoded), sizeof(decoded)});
+        !result)
         return std::unexpected(std::move(result.error()));
     if constexpr (sizeof(T) > 1)
         decoded = from_byte_order(stream.byte_order(), decoded);
@@ -140,9 +139,8 @@ DataStream::operator<<(double value) {
 std::expected<std::reference_wrapper<DataStream>, StarException>
 DataStream::operator>>(bool& value) {
     std::uint8_t byte;
-    auto result = read_number(*this, byte);
-    if (!result)
-        return std::unexpected(std::move(result.error()));
+    if (auto result = read_number(*this, byte); !result)
+        return result;
     // Arbitrary input bytes must not create invalid bool representations.
     value = byte != 0;
     return std::ref(*this);
@@ -195,8 +193,7 @@ DataStream::operator>>(double& value) {
 std::expected<std::size_t, StarException> DataStream::write_vlq_u(std::uint64_t value) {
     std::array<char, MAX_VLQ_BYTES> bytes;
     auto count = Star::write_vlq_u(value, std::span(bytes));
-    auto result = write_data(std::span(bytes).first(count));
-    if (!result)
+    if (auto result = write_data(std::span(bytes).first(count)); !result)
         return std::unexpected(std::move(result.error()));
     return count;
 }
@@ -224,7 +221,7 @@ std::expected<std::size_t, StarException> DataStream::read_vlq_i(std::int64_t& v
     std::uint64_t encoded;
     auto count = read_vlq_u(encoded);
     if (!count)
-        return std::unexpected(std::move(count.error()));
+        return count;
     value = zigzag_decode(encoded);
     return *count;
 }
@@ -232,60 +229,52 @@ std::expected<std::size_t, StarException> DataStream::read_vlq_s(std::size_t& va
     std::uint64_t encoded;
     auto count = read_vlq_u(encoded);
     if (!count)
-        return std::unexpected(std::move(count.error()));
+        return count;
     value = encoded ? std::size_t(encoded - 1) : npos;
     return *count;
 }
 std::expected<std::uint64_t, StarException> DataStream::read_vlq_u() {
     std::uint64_t value;
-    auto count = read_vlq_u(value);
-    if (!count)
-        return std::unexpected(std::move(count.error()));
+    if (auto count = read_vlq_u(value); !count)
+        return count;
     return value;
 }
 std::expected<std::int64_t, StarException> DataStream::read_vlq_i() {
     std::int64_t value;
-    auto count = read_vlq_i(value);
-    if (!count)
+    if (auto count = read_vlq_i(value); !count)
         return std::unexpected(std::move(count.error()));
     return value;
 }
 std::expected<std::size_t, StarException> DataStream::read_vlq_s() {
     std::size_t value;
-    auto count = read_vlq_s(value);
-    if (!count)
-        return std::unexpected(std::move(count.error()));
+    if (auto count = read_vlq_s(value); !count)
+        return count;
     return value;
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 DataStream::operator<<(std::string_view value) {
-    auto result = write_string_data_({value.data(), value.size()});
-    if (!result)
+    if (auto result = write_string_data_({value.data(), value.size()}); !result)
         return std::unexpected(std::move(result.error()));
     return std::ref(*this);
 }
 std::expected<std::reference_wrapper<DataStream>, StarException>
 DataStream::operator<<(std::string const& value) {
-    auto result = write_string_data_({value.data(), value.size()});
-    if (!result)
+    if (auto result = write_string_data_({value.data(), value.size()}); !result)
         return std::unexpected(std::move(result.error()));
     return std::ref(*this);
 }
 std::expected<std::reference_wrapper<DataStream>, StarException>
 DataStream::operator<<(ByteArray const& value) {
-    auto count = write_vlq_u(value.size());
-    if (!count)
+    if (auto count = write_vlq_u(value.size()); !count)
         return std::unexpected(std::move(count.error()));
-    auto result = write_data(value.span());
-    if (!result)
+    if (auto result = write_data(value.span()); !result)
         return std::unexpected(std::move(result.error()));
     return std::ref(*this);
 }
 std::expected<std::reference_wrapper<DataStream>, StarException>
 DataStream::operator<<(String const& value) {
-    auto result = write_string_data_(value.utf8());
-    if (!result)
+    if (auto result = write_string_data_(value.utf8()); !result)
         return std::unexpected(std::move(result.error()));
     return std::ref(*this);
 }
@@ -308,8 +297,7 @@ DataStream::operator>>(std::string& value) {
         if (*length > decoded.max_size())
             return std::unexpected(
                 DataStreamException("Serialized string exceeds addressable size"));
-        auto result = read_payload(*this, decoded, std::size_t(*length));
-        if (!result)
+        if (auto result = read_payload(*this, decoded, std::size_t(*length)); !result)
             return std::unexpected(std::move(result.error()));
     }
     value = std::move(decoded);
@@ -339,13 +327,11 @@ DataStream::operator>>(String& value) {
 }
 std::expected<void, StarException> DataStream::write_string_data_(std::span<char const> data) {
     if (nullTerminatedStrings_) {
-        auto result = write_data(data);
-        if (!result)
-            return std::unexpected(std::move(result.error()));
+        if (auto result = write_data(data); !result)
+            return result;
         return write<std::uint8_t>(0);
     }
-    auto count = write_vlq_u(data.size());
-    if (!count)
+    if (auto count = write_vlq_u(data.size()); !count)
         return std::unexpected(std::move(count.error()));
     return write_data(data);
 }

@@ -84,28 +84,20 @@ SkyRenderDefinition::orbital_cloud_settings_() const {
             [this]() -> std::expected<OrbitalCloudSettings, StarException> {
             List<HorizonCloud> clouds;
             if (parameters.horizonClouds) {
-                auto countJson = settings.query("planetHorizon.cloudCount");
-                if (!countJson)
-                    return std::unexpected(std::move(countJson.error()));
-                auto countRange = countJson->as<Vec2I>();
+                auto countRange =
+                    settings.query("planetHorizon.cloudCount").and_then(&Json::as<Vec2I>);
                 if (!countRange)
                     return std::unexpected(std::move(countRange.error()));
-                auto radiusJson = settings.query("planetHorizon.cloudRadius");
-                if (!radiusJson)
-                    return std::unexpected(std::move(radiusJson.error()));
-                auto radiusRange = radiusJson->as<Vec2F>();
+                auto radiusRange =
+                    settings.query("planetHorizon.cloudRadius").and_then(&Json::as<Vec2F>);
                 if (!radiusRange)
                     return std::unexpected(std::move(radiusRange.error()));
-                auto speedJson = settings.query("planetHorizon.cloudSpeed");
-                if (!speedJson)
-                    return std::unexpected(std::move(speedJson.error()));
-                auto speedRange = speedJson->as<Vec2F>();
+                auto speedRange =
+                    settings.query("planetHorizon.cloudSpeed").and_then(&Json::as<Vec2F>);
                 if (!speedRange)
                     return std::unexpected(std::move(speedRange.error()));
-                auto cloudsJson = settings.query("planetHorizon.clouds");
-                if (!cloudsJson)
-                    return std::unexpected(std::move(cloudsJson.error()));
-                auto images = cloudsJson->as<StringList>();
+                auto images =
+                    settings.query("planetHorizon.clouds").and_then(&Json::as<StringList>);
                 if (!images)
                     return std::unexpected(std::move(images.error()));
 
@@ -211,20 +203,19 @@ std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(Data
                                                                             SkyRenderData& data) {
     SkyRenderData value;
     auto definition = std::make_shared<SkyRenderDefinition>();
-    auto first = ds >> definition->settings >> definition->parameters >> value.type >>
-                 value.dayLevel >> value.skyAlpha >> value.dayLength >> value.timeOfDay >>
-                 value.epochTime >> value.starOffset >> value.starRotation >> value.worldOffset >>
-                 value.worldRotation >> value.orbitAngle;
-    if (!first)
-        return std::unexpected(std::move(first.error()));
-    auto frames = ds.read_vlq_s(definition->starFrames);
-    if (!frames)
+    if (auto first = ds >> definition->settings >> definition->parameters >> value.type >>
+                     value.dayLevel >> value.skyAlpha >> value.dayLength >> value.timeOfDay >>
+                     value.epochTime >> value.starOffset >> value.starRotation >>
+                     value.worldOffset >> value.worldRotation >> value.orbitAngle;
+        !first)
+        return first;
+    if (auto frames = ds.read_vlq_s(definition->starFrames); !frames)
         return std::unexpected(std::move(frames.error()));
-    auto last = ds >> definition->starList >> definition->hyperStarList >> value.environmentLight >>
-                value.mainSkyColor >> value.topRectColor >> value.bottomRectColor >>
-                value.flashColor;
-    if (!last)
-        return std::unexpected(std::move(last.error()));
+    if (auto last = ds >> definition->starList >> definition->hyperStarList >>
+                    value.environmentLight >> value.mainSkyColor >> value.topRectColor >>
+                    value.bottomRectColor >> value.flashColor;
+        !last)
+        return last;
     value.definition = std::move(definition);
     data = std::move(value);
     return std::ref(ds);
@@ -234,20 +225,19 @@ std::expected<std::reference_wrapper<DataStream>, StarException>
 operator<<(DataStream& ds, SkyRenderData const& data) {
     static SkyRenderDefinition const emptyDefinition;
     auto const& definition = data.definition ? *data.definition : emptyDefinition;
-    auto first = ds << definition.settings << definition.parameters << data.type << data.dayLevel
-                    << data.skyAlpha << data.dayLength << data.timeOfDay << data.epochTime
-                    << data.starOffset << data.starRotation << data.worldOffset
-                    << data.worldRotation << data.orbitAngle;
-    if (!first)
-        return std::unexpected(std::move(first.error()));
-    auto frames = ds.write_vlq_s(definition.starFrames);
-    if (!frames)
+    if (auto first = ds << definition.settings << definition.parameters << data.type
+                        << data.dayLevel << data.skyAlpha << data.dayLength << data.timeOfDay
+                        << data.epochTime << data.starOffset << data.starRotation
+                        << data.worldOffset << data.worldRotation << data.orbitAngle;
+        !first)
+        return first;
+    if (auto frames = ds.write_vlq_s(definition.starFrames); !frames)
         return std::unexpected(std::move(frames.error()));
-    auto last = ds << definition.starList << definition.hyperStarList << data.environmentLight
-                   << data.mainSkyColor << data.topRectColor << data.bottomRectColor
-                   << data.flashColor;
-    if (!last)
-        return std::unexpected(std::move(last.error()));
+    if (auto last = ds << definition.starList << definition.hyperStarList << data.environmentLight
+                       << data.mainSkyColor << data.topRectColor << data.bottomRectColor
+                       << data.flashColor;
+        !last)
+        return last;
     return std::ref(ds);
 }
 

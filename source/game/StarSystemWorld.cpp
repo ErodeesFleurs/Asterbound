@@ -1,4 +1,3 @@
-import star.net_element;
 import star.json;
 import star.json_codec;
 import star.json_extra;
@@ -77,11 +76,7 @@ std::expected<CelestialOrbit, StarException> CelestialOrbit::from_json(Json cons
     if (!time)
         return std::unexpected(std::move(time.error()));
 
-    auto positionData = json.get("enterPosition");
-    if (!positionData)
-        return std::unexpected(std::move(positionData.error()));
-
-    auto position = positionData->as<Vec2F>();
+    auto position = json.get("enterPosition").and_then(&Json::as<Vec2F>);
     if (!position)
         return std::unexpected(std::move(position.error()));
 
@@ -98,35 +93,23 @@ Json CelestialOrbit::to_json() const {
 }
 
 std::expected<void, StarException> CelestialOrbit::write(DataStream& ds) const {
-    auto field0 = ds.write(target);
-    if (!field0)
-        return std::unexpected(std::move(field0.error()));
-    auto field1 = ds.write(direction);
-    if (!field1)
-        return std::unexpected(std::move(field1.error()));
-    auto field2 = ds.write(enterTime);
-    if (!field2)
-        return std::unexpected(std::move(field2.error()));
-    auto field3 = ds.write(enterPosition);
-    if (!field3)
-        return std::unexpected(std::move(field3.error()));
-    return {};
+    if (auto written = ds.write(target); !written)
+        return written;
+    if (auto written = ds.write(direction); !written)
+        return written;
+    if (auto written = ds.write(enterTime); !written)
+        return written;
+    return ds.write(enterPosition);
 }
 
 std::expected<void, StarException> CelestialOrbit::read(DataStream& ds) {
-    auto field0 = ds.read(target);
-    if (!field0)
-        return std::unexpected(std::move(field0.error()));
-    auto field1 = ds.read(direction);
-    if (!field1)
-        return std::unexpected(std::move(field1.error()));
-    auto field2 = ds.read(enterTime);
-    if (!field2)
-        return std::unexpected(std::move(field2.error()));
-    auto field3 = ds.read(enterPosition);
-    if (!field3)
-        return std::unexpected(std::move(field3.error()));
-    return {};
+    if (auto read = ds.read(target); !read)
+        return read;
+    if (auto read = ds.read(direction); !read)
+        return read;
+    if (auto read = ds.read(enterTime); !read)
+        return read;
+    return ds.read(enterPosition);
 }
 
 bool CelestialOrbit::operator==(CelestialOrbit const& rhs) const {
@@ -136,16 +119,14 @@ bool CelestialOrbit::operator==(CelestialOrbit const& rhs) const {
 
 std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds,
                                                                             CelestialOrbit& orbit) {
-    auto result = orbit.read(ds);
-    if (!result)
+    if (auto result = orbit.read(ds); !result)
         return std::unexpected(std::move(result.error()));
     return std::ref(ds);
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator<<(DataStream& ds, CelestialOrbit const& orbit) {
-    auto result = orbit.write(ds);
-    if (!result)
+    if (auto result = orbit.write(ds); !result)
         return std::unexpected(std::move(result.error()));
     return std::ref(ds);
 }
@@ -376,7 +357,7 @@ SystemWorld::planet_orbit_distance(CelestialCoordinate const& coordinate) const 
         return std::unexpected(std::move(parent.error()));
     auto parentSize = planet_size(*parent);
     if (!parentSize)
-        return std::unexpected(std::move(parentSize.error()));
+        return parentSize;
     float distance = *parentSize / 2.0;
     auto orbit = coordinate.orbit_number();
     if (!orbit)
@@ -388,26 +369,26 @@ SystemWorld::planet_orbit_distance(CelestialCoordinate const& coordinate) const 
                 return std::unexpected(std::move(child.error()));
             auto size = cluster_size(*child);
             if (!size)
-                return std::unexpected(std::move(size.error()));
+                return size;
             distance += *size;
         }
         if (coordinate.is_planetary_body()) {
             auto padding = random.uniform_float(config_.planetaryOrbitPadding[0],
                                                 config_.planetaryOrbitPadding[1]);
             if (!padding)
-                return std::unexpected(std::move(padding.error()));
+                return padding;
             distance += *padding;
         } else if (coordinate.is_satellite_body()) {
             auto padding = random.uniform_float(config_.satelliteOrbitPadding[0],
                                                 config_.satelliteOrbitPadding[1]);
             if (!padding)
-                return std::unexpected(std::move(padding.error()));
+                return padding;
             distance += *padding;
         }
     }
     auto size = cluster_size(coordinate);
     if (!size)
-        return std::unexpected(std::move(size.error()));
+        return size;
     return distance + *size / 2.0;
 }
 
@@ -423,7 +404,7 @@ std::expected<Vec2F, StarException> SystemWorld::orbit_position(CelestialOrbit c
     if (orbit.target.is_planetary_body() || orbit.target.is_satellite_body()) {
         auto position = planet_position(orbit.target);
         if (!position)
-            return std::unexpected(std::move(position.error()));
+            return position;
         targetPosition = *position;
     }
     float distance = orbit.enterPosition.magnitude();
@@ -457,10 +438,10 @@ SystemWorld::cluster_size(CelestialCoordinate const& coordinate) const {
                     return std::unexpected(std::move(outer.error()));
                 auto distance = planet_orbit_distance(*outer);
                 if (!distance)
-                    return std::unexpected(std::move(distance.error()));
+                    return distance;
                 auto size = planet_size(*outer);
                 if (!size)
-                    return std::unexpected(std::move(size.error()));
+                    return size;
                 return *distance * 2 + *size;
             }
         }
@@ -518,7 +499,7 @@ SystemWorld::planet_position(CelestialCoordinate const& coordinate) const {
         return std::unexpected(std::move(parent.error()));
     auto parentPosition = planet_position(*parent);
     if (!parentPosition)
-        return std::unexpected(std::move(parentPosition.error()));
+        return parentPosition;
     auto distance = planet_orbit_distance(coordinate);
     if (!distance)
         return std::unexpected(std::move(distance.error()));
@@ -689,8 +670,7 @@ SystemObject::create(Root& root, SystemObjectConfig config, Uuid uuid, Vec2F con
     auto object =
         std::make_shared<SystemObject>(ConstructionKey{}, root, std::move(config), std::move(uuid),
                                        position, 0.0, std::move(parameters));
-    auto initialized = object->init_();
-    if (!initialized)
+    if (auto initialized = object->init_(); !initialized)
         return std::unexpected(std::move(initialized.error()));
     return object;
 }
@@ -712,8 +692,7 @@ SystemObject::create(Root& root, SystemObjectConfig config, Uuid uuid, Vec2F con
             object->parameters_[entry.first] = std::move(*name);
         }
     }
-    auto initialized = object->init_();
-    if (!initialized)
+    if (auto initialized = object->init_(); !initialized)
         return std::unexpected(std::move(initialized.error()));
     return object;
 }
@@ -759,8 +738,7 @@ SystemObject::create(Root& root, SystemWorld& system, Json const& diskStore) {
     if (!position)
         return std::unexpected(std::move(position.error()));
     object->set_position_(*position);
-    auto initialized = object->init_();
-    if (!initialized)
+    if (auto initialized = object->init_(); !initialized)
         return std::unexpected(std::move(initialized.error()));
     return object;
 }
@@ -769,14 +747,7 @@ std::expected<void, StarException> SystemObject::init_() {
     shouldDestroy_ = false;
     xPosition_.set_interpolator(lerp<float, float>);
     yPosition_.set_interpolator(lerp<float, float>);
-    for (NetElement& element :
-         std::initializer_list<std::reference_wrapper<NetElement>>{xPosition_, yPosition_,
-                                                                   orbit_}) {
-        auto added = netGroup_.add_net_element(element);
-        if (!added)
-            return std::unexpected(std::move(added.error()));
-    }
-    return {};
+    return netGroup_.add_net_elements({xPosition_, yPosition_, orbit_});
 }
 
 Uuid SystemObject::uuid() const {
@@ -907,21 +878,17 @@ std::expected<void, StarException> SystemObject::read_net_state(ByteArray const&
 
 std::expected<ByteArray, StarException> SystemObject::net_store() const {
     DataStreamBuffer ds;
-    auto field0 = ds.write(uuid_);
-    if (!field0)
-        return std::unexpected(std::move(field0.error()));
+    if (auto written = ds.write(uuid_); !written)
+        return std::unexpected(std::move(written.error()));
 
-    auto field1 = ds.write(config_.name);
-    if (!field1)
-        return std::unexpected(std::move(field1.error()));
+    if (auto written = ds.write(config_.name); !written)
+        return std::unexpected(std::move(written.error()));
 
-    auto field2 = ds.write(position());
-    if (!field2)
-        return std::unexpected(std::move(field2.error()));
+    if (auto written = ds.write(position()); !written)
+        return std::unexpected(std::move(written.error()));
 
-    auto field3 = ds.write(parameters_);
-    if (!field3)
-        return std::unexpected(std::move(field3.error()));
+    if (auto written = ds.write(parameters_); !written)
+        return std::unexpected(std::move(written.error()));
 
     return ds.take_data();
 }
@@ -931,7 +898,7 @@ std::expected<Json, StarException> SystemObject::disk_store() const {
         return o.to_json();
     });
     if (!orbit)
-        return std::unexpected(std::move(orbit.error()));
+        return orbit;
     return JsonObject{{"uuid", uuid_.hex()},
                       {"name", config_.name},
                       {"orbit", std::move(*orbit)},
@@ -954,8 +921,7 @@ std::expected<std::shared_ptr<SystemClientShip>, StarException>
 SystemClientShip::create(SystemWorld& system, Uuid uuid, float speed,
                          SystemLocation const& location) {
     auto ship = std::make_shared<SystemClientShip>(ConstructionKey{}, std::move(uuid));
-    auto initialized = ship->initialize_(system, speed, location);
-    if (!initialized)
+    if (auto initialized = ship->initialize_(system, speed, location); !initialized)
         return std::unexpected(std::move(initialized.error()));
     return ship;
 }
@@ -990,19 +956,12 @@ std::expected<void, StarException> SystemClientShip::initialize_(SystemWorld& sy
     config_ = ClientShipConfig{*orbitDistance, *departTime, *spaceDepartTime};
     speed_ = speed;
     // Do not interpolate locations: stale identities can refer to removed objects.
-    auto locationAdded = netGroup_.add_net_element(systemLocation_, false);
-    if (!locationAdded)
-        return std::unexpected(std::move(locationAdded.error()));
-    for (NetElement& element :
-         std::initializer_list<std::reference_wrapper<NetElement>>{destination_, xPosition_,
-                                                                   yPosition_}) {
-        auto added = netGroup_.add_net_element(element);
-        if (!added)
-            return std::unexpected(std::move(added.error()));
-    }
-    auto enabled = netGroup_.enable_net_interpolation();
-    if (!enabled)
-        return std::unexpected(std::move(enabled.error()));
+    if (auto locationAdded = netGroup_.add_net_element(systemLocation_, false); !locationAdded)
+        return locationAdded;
+    if (auto added = netGroup_.add_net_elements({destination_, xPosition_, yPosition_}); !added)
+        return added;
+    if (auto enabled = netGroup_.enable_net_interpolation(); !enabled)
+        return enabled;
     xPosition_.set_interpolator(lerp<float, float>);
     yPosition_.set_interpolator(lerp<float, float>);
     return {};
@@ -1132,13 +1091,11 @@ std::expected<void, StarException> SystemClientShip::read_net_state(ByteArray co
 
 std::expected<ByteArray, StarException> SystemClientShip::net_store() const {
     DataStreamBuffer ds;
-    auto field0 = ds.write(uuid_);
-    if (!field0)
-        return std::unexpected(std::move(field0.error()));
+    if (auto written = ds.write(uuid_); !written)
+        return std::unexpected(std::move(written.error()));
 
-    auto field1 = ds.write(systemLocation_.get());
-    if (!field1)
-        return std::unexpected(std::move(field1.error()));
+    if (auto written = ds.write(systemLocation_.get()); !written)
+        return std::unexpected(std::move(written.error()));
 
     return ds.take_data();
 }

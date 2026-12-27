@@ -482,22 +482,19 @@ template <stream_integer IntegralType>
 }
 template <stream_integer IntegralType>
 [[nodiscard]] std::expected<void, StarException> DataStream::vuwrite(IntegralType const& data) {
-    auto result = write_vlq_u(static_cast<std::uint64_t>(data));
-    if (!result)
+    if (auto result = write_vlq_u(static_cast<std::uint64_t>(data)); !result)
         return std::unexpected(std::move(result.error()));
     return {};
 }
 template <stream_integer IntegralType>
 [[nodiscard]] std::expected<void, StarException> DataStream::viwrite(IntegralType const& data) {
-    auto result = write_vlq_i(static_cast<std::int64_t>(data));
-    if (!result)
+    if (auto result = write_vlq_i(static_cast<std::int64_t>(data)); !result)
         return std::unexpected(std::move(result.error()));
     return {};
 }
 template <stream_integer IntegralType>
 [[nodiscard]] std::expected<void, StarException> DataStream::vswrite(IntegralType const& data) {
-    auto result = write_vlq_s(static_cast<std::size_t>(data));
-    if (!result)
+    if (auto result = write_vlq_s(static_cast<std::size_t>(data)); !result)
         return std::unexpected(std::move(result.error()));
     return {};
 }
@@ -553,9 +550,8 @@ requires stream_callback<WriteFunction, typename PointerType::element_type const
                                       PointerType const&>;
     Source source = pointer;
     bool const present = static_cast<bool>(source);
-    auto result = write(present);
-    if (!result)
-        return std::unexpected(std::move(result.error()));
+    if (auto result = write(present); !result)
+        return result;
     if (present) {
         if constexpr (!std::is_function_v<std::remove_reference_t<WriteFunction>> && requires {
                           { function == nullptr } -> std::convertible_to<bool>;

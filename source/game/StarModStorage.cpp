@@ -79,9 +79,8 @@ public:
             digits.remove_prefix(1);
         if (digits.empty() || digits.front() < '0' || digits.front() > '9')
             return std::unexpected(number_error());
-        auto written = Base::put_double(token);
-        if (!written)
-            return std::unexpected(std::move(written.error()));
+        if (auto written = Base::put_double(token); !written)
+            return written;
         // The engine parser treats decimal-free tokens as int64. A finite float
         // such as 1e19 must not be reloaded through its permissive integer parser.
         if (token.find_first_of(".eE") == std::string_view::npos)
@@ -109,9 +108,8 @@ private:
 class StorageBuilder final : public JsonBuilderStream {
 public:
     std::expected<void, StarException> begin_object() override {
-        auto valid = descend_();
-        if (!valid)
-            return std::unexpected(std::move(valid.error()));
+        if (auto valid = descend_(); !valid)
+            return valid;
         return JsonBuilderStream::begin_object();
     }
     std::expected<void, StarException> end_object() override {
@@ -119,9 +117,8 @@ public:
         return JsonBuilderStream::end_object();
     }
     std::expected<void, StarException> begin_array() override {
-        auto valid = descend_();
-        if (!valid)
-            return std::unexpected(std::move(valid.error()));
+        if (auto valid = descend_(); !valid)
+            return valid;
         return JsonBuilderStream::begin_array();
     }
     std::expected<void, StarException> end_array() override {
@@ -160,8 +157,7 @@ private:
 std::expected<std::string, StarException> serialize_value(Json const& value, std::size_t limit) {
     std::string text;
     StorageWriter writer{StorageOutput(text, limit)};
-    auto written = JsonStreamer<Json>::to_json_stream(value, writer, false);
-    if (!written)
+    if (auto written = JsonStreamer<Json>::to_json_stream(value, writer, false); !written)
         return std::unexpected(std::move(written.error()));
     return text;
 }
@@ -169,8 +165,7 @@ std::expected<std::string, StarException> serialize_value(Json const& value, std
 std::expected<std::string, StarException> serialize_key(String const& key, std::size_t limit) {
     std::string text;
     StorageWriter writer{StorageOutput(text, limit)};
-    auto written = writer.put_string_utf8(key.utf8());
-    if (!written)
+    if (auto written = writer.put_string_utf8(key.utf8()); !written)
         return std::unexpected(std::move(written.error()));
     return text;
 }
@@ -228,8 +223,7 @@ std::expected<std::unique_ptr<ModStorage>, StarException> ModStorage::create(Log
     if (directory.empty() || directory.utf8().find('\0') != std::string::npos)
         return std::unexpected(
             StarException("Mod storage directory must be a nonempty path without NUL bytes"));
-    auto created = File::create_directories(directory);
-    if (!created)
+    if (auto created = File::create_directories(directory); !created)
         return std::unexpected(std::move(created.error()));
     auto result = std::unique_ptr<ModStorage>(new ModStorage(logger, std::move(directory)));
     auto thread = Thread::invoke("ModStorage", [&storage = *result] { return storage.run_(); });
@@ -266,8 +260,7 @@ ModStorage::load_(String const& mod) {
         return std::unexpected(std::move(exists.error()));
     if (*exists) {
         File file(data.filename);
-        auto opened = file.open(IOMode::Read);
-        if (!opened)
+        if (auto opened = file.open(IOMode::Read); !opened)
             return std::unexpected(std::move(opened.error()));
         auto contents = read_bounded(file);
         auto closed = file.close();
@@ -292,8 +285,7 @@ ModStorage::load_(String const& mod) {
             return std::unexpected(std::move(object.error()));
         data.entries.reserve((*object)->size());
         for (auto const& [key, value] : **object) {
-            auto inserted = insert_new_entry_(data, key, value);
-            if (!inserted)
+            if (auto inserted = insert_new_entry_(data, key, value); !inserted)
                 return std::unexpected(std::move(inserted.error()));
         }
     }
@@ -360,9 +352,8 @@ std::expected<void, StarException> ModStorage::set(String const& mod, String con
         return {};
     }
     if (found == data.entries.end()) {
-        auto inserted = insert_new_entry_(data, key, value);
-        if (!inserted)
-            return std::unexpected(std::move(inserted.error()));
+        if (auto inserted = insert_new_entry_(data, key, value); !inserted)
+            return inserted;
     } else {
         auto& entry = found->second;
         if (entry.value == value)

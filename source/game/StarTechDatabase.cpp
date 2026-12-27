@@ -57,8 +57,8 @@ std::expected<std::pair<String, TechConfig>, StarException> parse_tech(Json cons
         return std::unexpected(std::move(description.error()));
     tech.description = std::move(*description);
     // Still validate legacy catalog fields; Lua reads them from parameters.
-    auto shortDescription = json_detail::string_field(config, "shortDescription");
-    if (!shortDescription)
+    if (auto shortDescription = json_detail::string_field(config, "shortDescription");
+        !shortDescription)
         return std::unexpected(std::move(shortDescription.error()));
     auto rarityName = json_detail::string_field(config, "rarity");
     if (!rarityName)

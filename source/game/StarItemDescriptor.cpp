@@ -100,10 +100,8 @@ ItemDescriptor::load_store(VersioningDatabase const& versioningDatabase, Json co
     auto versioned = VersionedJson::from_json(spec);
     if (!versioned)
         return std::unexpected(std::move(versioned.error()));
-    auto content = versioningDatabase.load_versioned_json(*versioned, "Item");
-    if (!content)
-        return std::unexpected(std::move(content.error()));
-    return create(*content);
+    return versioningDatabase.load_versioned_json(*versioned, "Item")
+        .and_then([](auto const& content) { return create(content); });
 }
 
 String const& ItemDescriptor::name() const& {
@@ -211,14 +209,11 @@ operator>>(DataStream& ds, ItemDescriptor& descriptor) {
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator<<(DataStream& ds, ItemDescriptor const& descriptor) {
-    auto name = ds.write(descriptor.name());
-    if (!name)
+    if (auto name = ds.write(descriptor.name()); !name)
         return std::unexpected(std::move(name.error()));
-    auto count = ds.write_vlq_u(descriptor.count());
-    if (!count)
+    if (auto count = ds.write_vlq_u(descriptor.count()); !count)
         return std::unexpected(std::move(count.error()));
-    auto parameters = ds.write(descriptor.parameters());
-    if (!parameters)
+    if (auto parameters = ds.write(descriptor.parameters()); !parameters)
         return std::unexpected(std::move(parameters.error()));
     return std::ref(ds);
 }

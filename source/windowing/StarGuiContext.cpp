@@ -67,8 +67,7 @@ GuiContext::create(Root& root, std::shared_ptr<Mixer> mixer,
                    std::shared_ptr<ApplicationController> appController) {
     auto context = std::shared_ptr<GuiContext>(
         new GuiContext(root, std::move(mixer), std::move(appController)));
-    auto loaded = context->refresh_keybindings();
-    if (!loaded)
+    if (auto loaded = context->refresh_keybindings(); !loaded)
         return std::unexpected(std::move(loaded.error()));
     return context;
 }
@@ -182,7 +181,7 @@ std::expected<Vec2U, StarException> GuiContext::window_size() const {
 std::expected<Vec2U, StarException> GuiContext::window_interface_size() const {
     auto size = window_size();
     if (!size)
-        return std::unexpected(std::move(size.error()));
+        return size;
     return Vec2U::ceil(Vec2F(*size) / interface_scale());
 }
 
@@ -731,7 +730,7 @@ GuiContext::set_text_style(TextStyle const& textStyle, float pixelRatio) {
         return std::unexpected(std::move(scaled.error()));
     auto style = painter->get().set_text_style(textStyle);
     if (!style)
-        return std::unexpected(std::move(style.error()));
+        return style;
     style->get().fontSize = *scaled;
     return *style;
 }
@@ -756,7 +755,7 @@ std::expected<TextStyle, StarException> GuiContext::label_style() {
             return std::unexpected(std::move(json.error()));
         auto style = TextStyle::create(*json);
         if (!style)
-            return std::unexpected(std::move(style.error()));
+            return style;
         labelStyle_ = std::make_unique<TextStyle>(std::move(*style));
         labelStyleRevision_ = revision;
     }
@@ -847,12 +846,11 @@ GuiContext::play_audio(String const& audioAsset, int loops, float volume, float 
         return std::unexpected(std::move(assets.error()));
     auto audioInstance = load_gui_audio(**assets, audioAsset);
     if (!audioInstance)
-        return std::unexpected(std::move(audioInstance.error()));
+        return audioInstance;
     (*audioInstance)->set_volume(volume);
     (*audioInstance)->set_pitch_multiplier(pitch);
     (*audioInstance)->set_loops(loops);
-    auto played = mixer_->play(*audioInstance);
-    if (!played)
+    if (auto played = mixer_->play(*audioInstance); !played)
         return std::unexpected(std::move(played.error()));
     return std::move(*audioInstance);
 }

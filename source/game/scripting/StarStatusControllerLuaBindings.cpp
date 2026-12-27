@@ -682,8 +682,7 @@ std::expected<void, StarException> lua_bindings::status_controller_callbacks::ad
 std::expected<void, StarException>
 lua_bindings::status_controller_callbacks::remove_ephemeral_effect(StatusController& statController,
                                                                    String const& arg1) {
-    auto removed = statController.remove_ephemeral_effect(UniqueStatusEffect{arg1});
-    if (!removed)
+    if (auto removed = statController.remove_ephemeral_effect(UniqueStatusEffect{arg1}); !removed)
         return std::unexpected(std::move(removed.error()));
     return {};
 }

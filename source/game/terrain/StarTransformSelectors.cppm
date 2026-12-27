@@ -229,10 +229,10 @@ std::expected<float, StarException> DisplacementSelector::continuous(float x, fl
     };
     auto dx = shift(xDisplacementFunction, xXInfluence, xYInfluence);
     if (!dx)
-        return std::unexpected(std::move(dx.error()));
+        return dx;
     auto dy = shift(yDisplacementFunction, yXInfluence, yYInfluence);
     if (!dy)
-        return std::unexpected(std::move(dy.error()));
+        return dy;
     return source->continuous(x + *dx, y + clamp_y(*dy));
 }
 

@@ -106,8 +106,7 @@ NetElementTop<BaseNetElement>::write_net_state(std::uint64_t fromVersion,
     ds.set_stream_compatibility_version(rules);
     if (fromVersion == 0) {
         {
-            auto result = ds.write<bool>(true);
-            if (!result)
+            if (auto result = ds.write<bool>(true); !result)
                 return std::unexpected(std::move(result.error()));
         }
         {
@@ -118,8 +117,7 @@ NetElementTop<BaseNetElement>::write_net_state(std::uint64_t fromVersion,
         return std::pair<ByteArray, std::uint64_t>{ds.take_data(), netVersion_.increment()};
     }
     {
-        auto result = ds.write<bool>(false);
-        if (!result)
+        if (auto result = ds.write<bool>(false); !result)
             return std::unexpected(std::move(result.error()));
     }
     auto written = BaseNetElement::write_net_delta(ds, fromVersion, rules);

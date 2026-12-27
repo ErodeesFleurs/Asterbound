@@ -332,50 +332,53 @@ std::expected<bool, StarException> WorldServer::WorldReplication::admit(
     clientInfo->permissions = paired == clients.end() ? permissions : paired->second->permissions;
     clientInfo->clientState->set_net_compatibility_rules(netRules);
 
-    auto result51 = world.worldState_.worldTemplate->weather_layer_at(Vec2I::floor(playerStart));
-    if (!result51)
-        return std::unexpected(std::move(result51.error()));
-    if (auto layer = std::move(*result51))
+    auto weatherLayer =
+        world.worldState_.worldTemplate->weather_layer_at(Vec2I::floor(playerStart));
+    if (!weatherLayer)
+        return std::unexpected(std::move(weatherLayer.error()));
+    if (auto layer = std::move(*weatherLayer))
         clientInfo->weatherDomain = layer->get().domain;
 
     auto worldStartPacket = std::make_shared<WorldStartPacket>();
-    auto result52 = world.worldState_.worldTemplate->store();
-    if (!result52)
-        return std::unexpected(std::move(result52.error()));
-    auto& templateData = worldStartPacket->templateData = std::move(*result52);
+    auto templateDataResult = world.worldState_.worldTemplate->store();
+    if (!templateDataResult)
+        return std::unexpected(std::move(templateDataResult.error()));
+    auto& templateData = worldStartPacket->templateData = std::move(*templateDataResult);
     // this makes it possible to use custom InstanceWorlds without clients having the mod that adds their dungeon:
-    auto result53 = templateData.opt_query<String>("worldParameters.primaryDungeon");
-    if (!result53)
-        return std::unexpected(std::move(result53.error()));
-    bool condition57 = static_cast<bool>(std::move(*result53));
-    if (condition57) {
-        auto result54 = world.root().configuration();
-        if (!result54)
-            return std::unexpected(std::move(result54.error()));
-        auto result55 = std::move(*result54)->get_path("compatibility.customDungeonWorld");
-        if (!result55)
-            return std::unexpected(std::move(result55.error()));
-        auto result56 = std::move(*result55).opt<bool>();
-        if (!result56)
-            return std::unexpected(std::move(result56.error()));
-        condition57 = static_cast<bool>(std::move(*result56).value_or(false));
+    auto primaryDungeon = templateData.opt_query<String>("worldParameters.primaryDungeon");
+    if (!primaryDungeon)
+        return std::unexpected(std::move(primaryDungeon.error()));
+    bool maskDungeon = static_cast<bool>(std::move(*primaryDungeon));
+    if (maskDungeon) {
+        auto configuration = world.root().configuration();
+        if (!configuration)
+            return std::unexpected(std::move(configuration.error()));
+        auto compatibilitySetting = (*configuration)->get_path("compatibility.customDungeonWorld");
+        if (!compatibilitySetting)
+            return std::unexpected(std::move(compatibilitySetting.error()));
+        auto compatibilityEnabled = std::move(*compatibilitySetting).opt<bool>();
+        if (!compatibilityEnabled)
+            return std::unexpected(std::move(compatibilityEnabled.error()));
+        maskDungeon = static_cast<bool>(std::move(*compatibilityEnabled).value_or(false));
     }
-    if (condition57) {
-        auto result58 =
+    if (maskDungeon) {
+        auto updatedTemplate =
             worldStartPacket->templateData.set_path("worldParameters.primaryDungeon", "testarena");
-        if (!result58)
-            return std::unexpected(std::move(result58.error()));
-        worldStartPacket->templateData = std::move(*result58);
+        if (!updatedTemplate)
+            return std::unexpected(std::move(updatedTemplate.error()));
+        worldStartPacket->templateData = std::move(*updatedTemplate);
     }
 
-    auto result59 = world.worldState_.sky->write_update(0, netRules);
-    if (!result59)
-        return std::unexpected(std::move(result59.error()));
-    std::tie(worldStartPacket->skyData, clientInfo->skyNetVersion) = std::move(*result59);
-    auto result60 = world.weather_for_domain_(clientInfo->weatherDomain)->write_update(0, netRules);
-    if (!result60)
-        return std::unexpected(std::move(result60.error()));
-    std::tie(worldStartPacket->weatherData, clientInfo->weatherNetVersion) = std::move(*result60);
+    auto skyDelta = world.worldState_.sky->write_update(0, netRules);
+    if (!skyDelta)
+        return std::unexpected(std::move(skyDelta.error()));
+    std::tie(worldStartPacket->skyData, clientInfo->skyNetVersion) = std::move(*skyDelta);
+    auto weatherDelta =
+        world.weather_for_domain_(clientInfo->weatherDomain)->write_update(0, netRules);
+    if (!weatherDelta)
+        return std::unexpected(std::move(weatherDelta.error()));
+    std::tie(worldStartPacket->weatherData, clientInfo->weatherNetVersion) =
+        std::move(*weatherDelta);
     worldStartPacket->playerStart = playerStart;
     worldStartPacket->playerRespawn = world.metadata_.playerStart;
     worldStartPacket->respawnInWorld = world.metadata_.respawnInWorld;
@@ -539,10 +542,13 @@ std::expected<void, StarException> WorldServer::WorldReplication::retire_entity(
             if (!final) {
                 if (!entity.is_slave() || !recoverable_replica_error(final.error()))
                     return std::unexpected(std::move(final.error()));
-                auto logged = entity.root().logger().warn_exception(
-                    "WorldServer: discarding invalid final replica state",
-                    with_entity_context(std::move(final.error()), entity, "finalNetState"));
-                if (!logged)
+                if (auto logged =
+                        entity.root()
+                            .logger()
+                            .warn_exception("WorldServer: discarding invalid final replica state",
+                                            with_entity_context(std::move(final.error()), entity,
+                                                                "finalNetState"));
+                    !logged)
                     return logged;
                 packet = std::make_shared<EntityDestroyPacket>(id, ByteArray{}, false);
             } else {
@@ -681,10 +687,10 @@ std::expected<void, StarException>
 WorldServer::WorldReplication::queue_update(WorldServer& world, ContentSnapshot const& content,
                                             ConnectionId clientId, bool sendRemoteUpdates,
                                             List<RectI> const& monitoringRegions, Batch& batch) {
-    auto result394 = clients.get(clientId);
-    if (!result394)
-        return std::unexpected(std::move(result394.error()));
-    auto const& clientInfo = result394->get();
+    auto clientEntry = clients.get(clientId);
+    if (!clientEntry)
+        return std::unexpected(std::move(clientEntry.error()));
+    auto const& clientInfo = clientEntry->get();
     if (!batch.step) {
         batch.batches = world.motionBatches_;
         batch.step = std::make_shared<StepUpdatePacket>(world.worldState_.elapsed());
@@ -699,11 +705,11 @@ WorldServer::WorldReplication::queue_update(WorldServer& world, ContentSnapshot 
     if (clientWindow.is_empty()) {
         weatherDomain = clientInfo->weatherDomain;
     } else {
-        auto result395 = world.worldState_.worldTemplate->weather_layer_at(
+        auto weatherLayer = world.worldState_.worldTemplate->weather_layer_at(
             Vec2I::floor(clientInfo->clientState->window_center()));
-        if (!result395)
-            return std::unexpected(std::move(result395.error()));
-        if (auto layer = std::move(*result395)) {
+        if (!weatherLayer)
+            return std::unexpected(std::move(weatherLayer.error()));
+        if (auto layer = std::move(*weatherLayer)) {
             weatherDomain = layer->get().domain;
         }
     }
@@ -713,25 +719,26 @@ WorldServer::WorldReplication::queue_update(WorldServer& world, ContentSnapshot 
         clientInfo->weatherNetVersion = 0;
     }
 
-    auto result397 = world.should_run_this_step_(UpdateTiming::Environment);
-    if (!result397)
-        return std::unexpected(std::move(result397.error()));
-    if (std::move(*result397) || weatherDomainChanged) {
+    auto runEnvironment = world.should_run_this_step_(UpdateTiming::Environment);
+    if (!runEnvironment)
+        return std::unexpected(std::move(runEnvironment.error()));
+    if (std::move(*runEnvironment) || weatherDomainChanged) {
         ByteArray skyDelta;
-        auto result398 =
+        auto skyDeltaResult =
             world.worldState_.sky->write_update(clientInfo->skyNetVersion,
                                                 clientInfo->clientState->net_compatibility_rules());
-        if (!result398)
-            return std::unexpected(std::move(result398.error()));
-        std::tie(skyDelta, clientInfo->skyNetVersion) = std::move(*result398);
+        if (!skyDeltaResult)
+            return std::unexpected(std::move(skyDeltaResult.error()));
+        std::tie(skyDelta, clientInfo->skyNetVersion) = std::move(*skyDeltaResult);
 
         ByteArray weatherDelta;
-        auto result399 = world.weather_for_domain_(clientInfo->weatherDomain)
-                             ->write_update(clientInfo->weatherNetVersion,
-                                            clientInfo->clientState->net_compatibility_rules());
-        if (!result399)
-            return std::unexpected(std::move(result399.error()));
-        std::tie(weatherDelta, clientInfo->weatherNetVersion) = std::move(*result399);
+        auto weatherDeltaResult =
+            world.weather_for_domain_(clientInfo->weatherDomain)
+                ->write_update(clientInfo->weatherNetVersion,
+                               clientInfo->clientState->net_compatibility_rules());
+        if (!weatherDeltaResult)
+            return std::unexpected(std::move(weatherDeltaResult.error()));
+        std::tie(weatherDelta, clientInfo->weatherNetVersion) = std::move(*weatherDeltaResult);
 
         if (!skyDelta.empty() || !weatherDelta.empty())
             clientInfo->outgoingPackets.push_back(
@@ -762,7 +769,7 @@ WorldServer::WorldReplication::queue_tiles_(ClientInfo& client, WorldStorage con
             Vec2S const shape(region.size());
             if (auto block = tiles.sector_array(sector)) {
                 if (auto resized = tileArrayUpdate->array.set_size(shape); !resized)
-                    return std::unexpected(std::move(resized.error()));
+                    return resized;
                 auto const& source = block->get();
                 for (std::size_t x = 0; x < shape[0]; ++x) {
                     for (std::size_t y = 0; y < shape[1]; ++y)
@@ -773,7 +780,7 @@ WorldServer::WorldReplication::queue_tiles_(ClientInfo& client, WorldStorage con
                 NetTile defaultTile;
                 write_net_tile(tiles.tile(region.min()), defaultTile);
                 if (auto resized = tileArrayUpdate->array.set_size(shape, defaultTile); !resized)
-                    return std::unexpected(std::move(resized.error()));
+                    return resized;
             }
             snapshot = batch.sectors.insert(sector, std::move(tileArrayUpdate)).first;
         }
@@ -874,14 +881,14 @@ auto WorldServer::WorldReplication::Batch::visible_entities(
                 window = previous->windows[i];
             } else {
                 HashSet<std::shared_ptr<Entity>> candidates;
-                auto collected =
-                    entities.for_each_entity(RectF(region),
-                                             [&](auto const& entity)
-                                                 -> std::expected<void, StarException> {
-                                                 candidates.add(entity);
-                                                 return {};
-                                             });
-                if (!collected)
+                if (auto collected =
+                        entities.for_each_entity(RectF(region),
+                                                 [&](auto const& entity)
+                                                     -> std::expected<void, StarException> {
+                                                     candidates.add(entity);
+                                                     return {};
+                                                 });
+                    !collected)
                     return std::unexpected(std::move(collected.error()));
                 auto snapshot = std::make_shared<Window>();
                 snapshot->region = region;
@@ -935,14 +942,15 @@ auto WorldServer::WorldReplication::Batch::visible_entities(
                                                 {Job::Resolve, 0,
                                                  RESOURCES<R::Entries, R::Entities>,
                                                  RESOURCES<R::Visibility>, SystemThread::Worker}};
-        auto prepared = GRAPH.run(batches, [&](Job job) -> std::expected<void, StarException> {
-            if (job == Job::Departures)
-                collectDepartures(current);
-            else
-                resolve();
-            return {};
-        });
-        if (!prepared)
+        if (auto prepared = GRAPH.run(batches,
+                                      [&](Job job) -> std::expected<void, StarException> {
+                                          if (job == Job::Departures)
+                                              collectDepartures(current);
+                                          else
+                                              resolve();
+                                          return {};
+                                      });
+            !prepared)
             return std::unexpected(std::move(prepared.error()));
     } else {
         resolve();
@@ -1167,12 +1175,15 @@ WorldServer::WorldReplication::queue_entities_(ClientInfo& client, ContentSnapsh
                         packet->storeData.size(), packet->firstNetState.size())) {
                     client.oversizedRetries[entityId] =
                         std::chrono::steady_clock::now() + std::chrono::seconds(5);
-                    auto logged = monitoredEntity->root().logger().warn(
-                        "WorldServer: skipping oversized EntityCreate {} from owner {} for "
-                        "client {}: store {} bytes, state {} bytes",
-                        entityId, *owner, client.clientId, packet->storeData.size(),
-                        packet->firstNetState.size());
-                    if (!logged)
+                    if (auto logged =
+                            monitoredEntity->root()
+                                .logger()
+                                .warn("WorldServer: skipping oversized EntityCreate {} from owner "
+                                      "{} for "
+                                      "client {}: store {} bytes, state {} bytes",
+                                      entityId, *owner, client.clientId, packet->storeData.size(),
+                                      packet->firstNetState.size());
+                        !logged)
                         return logged;
                     continue;
                 }

@@ -216,8 +216,7 @@ BehaviorDatabase::create(std::shared_ptr<Assets const> assets) {
     auto files = assets->scan_extension("nodes");
     if (!files)
         return std::unexpected(std::move(files.error()));
-    auto queuedNodes = assets->queue_jsons(files->get());
-    if (!queuedNodes)
+    if (auto queuedNodes = assets->queue_jsons(files->get()); !queuedNodes)
         return std::unexpected(std::move(queuedNodes.error()));
     for (auto const& fileKey : files->get()) {
         auto const& file = fileKey.string();
@@ -263,8 +262,7 @@ BehaviorDatabase::create(std::shared_ptr<Assets const> assets) {
     auto behaviors = assets->scan_extension("behavior");
     if (!behaviors)
         return std::unexpected(std::move(behaviors.error()));
-    auto queuedBehaviors = assets->queue_jsons(behaviors->get());
-    if (!queuedBehaviors)
+    if (auto queuedBehaviors = assets->queue_jsons(behaviors->get()); !queuedBehaviors)
         return std::unexpected(std::move(queuedBehaviors.error()));
     for (auto const& fileKey : behaviors->get()) {
         auto const& file = fileKey.string();
@@ -505,8 +503,7 @@ BehaviorDatabase::behavior_node_(Json const& json,
             p.second.second = std::move(*value);
         }
     }
-    auto applied = apply_tree_parameters(parameters, treeParameters);
-    if (!applied)
+    if (auto applied = apply_tree_parameters(parameters, treeParameters); !applied)
         return std::unexpected(std::move(applied.error()));
     if (*type == BehaviorNodeType::Action) {
         expansion.functions.add(*name);
@@ -537,7 +534,7 @@ BehaviorDatabase::behavior_node_(Json const& json,
             return std::unexpected(std::move(childJson.error()));
         auto child = behavior_node_(*childJson, treeParameters, expansion);
         if (!child)
-            return std::unexpected(std::move(child.error()));
+            return child;
         return std::make_shared<BehaviorNode>(std::in_place_type<DecoratorNode>, std::move(*name),
                                               std::move(parameters), std::move(*child));
     }

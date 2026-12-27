@@ -39,9 +39,8 @@ std::expected<void, StarException> for_each_child(FormattedJson const& parent,
             auto child = parent.get(key);
             if (!child)
                 return std::unexpected(std::move(child.error()));
-            auto emitted = output(*child);
-            if (!emitted)
-                return std::unexpected(std::move(emitted.error()));
+            if (auto emitted = output(*child); !emitted)
+                return emitted;
         }
     } else if (parent.is_type(Json::Type::Array)) {
         auto size = parent.size();
@@ -51,9 +50,8 @@ std::expected<void, StarException> for_each_child(FormattedJson const& parent,
             auto child = parent.get(i);
             if (!child)
                 return std::unexpected(std::move(child.error()));
-            auto emitted = output(*child);
-            if (!emitted)
-                return std::unexpected(std::move(emitted.error()));
+            if (auto emitted = output(*child); !emitted)
+                return emitted;
         }
     } else {
         return std::unexpected(
@@ -140,9 +138,8 @@ std::expected<void, StarException> process(Logger& logger, JsonOutput output,
         auto contents = File::read_file_string(file);
         if (!contents)
             return std::unexpected(std::move(contents.error()));
-        auto processed = process(output, command, options, *contents);
-        if (!processed)
-            return std::unexpected(std::move(processed.error()));
+        if (auto processed = process(output, command, options, *contents); !processed)
+            return processed;
     }
     return {};
 }
@@ -260,20 +257,19 @@ std::expected<int, StarException> run(int argc, char** argv) {
         auto input = read_stdin();
         if (!input)
             return std::unexpected(std::move(input.error()));
-        auto processed =
-            process(output->to_function(), parsedArgs.command, parsedArgs.options, *input);
-        if (!processed)
+        if (auto processed =
+                process(output->to_function(), parsedArgs.command, parsedArgs.options, *input);
+            !processed)
             return std::unexpected(std::move(processed.error()));
     } else {
         for (Input const& input : parsedArgs.inputs) {
-            auto processed = process(logger, output->to_function(), parsedArgs.command,
-                                     parsedArgs.options, input);
-            if (!processed)
+            if (auto processed = process(logger, output->to_function(), parsedArgs.command,
+                                         parsedArgs.options, input);
+                !processed)
                 return std::unexpected(std::move(processed.error()));
         }
     }
-    auto flushed = output->flush();
-    if (!flushed)
+    if (auto flushed = output->flush(); !flushed)
         return std::unexpected(std::move(flushed.error()));
     return 0;
 }

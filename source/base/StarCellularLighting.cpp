@@ -171,8 +171,7 @@ std::expected<RectI, StarException> begin_region(lighting_array auto& array, Rec
                 LightmapException("Lighting region or padded extent is out of range"));
     }
     auto region = query.padded(static_cast<int>(border));
-    auto begun = array.begin(region.width(), region.height());
-    if (!begun)
+    if (auto begun = array.begin(region.width(), region.height()); !begun)
         return std::unexpected(std::move(begun.error()));
     return region;
 }
@@ -422,8 +421,7 @@ std::expected<void, StarException> CellularLightingCalculator::calculate(Lightma
         return std::unexpected(LightmapException("Lightmap output requires brightnessLimit"));
     RectI query(queryRegion_.min() - calculationRegion_.min(),
                 queryRegion_.max() - calculationRegion_.min());
-    auto resized = output.resize_for_overwrite_(query.width(), query.height());
-    if (!resized)
+    if (auto resized = output.resize_for_overwrite_(query.width(), query.height()); !resized)
         return resized;
     std::visit(
         [&](lighting_array auto& array) {
@@ -488,8 +486,9 @@ auto CellularLightingCalculator::calculate(Lightmap& output, Cache& cache,
             // A rejected batch must never validate a partially written cache.
             cache.parameters_.reset();
             if (!work.reusedSpread) {
-                auto resized = cache.result_.resize_for_overwrite_(query.width(), query.height());
-                if (!resized)
+                if (auto resized =
+                        cache.result_.resize_for_overwrite_(query.width(), query.height());
+                    !resized)
                     return std::unexpected(std::move(resized.error()));
                 state.seeds.resize(array.cells_.size());
                 state.obstacles.resize(array.cells_.size());
@@ -549,15 +548,16 @@ auto CellularLightingCalculator::calculate(Lightmap& output, Cache& cache,
                                   SimulationBatches::partition_count(work.pointCandidates, GRAIN));
             if (batches.parallel(slots, 1)) {
                 work.partitions = slots;
-                auto finished =
-                    batches.run(slots, 1,
-                                [&](auto, auto,
-                                    std::size_t slot) -> std::expected<void, StarException> {
-                                    for (std::size_t i = slot; i < state.dirty.size(); i += slots)
-                                        replay(state.dirty[i]);
-                                    return {};
-                                });
-                if (!finished)
+                if (auto finished =
+                        batches.run(slots, 1,
+                                    [&](auto, auto,
+                                        std::size_t slot) -> std::expected<void, StarException> {
+                                        for (std::size_t i = slot; i < state.dirty.size();
+                                             i += slots)
+                                            replay(state.dirty[i]);
+                                        return {};
+                                    });
+                    !finished)
                     return std::unexpected(std::move(finished.error()));
             } else {
                 work.partitions = !state.dirty.empty();

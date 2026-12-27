@@ -51,26 +51,27 @@ std::expected<void, StarException> require_end(DataStreamReader& stream) {
 
 std::expected<void, StarException> read_chunks(std::span<char const> frame, WorldChunks& chunks) {
     DataStreamReader stream(frame);
-    auto decoded =
-        stream.read_map_container(chunks,
-                                  [&](DataStream&, ByteArray& key, std::optional<ByteArray>& value)
-                                      -> std::expected<void, StarException> {
-                                      auto keyBytes = read_frame(stream);
-                                      if (!keyBytes)
-                                          return std::unexpected(std::move(keyBytes.error()));
-                                      auto present = stream.read<bool>();
-                                      if (!present)
-                                          return std::unexpected(std::move(present.error()));
-                                      if (*present) {
-                                          auto bytes = read_frame(stream);
-                                          if (!bytes)
-                                              return std::unexpected(std::move(bytes.error()));
-                                          value.emplace(*bytes);
-                                      }
-                                      key = ByteArray(*keyBytes);
-                                      return {};
-                                  });
-    if (!decoded)
+    if (auto decoded =
+            stream.read_map_container(chunks,
+                                      [&](DataStream&, ByteArray& key,
+                                          std::optional<ByteArray>& value)
+                                          -> std::expected<void, StarException> {
+                                          auto keyBytes = read_frame(stream);
+                                          if (!keyBytes)
+                                              return std::unexpected(std::move(keyBytes.error()));
+                                          auto present = stream.read<bool>();
+                                          if (!present)
+                                              return std::unexpected(std::move(present.error()));
+                                          if (*present) {
+                                              auto bytes = read_frame(stream);
+                                              if (!bytes)
+                                                  return std::unexpected(std::move(bytes.error()));
+                                              value.emplace(*bytes);
+                                          }
+                                          key = ByteArray(*keyBytes);
+                                          return {};
+                                      });
+        !decoded)
         return decoded;
     return require_end(stream);
 }
@@ -182,20 +183,21 @@ std::expected<void, StarException> ClientContext::read_update(std::span<char con
 
     StringMap<WorldChunks> customUpdates;
     if (netCompatibilityRules_.version() >= 15) {
-        auto decoded =
-            stream.read_map_container(customUpdates,
-                                      [&](DataStream&, String& name, WorldChunks& chunks)
-                                          -> std::expected<void, StarException> {
-                                          auto worldName = read_frame(stream);
-                                          if (!worldName)
-                                              return std::unexpected(std::move(worldName.error()));
-                                          auto frame = read_frame(stream);
-                                          if (!frame)
-                                              return std::unexpected(std::move(frame.error()));
-                                          name = String(std::string_view(*worldName));
-                                          return read_chunks(*frame, chunks);
-                                      });
-        if (!decoded)
+        if (auto decoded =
+                stream.read_map_container(customUpdates,
+                                          [&](DataStream&, String& name, WorldChunks& chunks)
+                                              -> std::expected<void, StarException> {
+                                              auto worldName = read_frame(stream);
+                                              if (!worldName)
+                                                  return std::unexpected(
+                                                      std::move(worldName.error()));
+                                              auto frame = read_frame(stream);
+                                              if (!frame)
+                                                  return std::unexpected(std::move(frame.error()));
+                                              name = String(std::string_view(*worldName));
+                                              return read_chunks(*frame, chunks);
+                                          });
+            !decoded)
             return decoded;
     }
 

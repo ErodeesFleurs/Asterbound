@@ -278,11 +278,9 @@ PackedAssetSource::create(String const& filename, bool freeze,
         return std::unexpected(std::move(result.error()));
     if (!std::ranges::equal(header, INDEX_MAGIC))
         return std::unexpected(AssetSourceException("No index header found!"));
-    auto metadata = indexStream.read(source->metadata_);
-    if (!metadata)
+    if (auto metadata = indexStream.read(source->metadata_); !metadata)
         return std::unexpected(std::move(metadata.error()));
-    auto index = indexStream.read(source->index_);
-    if (!index)
+    if (auto index = indexStream.read(source->index_); !index)
         return std::unexpected(std::move(index.error()));
     if (auto valid = source->validate_snapshot(); !valid)
         return std::unexpected(std::move(valid.error()));
@@ -416,7 +414,7 @@ PackedAssetSource::open(String const& path) {
         [[nodiscard]] std::expected<String, StarException> device_name() const override {
             auto name = file_->device_name();
             if (!name)
-                return std::unexpected(std::move(name.error()));
+                return name;
             return Star::format("{}:{}", *name, path_);
         }
         [[nodiscard]] std::expected<std::unique_ptr<IODevice>, StarException> clone() override {

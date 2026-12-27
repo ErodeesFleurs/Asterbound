@@ -73,12 +73,11 @@ std::expected<WidgetConstructResult, StarException> GuiReader::title_handler(Str
                 WidgetParserException("Title specified an incompatible icon type"));
         auto icon = dispatch(*type, "icon", *iconConfig);
         if (!icon)
-            return std::unexpected(std::move(icon.error()));
+            return icon;
         if (!icon->obj)
             return std::unexpected(
                 WidgetParserException("Title specified an incompatible icon type"));
-        auto result = pane->set_title(icon->obj, *title, *subtitle);
-        if (!result)
+        if (auto result = pane->set_title(icon->obj, *title, *subtitle); !result)
             return std::unexpected(std::move(result.error()));
     }
     return WidgetConstructResult{};
@@ -132,8 +131,7 @@ GuiReader::background_handler(String const&, Json const& config) {
     auto footer = config.get<String>("fileFooter", "");
     if (!footer)
         return std::unexpected(std::move(footer.error()));
-    auto result = pane->set_bg(*header, *body, *footer);
-    if (!result)
+    if (auto result = pane->set_bg(*header, *body, *footer); !result)
         return std::unexpected(std::move(result.error()));
     return WidgetConstructResult{};
 }

@@ -277,38 +277,38 @@ LuaEngine::push_callbacks_(lua_State& state, LuaCallbacks const& callbacks, std:
     if (input.destination)
         push_handle_(state, input.destination->context);
     LuaStack stack(*this, state);
-    auto installed = stack.call(
-        [](lua_State* state) {
-            auto& input = *static_cast<Input*>(lua_touserdata(state, 1));
-            if (input.destination) {
-                auto const& key = input.destination->name.utf8();
-                lua_pushlstring(state, key.data(), key.size());
-                lua_pushvalue(state, -1);
-                if (lua_gettable(state, 2) != LUA_TNIL)
-                    return 1;
-                lua_pop(state, 1);
-            }
+    if (auto installed = stack.call(
+            [](lua_State* state) {
+                auto& input = *static_cast<Input*>(lua_touserdata(state, 1));
+                if (input.destination) {
+                    auto const& key = input.destination->name.utf8();
+                    lua_pushlstring(state, key.data(), key.size());
+                    lua_pushvalue(state, -1);
+                    if (lua_gettable(state, 2) != LUA_TNIL)
+                        return 1;
+                    lua_pop(state, 1);
+                }
 
-            lua_createtable(state, 0, static_cast<int>(input.functions.size()));
-            int table = lua_gettop(state);
-            lua_rawgeti(state, LUA_REGISTRYINDEX,
-                        lua_engine_(*state).wrappedFunctionMetatableRegistryId_);
-            int metatable = lua_gettop(state);
-            for (std::size_t i = 0; i < input.functions.size(); ++i) {
-                auto& [name, function] = input.functions[i];
-                auto const& key = name.utf8();
-                lua_pushlstring(state, key.data(), key.size());
-                WrappedFunction::push(*state, metatable, function, input.lifetime);
-                lua_rawset(state, table);
-            }
-            lua_pop(state, 1);
-            if (!input.destination)
-                return 1;
-            lua_settable(state, 2);
-            return 0;
-        },
-        input.destination ? 2 : 1, 1);
-    if (!installed)
+                lua_createtable(state, 0, static_cast<int>(input.functions.size()));
+                int table = lua_gettop(state);
+                lua_rawgeti(state, LUA_REGISTRYINDEX,
+                            lua_engine_(*state).wrappedFunctionMetatableRegistryId_);
+                int metatable = lua_gettop(state);
+                for (std::size_t i = 0; i < input.functions.size(); ++i) {
+                    auto& [name, function] = input.functions[i];
+                    auto const& key = name.utf8();
+                    lua_pushlstring(state, key.data(), key.size());
+                    WrappedFunction::push(*state, metatable, function, input.lifetime);
+                    lua_rawset(state, table);
+                }
+                lua_pop(state, 1);
+                if (!input.destination)
+                    return 1;
+                lua_settable(state, 2);
+                return 0;
+            },
+            input.destination ? 2 : 1, 1);
+        !installed)
         return installed;
     if (input.destination)
         return stack.value(-1).validate();
@@ -339,18 +339,18 @@ std::expected<void, StarException> LuaStack::load(LuaStackValue environment,
     LuaStackRestore restore(state_);
     if (!lua_checkstack(&state_, 2))
         return std::unexpected(LuaException("Exhausted the Lua stack while loading a script"));
-    auto loaded =
-        engine_.handle_source_error_(state_,
-                                     luaL_loadbuffer(&state_, contents.data(), contents.size(),
-                                                     name.empty() ? nullptr : name.utf8().c_str()),
-                                     name);
-    if (!loaded)
-        return std::unexpected(std::move(loaded.error()));
+    if (auto loaded =
+            engine_.handle_source_error_(state_,
+                                         luaL_loadbuffer(&state_, contents.data(), contents.size(),
+                                                         name.empty() ? nullptr
+                                                                      : name.utf8().c_str()),
+                                         name);
+        !loaded)
+        return loaded;
     lua_pushvalue(&state_, environment.index());
     lua_setupvalue(&state_, -2, 1);
-    auto entered = engine_.increment_recursion_level_();
-    if (!entered)
-        return std::unexpected(std::move(entered.error()));
+    if (auto entered = engine_.increment_recursion_level_(); !entered)
+        return entered;
     performance::Span call(performance::Metric::LuaCall);
     int res = engine_.pcall_with_traceback_(state_, 0, 0);
     engine_.decrement_recursion_level_();
@@ -375,14 +375,14 @@ std::expected<LuaStackValue, StarException> LuaStack::create_table(int narr, int
         return std::unexpected(LuaException("Exhausted the Lua stack while creating a table"));
     int sizes[] = {narr, nrec};
     lua_pushlightuserdata(&state_, sizes);
-    auto created = call(
-        +[](lua_State* state) {
-            auto sizes = static_cast<int*>(lua_touserdata(state, 1));
-            lua_createtable(state, sizes[0], sizes[1]);
-            return 1;
-        },
-        1, 1);
-    if (!created)
+    if (auto created = call(
+            +[](lua_State* state) {
+                auto sizes = static_cast<int*>(lua_touserdata(state, 1));
+                lua_createtable(state, sizes[0], sizes[1]);
+                return 1;
+            },
+            1, 1);
+        !created)
         return std::unexpected(std::move(created.error()));
     return value(-1);
 }
@@ -456,13 +456,13 @@ std::expected<LuaInt, StarException> LuaStackValue::length() const {
     if (!lua_checkstack(&state, 2))
         return std::unexpected(LuaException("Exhausted the Lua stack while measuring a table"));
     lua_pushvalue(&state, index_);
-    auto measured = stack_.call(
-        +[](lua_State* state) {
-            lua_len(state, 1);
-            return 1;
-        },
-        1, 1);
-    if (!measured)
+    if (auto measured = stack_.call(
+            +[](lua_State* state) {
+                lua_len(state, 1);
+                return 1;
+            },
+            1, 1);
+        !measured)
         return std::unexpected(std::move(measured.error()));
     return static_cast<LuaInt>(lua_tointeger(&state, -1));
 }
@@ -532,24 +532,24 @@ private:
     LuaDiagnosticResult write_table_(Table const& table) const {
         output.push_back('{');
         bool first = true;
-        auto result =
-            table.iterate([&](LuaStackValue key, LuaStackValue value) -> LuaDiagnosticResult {
-                // The iterator validates both slots. Prepare both before committing
-                // entry text so failure to acquire an opaque reference is atomic too.
-                auto preparedKey = prepare_lua_diagnostic_value(key);
-                if (!preparedKey)
-                    return std::unexpected(std::move(preparedKey.error()));
-                auto preparedValue = prepare_lua_diagnostic_value(value);
-                if (!preparedValue)
-                    return std::unexpected(std::move(preparedValue.error()));
-                if (!std::exchange(first, false))
-                    output.append(", ");
-                if (auto written = (*this)(*preparedKey); !written)
-                    return written;
-                output.append(": ");
-                return (*this)(*preparedValue);
-            });
-        if (!result)
+        if (auto result =
+                table.iterate([&](LuaStackValue key, LuaStackValue value) -> LuaDiagnosticResult {
+                    // The iterator validates both slots. Prepare both before committing
+                    // entry text so failure to acquire an opaque reference is atomic too.
+                    auto preparedKey = prepare_lua_diagnostic_value(key);
+                    if (!preparedKey)
+                        return std::unexpected(std::move(preparedKey.error()));
+                    auto preparedValue = prepare_lua_diagnostic_value(value);
+                    if (!preparedValue)
+                        return std::unexpected(std::move(preparedValue.error()));
+                    if (!std::exchange(first, false))
+                        output.append(", ");
+                    if (auto written = (*this)(*preparedKey); !written)
+                        return written;
+                    output.append(": ");
+                    return (*this)(*preparedValue);
+                });
+            !result)
             return result;
         output.push_back('}');
         return {};
@@ -563,8 +563,7 @@ std::expected<void, StarException> write_text(TextBuffer& output, LuaValue const
 
 std::expected<String, StarException> print_lua_value(LuaValue const& value) {
     TextBuffer output;
-    auto result = write_text(output, value);
-    if (!result)
+    if (auto result = write_text(output, value); !result)
         return std::unexpected(std::move(result.error()));
     return String(std::move(output).str());
 }
@@ -1014,8 +1013,9 @@ std::expected<LuaEnginePtr, StarException> LuaEngine::create(bool safe) {
     };
     lua_pushcfunction(self->state_.get(), initialize);
     lua_pushboolean(self->state_.get(), safe);
-    auto initialized = self->handle_error_(*self->state_, lua_pcall(self->state_.get(), 1, 0, 0));
-    if (!initialized)
+    if (auto initialized =
+            self->handle_error_(*self->state_, lua_pcall(self->state_.get(), 1, 0, 0));
+        !initialized)
         return std::unexpected(std::move(initialized.error()));
     auto install = [&self](std::string_view name,
                            std::expected<LuaFunction, StarException> function)
@@ -1025,26 +1025,22 @@ std::expected<LuaEnginePtr, StarException> LuaEngine::create(bool safe) {
         return self->set_global(name, std::move(*function));
     };
 
-    auto jarray = install("jarray", self->create_function(&lua_detail::jarray));
-    if (!jarray)
+    if (auto jarray = install("jarray", self->create_function(&lua_detail::jarray)); !jarray)
         return std::unexpected(std::move(jarray.error()));
-    auto jobject = install("jobject", self->create_function(&lua_detail::jobject));
-    if (!jobject)
+    if (auto jobject = install("jobject", self->create_function(&lua_detail::jobject)); !jobject)
         return std::unexpected(std::move(jobject.error()));
-    auto jremove = install("jremove", self->create_function(&lua_detail::jcont_remove));
-    if (!jremove)
+    if (auto jremove = install("jremove", self->create_function(&lua_detail::jcont_remove));
+        !jremove)
         return std::unexpected(std::move(jremove.error()));
-    auto jsize = install("jsize", self->create_function(&lua_detail::jcont_size));
-    if (!jsize)
+    if (auto jsize = install("jsize", self->create_function(&lua_detail::jcont_size)); !jsize)
         return std::unexpected(std::move(jsize.error()));
-    auto jresize = install("jresize", self->create_function(&lua_detail::jcont_resize));
-    if (!jresize)
+    if (auto jresize = install("jresize", self->create_function(&lua_detail::jcont_resize));
+        !jresize)
         return std::unexpected(std::move(jresize.error()));
     auto sharedTable = self->create_table();
     if (!sharedTable)
         return std::unexpected(std::move(sharedTable.error()));
-    auto shared = self->set_global("shared", std::move(*sharedTable));
-    if (!shared)
+    if (auto shared = self->set_global("shared", std::move(*sharedTable)); !shared)
         return std::unexpected(std::move(shared.error()));
     return self;
 }
@@ -1127,12 +1123,12 @@ std::expected<ByteArray, StarException> LuaEngine::compile(std::span<char const>
     LuaStackRestore stack(*state_);
     if (!lua_checkstack(state_.get(), 2))
         return std::unexpected(LuaException("Exhausted the Lua stack while compiling a script"));
-    auto loaded =
-        handle_source_error_(*state_,
-                             luaL_loadbuffer(state_.get(), contents.data(), contents.size(),
-                                             name.empty() ? nullptr : name.utf8().c_str()),
-                             name);
-    if (!loaded)
+    if (auto loaded =
+            handle_source_error_(*state_,
+                                 luaL_loadbuffer(state_.get(), contents.data(), contents.size(),
+                                                 name.empty() ? nullptr : name.utf8().c_str()),
+                                 name);
+        !loaded)
         return std::unexpected(std::move(loaded.error()));
 
     // The same virtual filename may now belong to a different content publication.
@@ -1223,8 +1219,7 @@ std::expected<LuaString, StarException> LuaEngine::create_string(std::string_vie
         return 1;
     });
     lua_pushlightuserdata(state_.get(), &str);
-    auto called = handle_error_(*state_, pcall_with_traceback_(*state_, 1, 1));
-    if (!called)
+    if (auto called = handle_error_(*state_, pcall_with_traceback_(*state_, 1, 1)); !called)
         return std::unexpected(std::move(called.error()));
     auto handle = pop_handle_(*state_);
     if (!handle)
@@ -1246,8 +1241,7 @@ std::expected<LuaTable, StarException> LuaEngine::create_table(int narr, int nre
     });
     lua_pushinteger(state_.get(), narr);
     lua_pushinteger(state_.get(), nrec);
-    auto called = handle_error_(*state_, pcall_with_traceback_(*state_, 2, 1));
-    if (!called)
+    if (auto called = handle_error_(*state_, pcall_with_traceback_(*state_, 2, 1)); !called)
         return std::unexpected(std::move(called.error()));
     auto handle = pop_handle_(*state_);
     if (!handle)
@@ -1288,8 +1282,7 @@ std::expected<std::span<std::byte>, StarException> LuaEngine::allocate_userdata_
         return 1;
     });
     lua_pushlightuserdata(&state, &size);
-    auto allocated = handle_error_(state, pcall_with_traceback_(state, 1, 1));
-    if (!allocated)
+    if (auto allocated = handle_error_(state, pcall_with_traceback_(state, 1, 1)); !allocated)
         return std::unexpected(std::move(allocated.error()));
     ++restore.top;
     return std::span(static_cast<std::byte*>(lua_touserdata(&state, -1)), size);
@@ -1346,8 +1339,7 @@ std::expected<LuaContext, StarException> LuaEngine::create_context() {
         return 1;
     });
     lua_rawgeti(state_.get(), LUA_REGISTRYINDEX, scriptDefaultEnvRegistryId_);
-    auto created = handle_error_(*state_, pcall_with_traceback_(*state_, 1, 1));
-    if (!created)
+    if (auto created = handle_error_(*state_, pcall_with_traceback_(*state_, 1, 1)); !created)
         return std::unexpected(std::move(created.error()));
     auto handle = pop_handle_(*state_);
     if (!handle)
@@ -2126,8 +2118,7 @@ std::expected<int, StarException> LuaEngine::pop_handle_(lua_State& state) {
         return 1;
     });
     lua_insert(&state, -2);
-    auto acquired = handle_error_(state, pcall_with_traceback_(state, 1, 1));
-    if (!acquired)
+    if (auto acquired = handle_error_(state, pcall_with_traceback_(state, 1, 1)); !acquired)
         return std::unexpected(std::move(acquired.error()));
     return (int)lua_tointeger(&state, -1);
 }
@@ -2185,8 +2176,7 @@ LuaConverter<lua_detail::LuaWrappedFunction>::from(LuaStack stack,
 std::expected<LuaFunction, StarException>
 LuaEngine::create_wrapped_function(lua_detail::LuaWrappedFunction function) {
     LuaStackRestore restore(*state_);
-    auto created = LuaStack(*this, *state_).push(std::move(function));
-    if (!created)
+    if (auto created = LuaStack(*this, *state_).push(std::move(function)); !created)
         return std::unexpected(std::move(created.error()));
 
     auto handle = pop_handle_(*state_);
@@ -2220,7 +2210,7 @@ int LuaEngine::context_loadstring_(lua_State* state) {
             // Validate even unused trailing arguments, as for other native callbacks.
             for (int i = 1, count = stack.top(); i <= count; ++i) {
                 if (auto valid = validate_native_lua_value(*state, i); !valid)
-                    return std::unexpected(std::move(valid.error()));
+                    return valid;
             }
 
             auto source = stack.value(1);
@@ -2260,9 +2250,8 @@ int LuaEngine::context_loadstring_(lua_State* state) {
             bool strictLoops = lua_isboolean(state, 4) && lua_toboolean(state, 4);
             int status = luaL_loadbufferx(state, contents.data(), contents.size(),
                                           name.utf8().c_str(), strictLoops ? "ts" : "t");
-            auto loaded = engine.handle_source_error_(*state, status, name);
-            if (!loaded)
-                return std::unexpected(std::move(loaded.error()));
+            if (auto loaded = engine.handle_source_error_(*state, status, name); !loaded)
+                return loaded;
             lua_pushvalue(state, environment);
             lua_setupvalue(state, -2, 1);
             return {};
@@ -2367,7 +2356,7 @@ lua_detail::insert_json_metatable(LuaEngine& engine, LuaTable const& table, Json
     LuaStackRestore restore(*engine.state_);
     LuaStack stack(engine, *engine.state_);
     if (auto pushed = stack.push(table); !pushed)
-        return std::unexpected(std::move(pushed.error()));
+        return pushed;
     return stack.value(-1).set_json_metatable(type);
 }
 
@@ -2400,8 +2389,7 @@ std::expected<LuaEngine::JsonTable, StarException> LuaEngine::read_json_table_(l
         return 2;
     });
     lua_pushvalue(&state, index);
-    auto metadata = handle_error_(state, pcall_with_traceback_(state, 1, 2));
-    if (!metadata)
+    if (auto metadata = handle_error_(state, pcall_with_traceback_(state, 1, 2)); !metadata)
         return std::unexpected(std::move(metadata.error()));
     auto hint = LuaStack(*this, state).read<std::optional<int>>(-2);
     if (!hint)
@@ -2437,8 +2425,7 @@ std::expected<LuaEngine::JsonTable, StarException> LuaEngine::read_json_table_(l
             // Preserve the native boundary's error precedence even when the value
             // is ignored by null tracking or a different value cannot become JSON.
             for (int position : {cursor, cursor + 1}) {
-                auto representable = validate_native_lua_value(state, position);
-                if (!representable)
+                if (auto representable = validate_native_lua_value(state, position); !representable)
                     return std::unexpected(std::move(representable.error()));
             }
             Json value;
@@ -2529,8 +2516,7 @@ Json lua_detail::jobject_create() {
 std::expected<LuaTable, StarException> lua_detail::jarray(LuaEngine& engine,
                                                           std::optional<LuaTable> table) {
     if (table) {
-        auto inserted = insert_json_metatable(engine, *table, Json::Type::Array);
-        if (!inserted)
+        if (auto inserted = insert_json_metatable(engine, *table, Json::Type::Array); !inserted)
             return std::unexpected(std::move(inserted.error()));
         return std::move(*table);
     }
@@ -2540,8 +2526,7 @@ std::expected<LuaTable, StarException> lua_detail::jarray(LuaEngine& engine,
 std::expected<LuaTable, StarException> lua_detail::jobject(LuaEngine& engine,
                                                            std::optional<LuaTable> table) {
     if (table) {
-        auto inserted = insert_json_metatable(engine, *table, Json::Type::Object);
-        if (!inserted)
+        if (auto inserted = insert_json_metatable(engine, *table, Json::Type::Object); !inserted)
             return std::unexpected(std::move(inserted.error()));
         return std::move(*table);
     }
@@ -2558,9 +2543,8 @@ std::expected<void, StarException> lua_detail::jcont_remove(LuaTable const& tabl
         if (!nils)
             return std::unexpected(std::move(nils.error()));
         if (*nils) {
-            auto removed = (**nils).raw_set(key, LUA_NIL);
-            if (!removed)
-                return std::unexpected(std::move(removed.error()));
+            if (auto removed = (**nils).raw_set(key, LUA_NIL); !removed)
+                return removed;
         }
     }
     return table.raw_set(key, LUA_NIL);
@@ -2592,13 +2576,11 @@ std::expected<std::size_t, StarException> lua_detail::jcont_size(LuaTable const&
         if (!nils)
             return std::unexpected(std::move(nils.error()));
         if (*nils) {
-            auto counted = (**nils).iterate(count);
-            if (!counted)
+            if (auto counted = (**nils).iterate(count); !counted)
                 return std::unexpected(std::move(counted.error()));
         }
     }
-    auto counted = table.iterate(count);
-    if (!counted)
+    if (auto counted = table.iterate(count); !counted)
         return std::unexpected(std::move(counted.error()));
     return hintList ? highestIndex : elemCount;
 }
@@ -2622,14 +2604,12 @@ std::expected<void, StarException> lua_detail::jcont_resize(LuaTable const& tabl
         if (!nils)
             return std::unexpected(std::move(nils.error()));
         if (*nils) {
-            auto resized = trim(**nils);
-            if (!resized)
-                return std::unexpected(std::move(resized.error()));
+            if (auto resized = trim(**nils); !resized)
+                return resized;
         }
     }
-    auto resized = trim(table);
-    if (!resized)
-        return std::unexpected(std::move(resized.error()));
+    if (auto resized = trim(table); !resized)
+        return resized;
     auto last = table.get(targetSize);
     if (!last)
         return std::unexpected(std::move(last.error()));

@@ -48,9 +48,9 @@ std::expected<KeySet, StarException> KeySet::create() {
     if (!detail::sodium_ready())
         return std::unexpected(StarException("Could not initialize libsodium 1.0.21 or newer."));
     SeedBuffer seed;
-    auto filled =
-        secure_random_fill({reinterpret_cast<char*>(seed.bytes.data()), seed.bytes.size()});
-    if (!filled)
+    if (auto filled =
+            secure_random_fill({reinterpret_cast<char*>(seed.bytes.data()), seed.bytes.size()});
+        !filled)
         return std::unexpected(std::move(filled.error()));
     return from_seed(seed.bytes);
 }

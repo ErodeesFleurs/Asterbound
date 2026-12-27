@@ -138,10 +138,10 @@ VisitableWorldParameters::append_edge_force_regions(List<PhysicsForceRegion>& re
         return {};
     using namespace json_fields;
     float height, force, velocity;
-    auto fields = read_fields(config, required("worldEdgeForceRegionHeight", height),
-                              required("worldEdgeForceRegionForce", force),
-                              required("worldEdgeForceRegionVelocity", velocity));
-    if (!fields)
+    if (auto fields = read_fields(config, required("worldEdgeForceRegionHeight", height),
+                                  required("worldEdgeForceRegionForce", force),
+                                  required("worldEdgeForceRegionVelocity", velocity));
+        !fields)
         return fields;
 
     auto append = [&](float low, float high, float start, float end,
@@ -170,8 +170,7 @@ std::expected<Json, StarException> VisitableWorldParameters::store() const {
 }
 
 std::expected<void, StarException> VisitableWorldParameters::read(DataStream& ds) {
-    auto prefix = ds >> typeName >> threatLevel >> worldSize >> gravity >> airless;
-    if (!prefix)
+    if (auto prefix = ds >> typeName >> threatLevel >> worldSize >> gravity >> airless; !prefix)
         return std::unexpected(std::move(prefix.error()));
 
     auto items = ds.read<WeatherPool::container_type>();
@@ -183,16 +182,16 @@ std::expected<void, StarException> VisitableWorldParameters::read(DataStream& ds
     weatherPool = std::move(*pool);
 
     BeamUpRule beamRule;
-    auto effects = ds >> environmentStatusEffects >> overrideTech >> globalDirectives >> beamRule;
-    if (!effects)
+    if (auto effects =
+            ds >> environmentStatusEffects >> overrideTech >> globalDirectives >> beamRule;
+        !effects)
         return std::unexpected(std::move(effects.error()));
     if (beamRule > BeamUpRule::AnywhereWithWarning)
         return std::unexpected(DataStreamException("Invalid beamUpRule in world parameters"));
     beamUpRule = beamRule;
 
     WorldEdgeForceRegionType edgeType;
-    auto flags = ds >> disableDeathDrops >> terraformed >> edgeType;
-    if (!flags)
+    if (auto flags = ds >> disableDeathDrops >> terraformed >> edgeType; !flags)
         return std::unexpected(std::move(flags.error()));
     if (edgeType > WorldEdgeForceRegionType::TopAndBottom)
         return std::unexpected(
@@ -202,12 +201,10 @@ std::expected<void, StarException> VisitableWorldParameters::read(DataStream& ds
 }
 
 std::expected<void, StarException> VisitableWorldParameters::write(DataStream& ds) const {
-    auto prefix = ds << typeName << threatLevel << worldSize << gravity << airless;
-    if (!prefix)
+    if (auto prefix = ds << typeName << threatLevel << worldSize << gravity << airless; !prefix)
         return std::unexpected(std::move(prefix.error()));
-    auto pool = ds.write_container<WeatherPool::container_type>(weatherPool.items());
-    if (!pool)
-        return std::unexpected(std::move(pool.error()));
+    if (auto pool = ds.write_container<WeatherPool::container_type>(weatherPool.items()); !pool)
+        return pool;
     return (ds << environmentStatusEffects << overrideTech << globalDirectives << beamUpRule
                << disableDeathDrops << terraformed << worldEdgeForceRegions)
         .transform([](auto) {});
@@ -250,8 +247,7 @@ operator>>(DataStream& ds, TerrestrialWorldParameters::TerrestrialLayer& layer) 
 }
 
 std::expected<void, StarException> TerrestrialWorldParameters::read(DataStream& ds) {
-    auto base = VisitableWorldParameters::read(ds);
-    if (!base)
+    if (auto base = VisitableWorldParameters::read(ds); !base)
         return base;
     return (ds >> primaryBiome >> primarySurfaceLiquid >> sizeName >> hueShift >> skyColoring >>
             dayLength >> blendSize >> blockNoiseConfig >> blendNoiseConfig >> spaceLayer >>
@@ -277,8 +273,7 @@ operator<<(DataStream& ds, TerrestrialWorldParameters::TerrestrialLayer const& l
 }
 
 std::expected<void, StarException> TerrestrialWorldParameters::write(DataStream& ds) const {
-    auto base = VisitableWorldParameters::write(ds);
-    if (!base)
+    if (auto base = VisitableWorldParameters::write(ds); !base)
         return base;
     return (ds << primaryBiome << primarySurfaceLiquid << sizeName << hueShift << skyColoring
                << dayLength << blendSize << blockNoiseConfig << blendNoiseConfig << spaceLayer
@@ -308,8 +303,7 @@ std::expected<Json, StarException> AsteroidsWorldParameters::store() const {
 }
 
 std::expected<void, StarException> AsteroidsWorldParameters::read(DataStream& ds) {
-    auto base = VisitableWorldParameters::read(ds);
-    if (!base)
+    if (auto base = VisitableWorldParameters::read(ds); !base)
         return base;
     return (ds >> asteroidTopLevel >> asteroidBottomLevel >> blendSize >> asteroidBiome >>
             ambientLightLevel)
@@ -317,8 +311,7 @@ std::expected<void, StarException> AsteroidsWorldParameters::read(DataStream& ds
 }
 
 std::expected<void, StarException> AsteroidsWorldParameters::write(DataStream& ds) const {
-    auto base = VisitableWorldParameters::write(ds);
-    if (!base)
+    if (auto base = VisitableWorldParameters::write(ds); !base)
         return base;
     return (ds << asteroidTopLevel << asteroidBottomLevel << blendSize << asteroidBiome
                << ambientLightLevel)
@@ -342,8 +335,7 @@ std::expected<Json, StarException> FloatingDungeonWorldParameters::store() const
 }
 
 std::expected<void, StarException> FloatingDungeonWorldParameters::read(DataStream& ds) {
-    auto base = VisitableWorldParameters::read(ds);
-    if (!base)
+    if (auto base = VisitableWorldParameters::read(ds); !base)
         return base;
     return (ds >> dungeonBaseHeight >> dungeonSurfaceHeight >> dungeonUndergroundLevel >>
             primaryDungeon >> biome >> ambientLightLevel >> dayMusicTrack >> nightMusicTrack >>
@@ -352,8 +344,7 @@ std::expected<void, StarException> FloatingDungeonWorldParameters::read(DataStre
 }
 
 std::expected<void, StarException> FloatingDungeonWorldParameters::write(DataStream& ds) const {
-    auto base = VisitableWorldParameters::write(ds);
-    if (!base)
+    if (auto base = VisitableWorldParameters::write(ds); !base)
         return base;
     return (ds << dungeonBaseHeight << dungeonSurfaceHeight << dungeonUndergroundLevel
                << primaryDungeon << biome << ambientLightLevel << dayMusicTrack << nightMusicTrack
@@ -368,7 +359,7 @@ std::expected<Json, StarException> disk_store_visitable_world_parameters(
 
     auto stored = parameters->store();
     if (!stored)
-        return std::unexpected(std::move(stored.error()));
+        return stored;
     auto type = enum_name<WORLD_PARAMETERS_TYPE_NAMES>(parameters->type());
     if (!type)
         return std::unexpected(std::move(type.error()));
@@ -411,11 +402,9 @@ std::expected<ByteArray, StarException> net_store_visitable_world_parameters(
         return {};
 
     DataStreamBuffer ds;
-    auto type = ds.write(parameters->type());
-    if (!type)
+    if (auto type = ds.write(parameters->type()); !type)
         return std::unexpected(std::move(type.error()));
-    auto written = parameters->write(ds);
-    if (!written)
+    if (auto written = parameters->write(ds); !written)
         return std::unexpected(std::move(written.error()));
     return ds.take_data();
 }
@@ -441,8 +430,7 @@ net_load_visitable_world_parameters(std::span<char const> data) {
     else
         return std::unexpected(StarException("No such WorldParametersType"));
 
-    auto read = parameters->read(ds);
-    if (!read)
+    if (auto read = parameters->read(ds); !read)
         return std::unexpected(std::move(read.error()));
 
     return parameters;
@@ -785,9 +773,9 @@ generate_layer(Json const& config, String const& layerName,
         return std::unexpected(StarException("Static shuffle index exceeds int range"));
     if (*count != 0 && !candidates.empty()) {
         auto shuffled = candidates;
-        auto shuffle =
-            static_random_shuffle(shuffled, regions.seed, layerName, "SecondaryRegionShuffle");
-        if (!shuffle)
+        if (auto shuffle =
+                static_random_shuffle(shuffled, regions.seed, layerName, "SecondaryRegionShuffle");
+            !shuffle)
             return std::unexpected(std::move(shuffle.error()));
         auto const selected = std::min(std::size_t(*count), shuffled.size());
         layer.secondaryRegions.reserve(selected);
@@ -1195,13 +1183,13 @@ generate_floating_dungeon_world_parameters(Root& root, String const& dungeonWorl
         }
         return {};
     };
-    auto music = readTracks("musicTrack", "dayMusicTrack", "nightMusicTrack",
-                            parameters->dayMusicTrack, parameters->nightMusicTrack);
-    if (!music)
+    if (auto music = readTracks("musicTrack", "dayMusicTrack", "nightMusicTrack",
+                                parameters->dayMusicTrack, parameters->nightMusicTrack);
+        !music)
         return std::unexpected(std::move(music.error()));
-    auto noises = readTracks("ambientNoises", "dayAmbientNoises", "nightAmbientNoises",
-                             parameters->dayAmbientNoises, parameters->nightAmbientNoises);
-    if (!noises)
+    if (auto noises = readTracks("ambientNoises", "dayAmbientNoises", "nightAmbientNoises",
+                                 parameters->dayAmbientNoises, parameters->nightAmbientNoises);
+        !noises)
         return std::unexpected(std::move(noises.error()));
     return parameters;
 }

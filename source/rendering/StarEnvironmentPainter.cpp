@@ -68,7 +68,7 @@ std::expected<std::int64_t, StarException> EnvironmentPainter::begin_frame() {
     auto binding = content_.pin();
     auto timeout = textureGroup_->texture_timeout();
     if (!timeout)
-        return std::unexpected(std::move(timeout.error()));
+        return timeout;
     textureGroup_->cleanup(*timeout);
     return *timeout;
 }
@@ -140,7 +140,7 @@ std::expected<void, StarException> EnvironmentPainter::render_stars(float pixelR
 
     if (!starField_) {
         if (auto prepared = prepare_star_field_(sky); !prepared)
-            return std::unexpected(std::move(prepared.error()));
+            return prepared;
         if (!starField_)
             return {};
     }
@@ -182,21 +182,21 @@ std::expected<void, StarException> EnvironmentPainter::render_stars(float pixelR
     transform.translate(-viewMin);
     transform.rotate(sky.starRotation, viewCenter);
 
-    auto generated =
-        stars.generator
-            .generate_into(stars.points, stars.area,
-                           [&](RandomSource& rand) -> std::expected<StarPoint, StarException> {
-                               std::size_t row = rand.next_u32() % stars.typeCount * frameCount;
-                               // Even a static atlas consumes both draws to preserve subsequent positions.
-                               auto frame = rand.next_u32() % frameCount;
-                               auto twinkle =
-                                   rand.uniform_float(stars.twinkleMin, stars.twinkleMax);
-                               if (!twinkle)
-                                   return std::unexpected(std::move(twinkle.error()));
-                               return StarPoint(row, frame + *twinkle);
-                           });
-    if (!generated)
-        return std::unexpected(std::move(generated.error()));
+    if (auto generated =
+            stars.generator
+                .generate_into(stars.points, stars.area,
+                               [&](RandomSource& rand) -> std::expected<StarPoint, StarException> {
+                                   std::size_t row = rand.next_u32() % stars.typeCount * frameCount;
+                                   // Even a static atlas consumes both draws to preserve subsequent positions.
+                                   auto frame = rand.next_u32() % frameCount;
+                                   auto twinkle =
+                                       rand.uniform_float(stars.twinkleMin, stars.twinkleMax);
+                                   if (!twinkle)
+                                       return std::unexpected(std::move(twinkle.error()));
+                                   return StarPoint(row, frame + *twinkle);
+                               });
+        !generated)
+        return generated;
 
     RectF viewRect = RectF::with_size(Vec2F(), viewSize).padded(stars.screenBuffer);
     // Generation stays deterministic. Skip twinkle sampling entirely outside
@@ -250,14 +250,14 @@ EnvironmentPainter::render_debris_fields(float pixelRatio, Vec2F const& screenSi
         return {};
     if (!debrisCache_) {
         if (auto prepared = prepare_debris_cache_(sky); !prepared)
-            return std::unexpected(std::move(prepared.error()));
+            return prepared;
     }
     auto& cache = *debrisCache_;
     if (cache.allowedTypes && !cache.allowedTypes->test(std::to_underlying(sky.type)))
         return {};
     if (!cache.unparsedFields.empty()) {
         if (auto prepared = prepare_debris_fields_(cache); !prepared)
-            return std::unexpected(std::move(prepared.error()));
+            return prepared;
     }
     if (cache.fields.empty())
         return {};
@@ -272,7 +272,7 @@ EnvironmentPainter::render_debris_fields(float pixelRatio, Vec2F const& screenSi
     for (auto& field : cache.fields) {
         if (!field.screenBuffer) {
             if (auto loaded = load_debris_textures_(field); !loaded)
-                return std::unexpected(std::move(loaded.error()));
+                return loaded;
             if (!field.screenBuffer)
                 continue;
         }
@@ -281,26 +281,27 @@ EnvironmentPainter::render_debris_fields(float pixelRatio, Vec2F const& screenSi
         prepare_field_area(cache.area, RectD(viewRect).padded(*field.screenBuffer),
                            Vec2D(viewCenter), sky.starRotation);
         cache.area.translate(positionOffset);
-        auto generated =
-            field.generator.generate_into(cache.points, cache.area,
-                                          [&](RandomSource& rand)
-                                              -> std::expected<DebrisPoint, StarException> {
-                                              if (field.options.empty())
-                                                  return std::unexpected(SkyException(
-                                                      "Cannot sample an empty debris image list"));
-                                              // Match sample_ref's inclusive index draw before drawing angular velocity.
-                                              auto index = static_cast<std::size_t>(
-                                                  rand.uniform_uint(field.options.size() - 1));
-                                              auto angularVelocity =
-                                                  rand.uniform_float(field.angularRange[0],
-                                                                     field.angularRange[1]);
-                                              if (!angularVelocity)
-                                                  return std::unexpected(
-                                                      std::move(angularVelocity.error()));
-                                              return DebrisPoint(index, *angularVelocity);
-                                          });
-        if (!generated)
-            return std::unexpected(std::move(generated.error()));
+        if (auto generated =
+                field.generator
+                    .generate_into(cache.points, cache.area,
+                                   [&](RandomSource& rand)
+                                       -> std::expected<DebrisPoint, StarException> {
+                                       if (field.options.empty())
+                                           return std::unexpected(SkyException(
+                                               "Cannot sample an empty debris image list"));
+                                       // Match sample_ref's inclusive index draw before drawing angular velocity.
+                                       auto index = static_cast<std::size_t>(
+                                           rand.uniform_uint(field.options.size() - 1));
+                                       auto angularVelocity =
+                                           rand.uniform_float(field.angularRange[0],
+                                                              field.angularRange[1]);
+                                       if (!angularVelocity)
+                                           return std::unexpected(
+                                               std::move(angularVelocity.error()));
+                                       return DebrisPoint(index, *angularVelocity);
+                                   });
+            !generated)
+            return generated;
         for (auto const& [point, debris] : cache.points) {
             // The generator returns complete cells. Even culled points must validate their phase.
             double phase = constants::DEGREES_TO_RADIANS * debris.second * sky.epochTime;
@@ -755,10 +756,12 @@ std::expected<void, StarException>
 EnvironmentPainter::draw_orbiters_(float pixelRatio, Vec2F const& screenSize,
                                    SkyRenderData const& sky, SkyRenderData::OrbiterLayer layer) {
     auto binding = content_.pin();
-    auto result = sky.visit_orbiters(layer, screenSize / pixelRatio, [&](auto const& orbiter) {
-        return draw_orbiter_(pixelRatio, screenSize, sky, orbiter);
-    });
-    if (!result)
+    if (auto result = sky.visit_orbiters(layer, screenSize / pixelRatio,
+                                         [&](auto const& orbiter) {
+                                             return draw_orbiter_(pixelRatio, screenSize, sky,
+                                                                  orbiter);
+                                         });
+        !result)
         return result;
     return renderer_->flush();
 }
@@ -789,7 +792,7 @@ EnvironmentPainter::draw_orbiter_(float pixelRatio, Vec2F const& screenSize,
                 draw_rays_(pixelRatio, sky, position, std::max(screenSize[0], screenSize[1]),
                            std::fmod(time, RAY_TIMER_PERIOD), sky.skyAlpha);
             !result)
-            return std::unexpected(std::move(result.error()));
+            return result;
     }
 
     auto loadedTexture = textureGroup_->load_texture(orbiter.image);
@@ -844,10 +847,7 @@ EnvironmentPainter::prepare_star_field_(SkyRenderData const& sky) {
     auto cellSize = settings.query<std::int64_t>("stars.cellSize");
     if (!cellSize)
         return std::unexpected(std::move(cellSize.error()));
-    auto countJson = settings.query("stars.cellCount");
-    if (!countJson)
-        return std::unexpected(std::move(countJson.error()));
-    auto count = countJson->as<Vec2I>();
+    auto count = settings.query("stars.cellCount").and_then(&Json::as<Vec2I>);
     if (!count)
         return std::unexpected(std::move(count.error()));
     auto screenBuffer = settings.query<float>("stars.screenBuffer");
@@ -914,10 +914,7 @@ std::expected<void, StarException> EnvironmentPainter::prepare_debris_fields_(De
         auto cellSize = config.get<std::int64_t>("cellSize");
         if (!cellSize)
             return std::unexpected(std::move(cellSize.error()));
-        auto countJson = config.get("cellCountRange");
-        if (!countJson)
-            return std::unexpected(std::move(countJson.error()));
-        auto count = countJson->as<Vec2I>();
+        auto count = config.get("cellCountRange").and_then(&Json::as<Vec2I>);
         if (!count)
             return std::unexpected(std::move(count.error()));
         auto velocityJson = config.query("velocityRange");
@@ -934,10 +931,7 @@ std::expected<void, StarException> EnvironmentPainter::prepare_debris_fields_(De
                                                    i, "DebrisFieldYVel");
         if (!velocityY)
             return std::unexpected(std::move(velocityY.error()));
-        auto angularJson = config.query("angularVelocityRange");
-        if (!angularJson)
-            return std::unexpected(std::move(angularJson.error()));
-        auto angularRange = angularJson->as<Vec2F>();
+        auto angularRange = config.query("angularVelocityRange").and_then(&Json::as<Vec2F>);
         if (!angularRange)
             return std::unexpected(std::move(angularRange.error()));
         auto images = config.query<JsonArray>("list");

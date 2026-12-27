@@ -24,11 +24,9 @@ bool EntityAnchorState::operator==(EntityAnchorState const& eas) const {
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator>>(DataStream& ds, EntityAnchorState& anchorState) {
     EntityAnchorState decoded;
-    auto entityId = ds.read(decoded.entityId);
-    if (!entityId)
+    if (auto entityId = ds.read(decoded.entityId); !entityId)
         return std::unexpected(std::move(entityId.error()));
-    auto position = ds.read_vlq_s(decoded.positionIndex);
-    if (!position)
+    if (auto position = ds.read_vlq_s(decoded.positionIndex); !position)
         return std::unexpected(std::move(position.error()));
     anchorState = decoded;
     return std::ref(ds);
@@ -36,11 +34,9 @@ operator>>(DataStream& ds, EntityAnchorState& anchorState) {
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator<<(DataStream& ds, EntityAnchorState const& anchorState) {
-    auto entityId = ds.write(anchorState.entityId);
-    if (!entityId)
+    if (auto entityId = ds.write(anchorState.entityId); !entityId)
         return std::unexpected(std::move(entityId.error()));
-    auto position = ds.write_vlq_s(anchorState.positionIndex);
-    if (!position)
+    if (auto position = ds.write_vlq_s(anchorState.positionIndex); !position)
         return std::unexpected(std::move(position.error()));
     return std::ref(ds);
 }

@@ -59,8 +59,7 @@ struct WaveData {
 template <byte_order_value T>
 [[nodiscard]] std::expected<T, StarException> read_le_type(IODevice& device) {
     std::array<char, sizeof(T)> bytes;
-    auto read = device.read_full(bytes);
-    if (!read)
+    if (auto read = device.read_full(bytes); !read)
         return std::unexpected(std::move(read.error()));
     return from_byte_order(ByteOrder::LittleEndian, std::bit_cast<T>(bytes));
 }
@@ -85,12 +84,10 @@ template <byte_order_value T>
 
 [[nodiscard]] std::expected<WaveData, StarException> parse_wav(std::unique_ptr<IODevice> device,
                                                                AudioReadMode mode) {
-    auto seek = device->seek(0);
-    if (!seek)
+    if (auto seek = device->seek(0); !seek)
         return std::unexpected(std::move(seek.error()));
     std::array<char, 4> signature{};
-    auto read = device->read_full(signature);
-    if (!read)
+    if (auto read = device->read_full(signature); !read)
         return std::unexpected(std::move(read.error()));
     if (std::string_view(signature) != "RIFF")
         return std::unexpected(AudioException("Wav file has invalid RIFF magic bytes"));
@@ -104,13 +101,11 @@ template <byte_order_value T>
         return std::unexpected(
             AudioException::format("Wav file is wrong size, reports {} is actually {}",
                                    std::uint64_t(*fileSize) + 8, *actualSize));
-    read = device->read_full(signature);
-    if (!read)
+    if (auto read = device->read_full(signature); !read)
         return std::unexpected(std::move(read.error()));
     if (std::string_view(signature) != "WAVE")
         return std::unexpected(AudioException("Wav file has invalid WAVE magic bytes"));
-    read = device->read_full(signature);
-    if (!read)
+    if (auto read = device->read_full(signature); !read)
         return std::unexpected(std::move(read.error()));
     if (std::string_view(signature) != "fmt ")
         return std::unexpected(AudioException("Wav file fmt subchunk has invalid magic bytes"));
@@ -149,11 +144,9 @@ template <byte_order_value T>
         return std::unexpected(AudioException("Sanity check failed, ByteRate is wrong"));
     if (std::uint64_t(*alignment) * 8 != std::uint64_t(*channels) * *bits)
         return std::unexpected(AudioException("Sanity check failed, BlockAlign is wrong"));
-    seek = device->seek(*fmtSize - 16, IOSeek::Relative);
-    if (!seek)
+    if (auto seek = device->seek(*fmtSize - 16, IOSeek::Relative); !seek)
         return std::unexpected(std::move(seek.error()));
-    read = device->read_full(signature);
-    if (!read)
+    if (auto read = device->read_full(signature); !read)
         return std::unexpected(std::move(read.error()));
     if (std::string_view(signature) != "data")
         return std::unexpected(AudioException("Wav file data subchunk has invalid magic bytes"));
@@ -193,8 +186,7 @@ public:
         if (mode == AudioReadMode::Stream) {
             impl->source_ = std::move(device);
         } else {
-            auto seek = device->seek(0);
-            if (!seek)
+            if (auto seek = device->seek(0); !seek)
                 return std::unexpected(std::move(seek.error()));
             auto size = device->size();
             if (!size)
@@ -206,8 +198,7 @@ public:
                 return std::unexpected(std::move(bytes.error()));
             impl->source_.emplace<BufferedInput>(std::make_shared<ByteArray>(std::move(*bytes)));
         }
-        auto opened = impl->open_stream_();
-        if (!opened)
+        if (auto opened = impl->open_stream_(); !opened)
             return std::unexpected(std::move(opened.error()));
         return impl;
     }
@@ -223,8 +214,7 @@ public:
                 return std::unexpected(std::move(device.error()));
             impl->source_ = std::move(*device);
         }
-        auto opened = impl->open_stream_();
-        if (!opened)
+        if (auto opened = impl->open_stream_(); !opened)
             return std::unexpected(std::move(opened.error()));
         if (!frame) {
             auto position = current_sample();
@@ -233,8 +223,7 @@ public:
             frame = *position;
         }
         if (*frame != 0) {
-            auto seek = impl->seek_sample(*frame);
-            if (!seek)
+            if (auto seek = impl->seek_sample(*frame); !seek)
                 return std::unexpected(std::move(seek.error()));
         }
         return impl;
@@ -310,7 +299,7 @@ public:
     read_partial(std::span<std::int16_t> buffer) {
         auto count = read_pcm_bytes(std::as_writable_bytes(buffer));
         if (!count)
-            return std::unexpected(std::move(count.error()));
+            return count;
         return *count / sizeof(std::int16_t);
     }
 
@@ -338,9 +327,8 @@ private:
     }
 
     [[nodiscard]] std::expected<void, StarException> open_stream_() {
-        auto seek = input_device_().seek(0);
-        if (!seek)
-            return std::unexpected(std::move(seek.error()));
+        if (auto seek = input_device_().seek(0); !seek)
+            return seek;
         auto adapter = IODeviceCallbacks::create(input_device_());
         if (!adapter)
             return std::unexpected(std::move(adapter.error()));
@@ -447,8 +435,7 @@ public:
         auto position = stream.device->pos();
         if (!position)
             return std::unexpected(std::move(position.error()));
-        auto seek = (*device)->seek(*position);
-        if (!seek)
+        if (auto seek = (*device)->seek(*position); !seek)
             return std::unexpected(std::move(seek.error()));
         return std::make_unique<UncompressedAudioImpl>(
             WaveData{WaveStream{std::move(*device), stream.start}, channels(), sample_rate(),
@@ -503,7 +490,7 @@ public:
             return memory->cursor / channels();
         auto offset = stream_offset_(std::get<WaveStream>(data_.source));
         if (!offset)
-            return std::unexpected(std::move(offset.error()));
+            return offset;
         return *offset / 2 / channels();
     }
 
@@ -530,7 +517,7 @@ public:
         auto const& stream = std::get<WaveStream>(data_.source);
         auto offset = stream_offset_(stream);
         if (!offset)
-            return std::unexpected(std::move(offset.error()));
+            return offset;
         auto remaining = data_.dataSize - *offset;
         std::size_t requested = std::min(buffer.size(), remaining / 2) * 2;
         if (requested == 0)
@@ -538,12 +525,11 @@ public:
         std::span bytes(reinterpret_cast<char*>(buffer.data()), requested);
         auto read = stream.device->read(bytes);
         if (!read)
-            return std::unexpected(std::move(read.error()));
+            return read;
         if (*read == 0)
             return std::unexpected(AudioException("PCM audio data is truncated"));
         if (*read % 2 != 0) {
-            auto tail = stream.device->read_full(bytes.subspan(*read, 1));
-            if (!tail)
+            if (auto tail = stream.device->read_full(bytes.subspan(*read, 1)); !tail)
                 return std::unexpected(std::move(tail.error()));
             ++*read;
         }
@@ -581,8 +567,7 @@ std::expected<Audio, StarException> Audio::create(std::unique_ptr<IODevice> devi
     if (!device)
         return std::unexpected(AudioException("Cannot load audio from a null device"));
     if (!device->is_open()) {
-        auto open = device->open(IOMode::Read);
-        if (!open)
+        if (auto open = device->open(IOMode::Read); !open)
             return std::unexpected(std::move(open.error()));
     }
     Audio audio;
@@ -715,7 +700,7 @@ std::expected<std::size_t, StarException> Audio::read(std::span<std::int16_t> bu
     while (total < buffer.size()) {
         auto count = read_partial(buffer.subspan(total));
         if (!count)
-            return std::unexpected(std::move(count.error()));
+            return count;
         total += *count;
         if (*count == 0)
             break;
@@ -798,7 +783,7 @@ std::expected<std::size_t, StarException> Audio::advance_silent(std::uint64_t& f
         return 0;
     auto total = total_samples();
     if (!total)
-        return std::unexpected(std::move(total.error()));
+        return total;
     if (frame > *total)
         return std::unexpected(AudioException("Cannot advance audio from past end of stream"));
     auto consumed =
@@ -840,7 +825,7 @@ std::expected<std::size_t, StarException> Audio::resample(unsigned destinationCh
     std::span<std::int16_t> sourceBuffer(workingBuffer_.get(), sourceBufferSize);
     auto count = read(sourceBuffer);
     if (!count)
-        return std::unexpected(std::move(count.error()));
+        return count;
     unsigned readSamples = static_cast<unsigned>(*count / sourceChannels);
     unsigned convertedChannels = std::min(sourceChannels, destinationChannels);
 

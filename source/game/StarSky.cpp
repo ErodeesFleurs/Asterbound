@@ -63,7 +63,6 @@ import star.byte_array;
 import star.array;
 import star.math_common;
 import star.algorithm;
-import star.net_element;
 
 namespace Star {
 
@@ -87,20 +86,13 @@ Sky::create_with_parameters_(Root& root, SkyParameters parameters, SkyType type)
         return std::unexpected(std::move(prepared.error()));
 
     // This order is the legacy wire field order, not declaration order.
-    std::array<std::reference_wrapper<NetElement>, 10> fields{sky->skyParametersNetState_,
-                                                              sky->skyTypeNetState_,
-                                                              sky->timeNetState_,
-                                                              sky->flyingTypeNetState_,
-                                                              sky->enterHyperspaceNetState_,
-                                                              sky->startInWarpNetState_,
-                                                              sky->worldMoveNetState_,
-                                                              sky->starMoveNetState_,
-                                                              sky->warpPhaseNetState_,
-                                                              sky->flyingTimerNetState_};
-    for (NetElement& field : fields) {
-        if (auto result = sky->netGroup_.add_net_element(field); !result)
-            return std::unexpected(std::move(result.error()));
-    }
+    if (auto added = sky->netGroup_.add_net_elements(
+            {sky->skyParametersNetState_, sky->skyTypeNetState_, sky->timeNetState_,
+             sky->flyingTypeNetState_, sky->enterHyperspaceNetState_, sky->startInWarpNetState_,
+             sky->worldMoveNetState_, sky->starMoveNetState_, sky->warpPhaseNetState_,
+             sky->flyingTimerNetState_});
+        !added)
+        return std::unexpected(std::move(added.error()));
     sky->activate_sky_(std::move(*prepared));
     sky->skyType_ = type;
     return sky;
@@ -119,13 +111,13 @@ std::expected<void, StarException> Sky::start_flying(bool enterHyperspace, bool 
         if (auto path = prepare_flight_path_(*prepared->definition, prepared->numericSettings,
                                              prepared->paths, flyingType, phase);
             !path)
-            return std::unexpected(std::move(path.error()));
+            return path;
         activate_sky_(std::move(*prepared));
     } else {
         if (auto path = prepare_flight_path_(*definition_, numericSettings_, flightPaths_,
                                              flyingType, phase);
             !path)
-            return std::unexpected(std::move(path.error()));
+            return path;
         reset_presentation();
     }
     flyingType_ = flyingType;
@@ -147,7 +139,7 @@ std::expected<void, StarException> Sky::stop_flying_at(std::optional<SkyParamete
             prepare_flight_path_(*prepared->definition, prepared->numericSettings, prepared->paths,
                                  FlyingType::Arriving, WarpPhase::SlowingDown);
         !path)
-        return std::unexpected(std::move(path.error()));
+        return path;
     destWorld_ = std::move(*prepared);
     return {};
 }
@@ -159,7 +151,7 @@ std::expected<void, StarException> Sky::jump_to(SkyParameters parameters) {
     if (auto path = prepare_flight_path_(*prepared->definition, prepared->numericSettings,
                                          prepared->paths, flyingType_, warpPhase_);
         !path)
-        return std::unexpected(std::move(path.error()));
+        return path;
     activate_sky_(std::move(*prepared));
     return {};
 }
@@ -800,7 +792,7 @@ std::expected<void, StarException> Sky::read_net_states_(bool parametersUpdated)
         if (auto path = prepare_flight_path_(*prepared->definition, prepared->numericSettings,
                                              prepared->paths, flyingType, warpPhase);
             !path)
-            return std::unexpected(std::move(path.error()));
+            return path;
         activate_sky_(std::move(*prepared));
         // The received payload already describes the committed parameters.
         skyParametersUpdated_ = false;
@@ -808,7 +800,7 @@ std::expected<void, StarException> Sky::read_net_states_(bool parametersUpdated)
         if (auto path = prepare_flight_path_(*definition_, numericSettings_, flightPaths_,
                                              flyingType, warpPhase);
             !path)
-            return std::unexpected(std::move(path.error()));
+            return path;
         reset_presentation();
     }
 

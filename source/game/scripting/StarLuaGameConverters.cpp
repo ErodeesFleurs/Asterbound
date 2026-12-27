@@ -50,8 +50,7 @@ namespace {
 template <typename Key, typename Value, typename... Rest>
 [[nodiscard]] std::expected<void, StarException> set_fields(LuaStackValue table, Key&& key,
                                                             Value&& value, Rest&&... rest) {
-    auto result = table.set(std::forward<Key>(key), std::forward<Value>(value));
-    if (!result)
+    if (auto result = table.set(std::forward<Key>(key), std::forward<Value>(value)); !result)
         return std::unexpected(std::move(result.error()));
     return set_fields(table, std::forward<Rest>(rest)...);
 }
@@ -68,8 +67,7 @@ template <typename... Fields>
     if (!created)
         return std::unexpected(std::move(created.error()));
     auto table = std::move(*created);
-    auto result = set_fields(table, std::forward<Fields>(fields)...);
-    if (!result)
+    if (auto result = set_fields(table, std::forward<Fields>(fields)...); !result)
         return std::unexpected(std::move(result.error()));
     return {};
 }
@@ -183,9 +181,8 @@ std::expected<void, StarException> LuaConverter<CollisionSet>::from(LuaStack sta
     int i = 1;
     for (auto const& value : COLLISION_KIND_NAMES) {
         if (s.contains(value.first)) {
-            auto result = table.set(i++, value.second);
-            if (!result)
-                return std::unexpected(std::move(result.error()));
+            if (auto result = table.set(i++, value.second); !result)
+                return result;
         }
     }
     return {};
@@ -197,20 +194,20 @@ LuaConverter<CollisionSet>::to(LuaStackValue v) {
         return std::nullopt;
     CollisionSet result;
     bool compatible = true;
-    auto iterated = v.iterate(
-        [&](LuaStackValue, LuaStackValue value) -> std::expected<bool, StarException> {
-            // iterate already validates both stack slots before invoking us.
-            auto kind = LuaConverter<CollisionKind>::to(value);
-            if (!kind)
-                return std::unexpected(std::move(kind.error()));
-            if (!*kind) {
-                compatible = false;
-                return false;
-            }
-            result.insert(**kind);
-            return true;
-        });
-    if (!iterated)
+    if (auto iterated = v.iterate(
+            [&](LuaStackValue, LuaStackValue value) -> std::expected<bool, StarException> {
+                // iterate already validates both stack slots before invoking us.
+                auto kind = LuaConverter<CollisionKind>::to(value);
+                if (!kind)
+                    return std::unexpected(std::move(kind.error()));
+                if (!*kind) {
+                    compatible = false;
+                    return false;
+                }
+                result.insert(**kind);
+                return true;
+            });
+        !iterated)
         return std::unexpected(std::move(iterated.error()));
     if (!compatible)
         return std::nullopt;
@@ -235,20 +232,19 @@ LuaConverter<platformer_a_star::Path>::from(LuaStack stack, platformer_a_star::P
             return std::unexpected(std::move(action.error()));
         auto source = convertNode(edge.source);
         if (!source)
-            return std::unexpected(std::move(source.error()));
+            return source;
         auto sourceTable = stack.value(-1);
         auto target = convertNode(edge.target);
         if (!target)
-            return std::unexpected(std::move(target.error()));
+            return target;
         auto targetTable = stack.value(-1);
-        auto converted =
-            make_table(stack, "cost", edge.cost, "action", *action, "jumpVelocity",
-                       edge.jumpVelocity, "source", sourceTable, "target", targetTable);
-        if (!converted)
-            return std::unexpected(std::move(converted.error()));
-        auto inserted = pathTable.raw_set(++index, stack.value(-1));
-        if (!inserted)
-            return std::unexpected(std::move(inserted.error()));
+        if (auto converted =
+                make_table(stack, "cost", edge.cost, "action", *action, "jumpVelocity",
+                           edge.jumpVelocity, "source", sourceTable, "target", targetTable);
+            !converted)
+            return converted;
+        if (auto inserted = pathTable.raw_set(++index, stack.value(-1)); !inserted)
+            return inserted;
         stack.pop(3);
     }
     return {};
@@ -662,26 +658,20 @@ std::expected<void, StarException> LuaConverter<Drawable>::from(LuaStack stack, 
     auto table = std::move(*created);
     if (std::holds_alternative<Drawable::LinePart>(v.part)) {
         auto const& line = std::get<Drawable::LinePart>(v.part);
-        auto result = set_fields(table, "line", line.line, "width", line.width);
-        if (!result)
-            return std::unexpected(std::move(result.error()));
+        if (auto result = set_fields(table, "line", line.line, "width", line.width); !result)
+            return result;
     } else if (std::holds_alternative<Drawable::PolyPart>(v.part)) {
         auto const& poly = std::get<Drawable::PolyPart>(v.part);
-        auto result = table.set("poly", poly.poly);
-        if (!result)
-            return std::unexpected(std::move(result.error()));
+        if (auto result = table.set("poly", poly.poly); !result)
+            return result;
     } else if (std::holds_alternative<Drawable::ImagePart>(v.part)) {
         auto const& image = std::get<Drawable::ImagePart>(v.part);
-        auto result = set_fields(table, "image", AssetPath::join(image.image), "transformation",
-                                 image.transformation);
-        if (!result)
-            return std::unexpected(std::move(result.error()));
+        if (auto result = set_fields(table, "image", AssetPath::join(image.image), "transformation",
+                                     image.transformation);
+            !result)
+            return result;
     }
-    auto result =
-        set_fields(table, "position", v.position, "color", v.color, "fullbright", v.fullbright);
-    if (!result)
-        return std::unexpected(std::move(result.error()));
-    return {};
+    return set_fields(table, "position", v.position, "color", v.color, "fullbright", v.fullbright);
 }
 
 std::expected<std::optional<Drawable>, StarException> LuaConverter<Drawable>::to(LuaStackValue v) {
@@ -859,17 +849,19 @@ LuaConverter<PhysicsMovingCollision>::from(LuaStack stack, PhysicsMovingCollisio
     if (!created)
         return std::unexpected(std::move(created.error()));
     auto table = *created;
-    auto categoryTable = make_table(stack,
-                                    v.categoryFilter.type == PhysicsCategoryFilter::Type::Whitelist
-                                        ? "categoryWhitelist"
-                                        : "categoryBlacklist",
-                                    v.categoryFilter.categories);
-    if (!categoryTable)
-        return std::unexpected(std::move(categoryTable.error()));
-    auto result = set_fields(table, "position", v.position, "collision", v.collision,
-                             "collisionKind", v.collisionKind, "categoryFilter", stack.value(-1));
-    if (!result)
-        return std::unexpected(std::move(result.error()));
+    if (auto categoryTable =
+            make_table(stack,
+                       v.categoryFilter.type == PhysicsCategoryFilter::Type::Whitelist
+                           ? "categoryWhitelist"
+                           : "categoryBlacklist",
+                       v.categoryFilter.categories);
+        !categoryTable)
+        return categoryTable;
+    if (auto result =
+            set_fields(table, "position", v.position, "collision", v.collision, "collisionKind",
+                       v.collisionKind, "categoryFilter", stack.value(-1));
+        !result)
+        return result;
     stack.pop();
     return {};
 }
@@ -877,44 +869,50 @@ LuaConverter<PhysicsMovingCollision>::from(LuaStack stack, PhysicsMovingCollisio
 std::expected<LuaMethods<std::weak_ptr<BehaviorState>>, StarException>
 LuaUserDataMethods<std::weak_ptr<BehaviorState>>::make() {
     LuaMethods<std::weak_ptr<BehaviorState>> methods;
-    auto run = methods.register_method_with_signature<
-        NodeStatus, std::weak_ptr<BehaviorState> const&,
-        float>("run",
-               [](std::weak_ptr<BehaviorState> const& behavior,
-                  float dt) -> std::expected<NodeStatus, StarException> {
-                   auto state = behavior.lock();
-                   if (!state)
-                       return std::unexpected(StarException("Use of expired blackboard"));
-                   return state->run(dt);
-               });
-    if (!run)
+    if (auto run =
+            methods.register_method_with_signature<
+                NodeStatus, std::weak_ptr<BehaviorState> const&,
+                float>("run",
+                       [](std::weak_ptr<BehaviorState> const& behavior,
+                          float dt) -> std::expected<NodeStatus, StarException> {
+                           auto state = behavior.lock();
+                           if (!state)
+                               return std::unexpected(StarException("Use of expired blackboard"));
+                           return state->run(dt);
+                       });
+        !run)
         return std::unexpected(std::move(run.error()));
-    auto clear = methods.register_method_with_signature<
-        void, std::weak_ptr<BehaviorState> const&>("clear",
-                                                   [](std::weak_ptr<BehaviorState> const& behavior)
-                                                       -> std::expected<void, StarException> {
-                                                       auto state = behavior.lock();
-                                                       if (!state)
-                                                           return std::unexpected(StarException(
-                                                               "Use of expired blackboard"));
-                                                       state->clear();
-                                                       return {};
-                                                   });
-    if (!clear)
+    if (auto clear =
+            methods.register_method_with_signature<
+                void,
+                std::weak_ptr<BehaviorState> const&>("clear",
+                                                     [](std::weak_ptr<BehaviorState> const&
+                                                            behavior)
+                                                         -> std::expected<void, StarException> {
+                                                         auto state = behavior.lock();
+                                                         if (!state)
+                                                             return std::unexpected(StarException(
+                                                                 "Use of expired blackboard"));
+                                                         state->clear();
+                                                         return {};
+                                                     });
+        !clear)
         return std::unexpected(std::move(clear.error()));
-    auto blackboard = methods.register_method_with_signature<
-        std::weak_ptr<Blackboard>,
-        std::weak_ptr<BehaviorState> const&>("blackboard",
-                                             [](std::weak_ptr<BehaviorState> const& behavior)
-                                                 -> std::expected<std::weak_ptr<Blackboard>,
-                                                                  StarException> {
-                                                 auto state = behavior.lock();
-                                                 if (!state)
-                                                     return std::unexpected(StarException(
-                                                         "Use of expired blackboard"));
-                                                 return state->blackboard();
-                                             });
-    if (!blackboard)
+    if (auto blackboard =
+            methods.register_method_with_signature<
+                std::weak_ptr<Blackboard>,
+                std::weak_ptr<BehaviorState> const&>("blackboard",
+                                                     [](std::weak_ptr<BehaviorState> const&
+                                                            behavior)
+                                                         -> std::expected<std::weak_ptr<Blackboard>,
+                                                                          StarException> {
+                                                         auto state = behavior.lock();
+                                                         if (!state)
+                                                             return std::unexpected(StarException(
+                                                                 "Use of expired blackboard"));
+                                                         return state->blackboard();
+                                                     });
+        !blackboard)
         return std::unexpected(std::move(blackboard.error()));
     return methods;
 }
@@ -951,30 +949,32 @@ LuaUserDataMethods<std::weak_ptr<Blackboard>>::make() {
             return std::unexpected(StarException("Use of expired blackboard"));
         return locked->set(type, key, value);
     };
-    auto getMethod = methods.register_method_with_signature<
-        LuaValue, std::weak_ptr<Blackboard> const&, String,
-        String>("get",
-                [get](std::weak_ptr<Blackboard> const& board, String const& type,
-                      String const& key) -> std::expected<LuaValue, StarException> {
-                    auto converted = Star::enum_value<NODE_PARAMETER_TYPE_NAMES>(type);
-                    if (!converted)
-                        return std::unexpected(std::move(converted.error()));
-                    return get(board, *converted, key);
-                });
-    if (!getMethod)
+    if (auto getMethod =
+            methods.register_method_with_signature<
+                LuaValue, std::weak_ptr<Blackboard> const&, String,
+                String>("get",
+                        [get](std::weak_ptr<Blackboard> const& board, String const& type,
+                              String const& key) -> std::expected<LuaValue, StarException> {
+                            auto converted = Star::enum_value<NODE_PARAMETER_TYPE_NAMES>(type);
+                            if (!converted)
+                                return std::unexpected(std::move(converted.error()));
+                            return get(board, *converted, key);
+                        });
+        !getMethod)
         return std::unexpected(std::move(getMethod.error()));
-    auto setMethod = methods.register_method_with_signature<
-        void, std::weak_ptr<Blackboard> const&, String, String,
-        LuaValue>("set",
-                  [set](std::weak_ptr<Blackboard> const& board, String const& type,
-                        String const& key,
-                        LuaValue const& value) -> std::expected<void, StarException> {
-                      auto converted = Star::enum_value<NODE_PARAMETER_TYPE_NAMES>(type);
-                      if (!converted)
-                          return std::unexpected(std::move(converted.error()));
-                      return set(board, *converted, key, value);
-                  });
-    if (!setMethod)
+    if (auto setMethod =
+            methods.register_method_with_signature<
+                void, std::weak_ptr<Blackboard> const&, String, String,
+                LuaValue>("set",
+                          [set](std::weak_ptr<Blackboard> const& board, String const& type,
+                                String const& key,
+                                LuaValue const& value) -> std::expected<void, StarException> {
+                              auto converted = Star::enum_value<NODE_PARAMETER_TYPE_NAMES>(type);
+                              if (!converted)
+                                  return std::unexpected(std::move(converted.error()));
+                              return set(board, *converted, key, value);
+                          });
+        !setMethod)
         return std::unexpected(std::move(setMethod.error()));
     static constexpr std::array<std::tuple<std::string_view, std::string_view, NodeParameterType>,
                                 8>
@@ -987,18 +987,21 @@ LuaUserDataMethods<std::weak_ptr<Blackboard>>::make() {
                        {"getTable", "setTable", NodeParameterType::Table},
                        {"getString", "setString", NodeParameterType::String}}};
     for (auto const& [getName, setName, type] : TYPED_METHODS) {
-        auto getter = methods.register_method_with_signature<
-            LuaValue, std::weak_ptr<Blackboard> const&,
-            String>(getName, [get, type](std::weak_ptr<Blackboard> const& board,
-                                         String const& key) { return get(board, type, key); });
-        if (!getter)
+        if (auto getter = methods.register_method_with_signature<
+                          LuaValue, std::weak_ptr<Blackboard> const&,
+                          String>(getName,
+                                  [get, type](std::weak_ptr<Blackboard> const& board,
+                                              String const& key) { return get(board, type, key); });
+            !getter)
             return std::unexpected(std::move(getter.error()));
-        auto setter = methods.register_method_with_signature<
-            void, std::weak_ptr<Blackboard> const&, String,
-            LuaValue>(setName,
-                      [set, type](std::weak_ptr<Blackboard> const& board, String const& key,
-                                  LuaValue const& value) { return set(board, type, key, value); });
-        if (!setter)
+        if (auto setter = methods.register_method_with_signature<
+                          void, std::weak_ptr<Blackboard> const&, String,
+                          LuaValue>(setName,
+                                    [set, type](std::weak_ptr<Blackboard> const& board,
+                                                String const& key, LuaValue const& value) {
+                                        return set(board, type, key, value);
+                                    });
+            !setter)
             return std::unexpected(std::move(setter.error()));
     }
     return methods;
@@ -1007,134 +1010,138 @@ LuaUserDataMethods<std::weak_ptr<Blackboard>>::make() {
 std::expected<LuaMethods<std::shared_ptr<AudioInstance>>, StarException>
 LuaUserDataMethods<std::shared_ptr<AudioInstance>>::make() {
     LuaMethods<std::shared_ptr<AudioInstance>> methods;
-    auto position =
-        methods.register_method("position", [](std::shared_ptr<AudioInstance> const& audio) {
-            return audio->position();
-        });
-    if (!position)
+    if (auto position = methods.register_method("position",
+                                                [](std::shared_ptr<AudioInstance> const& audio) {
+                                                    return audio->position();
+                                                });
+        !position)
         return std::unexpected(std::move(position.error()));
-    auto setPosition =
-        methods.register_method("setPosition", [](std::shared_ptr<AudioInstance> const& audio,
-                                                  std::optional<Vec2F> const& pos) {
-            return audio->set_position(pos);
-        });
-    if (!setPosition)
+    if (auto setPosition = methods.register_method("setPosition",
+                                                   [](std::shared_ptr<AudioInstance> const& audio,
+                                                      std::optional<Vec2F> const& pos) {
+                                                       return audio->set_position(pos);
+                                                   });
+        !setPosition)
         return std::unexpected(std::move(setPosition.error()));
-    auto translate =
-        methods.register_method("translate",
-                                [](std::shared_ptr<AudioInstance> const& audio,
-                                   Vec2F const& distance) { return audio->translate(distance); });
-    if (!translate)
+    if (auto translate = methods.register_method("translate",
+                                                 [](std::shared_ptr<AudioInstance> const& audio,
+                                                    Vec2F const& distance) {
+                                                     return audio->translate(distance);
+                                                 });
+        !translate)
         return std::unexpected(std::move(translate.error()));
-    auto rangeMultiplier =
-        methods.register_method("rangeMultiplier", [](std::shared_ptr<AudioInstance> const& audio) {
-            return audio->range_multiplier();
-        });
-    if (!rangeMultiplier)
+    if (auto rangeMultiplier =
+            methods.register_method("rangeMultiplier",
+                                    [](std::shared_ptr<AudioInstance> const& audio) {
+                                        return audio->range_multiplier();
+                                    });
+        !rangeMultiplier)
         return std::unexpected(std::move(rangeMultiplier.error()));
-    auto setRangeMultiplier =
-        methods.register_method("setRangeMultiplier",
-                                [](std::shared_ptr<AudioInstance> const& audio,
-                                   float const& value) {
-                                    return audio->set_range_multiplier(value);
-                                });
-    if (!setRangeMultiplier)
+    if (auto setRangeMultiplier =
+            methods.register_method("setRangeMultiplier",
+                                    [](std::shared_ptr<AudioInstance> const& audio,
+                                       float const& value) {
+                                        return audio->set_range_multiplier(value);
+                                    });
+        !setRangeMultiplier)
         return std::unexpected(std::move(setRangeMultiplier.error()));
-    auto setVolume =
-        methods.register_method("setVolume",
-                                [](std::shared_ptr<AudioInstance> const& audio, float const& value,
-                                   std::optional<float> const& rampTime) {
-                                    return audio->set_volume(value, rampTime.value_or(0.0f));
-                                });
-    if (!setVolume)
+    if (auto setVolume =
+            methods.register_method("setVolume",
+                                    [](std::shared_ptr<AudioInstance> const& audio,
+                                       float const& value, std::optional<float> const& rampTime) {
+                                        return audio->set_volume(value, rampTime.value_or(0.0f));
+                                    });
+        !setVolume)
         return std::unexpected(std::move(setVolume.error()));
-    auto setPitch =
-        methods.register_method("setPitchMultiplier",
-                                [](std::shared_ptr<AudioInstance> const& audio, float const& value,
-                                   std::optional<float> const& rampTime) {
-                                    return audio->set_pitch_multiplier(value,
-                                                                       rampTime.value_or(0.0f));
-                                });
-    if (!setPitch)
+    if (auto setPitch =
+            methods.register_method("setPitchMultiplier",
+                                    [](std::shared_ptr<AudioInstance> const& audio,
+                                       float const& value, std::optional<float> const& rampTime) {
+                                        return audio->set_pitch_multiplier(value,
+                                                                           rampTime.value_or(0.0f));
+                                    });
+        !setPitch)
         return std::unexpected(std::move(setPitch.error()));
-    auto loops = methods.register_method("loops", [](std::shared_ptr<AudioInstance> const& audio) {
-        return audio->loops();
-    });
-    if (!loops)
+    if (auto loops = methods.register_method("loops",
+                                             [](std::shared_ptr<AudioInstance> const& audio) {
+                                                 return audio->loops();
+                                             });
+        !loops)
         return std::unexpected(std::move(loops.error()));
-    auto setLoops =
-        methods.register_method("setLoops",
-                                [](std::shared_ptr<AudioInstance> const& audio, int const& value) {
-                                    return audio->set_loops(value);
-                                });
-    if (!setLoops)
+    if (auto setLoops =
+            methods.register_method("setLoops",
+                                    [](std::shared_ptr<AudioInstance> const& audio,
+                                       int const& value) { return audio->set_loops(value); });
+        !setLoops)
         return std::unexpected(std::move(setLoops.error()));
-    auto currentTime =
-        methods.register_method("currentTime", [](std::shared_ptr<AudioInstance> const& audio) {
-            return audio->current_time();
-        });
-    if (!currentTime)
+    if (auto currentTime = methods.register_method("currentTime",
+                                                   [](std::shared_ptr<AudioInstance> const& audio) {
+                                                       return audio->current_time();
+                                                   });
+        !currentTime)
         return std::unexpected(std::move(currentTime.error()));
-    auto totalTime =
-        methods.register_method("totalTime", [](std::shared_ptr<AudioInstance> const& audio) {
-            return audio->total_time();
-        });
-    if (!totalTime)
+    if (auto totalTime = methods.register_method("totalTime",
+                                                 [](std::shared_ptr<AudioInstance> const& audio) {
+                                                     return audio->total_time();
+                                                 });
+        !totalTime)
         return std::unexpected(std::move(totalTime.error()));
-    auto seekTime =
-        methods.register_method("seekTime",
-                                [](std::shared_ptr<AudioInstance> const& audio,
-                                   double const& time) { return audio->seek_time(time); });
-    if (!seekTime)
+    if (auto seekTime =
+            methods.register_method("seekTime",
+                                    [](std::shared_ptr<AudioInstance> const& audio,
+                                       double const& time) { return audio->seek_time(time); });
+        !seekTime)
         return std::unexpected(std::move(seekTime.error()));
-    auto mixerGroup =
-        methods.register_method("mixerGroup",
-                                [](std::shared_ptr<AudioInstance> const& audio)
-                                    -> std::expected<String, StarException> {
-                                    return enum_name<MIXER_GROUP_NAMES>(audio->mixer_group())
-                                        .transform(
-                                            [](std::string_view name) { return String(name); });
-                                });
-    if (!mixerGroup)
+    if (auto mixerGroup =
+            methods.register_method("mixerGroup",
+                                    [](std::shared_ptr<AudioInstance> const& audio)
+                                        -> std::expected<String, StarException> {
+                                        return enum_name<MIXER_GROUP_NAMES>(audio->mixer_group())
+                                            .transform(
+                                                [](std::string_view name) { return String(name); });
+                                    });
+        !mixerGroup)
         return std::unexpected(std::move(mixerGroup.error()));
-    auto setMixerGroup =
-        methods.register_method("setMixerGroup",
-                                [](std::shared_ptr<AudioInstance> const& audio,
-                                   String const& group) -> std::expected<void, StarException> {
-                                    auto converted = enum_value<MIXER_GROUP_NAMES>(group);
-                                    if (!converted)
-                                        return std::unexpected(std::move(converted.error()));
-                                    audio->set_mixer_group(*converted);
-                                    return {};
-                                });
-    if (!setMixerGroup)
+    if (auto setMixerGroup =
+            methods.register_method("setMixerGroup",
+                                    [](std::shared_ptr<AudioInstance> const& audio,
+                                       String const& group) -> std::expected<void, StarException> {
+                                        auto converted = enum_value<MIXER_GROUP_NAMES>(group);
+                                        if (!converted)
+                                            return std::unexpected(std::move(converted.error()));
+                                        audio->set_mixer_group(*converted);
+                                        return {};
+                                    });
+        !setMixerGroup)
         return std::unexpected(std::move(setMixerGroup.error()));
-    auto setClockStart =
-        methods.register_method("setClockStart", [](std::shared_ptr<AudioInstance> const& audio,
-                                                    std::optional<std::int64_t> const& time) {
-            return audio->set_clock_start(time);
-        });
-    if (!setClockStart)
+    if (auto setClockStart = methods.register_method("setClockStart",
+                                                     [](std::shared_ptr<AudioInstance> const& audio,
+                                                        std::optional<std::int64_t> const& time) {
+                                                         return audio->set_clock_start(time);
+                                                     });
+        !setClockStart)
         return std::unexpected(std::move(setClockStart.error()));
-    auto setClockStop =
-        methods.register_method("setClockStop", [](std::shared_ptr<AudioInstance> const& audio,
-                                                   std::optional<std::int64_t> const& time,
-                                                   std::optional<std::int64_t> const& fadeOutTime) {
-            return audio->set_clock_stop(time, fadeOutTime.value_or(0));
-        });
-    if (!setClockStop)
+    if (auto setClockStop =
+            methods.register_method("setClockStop",
+                                    [](std::shared_ptr<AudioInstance> const& audio,
+                                       std::optional<std::int64_t> const& time,
+                                       std::optional<std::int64_t> const& fadeOutTime) {
+                                        return audio->set_clock_stop(time, fadeOutTime.value_or(0));
+                                    });
+        !setClockStop)
         return std::unexpected(std::move(setClockStop.error()));
-    auto stop = methods.register_method("stop", [](std::shared_ptr<AudioInstance> const& audio,
-                                                   std::optional<float> const& rampTime) {
-        return audio->stop(rampTime.value_or(0.0f));
-    });
-    if (!stop)
+    if (auto stop = methods.register_method("stop",
+                                            [](std::shared_ptr<AudioInstance> const& audio,
+                                               std::optional<float> const& rampTime) {
+                                                return audio->stop(rampTime.value_or(0.0f));
+                                            });
+        !stop)
         return std::unexpected(std::move(stop.error()));
-    auto finished =
-        methods.register_method("finished", [](std::shared_ptr<AudioInstance> const& audio) {
-            return audio->finished();
-        });
-    if (!finished)
+    if (auto finished = methods.register_method("finished",
+                                                [](std::shared_ptr<AudioInstance> const& audio) {
+                                                    return audio->finished();
+                                                });
+        !finished)
         return std::unexpected(std::move(finished.error()));
     return methods;
 }

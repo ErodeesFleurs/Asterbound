@@ -53,9 +53,8 @@ void NetElementEvent::set_ignore_occurrences_on_net_load(bool ignoreOccurrencesO
 std::expected<void, StarException> NetElementEvent::net_load(DataStream& ds,
                                                              NetCompatibilityRules rules) {
     {
-        auto result = NetElementUInt::net_load(ds, rules);
-        if (!result)
-            return std::unexpected(std::move(result.error()));
+        if (auto result = NetElementUInt::net_load(ds, rules); !result)
+            return result;
     }
     if (ignoreOccurrencesOnNetLoad_)
         ignore_occurrences();

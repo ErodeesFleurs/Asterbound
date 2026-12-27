@@ -773,8 +773,8 @@ Json::operator bool() const {
 
 std::expected<String, StarException> Json::repr(int pretty, bool sort) const {
     std::string result;
-    auto written = output_utf8_json(*this, JsonUtf8StringOutputIterator(result), pretty, sort);
-    if (!written)
+    if (auto written = output_utf8_json(*this, JsonUtf8StringOutputIterator(result), pretty, sort);
+        !written)
         return std::unexpected(std::move(written.error()));
     return String(std::move(result));
 }
@@ -811,8 +811,7 @@ std::expected<void, StarException> write_binary_json_payload(DataStream& ds, Jso
 
 std::expected<void, StarException> write_binary_json_child(DataStream& ds, Json const& value) {
     auto type = value.type();
-    auto header = write_binary_json_header(ds, type);
-    if (!header)
+    if (auto header = write_binary_json_header(ds, type); !header)
         return header;
     return write_binary_json_payload(ds, value, type);
 }
@@ -863,14 +862,13 @@ std::expected<void, StarException> write_binary_json_payload(DataStream& ds, Jso
                 auto converted = value.object_ref();
                 if (!converted)
                     return std::unexpected(std::move(converted.error()));
-                return ds.write_map_container(converted->get(),
-                                              [](DataStream& stream, String const& key,
-                                                 Json const& item) {
-                                                  auto written = stream.write<String>(key);
-                                                  if (!written)
-                                                      return written;
-                                                  return write_binary_json_child(stream, item);
-                                              });
+                return ds.write_map_container(converted->get(), [](DataStream& stream,
+                                                                   String const& key,
+                                                                   Json const& item) {
+                    if (auto written = stream.write<String>(key); !written)
+                        return written;
+                    return write_binary_json_child(stream, item);
+                });
             }
         default:
             return {};
@@ -887,11 +885,11 @@ std::expected<std::reference_wrapper<DataStream>, StarException> operator<<(Data
     // The header write can replace the caller's value. Retain the current shared
     // root only now, so later writes can borrow the entire immutable subtree.
     auto type = value.type();
-    auto payload =
-        (type == Json::Type::String || type == Json::Type::Array || type == Json::Type::Object)
-            ? write_binary_json_payload(ds, Json(value), type)
-            : write_binary_json_payload(ds, value, type);
-    if (!payload)
+    if (auto payload =
+            (type == Json::Type::String || type == Json::Type::Array || type == Json::Type::Object)
+                ? write_binary_json_payload(ds, Json(value), type)
+                : write_binary_json_payload(ds, value, type);
+        !payload)
         return std::unexpected(std::move(payload.error()));
     return std::ref(ds);
 }
@@ -991,32 +989,28 @@ std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(Data
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator<<(DataStream& ds, JsonArray const& value) {
-    auto result = ds.write_container(value);
-    if (!result)
+    if (auto result = ds.write_container(value); !result)
         return std::unexpected(std::move(result.error()));
     return std::ref(ds);
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds,
                                                                             JsonArray& value) {
-    auto result = ds.read_container(value);
-    if (!result)
+    if (auto result = ds.read_container(value); !result)
         return std::unexpected(std::move(result.error()));
     return std::ref(ds);
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator<<(DataStream& ds, JsonObject const& value) {
-    auto result = ds.write_map_container(value);
-    if (!result)
+    if (auto result = ds.write_map_container(value); !result)
         return std::unexpected(std::move(result.error()));
     return std::ref(ds);
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(DataStream& ds,
                                                                             JsonObject& value) {
-    auto result = ds.read_map_container(value);
-    if (!result)
+    if (auto result = ds.read_map_container(value); !result)
         return std::unexpected(std::move(result.error()));
     return std::ref(ds);
 }

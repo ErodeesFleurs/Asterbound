@@ -112,9 +112,9 @@ PlayerConfig::create(Root& root, Json const& json, std::shared_ptr<AssetOrigin c
     if (!blueprintConfig)
         return std::unexpected(std::move(blueprintConfig.error()));
     if (*blueprintConfig) {
-        auto blueprints =
-            read_default_descriptors((*blueprintConfig)->get(), "tier1", config->defaultBlueprints);
-        if (!blueprints)
+        if (auto blueprints = read_default_descriptors((*blueprintConfig)->get(), "tier1",
+                                                       config->defaultBlueprints);
+            !blueprints)
             return std::unexpected(std::move(blueprints.error()));
     }
     auto bounds = json.get<RectF>("metaBoundBox");
@@ -153,10 +153,7 @@ PlayerConfig::create(Root& root, Json const& json, std::shared_ptr<AssetOrigin c
     for (auto const& field :
          {std::pair{std::string_view{"footstepSensor"}, std::ref(config->footstepSensor)},
           std::pair{std::string_view{"underwaterSensor"}, std::ref(config->underwaterSensor)}}) {
-        auto value = json.get(field.first);
-        if (!value)
-            return std::unexpected(std::move(value.error()));
-        auto vector = value->as<Vec2F>();
+        auto vector = json.get(field.first).and_then(&Json::as<Vec2F>);
         if (!vector)
             return std::unexpected(std::move(vector.error()));
         field.second.get() = *vector;

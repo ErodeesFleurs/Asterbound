@@ -246,31 +246,31 @@ WorldLayout::BlockNoise::BlockNoise() = default;
 std::expected<WorldLayout::BlockNoise, StarException>
 WorldLayout::BlockNoise::create(Json const& store) {
     BlockNoise result;
-    auto resulthorizontalNoiseResult1 = store.get("horizontalNoise");
-    if (!resulthorizontalNoiseResult1)
-        return std::unexpected(std::move(resulthorizontalNoiseResult1.error()));
-    auto resulthorizontalNoisePerlin = PerlinF::create((*resulthorizontalNoiseResult1));
+    auto horizontalNoiseResult = store.get("horizontalNoise");
+    if (!horizontalNoiseResult)
+        return std::unexpected(std::move(horizontalNoiseResult.error()));
+    auto resulthorizontalNoisePerlin = PerlinF::create((*horizontalNoiseResult));
     if (!resulthorizontalNoisePerlin)
         return std::unexpected(std::move(resulthorizontalNoisePerlin.error()));
     result.horizontalNoise = std::move(*resulthorizontalNoisePerlin);
-    auto resultverticalNoiseResult1 = store.get("verticalNoise");
-    if (!resultverticalNoiseResult1)
-        return std::unexpected(std::move(resultverticalNoiseResult1.error()));
-    auto resultverticalNoisePerlin = PerlinF::create((*resultverticalNoiseResult1));
+    auto verticalNoiseResult = store.get("verticalNoise");
+    if (!verticalNoiseResult)
+        return std::unexpected(std::move(verticalNoiseResult.error()));
+    auto resultverticalNoisePerlin = PerlinF::create((*verticalNoiseResult));
     if (!resultverticalNoisePerlin)
         return std::unexpected(std::move(resultverticalNoisePerlin.error()));
     result.verticalNoise = std::move(*resultverticalNoisePerlin);
-    auto resultxNoiseResult1 = store.get("xNoise");
-    if (!resultxNoiseResult1)
-        return std::unexpected(std::move(resultxNoiseResult1.error()));
-    auto resultxNoisePerlin = PerlinF::create((*resultxNoiseResult1));
+    auto xNoiseResult = store.get("xNoise");
+    if (!xNoiseResult)
+        return std::unexpected(std::move(xNoiseResult.error()));
+    auto resultxNoisePerlin = PerlinF::create((*xNoiseResult));
     if (!resultxNoisePerlin)
         return std::unexpected(std::move(resultxNoisePerlin.error()));
     result.xNoise = std::move(*resultxNoisePerlin);
-    auto resultyNoiseResult1 = store.get("yNoise");
-    if (!resultyNoiseResult1)
-        return std::unexpected(std::move(resultyNoiseResult1.error()));
-    auto resultyNoisePerlin = PerlinF::create((*resultyNoiseResult1));
+    auto yNoiseResult = store.get("yNoise");
+    if (!yNoiseResult)
+        return std::unexpected(std::move(yNoiseResult.error()));
+    auto resultyNoisePerlin = PerlinF::create((*yNoiseResult));
     if (!resultyNoisePerlin)
         return std::unexpected(std::move(resultyNoisePerlin.error()));
     result.yNoise = std::move(*resultyNoisePerlin);
@@ -280,16 +280,16 @@ WorldLayout::BlockNoise::create(Json const& store) {
 std::expected<Json, StarException> WorldLayout::BlockNoise::to_json() const {
     auto horizontal = horizontalNoise.to_json();
     if (!horizontal)
-        return std::unexpected(std::move(horizontal.error()));
+        return horizontal;
     auto vertical = verticalNoise.to_json();
     if (!vertical)
-        return std::unexpected(std::move(vertical.error()));
+        return vertical;
     auto x = xNoise.to_json();
     if (!x)
-        return std::unexpected(std::move(x.error()));
+        return x;
     auto y = yNoise.to_json();
     if (!y)
-        return std::unexpected(std::move(y.error()));
+        return y;
     return JsonObject{{"horizontalNoise", std::move(*horizontal)},
                       {"verticalNoise", std::move(*vertical)},
                       {"xNoise", std::move(*x)},
@@ -412,8 +412,7 @@ std::expected<WorldLayout, StarException> WorldLayout::build_terrestrial_layout(
         layout.blendNoise_ = std::move((*blendNoise));
     }
 
-    auto finalized = layout.finalize_(terrestrialParameters.skyColoring.mainColor);
-    if (!finalized)
+    if (auto finalized = layout.finalize_(terrestrialParameters.skyColoring.mainColor); !finalized)
         return std::unexpected(std::move(finalized.error()));
 
     return layout;
@@ -507,8 +506,7 @@ WorldLayout::build_asteroids_layout(Root& root, AsteroidsWorldParameters const& 
                                                      asteroidParameters.worldSize[0],
                                                      asteroidParameters.asteroidTopLevel));
 
-    auto finalized = layout.finalize_(Color::PALETTE_BLACK);
-    if (!finalized)
+    if (auto finalized = layout.finalize_(Color::PALETTE_BLACK); !finalized)
         return std::unexpected(std::move(finalized.error()));
 
     return layout;
@@ -700,31 +698,31 @@ std::expected<std::shared_ptr<WorldLayout>, StarException> WorldLayout::create(R
 }
 
 std::expected<Json, StarException> WorldLayout::to_json() const {
-    auto autoterrainDatabaseResult1 = this->get_root_().content().get<TerrainDatabase>();
-    if (!autoterrainDatabaseResult1)
-        return std::unexpected(std::move(autoterrainDatabaseResult1.error()));
-    auto terrainDatabase = std::move((*autoterrainDatabaseResult1));
+    auto database = this->get_root_().content().get<TerrainDatabase>();
+    if (!database)
+        return std::unexpected(std::move(database.error()));
+    auto terrainDatabase = std::move((*database));
 
     JsonArray biomes;
     biomes.reserve(biomes_.size());
     for (auto const& biome : biomes_) {
         auto stored = biome->to_json();
         if (!stored)
-            return std::unexpected(std::move(stored.error()));
+            return stored;
         biomes.push_back(std::move(*stored));
     }
     Json blockNoise;
     if (blockNoise_) {
         auto stored = blockNoise_->to_json();
         if (!stored)
-            return std::unexpected(std::move(stored.error()));
+            return stored;
         blockNoise = std::move(*stored);
     }
     Json blendNoise;
     if (blendNoise_) {
         auto stored = blendNoise_->to_json();
         if (!stored)
-            return std::unexpected(std::move(stored.error()));
+            return stored;
         blendNoise = std::move(*stored);
     }
     return JsonObject{{"worldSize", json_from_vec2u(worldSize_)},
@@ -1071,9 +1069,9 @@ WorldLayout::expand_region_edit_(Vec2I const& position, int width) const {
     width = std::min(width, worldWidth);
     auto const& layer = layers_[*layerIndex];
     if (layer.cells.size() == 1) {
-        auto logged =
-            get_root_().logger().info("Cannot expand region as it already fills the layer");
-        if (!logged)
+        if (auto logged =
+                get_root_().logger().info("Cannot expand region as it already fills the layer");
+            !logged)
             return std::unexpected(std::move(logged.error()));
         return std::nullopt;
     }
@@ -1089,11 +1087,12 @@ WorldLayout::expand_region_edit_(Vec2I const& position, int width) const {
 
     int previousWidth = right - left;
     if (width <= previousWidth) {
-        auto logged = get_root_()
-                          .logger()
-                          .info("New cell width ({}) must be greater than current cell width {}!",
-                                width, previousWidth);
-        if (!logged)
+        if (auto logged =
+                get_root_()
+                    .logger()
+                    .info("New cell width ({}) must be greater than current cell width {}!", width,
+                          previousWidth);
+            !logged)
             return std::unexpected(std::move(logged.error()));
         return std::nullopt;
     }
@@ -1376,9 +1375,8 @@ WorldLayout::add_layer_(std::uint64_t seed, TerrestrialWorldParameters const& pa
         if (!builtSubRegion)
             return std::unexpected(std::move(builtSubRegion.error()));
         if (!settings.useSecondaryEnvironmentBiomeIndex) {
-            auto useSecondary =
-                settings.assets.json("/terrestrial_worlds.config:useSecondaryEnvironmentBiomeIndex")
-                    .and_then(&Json::as<bool>);
+            auto useSecondary = settings.assets.json_as<bool>(
+                "/terrestrial_worlds.config:useSecondaryEnvironmentBiomeIndex");
             if (!useSecondary)
                 return std::unexpected(std::move(useSecondary.error()));
             settings.useSecondaryEnvironmentBiomeIndex = *useSecondary;
@@ -1425,13 +1423,13 @@ WorldLayout::add_layer_(std::uint64_t seed, TerrestrialWorldParameters const& pa
     if (auto added = addRegion(primaryRegionParams,
                                makeRegionParams(terrestrialLayer.primarySubRegion), Vec2F(1, 1));
         !added)
-        return std::unexpected(std::move(added.error()));
+        return added;
     for (std::size_t i = 0; i < terrestrialLayer.secondaryRegions.size(); ++i) {
-        auto added = addRegion(makeRegionParams(terrestrialLayer.secondaryRegions[i]),
-                               makeRegionParams(terrestrialLayer.secondarySubRegions[i]),
-                               terrestrialLayer.secondaryRegionSizeRange);
-        if (!added)
-            return std::unexpected(std::move(added.error()));
+        if (auto added = addRegion(makeRegionParams(terrestrialLayer.secondaryRegions[i]),
+                                   makeRegionParams(terrestrialLayer.secondarySubRegions[i]),
+                                   terrestrialLayer.secondaryRegionSizeRange);
+            !added)
+            return added;
     }
 
     // construct boundaries based on normalized sizes
@@ -1469,8 +1467,8 @@ WorldLayout::add_layer_(std::uint64_t seed, TerrestrialWorldParameters const& pa
         return std::unexpected(std::move(lastCell.error()));
     layer.cells.push_front(lastCell->get());
     if (!settings.playerStartSearchYRange) {
-        auto range = settings.assets.json("/world_template.config:playerStartSearchYRange")
-                         .and_then(&Json::as<std::int64_t>);
+        auto range =
+            settings.assets.json_as<std::int64_t>("/world_template.config:playerStartSearchYRange");
         if (!range)
             return std::unexpected(std::move(range.error()));
         settings.playerStartSearchYRange = static_cast<int>(*range);
@@ -1500,9 +1498,8 @@ std::expected<void, StarException> WorldLayout::finalize_(Color mainSkyColor) {
     // Post-process all parallaxes
     for (auto const& biome : biomes_) {
         if (biome->parallax) {
-            auto faded = biome->parallax->fade_to_sky_color(mainSkyColor);
-            if (!faded)
-                return std::unexpected(std::move(faded.error()));
+            if (auto faded = biome->parallax->fade_to_sky_color(mainSkyColor); !faded)
+                return faded;
         }
     }
     return {};

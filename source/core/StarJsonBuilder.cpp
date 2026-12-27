@@ -109,8 +109,7 @@ std::expected<void, StarException> JsonBuilderStream::put_string(std::span<char3
     return {};
 }
 std::expected<void, StarException> JsonBuilderStream::put_string_utf8(std::string_view s) {
-    auto valid = utf8_length(s);
-    if (!valid)
+    if (auto valid = utf8_length(s); !valid)
         return std::unexpected(std::move(valid.error()));
     push_string_(String(s));
     return {};
@@ -278,20 +277,17 @@ std::expected<void, StarException> stream_borrowed(Json const& val, JsonStream& 
                 auto elements = val.array_ref();
                 if (!elements)
                     return std::unexpected(std::move(elements.error()));
-                auto begun = stream.begin_array();
-                if (!begun)
-                    return std::unexpected(std::move(begun.error()));
+                if (auto begun = stream.begin_array(); !begun)
+                    return begun;
                 bool first = true;
                 for (auto const& element : elements->get()) {
                     if (!first) {
-                        auto comma = stream.put_comma();
-                        if (!comma)
-                            return std::unexpected(std::move(comma.error()));
+                        if (auto comma = stream.put_comma(); !comma)
+                            return comma;
                     }
                     first = false;
-                    auto written = stream_child(element, stream, sort);
-                    if (!written)
-                        return std::unexpected(std::move(written.error()));
+                    if (auto written = stream_child(element, stream, sort); !written)
+                        return written;
                 }
                 return stream.end_array();
             }
@@ -309,22 +305,18 @@ std::expected<void, StarException> stream_borrowed(Json const& val, JsonStream& 
 template <auto writeChild>
 std::expected<void, StarException> stream_members(JsonObject const& object, JsonStream& stream,
                                                   bool sort) {
-    auto begun = stream.begin_object();
-    if (!begun)
-        return std::unexpected(std::move(begun.error()));
+    if (auto begun = stream.begin_object(); !begun)
+        return begun;
     auto entry = [&](JsonObject::value_type const& pair,
                      bool first) -> std::expected<void, StarException> {
         if (!first) {
-            auto comma = stream.put_comma();
-            if (!comma)
-                return std::unexpected(std::move(comma.error()));
+            if (auto comma = stream.put_comma(); !comma)
+                return comma;
         }
-        auto written = stream.object_key_utf8(pair.first.utf8());
-        if (!written)
-            return std::unexpected(std::move(written.error()));
-        written = stream.put_colon();
-        if (!written)
-            return std::unexpected(std::move(written.error()));
+        if (auto written = stream.object_key_utf8(pair.first.utf8()); !written)
+            return written;
+        if (auto written = stream.put_colon(); !written)
+            return written;
         return writeChild(pair.second, stream, sort);
     };
     bool first = true;
@@ -337,16 +329,14 @@ std::expected<void, StarException> stream_members(JsonObject const& object, Json
             return left->first < right->first;
         });
         for (auto iterator : iterators) {
-            auto written = entry(*iterator, first);
-            if (!written)
-                return std::unexpected(std::move(written.error()));
+            if (auto written = entry(*iterator, first); !written)
+                return written;
             first = false;
         }
     } else {
         for (auto const& pair : object) {
-            auto written = entry(pair, first);
-            if (!written)
-                return std::unexpected(std::move(written.error()));
+            if (auto written = entry(pair, first); !written)
+                return written;
             first = false;
         }
     }

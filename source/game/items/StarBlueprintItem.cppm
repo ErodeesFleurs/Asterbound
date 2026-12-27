@@ -145,11 +145,9 @@ namespace Star {
 std::expected<std::shared_ptr<BlueprintItem>, StarException>
 BlueprintItem::create(Root& root, Json const& config, String const& directory, Json const& data) {
     auto item = std::shared_ptr<BlueprintItem>(new BlueprintItem(root));
-    auto initialized = item->initialize(config, directory, data);
-    if (!initialized)
+    if (auto initialized = item->initialize(config, directory, data); !initialized)
         return std::unexpected(std::move(initialized.error()));
-    auto swingable = item->initialize_swingable(config);
-    if (!swingable)
+    if (auto swingable = item->initialize_swingable(config); !swingable)
         return std::unexpected(std::move(swingable.error()));
     item->set_windup_time(0.2f);
     item->set_cooldown_time(0.1f);
@@ -174,16 +172,14 @@ BlueprintItem::create(Root& root, Json const& config, String const& directory, J
     if (!underlay)
         return std::unexpected(std::move(underlay.error()));
     item->recipeIconUnderlay_ = std::move(*underlay);
-    auto image = (*assets)->json("/blueprint.config:inHandImage").and_then(&Json::as<String>);
+    auto image = (*assets)->json_as<String>("/blueprint.config:inHandImage");
     if (!image)
         return std::unexpected(std::move(image.error()));
     auto drawable = Drawable::make_image(**metadata, *image, 1.0f / TILE_PIXELS, true, Vec2F());
     if (!drawable)
         return std::unexpected(std::move(drawable.error()));
     item->inHandDrawable_ = {std::move(*drawable)};
-    auto factor = (*assets)
-                      ->json("/items/defaultParameters.config:blueprintPriceFactor")
-                      .and_then(&Json::as<float>);
+    auto factor = (*assets)->json_as<float>("/items/defaultParameters.config:blueprintPriceFactor");
     if (!factor)
         return std::unexpected(std::move(factor.error()));
     item->set_price(int(item->price() * *factor));

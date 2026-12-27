@@ -12,8 +12,7 @@ namespace Star {
 std::expected<std::reference_wrapper<DataStream>, StarException>
 operator>>(DataStream& ds, MessageContext& context) {
     MessageContext decoded;
-    auto result = ds >> decoded.mode >> decoded.channelName;
-    if (!result)
+    if (auto result = ds >> decoded.mode >> decoded.channelName; !result)
         return result;
     context = std::move(decoded);
     return std::ref(ds);

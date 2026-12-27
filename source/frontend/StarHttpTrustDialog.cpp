@@ -22,8 +22,7 @@ HttpTrustDialog::HttpTrustDialog(ConstructionKey, GuiContext& guiContext) : Pane
 std::expected<std::shared_ptr<HttpTrustDialog>, StarException>
 HttpTrustDialog::create(GuiContext& guiContext) {
     auto pane = std::make_shared<HttpTrustDialog>(ConstructionKey{}, guiContext);
-    auto initialized = pane->initialize_pane();
-    if (!initialized)
+    if (auto initialized = pane->initialize_pane(); !initialized)
         return std::unexpected(std::move(initialized.error()));
     return pane;
 }
@@ -47,9 +46,8 @@ std::expected<void, StarException> HttpTrustDialog::display_request(String const
     auto layout = config->get("paneLayout");
     if (!layout)
         return std::unexpected(std::move(layout.error()));
-    auto constructed = reader.construct(*layout, *this);
-    if (!constructed)
-        return std::unexpected(std::move(constructed.error()));
+    if (auto constructed = reader.construct(*layout, *this); !constructed)
+        return constructed;
     auto label = require_child<LabelWidget>("domain");
     if (!label)
         return std::unexpected(std::move(label.error()));
@@ -57,9 +55,8 @@ std::expected<void, StarException> HttpTrustDialog::display_request(String const
     if (!checkbox)
         return std::unexpected(std::move(checkbox.error()));
     (*checkbox)->set_checked(false);
-    auto text = (*label)->set_text(Star::format("^green;{}^reset;", domain));
-    if (!text)
-        return std::unexpected(std::move(text.error()));
+    if (auto text = (*label)->set_text(Star::format("^green;{}^reset;", domain)); !text)
+        return text;
     auto shown = show();
     if (shown)
         reply_ = std::move(reply);

@@ -89,7 +89,7 @@ std::expected<Json, StarException> VehicleDatabase::disk_store(Vehicle const& ve
         return std::unexpected(std::move(name.error()));
     auto state = vehicle.disk_store();
     if (!state)
-        return std::unexpected(std::move(state.error()));
+        return state;
     return JsonObject{{"name", name->get()},
                       {"dynamicConfig", vehicle.dynamic_config()},
                       {"state", std::move(*state)}};
@@ -112,7 +112,7 @@ VehicleDatabase::load_disk_candidate_(Json const& store) const {
         return std::unexpected(std::move(config.error()));
     auto candidate = create(name->get(), config->get());
     if (!candidate)
-        return std::unexpected(std::move(candidate.error()));
+        return candidate;
     auto state = json_detail::require_field(store, "state");
     if (!state)
         return std::unexpected(std::move(state.error()));
