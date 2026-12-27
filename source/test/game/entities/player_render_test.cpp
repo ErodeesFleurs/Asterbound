@@ -966,6 +966,9 @@ const GameTestRegistration STATUS_EFFECT_DRAWABLE_LAYERS(
             R"({"name":"wrap-probe","animationConfig":"wrap.animation","includeBack":true})"));
         ASSERT_TRUE(asset("old.statuseffect",
                           R"({"name":"old-probe","animationConfig":"wrap.animation"})"));
+        ASSERT_TRUE(asset("broken.statuseffect",
+                          R"({"name":"broken-probe","animationConfig":"broken.animation"})"));
+        ASSERT_TRUE(asset("broken.animation", R"({"animatedParts":{"stateTypes":false}})"));
         auto root = headless_player_root(fixture, *directory);
         ASSERT_TRUE(root) << root.error().what();
         PlayerWorldContext setup;
@@ -1014,6 +1017,9 @@ const GameTestRegistration STATUS_EFFECT_DRAWABLE_LAYERS(
         ASSERT_TRUE(setup.world->add_entity(*npc, 71));
         ASSERT_TRUE(setup.world->add_entity(*monster, 72));
         auto wrap = [&](auto& actor) {
+            auto added = actor.status_controller().add_ephemeral_effect({"broken-probe", 60});
+            ASSERT_TRUE(added) << added.error().what();
+            EXPECT_TRUE(actor.status_controller().unique_status_effect_active("broken-probe"));
             ASSERT_TRUE(actor.status_controller().add_ephemeral_effect({"wrap-probe", 60}));
             check(actor, "BBRF");
         };
@@ -1021,9 +1027,10 @@ const GameTestRegistration STATUS_EFFECT_DRAWABLE_LAYERS(
         wrap(**monster);
         wrap(player);
 
-        constexpr std::array RULES{NetCompatibilityRules(LEGACY_VERSION),
-                                   NetCompatibilityRules(18u), NetCompatibilityRules(19u),
-                                   NetCompatibilityRules(21u)};
+        constexpr std::array RULES{
+            NetCompatibilityRules(LEGACY_VERSION), NetCompatibilityRules(18u),
+            NetCompatibilityRules(19u), NetCompatibilityRules(21u),
+            NetCompatibilityRules(OPEN_PROTOCOL_VERSION).with_status_effect_names(true)};
         std::array<std::shared_ptr<Player>, RULES.size()> remotes;
         std::array<std::uint64_t, RULES.size()> versions{};
         auto cleanup = make_scope_exit([&] {
@@ -1046,6 +1053,8 @@ const GameTestRegistration STATUS_EFFECT_DRAWABLE_LAYERS(
                 ASSERT_TRUE(packet) << packet.error().what();
                 versions[i] = packet->second;
                 ASSERT_TRUE(remotes[i]->read_net_state(packet->first, 0.f, RULES[i]));
+                EXPECT_EQ(remotes[i]->status_controller().unique_status_effect_active("broken-probe"),
+                          RULES[i].supports_status_effect_names());
                 auto expected = RULES[i].version() < 19 ? "RBBF" : "BBRF";
                 check(*remotes[i], std::string(expected) + (withLegacyEffect ? "BBF" : ""));
             }
@@ -1054,6 +1063,98 @@ const GameTestRegistration STATUS_EFFECT_DRAWABLE_LAYERS(
         ASSERT_TRUE(player.status_controller().add_ephemeral_effect({"old-probe", 60}));
         check(player, "BBRFBBF");
         replicate(true);
+    });
+
+const GameTestRegistration PLAYER_COMPONENT_FAILURES(
+    "ActorRegistration", "PlayerRetiresOnlyFaultedSessionsAndFinishesTeleport",
+    [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        auto asset = [&](String const& name, String const& data) {
+            return File::write_file(data, File::relative_to(overlay, name));
+        };
+        ASSERT_TRUE(asset("player.config.patch", R"([
+          {"op":"replace","path":"/genericScriptContexts","value":{
+            "brokenInit":"/init.lua","brokenTurn":"/turn.lua","brokenPost":"/post.lua",
+            "brokenMessage":"/message.lua","brokenRefresh":"/refresh.lua",
+            "brokenExit":"/exit.lua","healthy":"/healthy.lua"}}
+        ])"));
+        ASSERT_TRUE(asset("init.lua", R"(
+            function init() storage.started = true; error("init probe") end
+        )"));
+        ASSERT_TRUE(asset("turn.lua", R"(
+            function init() script.setUpdateDelta(1) end
+            function update()
+              storage.ticks = (storage.ticks or 0) + 1
+              mcontroller.setAutoClearControls(false)
+              mcontroller.controlAcceleration({80,0})
+              error("turn probe")
+            end
+        )"));
+        ASSERT_TRUE(asset("post.lua", R"(
+            function postUpdate() storage.post = true; error("post probe") end
+        )"));
+        ASSERT_TRUE(asset("message.lua", R"(
+            function init()
+              message.setHandler("failProbe", function()
+                storage.seen = true
+                error("message probe")
+              end)
+            end
+        )"));
+        ASSERT_TRUE(asset("refresh.lua", R"(
+            function refreshHumanoidParameters()
+              storage.refresh = true
+              error("refresh probe")
+            end
+        )"));
+        ASSERT_TRUE(asset("exit.lua", R"(
+            function uninit() storage.exited = true; error("exit probe") end
+        )"));
+        ASSERT_TRUE(asset("healthy.lua", R"(
+            function init()
+              message.setHandler("healthyProbe", function() return "alive" end)
+            end
+            function postUpdate()
+              player.setProperty("posts", player.getProperty("posts", 0) + 1)
+            end
+        )"));
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
+        ASSERT_TRUE(root) << root.error().what();
+        PlayerWorldContext setup;
+        auto entered = setup.init(**root, Vec2F{1024, 1024});
+        ASSERT_TRUE(entered) << entered.error().what();
+        auto& player = *setup.player;
+        auto connection = setup.world->connection();
+        auto failed = player.receive_message(connection, "failProbe", {});
+        ASSERT_TRUE(failed) << failed.error().what();
+        EXPECT_FALSE(*failed);
+        ASSERT_TRUE(player.refresh_humanoid_parameters());
+        for (int n = 1; n <= 3; ++n) {
+            auto updated = setup.world->update(0.125f);
+            ASSERT_TRUE(updated) << updated.error().what();
+            EXPECT_EQ(player.get_generic_property("posts"), Json(n));
+            EXPECT_FLOAT_EQ(player.movement_controller().x_velocity(), 0.f);
+        }
+        auto response = player.receive_message(connection, "healthyProbe", {});
+        ASSERT_TRUE(response && *response);
+        ASSERT_TRUE(player.teleport_out("absent-probe"));
+        ASSERT_TRUE(player.teleport_in());
+        for (int tick = 0; tick < 60 && player.is_teleporting(); ++tick)
+            ASSERT_TRUE(setup.world->update(0.125f));
+        EXPECT_FALSE(player.is_teleporting());
+        ASSERT_TRUE(setup.world->remove_entity(player.entity_id(), false));
+        setup.initialized = false;
+        auto saved = player.disk_store();
+        ASSERT_TRUE(saved) << saved.error().what();
+        EXPECT_EQ(saved->query("genericScriptStorage.brokenInit.started"), Json(true));
+        EXPECT_EQ(saved->query("genericScriptStorage.brokenTurn.ticks"), Json(1));
+        EXPECT_EQ(saved->query("genericScriptStorage.brokenPost.post"), Json(true));
+        EXPECT_EQ(saved->query("genericScriptStorage.brokenMessage.seen"), Json(true));
+        EXPECT_EQ(saved->query("genericScriptStorage.brokenRefresh.refresh"), Json(true));
+        EXPECT_EQ(saved->query("genericScriptStorage.brokenExit.exited"), Json(true));
     });
 
 const GameTestRegistration REGISTERED_PLAYER_MOTION(

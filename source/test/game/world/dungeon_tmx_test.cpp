@@ -850,6 +850,14 @@ const GameTestRegistration WRITER_RESET(
         writer.set_mark_dungeon_id(IMPLICIT_ID);
         writer.mark_position(implicitPosition);
         writer.set_dungeon_id(explicitPosition, EXPLICIT_ID);
+        // These optional brushes must not abort the flush before the vehicle,
+        // wire groups and dungeon marks are committed.
+        writer.place_object(implicitPosition, "missing-dungeon-writer-object",
+                            Star::Direction::Left, JsonObject{});
+        writer.place_vehicle(Vec2F(implicitPosition), "missing-dungeon-writer-vehicle",
+                             JsonObject{});
+        writer.spawn_stagehand(Vec2F(implicitPosition),
+                               JsonObject{{"type", "missing-dungeon-stagehand"}});
         writer.place_vehicle(vehiclePosition, "dungeon-writer-probe",
                              JsonObject{{"writerProbe", payload}});
         writer.request_wire(implicitPosition, "shared", true);
@@ -910,12 +918,13 @@ const GameTestRegistration WRITER_RESET(
             return;
         writer.set_foreground_material(nextPosition, *dirt, 0, 0);
         writer.set_dungeon_id(nextPosition, EXPLICIT_ID);
-        writer.place_vehicle(vehiclePosition, "missing-dungeon-writer-vehicle", JsonObject{});
+        writer.place_vehicle(vehiclePosition, "missing-dungeon-writer-vehicle",
+                             JsonObject{{"uniqueId", "mission-shuttle"}});
         writer.finish_part();
         auto failed = writer.flush();
         fixture.check(!failed && std::string_view(failed.error().what())
                                      .contains("missing-dungeon-writer-vehicle"),
-                      "report the real vehicle placement failure");
+                      "report a missing vehicle with an explicit identity");
         writer.reset();
         auto written = (*world)->get_server_tile(nextPosition);
         fixture.check(written && written->get().foreground == *dirt &&

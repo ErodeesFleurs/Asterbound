@@ -80,7 +80,7 @@ SpeciesDatabase::species(String const& kind) const {
         return std::unexpected(std::move(key.error()));
     auto found = species_.find(*key);
     if (found == species_.end())
-        return std::unexpected(StarException::format("Unknown species kind '{}'.", kind));
+        return std::unexpected(MapException::format("Unknown species kind '{}'.", kind));
     return found->second;
 }
 

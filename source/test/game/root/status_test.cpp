@@ -1002,10 +1002,27 @@ const GameTestRegistration STATUS_LIFECYCLE(
         if (!fixture.check(bool(controller.clear_persistent_effects("immunity")),
                            "release immunity"))
             return;
-        if (!fixture.check(!sampleNames({"sample-retry"}) &&
-                               !controller.unique_status_effect_active("sample-retry"),
-                           "malformed animator prevents category publication"))
-            return;
+        // Missing visuals are optional, but a failed diagnostic still aborts
+        // publication and must leave the same environment sample retryable.
+        class RejectWarning final : public LogSink {
+        public:
+            std::expected<void, StarException> log(std::string_view message,
+                                                   LogLevel level) override {
+                if (level == LogLevel::Warn && message.contains("Skipping status animation"))
+                    return std::unexpected(StarException("status warning unavailable"));
+                return {};
+            }
+        };
+        auto failed = [&] {
+            auto sink = std::make_shared<RejectWarning>();
+            sink->set_level(LogLevel::Warn);
+            (*root)->logger().add_sink(sink);
+            auto remove = make_scope_exit([&] { (*root)->logger().remove_sink(sink); });
+            return sampleNames({"sample-retry"});
+        }();
+        ASSERT_FALSE(failed);
+        EXPECT_TRUE(failed.error().what().contains("status warning unavailable"));
+        EXPECT_FALSE(controller.unique_status_effect_active("sample-retry"));
         if (!fixture.check(File::write_file(String("{}"),
                                             File::relative_to(overlay, "sample-retry.animation")) &&
                                (*root)->hot_reload(),

@@ -2301,10 +2301,8 @@ std::expected<void, StarException> NetworkedAnimator::collect_drawables_(
             if (source && !source->get().is_null()) {
                 auto resolved = image_layers_(name, source->get(), flipped);
                 if (!resolved)
-                    return std::unexpected(
-                        std::move(resolved.error())
-                            .with_related(NetworkedAnimatorException::format("Part '{}'", name),
-                                          "Reading imageParts"));
+                    return std::unexpected(resolved.error().with_context(
+                        Star::format("Reading imageParts: Part '{}'", name)));
                 layers = *resolved;
                 drawableCount += layers.size();
             }
@@ -2554,11 +2552,8 @@ std::expected<void, StarException> NetworkedAnimator::collect_drawables_(
         // including the scripted attachments drawn last.
         for (auto& layer : entry.layers) {
             if (auto drawn = drawImage(layer.image, std::ref(layer)); !drawn)
-                return std::unexpected(
-                    std::move(drawn.error())
-                        .with_related(NetworkedAnimatorException::format("Part '{}', layer '{}'",
-                                                                         name, layer.name.get()),
-                                      "Drawing imageParts"));
+                return std::unexpected(drawn.error().with_context(
+                    Star::format("Drawing imageParts: Part '{}', layer '{}'", name, layer.name.get())));
         }
         for (auto const& attached : entry.attachments)
             emit(attached, transform, entry.z);

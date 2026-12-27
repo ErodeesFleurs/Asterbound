@@ -4,6 +4,9 @@ import star.effect_emitter;
 import star.effect_source_database;
 import star.entity_rendering;
 import star.format;
+import star.fault_isolation;
+import star.logging;
+import star.map;
 import star.game_types;
 import star.json;
 import star.json_extra;
@@ -19,7 +22,9 @@ namespace Star {
 struct EffectEmitter::RunningSource {
     using Key = std::pair<String, EffectSourceDatabase::CanonicalKind>;
     Key key;
+    // A rejected definition occupies its key until the request goes away.
     std::unique_ptr<EffectSource> source;
+    bool waitingForPosition = false;
 };
 
 // Keep this on the stack on the normal path. Only a failed batch needs to
@@ -148,6 +153,8 @@ std::expected<void, StarException> EffectEmitter::tick(float dt, EntityMode mode
         reconcile_ = true;
     bool expired = false;
     for (auto const& running : sources_) {
+        if (!running.source)
+            continue;
         if (running.source->expired())
             expired = true;
         else
@@ -156,7 +163,7 @@ std::expected<void, StarException> EffectEmitter::tick(float dt, EntityMode mode
     if (expired) {
         sources_.erase(std::remove_if(sources_.begin(), sources_.end(),
                                       [](RunningSource const& running) {
-                                          return running.source->expired();
+                                          return running.source && running.source->expired();
                                       }),
                        sources_.end());
         reconcile_ = true;
@@ -187,13 +194,19 @@ std::expected<void, StarException> EffectEmitter::reconcile_sources_() {
         if (inserted)
             ordered.push_back({entry, name});
     }
-    for (auto const& running : sources_) {
+    std::erase_if(sources_, [&](RunningSource const& running) {
         auto wanted = requested.find(running.key);
-        if (wanted == requested.end())
-            running.source->stop();
-        else
+        if (wanted != requested.end()) {
             wanted->second = true;
-    }
+        } else {
+            // An unpositioned source has never submitted a batch and cannot
+            // drain a stop stage. Other sources must finish pending delivery.
+            if (!running.source || running.waitingForPosition)
+                return true;
+            running.source->stop();
+        }
+        return false;
+    });
     std::shared_ptr<EffectSourceDatabase const> database;
     // Visit raw keys in wire order, but match only (exact position, canonical kind).
     for (auto const& request : ordered) {
@@ -207,10 +220,17 @@ std::expected<void, StarException> EffectEmitter::reconcile_sources_() {
             database = std::move(*loaded);
         }
         auto source = database->create_source_(key.second, request.spelling, key.first);
-        if (!source)
-            return std::unexpected(std::move(source.error()));
+        if (!source) {
+            if (!recoverable_content_error<MapException>(source.error()))
+                return std::unexpected(std::move(source.error()));
+            if (auto logged = root_.logger().warn_exception(
+                    "Skipping effect source", source.error().with_context(Star::format(
+                                                  "Effect '{}' at '{}'", request.spelling, key.first)));
+                !logged)
+                return logged;
+        }
         auto entry = requested.extract(request.entry);
-        sources_.push_back({std::move(entry.key()), std::move(*source)});
+        sources_.push_back({std::move(entry.key()), source ? std::move(*source) : nullptr});
     }
     return {};
 }
@@ -233,13 +253,26 @@ EffectEmitter::collect_render_events(RenderCallback& renderCallback) {
             return submitted;
         pendingEvents_.reset();
     }
-    for (auto const& running : sources_) {
+    for (auto& running : sources_) {
         auto const& source = running.source;
-        auto position = positions_.get(source->effect_spawn_location());
-        if (!position)
-            return std::unexpected(std::move(position.error()));
-        if (!source->has_pending_events())
+        if (!source || !source->has_pending_events())
             continue;
+        auto const& location = source->effect_spawn_location();
+        auto position = positions_.find_ref(location);
+        if (!position) {
+            if (!running.waitingForPosition) {
+                if (auto logged = root_.logger().warn(
+                        "Deferring effect source at missing position '{}'", location);
+                    !logged)
+                    return logged;
+                running.waitingForPosition = true;
+                // The request may already have ended before this first collection.
+                if (source->stop_)
+                    reconcile_ = true;
+            }
+            continue;
+        }
+        running.waitingForPosition = false;
         PendingEvents batch{*source, source->take_stages_(), position->get(), baseVelocity_,
                             direction_};
         auto submitted = batch.submit(root_, renderCallback, database);

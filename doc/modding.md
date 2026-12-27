@@ -489,3 +489,16 @@ These are local recovery points, not a general option to ignore errors.
 Failed rollback, loss of the graphics device and invalid world state still
 propagate. An error after gameplay changes have been committed is not a
 request to repeat the action.
+
+Each `player.config` `genericScriptContexts` entry has its own session. A Lua
+error in one entry retires its handlers and buffered movement controls, not
+the player or other entries. A missing teleport animation does not cancel the
+warp. A status effect can remain active without its animation. Unknown effect
+sources are skipped until removed and requested again; a missing mount can
+start emitting when its position becomes available.
+
+Natural spawning and dungeon population can skip a bad monster or NPC before
+it enters the world. Other candidates still run. Skipped residents are not
+queued again when the sector is saved and reopened. Check the log for the
+rejected type and location. Entity registration, world storage and terrain
+generation failures are not treated as bad spawn definitions.

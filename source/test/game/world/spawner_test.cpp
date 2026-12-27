@@ -11,6 +11,7 @@ import star.game_types;
 import star.json;
 import star.liquid_types;
 import star.list;
+import star.logging;
 import star.monster;
 import star.monster_database;
 import star.object;
@@ -90,6 +91,13 @@ test_root(GameTest& test, String const& directory, Json const& config) {
                                                          {"time", "all"},
                                                          {"region", "all"}}}};
     };
+    auto badTeam = spawnType("spawner-test-bad-team", "poptop", {"air"}, 3);
+    auto invalid = parameters.set("damageTeam", 256);
+    if (!invalid)
+        return std::unexpected(std::move(invalid.error()));
+    auto badVariant = badTeam.set("monsterParameters", *invalid);
+    if (!badVariant)
+        return std::unexpected(std::move(badVariant.error()));
     if (auto result =
             write("spawner-native-regression.spawntypes",
                   JsonArray{spawnType("spawner-test-liquid", "poptop", {"liquid"}, 1),
@@ -97,6 +105,11 @@ test_root(GameTest& test, String const& directory, Json const& config) {
                             spawnType("spawner-test-ceiling", "poptop", {"surface", "ceiling"}, 1),
                             spawnType("spawner-test-group", "poptop", {"air"}, 3),
                             spawnType("spawner-test-zero", "poptop", {"air"}, 0),
+                            std::move(*badVariant),
+                            spawnType("spawner-test-mixed",
+                                      JsonArray{JsonArray{1, "spawner-test-missing-monster"},
+                                                JsonArray{1, "poptop"}},
+                                      {"air"}, 16),
                             spawnType("spawner-test-weighted",
                                       JsonArray{JsonArray{1, "poptop"},
                                                 JsonArray{1, "adultpoptop"}},
@@ -179,6 +192,15 @@ public:
     }
     std::expected<std::shared_ptr<SpawnProfile const>, StarException>
     spawn_profile(Vec2F const&) const override {
+        if (interruptLandings) {
+            // The first query picks the cell profile, the rest are per-member landings.
+            ++profileReads;
+            if (profileReads == 2)
+                return std::make_shared<SpawnProfile const>(StringSet{},
+                                                            JsonObject{{"damageTeam", -1}});
+            if (profileReads == 3)
+                return std::unexpected(MonsterException("interrupted landing profile lookup"));
+        }
         return profile_;
     }
     float day_level() const override {
@@ -221,6 +243,8 @@ public:
     WorldServer& world;
     Terrain terrain = Terrain::Air;
     std::vector<Vec2I> dungeonTiles;
+    bool interruptLandings = false;
+    mutable unsigned profileReads = 0;
     bool collisionOnSecondPublication = false;
     bool failSecondRemoval = false;
     mutable unsigned signals = 0;
@@ -359,6 +383,98 @@ const GameTestRegistration
             test.check(facade->attempts.front().position[1] == 52,
                        "only the middle candidate row reaches the ceiling from below");
             check_result(test, spawner.uninit(), "detach after ceiling test");
+        });
+    });
+
+class SpawnWarnings : public LogSink {
+public:
+    std::expected<void, StarException> log(std::string_view message, LogLevel level) override {
+        if (level == LogLevel::Warn && message.contains("spawner-test-")) {
+            messages.emplace_back(message);
+            if (std::exchange(interrupt, false))
+                return std::unexpected(StarException("interrupted spawn warning"));
+        }
+        return {};
+    }
+    std::vector<std::string> messages;
+    bool interrupt = false;
+};
+
+const GameTestRegistration BROKEN_TYPES(
+    "SpawnerTest", "BrokenTypesLeaveHealthyGroupsAndCompleteTheCell", [](GameTest& test) {
+        with_spawner_world(test, [&](Root& root, Spawner& spawner,
+                                     std::shared_ptr<NativeSpawnerFacade> const& facade) {
+            auto warnings = std::make_shared<SpawnWarnings>();
+            warnings->set_level(LogLevel::Warn);
+            root.logger().add_sink(warnings);
+            facade->set_profile(SpawnProfile(StringSet{"spawner-test-missing-type",
+                                                        "spawner-test-bad-team",
+                                                        "spawner-test-group"},
+                                             JsonObject{}));
+            spawner.init(facade);
+            if (!check_result(test, spawner.activate_region(CELL_REQUEST), "spawn mixed profile") ||
+                !check_result(test, spawner.activate_region(CELL_REQUEST), "refresh active cell"))
+                return;
+            test.check(facade->published.size() == 3 && facade->attempts.size() == 3,
+                       "only the healthy group publishes, once");
+            test.check(warnings->messages.size() == 2 &&
+                           std::ranges::any_of(warnings->messages, [](auto const& warning) {
+                               return warning.contains("spawner-test-missing-type");
+                           }) &&
+                           std::ranges::any_of(warnings->messages, [](auto const& warning) {
+                               return warning.contains("spawner-test-bad-team") &&
+                                      warning.contains("damageTeam");
+                           }),
+                       "report missing type and bad variant once, not per member or refresh");
+            check_result(test, spawner.uninit(), "detach after mixed profile");
+        });
+    });
+
+const GameTestRegistration MIXED_POOL(
+    "SpawnerTest", "WeightedBadVariantDoesNotDiscardLaterDraws", [](GameTest& test) {
+        with_spawner_world(test, [&](Root& root, Spawner& spawner,
+                                     std::shared_ptr<NativeSpawnerFacade> const& facade) {
+            auto warnings = std::make_shared<SpawnWarnings>();
+            warnings->set_level(LogLevel::Warn);
+            warnings->interrupt = true;
+            root.logger().add_sink(warnings);
+            facade->set_type("spawner-test-mixed");
+            spawner.init(facade);
+            auto first = spawner.activate_region(CELL_REQUEST);
+            if (!test.check(!first && std::string_view(first.error().what())
+                                          .contains("interrupted spawn warning"),
+                            "diagnostic failure interrupts the weighted group"))
+                return;
+            auto prefix = facade->published.size();
+            if (!check_result(test, spawner.activate_region(CELL_REQUEST), "resume mixed pool"))
+                return;
+            test.check(facade->published.size() > prefix && facade->published.size() < 16,
+                       "later healthy draws publish without replacing invalid draws");
+            test.check(warnings->messages.size() == 2 &&
+                           warnings->messages.back().contains("spawner-test-missing-monster"),
+                       "retry the interrupted warning, not every draw of the same bad variant");
+            check_result(test, spawner.uninit(), "detach after mixed pool");
+        });
+    });
+
+const GameTestRegistration LANDING_FAILURE(
+    "SpawnerTest", "BadLandingSkipsOnlyOneMemberAndWorldLookupRemainsRetryable",
+    [](GameTest& test) {
+        with_spawner_world(test, [&](Root&, Spawner& spawner,
+                                     std::shared_ptr<NativeSpawnerFacade> const& facade) {
+            facade->set_type("spawner-test-group");
+            facade->interruptLandings = true;
+            spawner.init(facade);
+            auto first = spawner.activate_region(CELL_REQUEST);
+            if (!test.check(!first && std::string_view(first.error().what())
+                                          .contains("interrupted landing profile lookup") &&
+                                facade->attempts.empty(),
+                            "skip invalid creation but propagate a same-typed world read failure") ||
+                !check_result(test, spawner.activate_region(CELL_REQUEST), "retry world lookup"))
+                return;
+            test.check(facade->profileReads == 5 && facade->published.size() == 2,
+                       "resume at the interrupted landing and publish both healthy siblings");
+            check_result(test, spawner.uninit(), "detach after landing failure");
         });
     });
 

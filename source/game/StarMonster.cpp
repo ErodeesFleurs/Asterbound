@@ -168,10 +168,8 @@ std::expected<void, StarException> Monster::initialize_(std::optional<float> lev
         return NetworkedAnimator::create(root(), variant.animatorConfig);
     }();
     if (!animator)
-        return std::unexpected(
-            std::move(animator.error())
-                .with_related(StarException(Star::format("Monster type '{}'", variant.type)),
-                              "Loading monster animation"));
+        return std::unexpected(animator.error().with_context(
+            Star::format("Loading monster animation: Monster type '{}'", variant.type)));
     networkedAnimator_ = std::move(*animator);
     auto emitter = EffectEmitter::create(root());
     if (!emitter)

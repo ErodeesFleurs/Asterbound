@@ -978,7 +978,7 @@ std::expected<void, StarException> Player::init(World& world, EntityId entityId,
                 if (auto result = p.second->add_callbacks("client", std::move(*callbacks)); !result)
                     return std::unexpected(std::move(result.error()));
             }
-            if (auto result = p.second->init(world, *this); !result)
+            if (auto result = recover_lua_script_error(p.second->init(world, *this)); !result)
                 return std::unexpected(std::move(result.error()));
         }
         for (auto& p : inventory_->pull_overflow()) {
@@ -1057,7 +1057,7 @@ std::expected<void, StarException> Player::uninit() {
         remember(companions_->uninit());
         remember(deployment_->uninit());
         for (auto&& p : genericScriptContexts_) {
-            remember(p.second->uninit());
+            remember(recover_lua_script_error(p.second->uninit()));
             for (auto group :
                  std::array<std::string_view, 8>{"animator", "entity", "player", "mcontroller",
                                                  "status", "songbook", "world", "client"})
@@ -1914,7 +1914,8 @@ MessageResponseResult Player::receive_message(ConnectionId fromConnection, Strin
             !response || *response)
             return response;
         for (auto const& entry : genericScriptContexts_) {
-            auto response = entry.second->handle_message(message, localMessage, args);
+            auto response =
+                recover_lua_script_error(entry.second->handle_message(message, localMessage, args));
             if (!response || *response)
                 return response;
         }
@@ -3329,6 +3330,21 @@ std::expected<void, StarException> Player::set_busy_indicator_hidden(PlayerBusyS
                                                       : hiddenBusyIndicators_ & ~bit);
 }
 
+namespace {
+// The animator validates both names before changing state. Missing visual
+// states must not strand the player halfway through a teleport.
+std::expected<void, StarException> set_player_effect(Root& root, NetworkedAnimator& animator,
+                                                    String const& group, String const& state) {
+    auto changed = animator.set_state(group, state);
+    if (changed)
+        return {};
+    if (!changed.error().is<MapException>() || changed.error().has_related_error())
+        return std::unexpected(std::move(changed.error()));
+    return root.logger().warn_exception("Skipping player animation", changed.error().with_context(
+        Star::format("Player effect '{}.{}'", group, state)));
+}
+}  // namespace
+
 std::expected<void, StarException> Player::update_busy_indicator_(std::uint8_t active,
                                                                   std::uint8_t hidden) {
     if (busyStates_ == active && hiddenBusyIndicators_ == hidden)
@@ -3338,7 +3354,8 @@ std::expected<void, StarException> Player::update_busy_indicator_(std::uint8_t a
         auto name = enum_name<PLAYER_BUSY_STATE_NAMES>(shown);
         if (!name)
             return std::unexpected(std::move(name.error()));
-        if (auto result = effectsAnimator_->set_state("busy", String(*name)); !result)
+        if (auto result = set_player_effect(root(), *effectsAnimator_, "busy", String(*name));
+            !result)
             return std::unexpected(std::move(result.error()));
     }
     busyStates_ = active;
@@ -3414,11 +3431,10 @@ std::expected<void, StarException> Player::teleport_out(String const& animationT
     reset_presentation();
     state_ = State::TeleportOut;
     teleportAnimationType_ = animationType;
-    {
-        if (auto result = effectsAnimator_->set_state("teleport", teleportAnimationType_ + "Out");
-            !result)
-            return std::unexpected(std::move(result.error()));
-    }
+    if (auto result = set_player_effect(root(), *effectsAnimator_, "teleport",
+                                        teleportAnimationType_ + "Out");
+        !result)
+        return result;
     deployment_->set_deploying(deploy);
     {
         if (auto result = deployment_->teleport_out(); !result)
@@ -3431,9 +3447,10 @@ std::expected<void, StarException> Player::teleport_out(String const& animationT
 std::expected<void, StarException> Player::teleport_in() {
     reset_presentation();
     state_ = State::TeleportIn;
-    if (auto result = effectsAnimator_->set_state("teleport", teleportAnimationType_ + "In");
+    if (auto result = set_player_effect(root(), *effectsAnimator_, "teleport",
+                                        teleportAnimationType_ + "In");
         !result)
-        return std::unexpected(std::move(result.error()));
+        return result;
     teleportTimer_ = deployment_->is_deployed() ? config_->deployInTime : config_->teleportInTime;
     auto config = live_config_();
     if (!config)
@@ -3447,10 +3464,8 @@ std::expected<void, StarException> Player::teleport_in() {
 std::expected<void, StarException> Player::teleport_abort() {
     reset_presentation();
     state_ = State::TeleportIn;
-    {
-        if (auto result = effectsAnimator_->set_state("teleport", "abort"); !result)
-            return std::unexpected(std::move(result.error()));
-    }
+    if (auto result = set_player_effect(root(), *effectsAnimator_, "teleport", "abort"); !result)
+        return result;
     deployment_->set_deploying(deployment_->is_deployed());
     teleportTimer_ = config_->teleportInTime;
     return {};
@@ -4556,7 +4571,9 @@ std::expected<void, StarException> Player::refresh_humanoid_parameters() {
                             script.second->add_callbacks("animator", std::move(callbacks));
                         !result)
                         return std::unexpected(std::move(result.error()));
-                    if (auto result = script.second->invoke("refreshHumanoidParameters"); !result)
+                    if (auto result = recover_lua_script_error(
+                            script.second->invoke("refreshHumanoidParameters"));
+                        !result)
                         return std::unexpected(std::move(result.error()));
                 }
             }

@@ -1060,10 +1060,8 @@ std::expected<void, StarException> Humanoid::load_animation() {
     auto animationPath = humanoid_directory(identity_);
     auto animator = NetworkedAnimator::create(root_, **animation, animationPath);
     if (!animator)
-        return std::unexpected(std::move(animator.error())
-                                   .with_related(StarException(Star::format("Humanoid species '{}'",
-                                                                            identity_.species)),
-                                                 "Loading humanoid animation"));
+        return std::unexpected(animator.error().with_context(
+            Star::format("Loading humanoid animation: Humanoid species '{}'", identity_.species)));
     networkedAnimator_ = std::move(*animator);
     animationDirectory_ = std::move(animationPath);
     networkedAnimator_->set_flipped(facingDirection_ == Direction::Left);

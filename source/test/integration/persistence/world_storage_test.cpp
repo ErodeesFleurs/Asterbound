@@ -521,6 +521,90 @@ const GameTestRegistration DUNGEON_ACTOR_LIFECYCLE(
         EXPECT_EQ(monsters(), 1);
     });
 
+const GameTestRegistration DUNGEON_RESIDENT_FAILURES(
+    "WorldGeneration", "BrokenResidentsDoNotBlockPlacementOrSectorActivation",
+    [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        ASSERT_TRUE(File::write_file(String(R"({
+            "type":"brokenresident", "baseType":"villager", "keepAlive":false,
+            "movementParameters":{"walkSpeed":"invalid"}
+        })"), File::relative_to(overlay, "resident.npctype")));
+        ASSERT_TRUE(File::write_file(String(R"({
+            "type":"brokenmonster", "categories":["brokenmonster"], "parts":[],
+            "animation":"resident.animation",
+            "baseParameters":{"scripts":[], "scale":1, "metaBoundBox":[0,0,1,1],
+              "mouthOffset":[0,0], "feetOffset":[0,0], "statusSettings":{},
+              "selfDamagePoly":[[0,0],[1,0],[0,1]]}
+        })"), File::relative_to(overlay, "resident.monstertype")));
+        ASSERT_TRUE(File::write_file(String(R"({
+            "animatedParts":{"stateTypes":{"movement":{"default":"idle",
+              "states":{"idle":{"frames":0,"cycle":1}}}},"parts":{}}
+        })"), File::relative_to(overlay, "resident.animation")));
+        auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
+        ASSERT_TRUE(root) << root.error().what();
+        auto created = create_scheduling_world(**root);
+        ASSERT_TRUE(created) << created.error().what();
+        auto& world = **created;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+        auto& storage = WorldServerTestAccess::world_storage(world);
+        auto sector = lifecycle_far_fresh_sector(storage, storage.tile_array()->loaded_sectors());
+        ASSERT_TRUE(sector);
+        auto pos = lifecycle_sector_probe(*sector);
+        ASSERT_TRUE(storage.load_sector(*sector));
+        JsonObject const npc{{"kind", "npc"}, {"species", "human"},
+                             {"typeName", "brokenresident"}, {"seed", 1923}};
+        JsonObject const monster{{"kind", "monster"}, {"typeName", "brokenmonster"}, {"seed", 9}};
+        JsonObject const valid{{"kind", "monster"}, {"typeName", "poptop"}, {"seed", 321}};
+        DungeonGeneratorWorld live(world, false);
+        auto invalid = valid;
+        invalid.set("parameters", JsonObject{{"damageTeam", 256}});
+        ASSERT_TRUE(live.spawn_npc(Vec2F(pos), invalid));
+        auto missing = npc;
+        missing.set("typeName", "missing-resident");
+        ASSERT_TRUE(live.spawn_npc(Vec2F(pos), missing));
+        missing.set("parameters", JsonObject{{"scriptConfig", JsonObject{{"uniqueId", "quest"}}}});
+        EXPECT_FALSE(live.spawn_npc(Vec2F(pos), missing));
+        ASSERT_TRUE(live.spawn_npc(Vec2F(pos), npc));
+        ASSERT_TRUE(live.spawn_npc(Vec2F(pos), monster));
+        EXPECT_TRUE(world.entity_ids().empty());
+
+        // Both variants serialize successfully. Their constructors fail only
+        // when activation builds the movement controller and the animator.
+        DungeonGeneratorWorld deferred(world, true, DungeonGeneratorWorld::Actors::OnActivation);
+        WorldGenerator generator(world);
+        ASSERT_TRUE(deferred.spawn_npc(Vec2F(pos), npc));
+        ASSERT_TRUE(generator.population_pending(*sector));
+        ASSERT_TRUE(deferred.spawn_npc(Vec2F(pos + Vec2I{2, 0}), monster));
+        auto first = Vec2F(pos + Vec2I{4, 0});
+        auto last = Vec2F(pos + Vec2I{6, 0});
+        ASSERT_TRUE(deferred.spawn_npc(first, valid));
+        ASSERT_TRUE(deferred.spawn_npc(last, valid));
+        ASSERT_TRUE(world.entity_ids().empty());
+        {
+            // Registration failures are not content faults. A retry must
+            // resume at the unregistered actor without replaying the prefix.
+            auto capacity = limit_entity_ids(world, 500, 500);
+            auto cleanup = make_scope_exit([&] {
+                for (auto id : world.entity_ids())
+                    EXPECT_TRUE(world.remove_entity(id, false));
+            });
+            auto activation = generator.populate_sector(*sector);
+            ASSERT_FALSE(activation);
+            ASSERT_TRUE(world.entity(500));
+            EXPECT_EQ(world.entity(500)->position(), first);
+            EXPECT_TRUE(generator.population_pending(*sector));
+        }
+        auto activated = world.generate_region(RectI::with_size(pos, {1, 1}));
+        ASSERT_TRUE(activated) << activated.error().what();
+        EXPECT_FALSE(generator.population_pending(*sector));
+        auto ids = world.entity_ids();
+        ASSERT_EQ(ids.size(), 1u);
+        EXPECT_EQ(world.entity(ids.front())->position(), last);
+    });
+
 const GameTestRegistration DUNGEON_ACTOR_SLICES(
     "WorldGeneration", "SharedPopulationBudgetResumesAcrossWarpAndPartialSave",
     [](GameTest& fixture) {

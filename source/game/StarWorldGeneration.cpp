@@ -166,6 +166,8 @@ import star.container_object;
 import star.aggressive_entity;
 import star.monster_database;
 import star.monster;
+import star.actor_content;
+import star.fault_isolation;
 import star.stagehand;
 import star.vehicle;
 
@@ -745,6 +747,31 @@ DungeonGeneratorWorld::set_background_material(Vec2I const& position, MaterialId
     return {};
 }
 
+namespace {
+// Floating dungeons can depend on every brush for progression. Elsewhere,
+// preserve explicit identities (including script-assigned quest actors).
+bool has_dungeon_identity(Json const& parameters) {
+    if (parameters.is_null())
+        return false;
+    auto fields = parameters.object_ref();
+    if (!fields)
+        return true;
+    auto const& object = fields->get();
+    if (object.contains("uniqueId") || object.contains("keepAlive"))
+        return true;
+    auto script = object.find("scriptConfig");
+    return script != object.end() && script->second.contains("uniqueId").value_or(true);
+}
+
+std::expected<void, StarException> skip_dungeon_entity(WorldServer& world, std::string_view kind,
+                                                       String const& name, auto const& position,
+                                                       StarException const& error) {
+    return world.services().logger.warn_exception(
+        Star::format("Skipping dungeon {} '{}' at {}", kind, name, position),
+        ExceptionDiagnostic(error));
+}
+}  // namespace
+
 std::expected<void, StarException> DungeonGeneratorWorld::place_object(Vec2I const& pos,
                                                                        String const& objectName,
                                                                        Star::Direction direction,
@@ -762,8 +789,15 @@ std::expected<void, StarException> DungeonGeneratorWorld::place_object(Vec2I con
     auto objectDatabase = std::move((*objectDatabaseResult));
     auto objectResult =
         objectDatabase->create_for_placement(worldServer_, objectName, pos, direction, parameters);
-    if (!objectResult)
+    if (!objectResult) {
+        // Placement also probes existing tiles and anchors. Only an object-specific
+        // failure identifies the brush rather than a world or material lookup.
+        auto const& error = objectResult.error();
+        if (error.is<ObjectException>() && !error.has_related_error() &&
+            !worldServer_.is_floating_dungeon_world_() && !has_dungeon_identity(parameters))
+            return skip_dungeon_entity(worldServer_, "object", objectName, pos, error);
         return std::unexpected(std::move(objectResult.error()));
+    }
     if (auto object = std::move((*objectResult))) {
         auto operationResult = worldServer_.add_entity(object);
         if (!operationResult)
@@ -796,8 +830,13 @@ std::expected<void, StarException> DungeonGeneratorWorld::place_vehicle(Vec2F co
     if (!vehicleParameters)
         return std::unexpected(std::move(vehicleParameters.error()));
     auto created = vehicleDatabase->create(vehicleName, std::move(*vehicleParameters));
-    if (!created)
+    if (!created) {
+        if (!worldServer_.is_floating_dungeon_world_() && !has_dungeon_identity(parameters) &&
+            recoverable_content_error<VehicleDatabaseException, NetworkedAnimatorException>(
+                created.error()))
+            return skip_dungeon_entity(worldServer_, "vehicle", vehicleName, pos, created.error());
         return std::unexpected(std::move(created.error()));
+    }
     auto vehicle = std::move(*created);
     vehicle->set_position(pos);
     {
@@ -993,9 +1032,10 @@ std::expected<void, StarException> DungeonGeneratorWorld::add_drop(Vec2F const& 
 }
 
 namespace {
-std::expected<void, StarException> place_dungeon_npc(WorldServer& world, Vec2F position,
-                                                     NpcDatabase const& database,
-                                                     NpcVariant variant) {
+// Preparation has no world hooks. Once add_entity starts, even a content
+// error can follow a script side effect, so never recover across that call.
+std::expected<std::shared_ptr<Entity>, StarException>
+prepare_dungeon_npc(Vec2F position, NpcDatabase const& database, NpcVariant variant) {
     auto npc = database.create_npc(std::move(variant));
     if (!npc)
         return std::unexpected(std::move(npc.error()));
@@ -1003,17 +1043,16 @@ std::expected<void, StarException> place_dungeon_npc(WorldServer& world, Vec2F p
     if (!offset)
         return std::unexpected(std::move(offset.error()));
     (*npc)->set_position(position - *offset);
-    return world.add_entity(*npc);
+    return std::move(*npc);
 }
 
-std::expected<void, StarException> place_dungeon_monster(WorldServer& world, Vec2F position,
-                                                         MonsterDatabase const& database,
-                                                         MonsterVariant variant) {
+std::expected<std::shared_ptr<Entity>, StarException>
+prepare_dungeon_monster(Vec2F position, MonsterDatabase const& database, MonsterVariant variant) {
     auto monster = database.create_monster(std::move(variant));
     if (!monster)
         return std::unexpected(std::move(monster.error()));
     (*monster)->set_position(position);
-    return world.add_entity(*monster);
+    return std::move(*monster);
 }
 }  // namespace
 
@@ -1047,6 +1086,15 @@ std::expected<void, StarException> DungeonGeneratorWorld::spawn_npc(Vec2F const&
         if (generation::gDetails)
             ++generation::gDetails->deferredActors;
         return {};
+    };
+    auto failed = [&](String const& type, StarException&& error,
+                      bool required = false) -> std::expected<void, StarException> {
+        auto overrides = parameters.find("parameters");
+        if (required || worldServer_.is_floating_dungeon_world_() ||
+            !recoverable_actor_content_error(error) || has_dungeon_identity(parameters) ||
+            !overrides || (*overrides && has_dungeon_identity((*overrides)->get())))
+            return std::unexpected(std::move(error));
+        return skip_dungeon_entity(worldServer_, kind.utf8(), type, position, error);
     };
     if (auto isNpc = [&]() -> std::expected<bool, StarException> {
             auto kindMatch = kind.equals("npc", String::CaseInsensitive);
@@ -1086,16 +1134,17 @@ std::expected<void, StarException> DungeonGeneratorWorld::spawn_npc(Vec2F const&
         auto variantResult = npcDatabase->generate_npc_variant(species, typeName, (*threatResult),
                                                                seed, uniqueParameters);
         if (!variantResult)
-            return std::unexpected(std::move(variantResult.error()));
-        if (variantResult->persistent && !variantResult->keepAlive) {
-            if (auto sector = pendingSector(uniqueParameters)) {
-                auto config = variantResult->scriptConfig.object_ref();
-                if (!config || !config->get().contains("uniqueId"))
-                    return defer(*sector, true,
-                                 npcDatabase->write_npc_variant_to_json(*variantResult));
-            }
+            return failed(typeName, std::move(variantResult.error()));
+        auto config = variantResult->scriptConfig.object_ref();
+        bool required = variantResult->keepAlive || (config && config->get().contains("uniqueId"));
+        if (variantResult->persistent && !required) {
+            if (auto sector = pendingSector(uniqueParameters))
+                return defer(*sector, true, npcDatabase->write_npc_variant_to_json(*variantResult));
         }
-        return place_dungeon_npc(worldServer_, position, *npcDatabase, std::move(*variantResult));
+        auto prepared = prepare_dungeon_npc(position, *npcDatabase, std::move(*variantResult));
+        if (!prepared)
+            return failed(typeName, std::move(prepared.error()), required);
+        return worldServer_.add_entity(*prepared);
     } else if (auto isMonster = [&]() -> std::expected<bool, StarException> {
                    auto kindMatch = kind.equals("monster", String::CaseInsensitive);
                    if (!kindMatch)
@@ -1123,14 +1172,14 @@ std::expected<void, StarException> DungeonGeneratorWorld::spawn_npc(Vec2F const&
         auto sector = pendingSector(*uniqueParameters);
         auto variant = (*database)->monster_variant(*typeName, *seed, std::move(*uniqueParameters));
         if (!variant)
-            return std::unexpected(std::move(variant.error()));
-        if (sector && variant->persistent) {
-            auto config = variant->parameters.object_ref();
-            if (config && !config->get().contains("uniqueId") &&
-                !config->get().contains("keepAlive"))
-                return defer(*sector, false, (*database)->write_monster_variant_to_json(*variant));
-        }
-        return place_dungeon_monster(worldServer_, position, **database, std::move(*variant));
+            return failed(*typeName, std::move(variant.error()));
+        bool required = has_dungeon_identity(variant->parameters);
+        if (sector && variant->persistent && !required)
+            return defer(*sector, false, (*database)->write_monster_variant_to_json(*variant));
+        auto prepared = prepare_dungeon_monster(position, **database, std::move(*variant));
+        if (!prepared)
+            return failed(*typeName, std::move(prepared.error()), required);
+        return worldServer_.add_entity(*prepared);
     }
     return std::unexpected(StarException(Star::format("Unknown spawnable kind '{}'", kind)));
 }
@@ -1159,16 +1208,23 @@ WorldServer::activate_dungeon_actors_(WorldStorage::Sector const& sector, bool s
         // The saved variant owns the original seed, identity, gear and level.
         // Keep the uncommitted suffix available to saves and generation retries.
         auto const& actor = population.waiting.front();
-        // Match WorldStorage's entity deserialization policy for removed mods.
-        // Errors creating or registering a decoded actor must still fail the turn.
         bool skipped = false;
-        auto missingVariant = [&](StarException const& error) {
+        auto failed = [&](StarException&& error) -> std::expected<void, StarException> {
+            if (is_floating_dungeon_world_() || !recoverable_actor_content_error(error))
+                return std::unexpected(std::move(error));
             skipped = true;
-            return services().logger.warn_exception(Star::format("Cannot deserialize dormant "
-                                                                 "dungeon {} at {} in sector {}",
-                                                                 actor.npc ? "NPC" : "monster",
-                                                                 actor.position, sector),
-                                                    ExceptionDiagnostic(error));
+            std::string_view typeKey = actor.npc ? "typeName" : "type";
+            auto type = actor.variant.get<String>(typeKey);
+            return services().logger.warn_exception(
+                Star::format("Skipping dormant dungeon {} '{}' at {} in sector {}",
+                             actor.npc ? "NPC" : "monster", type.value_or("<unknown>"),
+                             actor.position, sector),
+                ExceptionDiagnostic(error));
+        };
+        auto publish = [&](std::expected<std::shared_ptr<Entity>, StarException> prepared) {
+            if (!prepared)
+                return failed(std::move(prepared.error()));
+            return add_entity(*prepared);
         };
         auto restore = [&]() -> std::expected<void, StarException> {
             generation::DetailScope stage(generation::Detail::ActorDecode);
@@ -1178,18 +1234,18 @@ WorldServer::activate_dungeon_actors_(WorldStorage::Sector const& sector, bool s
                     return std::unexpected(std::move(database.error()));
                 auto variant = (*database)->read_npc_variant_from_json(actor.variant);
                 if (!variant)
-                    return missingVariant(variant.error());
+                    return failed(std::move(variant.error()));
                 stage.next(generation::Detail::ActorCreate);
-                return place_dungeon_npc(*this, actor.position, **database, std::move(*variant));
+                return publish(prepare_dungeon_npc(actor.position, **database, std::move(*variant)));
             }
             auto database = binding.snapshot().get<MonsterDatabase>();
             if (!database)
                 return std::unexpected(std::move(database.error()));
             auto variant = (*database)->read_monster_variant_from_json(actor.variant);
             if (!variant)
-                return missingVariant(variant.error());
+                return failed(std::move(variant.error()));
             stage.next(generation::Detail::ActorCreate);
-            return place_dungeon_monster(*this, actor.position, **database, std::move(*variant));
+            return publish(prepare_dungeon_monster(actor.position, **database, std::move(*variant)));
         };
         if (auto result = restore(); !result)
             return std::unexpected(
@@ -1218,8 +1274,14 @@ std::expected<void, StarException> DungeonGeneratorWorld::spawn_stagehand(Vec2F 
     if (!parameters)
         return std::unexpected(std::move(parameters.error()));
     auto stagehand = (*database)->create_stagehand(*type, *parameters);
-    if (!stagehand)
+    if (!stagehand) {
+        if (!worldServer_.is_floating_dungeon_world_() && !has_dungeon_identity(definition) &&
+            !has_dungeon_identity(*parameters) &&
+            recoverable_content_error<MapException>(stagehand.error()))
+            return skip_dungeon_entity(worldServer_, "stagehand", *type, position,
+                                        stagehand.error());
         return std::unexpected(std::move(stagehand.error()));
+    }
     (*stagehand)->set_position(position);
     return worldServer_.add_entity(std::move(*stagehand));
 }

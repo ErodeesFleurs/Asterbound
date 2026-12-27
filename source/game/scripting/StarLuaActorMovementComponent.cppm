@@ -42,6 +42,10 @@ public:
     [[nodiscard]] std::expected<void, StarException> remove_actor_movement_callbacks();
     bool auto_clear_controls() const;
     void set_auto_clear_controls(bool enabled);
+    void context_shutdown() {
+        intent_.clear();
+        autoClearControls_ = true;
+    }
     [[nodiscard]] std::expected<void, StarException> replay() {
         if (movementController_)
             return intent_.apply(movementController_->get());
@@ -54,8 +58,7 @@ public:
         if (ready && autoClearControls_)
             intent_.clear();
         auto result = std::forward<Invoke>(invoke)();
-        // An invocation may unbind or replace the controller. Apply buffered
-        // controls to the current binding, including on a failed decision.
+        // Reentry can replace the binding or retire the session and its intent.
         if (auto applied = replay(); !applied) {
             if (!result)
                 return std::unexpected(
@@ -523,6 +526,7 @@ protected:
     }
     [[nodiscard]] std::expected<void, StarException> context_shutdown() override {
         messages_.context_shutdown();
+        movement_.context_shutdown();
         auto storage = storage_.read_storage();
         auto stopped = update_.context_shutdown();
         auto shutdown = LuaScriptUpdate::finish_shutdown(std::move(stopped),
@@ -632,6 +636,7 @@ protected:
     }
     [[nodiscard]] std::expected<void, StarException> context_shutdown() override {
         messages_.context_shutdown();
+        movement_.context_shutdown();
         auto stopped = update_.context_shutdown();
         auto storage = storage_.read_storage();
         auto shutdown =
@@ -729,6 +734,7 @@ protected:
     }
     [[nodiscard]] std::expected<void, StarException> context_shutdown() override {
         messages_.context_shutdown();
+        movement_.context_shutdown();
         auto stopped = update_.context_shutdown();
         return LuaScriptUpdate::finish_shutdown(std::move(stopped),
                                                 LuaBaseComponent::context_shutdown());

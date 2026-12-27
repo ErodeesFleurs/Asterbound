@@ -23,6 +23,7 @@ import star.item_descriptor;
 import star.json;
 import star.list;
 import star.logging;
+import star.map;
 import star.lounging_entities;
 import star.lua;
 import star.lua_actor_movement_component;
@@ -55,6 +56,14 @@ namespace Star {
 namespace {
 using Result = std::expected<void, StarException>;
 using State = Player::State;
+
+Result burst_player_effect(Root& root, NetworkedAnimator& animator, String const& name) {
+    auto burst = animator.burst_particle_emitter(name);
+    if (burst || !burst.error().is<MapException>() || burst.error().has_related_error())
+        return burst;
+    return root.logger().warn_exception(
+        "Skipping player burst", burst.error().with_context(Star::format("Emitter '{}'", name)));
+}
 
 std::expected<void, StarException>
 apply_lounge_cosmetic_overrides(Root& root, JsonObject const& overrides, ArmorWearer& armor) {
@@ -182,12 +191,10 @@ struct ActorSystem::PlayerTurn : Turn {
             p.teleportTimer_ -= dt;
             if (p.teleportTimer_ <= 0 && p.state_ == State::TeleportIn) {
                 p.state_ = State::Idle;
-                {
-                    if (auto result = p.effectsAnimator_->burst_particle_emitter(
-                            p.teleportAnimationType_ + "Burst");
-                        !result)
-                        return std::unexpected(std::move(result.error()));
-                }
+                if (auto result = burst_player_effect(p.root(), *p.effectsAnimator_,
+                                                      p.teleportAnimationType_ + "Burst");
+                    !result)
+                    return result;
             }
         }
         return {};
@@ -343,7 +350,7 @@ struct ActorSystem::PlayerTurn : Turn {
         if (auto tech = p.techController_->tick_master(dt); !tech || !active())
             return tech;
         for (auto&& [name, script] : p.genericScriptContexts_) {
-            if (auto r = script->update(script->update_dt(dt)); !r)
+            if (auto r = recover_lua_script_error(script->update(script->update_dt(dt))); !r)
                 return std::unexpected(std::move(r.error()));
             if (!active())
                 return {};
@@ -600,18 +607,16 @@ struct ActorSystem::PlayerTurn : Turn {
 
         if (p.state_ == State::Jump && (oldState == State::Idle || oldState == State::Run ||
                                         oldState == State::Walk || oldState == State::Crouch)) {
-            if (auto result = p.effectsAnimator_->burst_particle_emitter("jump"); !result)
-                return std::unexpected(std::move(result.error()));
+            if (auto result = burst_player_effect(p.root(), *p.effectsAnimator_, "jump"); !result)
+                return result;
         }
 
         if (!movement.is_null_colliding()) {
             if (oldState == State::Fall && oldState != p.state_ && p.state_ != State::Swim &&
                 p.state_ != State::SwimIdle && p.state_ != State::Jump) {
-                {
-                    if (auto result = p.effectsAnimator_->burst_particle_emitter("landing");
-                        !result)
-                        return std::unexpected(std::move(result.error()));
-                }
+                if (auto result = burst_player_effect(p.root(), *p.effectsAnimator_, "landing");
+                    !result)
+                    return result;
                 p.landedNetState_.trigger();
                 p.landingNoisePending_ = true;
             }
@@ -661,9 +666,11 @@ struct ActorSystem::PlayerTurn : Turn {
     }
 
     Result animate(Direction facing) const {
-        auto scale = Mat3F::scaling(Vec2F(facing == Direction::Right ? 1.f : -1.f, 1.f));
-        if (auto r = p.effectsAnimator_->set_transformation_group("flip", scale); !r)
-            return r;
+        if (p.effectsAnimator_->has_transformation_group("flip")) {
+            auto scale = Mat3F::scaling(Vec2F(facing == Direction::Right ? 1.f : -1.f, 1.f));
+            if (auto r = p.effectsAnimator_->set_transformation_group("flip", scale); !r)
+                return r;
+        }
         // Footsteps sample the previous physical state, not a requested pose.
         if ((p.state_ == State::Walk || p.state_ == State::Run) &&
             (p.footstepTimer_ += dt) > p.config_->footstepTiming) {
@@ -840,7 +847,7 @@ struct ActorSystem::PlayerTurn : Turn {
         }
         if (master) {
             for (auto&& [name, script] : p.genericScriptContexts_) {
-                if (auto r = script->invoke("postUpdate"); !r)
+                if (auto r = recover_lua_script_error(script->invoke("postUpdate")); !r)
                     return std::unexpected(std::move(r.error()));
                 if (!active())
                     return {};

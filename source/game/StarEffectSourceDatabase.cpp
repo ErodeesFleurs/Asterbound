@@ -5,6 +5,7 @@ import star.json;
 import star.json_codec;
 import star.json_extra;
 import star.list;
+import star.map;
 import star.random;
 import star.string;
 import star.vector;
@@ -83,8 +84,8 @@ EffectSourceDatabase::create_source_(CanonicalKind const& key, String const& spe
                                      String const& suggestedSpawnLocation) const {
     auto config = sourceConfigs_.find_ref(key.value);
     if (!config)
-        return std::unexpected(StarException(
-            Star::format("Unknown effect source definition with kind '{}'.", spelling)));
+        return std::unexpected(
+            MapException::format("Unknown effect source definition with kind '{}'.", spelling));
     // As before, definition errors surface on instantiation, not on registration.
     auto const& source = config->get();
     auto definition = source.config.get("definition");

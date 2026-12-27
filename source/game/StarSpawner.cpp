@@ -28,6 +28,8 @@ import star.monster;
 import star.spawn_type_database;
 import star.spawner;
 import star.monster_database;
+import star.actor_content;
+import star.fault_isolation;
 
 import star.static_random;
 import star.algorithm;
@@ -43,6 +45,7 @@ struct Spawner::SpawnCellProgress {
     std::optional<std::uint64_t> groupSeed;
     std::optional<int> membersRemaining;
     std::optional<std::reference_wrapper<String const>> monsterType;
+    SmallVector<std::reference_wrapper<String const>, 2> invalidVariants;
     std::optional<MonsterVariant> variant;
     bool variantHasLandingParameters = false;
     bool placementStarted = false;
@@ -620,12 +623,28 @@ std::expected<void, StarException> Spawner::resume_spawn_in_cell_(Vec2I const& c
         --*progress.membersRemaining;
     };
 
+    auto report = [&](std::string_view context,
+                      StarException const& error) -> std::expected<void, StarException> {
+        auto logged = root_.logger().warn_exception(context, ExceptionDiagnostic(error));
+        if (!logged)
+            return std::unexpected(error.with_related(logged.error(), "Logging spawn failure"));
+        return {};
+    };
     auto& random = root_.random();
     auto endType = progress.profile->spawnTypes.end();
     while (progress.nextType != endType) {
         auto result = progress.types->spawn_type(*progress.nextType);
-        if (!result)
-            return std::unexpected(std::move(result.error()));
+        if (!result) {
+            if (!recoverable_content_error<SpawnTypeDatabaseException>(result.error()))
+                return std::unexpected(std::move(result.error()));
+            if (auto logged = report(Star::format("Spawner: skipping spawn type '{}' in cell ({}, {})",
+                                                   *progress.nextType, cell[0], cell[1]),
+                                     result.error());
+                !logged)
+                return logged;
+            ++progress.nextType;
+            continue;
+        }
         auto const& type = result->get();
         if (!progress.groupSeed) {
             if (!type.spawnParameters.compatible(*progress.parameters) ||
@@ -642,12 +661,46 @@ std::expected<void, StarException> Spawner::resume_spawn_in_cell_(Vec2I const& c
             progress.membersRemaining = static_cast<int>(*groupSize);
         }
 
+        enum class Stage { Variant, Creation };
+        auto skipMonster = [&](StarException error, Stage stage)
+            -> std::expected<void, StarException> {
+            if (!recoverable_actor_content_error(error))
+                return std::unexpected(std::move(error));
+            auto logged = report(
+                Star::format("Spawner: skipping monster '{}' for spawn type '{}' in cell ({}, {}) "
+                             "({})",
+                             progress.monsterType->get(), *progress.nextType, cell[0], cell[1],
+                             stage == Stage::Variant ? "variant" : "creation"),
+                error);
+            if (!logged)
+                return logged;
+
+            // Only the variant has identical inputs throughout the group. Creation merges
+            // the landing biome's parameters, which may be valid at the very next position.
+            auto name = *progress.monsterType;
+            completeMember();
+            if (stage == Stage::Variant) {
+                if (std::holds_alternative<String>(type.monsterType))
+                    progress.membersRemaining = 0;
+                else
+                    progress.invalidVariants.push_back(name);
+            }
+            return {};
+        };
+
         while (*progress.membersRemaining > 0) {
             if (!progress.monsterType) {
                 if (std::holds_alternative<WeightedPool<String>>(type.monsterType)) {
                     auto const& pool = std::get<WeightedPool<String>>(type.monsterType);
                     progress.monsterType =
                         std::cref(pool.items()[pool.select_index(random)].second);
+                    // Consume the original weighted draw; never reroll a rejected member.
+                    if (std::ranges::any_of(progress.invalidVariants, [&](String const& name) {
+                            return name == progress.monsterType->get();
+                        })) {
+                        completeMember();
+                        continue;
+                    }
                 } else {
                     progress.monsterType = std::cref(std::get<String>(type.monsterType));
                 }
@@ -656,14 +709,23 @@ std::expected<void, StarException> Spawner::resume_spawn_in_cell_(Vec2I const& c
                 auto variant =
                     (*monsters)->monster_variant(progress.monsterType->get(), *progress.groupSeed,
                                                  type.monsterParameters);
-                if (!variant)
-                    return std::unexpected(std::move(variant.error()));
+                if (!variant) {
+                    if (auto skipped = skipMonster(std::move(variant.error()), Stage::Variant);
+                        !skipped)
+                        return skipped;
+                    continue;
+                }
                 progress.variant.emplace(std::move(*variant));
             }
             if (!progress.position) {
                 auto const& standingPoly = progress.variant->movementSettings.standingPoly;
-                if (!standingPoly)
-                    return std::unexpected(MonsterException("Monster has no standing polygon"));
+                if (!standingPoly || standingPoly->empty()) {
+                    auto skipped = skipMonster(MonsterException("Monster has no standing polygon"),
+                                               Stage::Variant);
+                    if (!skipped)
+                        return skipped;
+                    continue;
+                }
                 if (!progress.placementStarted) {
                     if (settings_.debug)
                         ++debugSpawnInfo_[cell].spawnAttempts;
@@ -717,8 +779,12 @@ std::expected<void, StarException> Spawner::resume_spawn_in_cell_(Vec2I const& c
                                                 : Json{});
             progress.variant.reset();
             progress.variantHasLandingParameters = false;
-            if (!entity)
-                return std::unexpected(std::move(entity.error()));
+            if (!entity) {
+                if (auto skipped = skipMonster(std::move(entity.error()), Stage::Creation);
+                    !skipped)
+                    return skipped;
+                continue;
+            }
             (*entity)->set_position(*progress.position);
             (*entity)->set_keep_alive(true);
 
@@ -742,6 +808,7 @@ std::expected<void, StarException> Spawner::resume_spawn_in_cell_(Vec2I const& c
         }
         progress.groupSeed.reset();
         progress.membersRemaining.reset();
+        progress.invalidVariants.clear();
         ++progress.nextType;
     }
     return {};

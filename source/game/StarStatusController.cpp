@@ -49,6 +49,7 @@ import star.animation;
 import star.particle;
 import star.mixer;
 import star.networked_animator;
+import star.fault_isolation;
 import star.entity_rendering_types;
 import star.stat_collection;
 import star.stat_set;
@@ -1410,11 +1411,24 @@ StatusController::EffectAnimator::EffectAnimator(Root& root) : root(root) {}
 std::expected<std::shared_ptr<StatusController::EffectAnimator>, StarException>
 StatusController::EffectAnimator::create(Root& root, String config, bool includeBack) {
     auto animator = NetworkedAnimator::create(root, config);
-    if (!animator)
-        return std::unexpected(std::move(animator.error()));
     auto result = std::make_shared<EffectAnimator>(root);
-    result->animationConfig = std::move(config);
-    result->includeBack = includeBack;
+    if (animator) {
+        result->animationConfig = std::move(config);
+        result->includeBack = includeBack;
+    } else {
+        if (!recoverable_content_error<NetworkedAnimatorException, MapException>(animator.error()))
+            return std::unexpected(std::move(animator.error()));
+        if (auto logged = root.logger().warn_exception(
+                "Skipping status animation",
+                animator.error().with_context(Star::format("Status animation '{}'", config)));
+            !logged)
+            return std::unexpected(std::move(logged.error()));
+        // Keep the script binding. A null config tells peers to construct the
+        // same empty animator; a received animator must still decode strictly.
+        animator = NetworkedAnimator::create(root);
+        if (!animator)
+            return std::unexpected(std::move(animator.error()));
+    }
     result->animator = std::move(*animator);
     return result;
 }

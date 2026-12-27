@@ -534,8 +534,8 @@ const GameTestRegistration EFFECT_IDENTITY_WIRE(
         ASSERT_TRUE(packet.seek(0));
         ASSERT_TRUE((*slave)->net_load(packet, {}));
         ASSERT_TRUE((*slave)->tick(0, EntityMode::Slave));
-        EXPECT_FALSE(
-            (*slave)->collect_render_events(sink));  // Position errors still precede event work.
+        ASSERT_TRUE((*slave)->collect_render_events(sink));
+        EXPECT_TRUE(sink.accepted.empty());  // Preserve the batch until the mount exists.
         (*slave)->set_source_position("hand", {1, 2});
         ASSERT_TRUE((*slave)->collect_render_events(
             sink));  // Pure audio must not load the invalid particle DB.
@@ -560,14 +560,26 @@ const GameTestRegistration EFFECT_IDENTITY_WIRE(
         }
         EXPECT_EQ(sink.accepted, "aaaa");  // start, final, start, final, start
 
-        // A failed reconciliation is retried even with an unchanged network field.
+        // Rejected and unmounted sources precede the good source in wire order.
         (*master)->reset();
         for (std::size_t frame = 0; frame != 2; ++frame) {
-            (*master)->add_effect_sources("hand", {"Spark", "unknown"});
-            EXPECT_FALSE((*master)->tick(0, EntityMode::Master));
+            (*master)->add_effect_sources("absent", {"Spark", "unknown"});
+            (*master)->add_effect_sources("hand", {"Spark"});
+            ASSERT_TRUE((*master)->tick(0, EntityMode::Master));
             ASSERT_TRUE((*master)->collect_render_events(sink));
             EXPECT_EQ(sink.accepted, "aaaaa");
         }
+        auto requested = (*master)->to_json();
+        ASSERT_TRUE(requested);
+        EXPECT_EQ(requested->query("activeSources[1].source"), Json("unknown"));
+        ASSERT_TRUE((*master)->tick(0, EntityMode::Master));
+        (*master)->set_source_position("absent", {2, 3});
+        ASSERT_TRUE((*master)->collect_render_events(sink));
+        EXPECT_EQ(sink.accepted, "aaaaa");
+        (*master)->add_effect_sources("absent", {"Spark"});
+        ASSERT_TRUE((*master)->tick(0, EntityMode::Master));
+        ASSERT_TRUE((*master)->collect_render_events(sink));
+        EXPECT_EQ(sink.accepted, "aaaaaa");
     });
 
 const GameTestRegistration EFFECT_EMISSION_RETRY(
