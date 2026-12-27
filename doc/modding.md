@@ -155,6 +155,27 @@ version 0 or no field keep their original sampling rules, including in
 unexplored regions. Do not remove or change this field when editing a save:
 adjacent sectors could otherwise use different contours.
 
+## Exploration and terrain generation
+
+`worldGenerationBudgetUs` in `/worldserver.config` sets the per-world soft
+limit for queued terrain work in a tick (default `6000` microseconds). The
+server shortens the slice on busy ticks, gives visible sectors first service,
+then prepares terrain in the direction of travel. Viewers take turns within
+each priority class. Extra turns between normal generation ticks use spare CPU
+and stop under memory or storage pressure. The fidelity level cap applies to
+each turn. `0` restores fixed-cadence generation without terrain prediction.
+
+This is not a hard frame-time limit. A scheduled turn can finish one generation
+step even when out of time, and a running step or parallel batch is never split.
+Changing direction or leaving drops unneeded camera requests, not explicit
+script requests or completed terrain. Synchronous region generation does not
+use this budget. Dungeon residents have their own budget below.
+
+For a cold warp the player stays in the source world while the destination
+prepares its landing region, even if nobody is there yet. Once ready, transfer
+can proceed immediately. After 100 ms the server finishes outstanding landing
+work synchronously; that time is not a cap on the entire warp.
+
 ## Dungeon inhabitants
 
 On newly generated terrestrial planets, ordinary persistent dungeon NPCs and

@@ -434,6 +434,8 @@ trace in fresh processes:
 ```sh
 generation_activation_benchmark -bootconfig "$BOOT" -route walk -budget 0
 generation_activation_benchmark -bootconfig "$BOOT" -route walk -budget 2000
+generation_activation_benchmark -bootconfig "$BOOT" -route multi -terrain 0
+generation_activation_benchmark -bootconfig "$BOOT" -route multi -terrain 6000
 ```
 `walk` approaches three rooms with 24 seeded villagers. `teleport` jumps the
 player and camera rather than joining at the target. Both verify live identities, duplicates
@@ -442,6 +444,17 @@ world at four tiles per tick. Each route sends player and camera state packets
 and waits 60–900 ticks at the destination. Compare tick tails and consecutive unready views
 as well as population self time. The timers include server simulation and packet
 production, not a client renderer, network latency or wall-clock pacing.
+
+`-terrain` controls queued terrain work in microseconds (`0` for fixed cadence);
+`-budget` controls residents independently. `multi` uses five player replicas on
+one forest planet. Four travel in opposite directions, reverse at tick 48,
+and jump to four separate destinations at tick 72. A fifth changes underground
+interest every eight ticks and disconnects at tick 76. Success requires all four
+remaining 112×64 views to be active together within 900 ticks of the jump.
+`viewer` reports absolute first-ready ticks after the jump and cumulative server
+time until that view is ready (`catchup_ms`, not network latency). The tick masks
+use bit `slot`; a ready center does not imply a ready window. Compare full-view
+waits, peak tick time and total work, not only the center tile.
 
 ### Choosing a workload
 

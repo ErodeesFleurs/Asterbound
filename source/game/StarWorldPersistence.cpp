@@ -260,7 +260,8 @@ WorldServer::WorldPersistence::write_metadata(ContentSnapshot const& content, Me
 }
 
 std::expected<bool, StarException>
-WorldServer::WorldPersistence::signal_region(RectI const& region, bool generatingDungeon) {
+WorldServer::WorldPersistence::signal_region(RectI const& region, bool generatingDungeon,
+                                              WorldStorage::Interest interest) {
     auto sectorsResult = storage->sectors_for_region(region);
     if (!sectorsResult)
         return std::unexpected(std::move(sectorsResult.error()));
@@ -274,8 +275,10 @@ WorldServer::WorldPersistence::signal_region(RectI const& region, bool generatin
                 return std::unexpected(std::move(loaded.error()));
         }
     } else {
+        if (!generationBudget.count())
+            interest = WorldStorage::Interest::Required;
         for (auto const& sector : sectors) {
-            if (auto queued = storage->queue_sector_activation(sector); !queued)
+            if (auto queued = storage->queue_sector_activation(sector, interest); !queued)
                 return std::unexpected(std::move(queued.error()));
         }
     }
@@ -310,32 +313,12 @@ WorldServer::WorldPersistence::region_active(RectI const& region) {
     return true;
 }
 
-namespace {
-struct PopulationView {
-    Vec2F center;
-    Vec2F halfSize;
-    Vec2F player;
-    Vec2F lead;
-
-    // Squared distance from the sector to the camera rectangle. The final
-    // tie-break favours residents close to the player even while panning.
-    using Priority = std::tuple<bool, float, float>;
-    Priority priority(WorldGeometry const& geometry, RectF const& sector) const {
-        auto delta = geometry.diff(sector.center(), center);
-        auto extent = halfSize + sector.size() * 0.5f;
-        auto gap = [&](Vec2F offset) {
-            auto x = std::max(0.f, std::abs(offset[0]) - extent[0]);
-            auto y = std::max(0.f, std::abs(offset[1]) - extent[1]);
-            return x * x + y * y;
-        };
-        float now = gap(delta);
-        return {now > 0, std::min(now, gap(delta - lead)),
-                vmag_squared(geometry.diff(sector.center(), player))};
-    }
-};
-}  // namespace
-
-std::expected<void, StarException> WorldServer::WorldPersistence::update(WorldServer& world) {
+std::expected<void, StarException>
+WorldServer::WorldPersistence::update(WorldServer& world,
+                                      std::chrono::steady_clock::time_point tickStart) {
+    using Timer = std::chrono::steady_clock;
+    using View = WorldStorage::GenerationView;
+    using Interest = WorldStorage::Interest;
     if (auto idle = world.poll_save(); !idle)
         return std::unexpected(std::move(idle.error()));
     auto tick = world.should_run_this_step_(UpdateTiming::StorageTick);
@@ -358,37 +341,61 @@ std::expected<void, StarException> WorldServer::WorldPersistence::update(WorldSe
                storage->sector_generation_level(sector) == SectorGenerationLevel::Complete;
     };
     bool const sliced = actorBudget.count() != 0;
-    SmallVector<PopulationView, 4> views;
-    if (sliced && !pending.empty()) {
+    bool const live = generationBudget.count() != 0;
+    // Reserve the end of the tick for removal, replies and replication.
+    auto now = Timer::now();
+    auto allowance = std::chrono::duration<double>(world.services().timing.server_time_step() * 0.8);
+    auto deadline = std::min(now + generationBudget,
+                             tickStart + std::chrono::duration_cast<Timer::duration>(allowance));
+    bool spare = live && deadline > now + std::chrono::microseconds(500) &&
+                 (!world.replication_.clients.empty() || storage->pending_arrival(now)) &&
+                 storage->spare_capacity();
+    bool run = generate->has_value() || spare;
+    SmallVector<View, 4> views;
+    if (run || (sliced && !pending.empty())) {
         for (auto const& [id, client] : world.replication_.clients) {
             auto window = RectF(client->clientState->window());
-            auto player = world.client_player(id);
+            auto player = world.get<Player>(client->clientState->player_id());
             if (!player && window.is_empty())
                 continue;
-            auto position = player ? player->position() : window.center();
-            auto lead = player ? player->velocity() * 0.5f : Vec2F{};
-            // A stale or extreme velocity must not request remote terrain.
-            auto length = vmag(lead);
-            if (length > WORLD_SECTOR_SIZE)
-                lead *= float(WORLD_SECTOR_SIZE) / length;
-            views.push_back({window.is_empty() ? position : window.center(),
-                             window.is_empty() ? Vec2F{} : window.size() * 0.5f, position, lead});
+            views.emplace_back(window, player ? player->position() : window.center(),
+                               player ? player->velocity() : Vec2F{});
         }
     }
 
     auto const& geometry = world.worldState_.geometry();
-    if (*generate) {
+    if (run) {
         auto limit = world.processing_limit_(ProcessingLimit::StorageGenerate);
         if (!limit)
             return std::unexpected(std::move(limit.error()));
+        if (live && views.size() > 1) {
+            std::rotate(views.begin(), views.begin() + firstViewer % views.size(), views.end());
+            ++firstViewer;
+        }
 
-        // Look beyond the ordinary monitoring + activation padding (82 tiles
-        // horizontally on vanilla assets). Request at most one known populated
-        // sector per viewer, sharing terrain dependencies, TTL and level cap.
-        constexpr float PREHEAT = 3.f * WORLD_SECTOR_SIZE;
+        WorldStorage::GenerationPriorityPositions predictions;
         for (auto const& view : views) {
+            if (view.lead != Vec2F{}) {
+                auto target = view.player + view.lead;
+                predictions.push_back(target);
+                if (spare && *limit != 0) {
+                    // Extend just the leading edge, not an entire second window.
+                    auto edge = target + (view.lead / vmag(view.lead)) *
+                                             std::min(float(WORLD_SECTOR_SIZE * 2),
+                                                      std::max(view.halfSize[0], view.halfSize[1]));
+                    if (auto sector = storage->sector_for_position(Vec2I(edge.floor()));
+                        sector && !ready(*sector))
+                        if (auto queued = storage->queue_sector_activation(*sector,
+                                                                           Interest::Forecast);
+                            !queued)
+                            return queued;
+                }
+            }
+            if (!sliced || pending.empty() || (live && !spare))
+                continue;
+            constexpr float PREHEAT = 3.f * WORLD_SECTOR_SIZE;
             std::optional<Sector> next;
-            PopulationView::Priority best;
+            View::Priority best;
             for (auto const& [sector, population] : pending) {
                 if (ready(sector))
                     continue;
@@ -400,34 +407,29 @@ std::expected<void, StarException> WorldServer::WorldPersistence::update(WorldSe
                 }
             }
             if (next)
-                if (auto queued = storage->queue_sector_activation(*next, true); !queued)
+                if (auto queued = storage->queue_sector_activation(
+                        *next, live ? Interest::Forecast : Interest::Required);
+                    !queued)
                     return queued;
         }
-
-        WorldStorage::GenerationPriorityPositions predictions;
+        std::optional<WorldStorage::GenerationSlice> slice;
+        if (live) {
+            storage->finish_interest(now);
+            slice.emplace(std::span<View const>(views), deadline, !*generate);
+        }
         if (auto generated = storage->generate_queue(
                 *limit,
                 [&] {
                     WorldStorage::GenerationPriorityPositions positions;
-                    for (auto const& [id, client] : world.replication_.clients) {
-                        if (auto player = world.get<Player>(client->clientState->player_id())) {
-                            auto position = player->position();
-                            positions.push_back(position);
-                            auto velocity = player->velocity();
-                            // Bias fast travel towards both the next and following sector.
-                            // Never extrapolate a teleport from position differences.
-                            if (velocity != Vec2F{}) {
-                                predictions.push_back(position + velocity * 0.5f);
-                                if (vmag_squared(velocity) >= 64.f * 64.f)
-                                    predictions.push_back(position + velocity);
-                            }
-                        }
-                    }
+                    for (auto const& view : views)
+                        positions.push_back(view.player);
                     return positions;
                 },
-                [&] { return std::move(predictions); }, sliced);
+                [&] { return std::move(predictions); }, sliced, slice);
             !generated)
             return generated;
+    } else if (live) {
+        storage->finish_interest(now);
     }
 
     // Use the saved per-sector lists as the queue, not a second set of
@@ -435,11 +437,11 @@ std::expected<void, StarException> WorldServer::WorldPersistence::update(WorldSe
     // unload, be synchronously drained, or come back from a partial save.
     if (pending.empty())
         return {};
-    SmallVector<std::pair<PopulationView::Priority, Sector>, 8> runnable;
+    SmallVector<std::pair<View::Priority, Sector>, 8> runnable;
     for (auto const& [sector, population] : pending) {
         if (!ready(sector) || population.activating)
             continue;
-        PopulationView::Priority best{true, std::numeric_limits<float>::max(), 0.f};
+        View::Priority best{3, std::numeric_limits<float>::max(), 0.f};
         auto bounds = RectF(storage->tile_array()->sector_region(sector));
         for (auto const& view : views)
             best = std::min(best, view.priority(geometry, bounds));

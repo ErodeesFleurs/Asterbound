@@ -105,6 +105,15 @@ struct UniverseServerWarpTestAccess {
         return server.warp_players_();
     }
 
+    static bool expire_preparation(UniverseServer& server, ConnectionId client) {
+        std::lock_guard lock(server.mainLock_);
+        auto pending = server.pendingPlayerWarps_.find_ref(client);
+        if (!pending || !pending->get().preparation)
+            return false;
+        pending->get().preparation->deadline = std::chrono::steady_clock::time_point::min();
+        return true;
+    }
+
     static auto reap(UniverseServer& server) {
         return server.reap_connections_();
     }
@@ -538,6 +547,88 @@ const GameTestRegistration RESTORED_UNIVERSE_SETTINGS_PRESERVE_RNG(
         EXPECT_EQ((*restored)->uuid(), *uuid);
         EXPECT_EQ((*restored)->flags(), StringSet{"settingsProbe"});
         EXPECT_EQ((*root)->random().next_u64(), control.next_u64());
+    });
+
+const GameTestRegistration WARP_PREPARATION(
+    "ServerTest", "ColdWarpKeepsSourceUntilDestinationReady", [](GameTest& fixture) {
+        using Access = UniverseServerWarpTestAccess;
+        auto& root = fixture.root();
+        TestDirectory directory(root.random());
+        ASSERT_TRUE(directory);
+        auto universe = UniverseServer::create(root, *directory);
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto& server = **universe;
+        auto owner = ServerClientContext::create(root, 1, {}, NetCompatibilityRules(15u),
+                                                 Uuid(root.random()), "Owner", "human", true,
+                                                 {}, {"human"}, {});
+        auto guest = ServerClientContext::create(root, 2, {}, NetCompatibilityRules(15u),
+                                                 Uuid(root.random()), "Guest", "human", true,
+                                                 {}, {"human"}, {});
+        ASSERT_TRUE(owner && guest);
+        auto ownerWire = Access::connect(server, *owner);
+        auto guestWire = Access::connect(server, *guest);
+        ASSERT_TRUE(ownerWire && guestWire);
+        auto close = make_scope_exit([&] { EXPECT_TRUE(server.close()); });
+        auto source = Access::ship(server, **owner);
+        auto home = Access::ship(server, **guest);
+        ASSERT_TRUE(source && *source && home && *home);
+        auto id = (*guest)->client_id();
+        ASSERT_EQ((*source)->add_client(id, SpawnTargetPosition(1024, 1024), true), true);
+        (*guest)->set_player_world(*source);
+        // Only the explicit storage drain below may advance the destination.
+        (*home)->set_pause(std::make_shared<std::atomic<bool>>(true));
+        auto request = [&](SpawnTarget target) {
+            return server.client_warp_player(id,
+                                             WarpToWorld((*home)->world_id(), std::move(target)));
+        };
+        auto stillAtSource = [&] {
+            EXPECT_EQ((*guest)->player_world(), *source);
+            EXPECT_TRUE((*source)->has_client(id));
+            EXPECT_FALSE((*home)->has_client(id));
+            EXPECT_FALSE((*home)->server_error_occurred());
+        };
+
+        for (auto target : std::array<SpawnTarget, 2>{SpawnTargetUniqueEntity("missing-teleporter"),
+                                                       SpawnTargetPosition(256, -1)}) {
+            ASSERT_TRUE(request(std::move(target)));
+            ASSERT_TRUE(Access::warp(server));
+            stillAtSource();
+            EXPECT_FALSE(Access::expire_preparation(server, id));
+        }
+
+        Vec2F const destination{256.5f, 256.5f};
+        ASSERT_TRUE(request(SpawnTargetPosition(destination)));
+        ASSERT_TRUE(Access::warp(server));
+        stillAtSource();
+        auto drained = (*home)->execute_action(
+            [&](WorldServerThread&, WorldServer& world) -> std::expected<void, StarException> {
+                auto landing = RectI::with_center(Vec2I::floor(destination), {2, 2});
+                EXPECT_EQ(world.region_active(landing), false);
+                if (auto result = WorldServerTestAccess::generate_queued_sectors(world); !result)
+                    return result;
+                EXPECT_EQ(world.region_active(landing), true);
+                return {};
+            });
+        ASSERT_TRUE(drained) << drained.error().what();
+        stillAtSource();
+        ASSERT_TRUE(Access::warp(server));
+        EXPECT_EQ((*guest)->player_world(), *home);
+        EXPECT_FALSE((*source)->has_client(id));
+        EXPECT_TRUE((*home)->has_client(id));
+
+        // A second cold warp must also complete if the destination cannot tick.
+        // Move the real deadline, without sleeping or driving a simulation step.
+        ASSERT_TRUE(request(SpawnTargetPosition(1700, 1600)));
+        ASSERT_TRUE(Access::warp(server));
+        ASSERT_TRUE(Access::expire_preparation(server, id));
+        ASSERT_TRUE(Access::warp(server));
+        EXPECT_FALSE(Access::expire_preparation(server, id));
+        EXPECT_TRUE((*home)->has_client(id));
+        ASSERT_TRUE((*home)->execute_action(
+            [](WorldServerThread&, WorldServer& world) -> std::expected<void, StarException> {
+                EXPECT_EQ(world.region_active(RectI::with_center(Vec2I(1700, 1600), {2, 2})), true);
+                return {};
+            }));
     });
 
 const GameTestRegistration STOPPED_WORLD_EVACUATION(

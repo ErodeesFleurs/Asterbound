@@ -22,12 +22,11 @@ import star.owner_scheduler;
 import star.simulation_boundary;
 import star.simulation_runtime;
 import star.world_actor;
+import star.world_server;
 
 namespace Star {
 
-class WorldServer;
 struct Packet;
-enum class WorldServerFidelity;
 using WorldChunks = HashMap<ByteArray, std::optional<ByteArray>>;
 
 // Runs a WorldServer in a separate thread. World failures are logged at the
@@ -74,7 +73,8 @@ public:
     [[nodiscard]] Snapshot snapshot() const;
 
     [[nodiscard]]
-    std::expected<bool, StarException> spawn_target_valid(SpawnTarget const& spawnTarget);
+    std::expected<std::optional<WorldServer::SpawnRegion>, StarException>
+    prepare_spawn(SpawnTarget const& spawnTarget, WorldServer::SpawnMode mode);
 
     [[nodiscard]]
     std::expected<bool, StarException>

@@ -202,15 +202,18 @@ void WorldServerThread::publish_(WorldServer const& world, bool registrationChan
     }
 }
 
-std::expected<bool, StarException>
-WorldServerThread::spawn_target_valid(SpawnTarget const& spawnTarget) {
+std::expected<std::optional<WorldServer::SpawnRegion>, StarException>
+WorldServerThread::prepare_spawn(SpawnTarget const& spawnTarget, WorldServer::SpawnMode mode) {
     auto turn = actor_.enter();
-    auto valid = turn.world().spawn_target_valid(spawnTarget);
-    if (!valid) {
-        if (auto logged = record_error_(valid.error()); !logged)
+    auto spawn = turn.world().prepare_spawn(spawnTarget, mode);
+    publish_(turn.world(), false, {});
+    if (!spawn) {
+        if (auto logged = record_error_(spawn.error()); !logged)
             return std::unexpected(std::move(logged.error()));
+    } else if (*spawn && !(*spawn)->ready && mode == WorldServer::SpawnMode::Queue) {
+        actor_.runtime().signal_activity();
     }
-    return valid;
+    return spawn;
 }
 
 std::expected<bool, StarException> WorldServerThread::add_client(ConnectionId clientId,

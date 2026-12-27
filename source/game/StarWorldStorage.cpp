@@ -1063,14 +1063,16 @@ std::expected<void, StarException> WorldStorage::activate_sector(Sector sector) 
 }
 
 std::expected<void, StarException> WorldStorage::queue_sector_activation(Sector sector,
-                                                                         bool background) {
+                                                                         Interest interest) {
     if (!tileArray_->sector_valid(sector))
         return {};
     if (auto p = sectorMetadata_.find_ref(sector)) {
-        auto lifetime = randomized_sector_ttl_();
-        if (!lifetime)
-            return std::unexpected(std::move(lifetime.error()));
-        p->get().timeToLive = std::move((*lifetime));
+        if (interest != Interest::Forecast) {
+            auto lifetime = randomized_sector_ttl_();
+            if (!lifetime)
+                return std::unexpected(std::move(lifetime.error()));
+            p->get().timeToLive = *lifetime;
+        }
         // A partially populated save has complete terrain. A synchronous
         // generate_queue must still see its outstanding activation request.
         if (p->get().loadLevel == SectorLoadLevel::Loaded &&
@@ -1079,10 +1081,93 @@ std::expected<void, StarException> WorldStorage::queue_sector_activation(Sector 
             return {};
     }
 
-    auto p = generationQueue_.insert(sector, GenerationQueueEntry{generationQueueTimeToLive_});
-    if (!background)
-        generationQueue_.move_to_front(p.first);
+    auto [it, inserted] = generationQueue_.insert(sector, GenerationQueueEntry{
+        .timeToLive = generationQueueTimeToLive_, .interest = interest});
+    auto& entry = it->second;
+    if (!inserted && entry.interest != Interest::Required) {
+        if (entry.refreshed || entry.interest == Interest::Arrival)
+            entry.interest = std::min(interest, entry.interest);
+        else
+            entry.interest = interest;
+    }
+    if (interest == Interest::Arrival)
+        entry.arrivalUntil = std::chrono::steady_clock::now() + ARRIVAL_WINDOW;
+    else
+        entry.refreshed = true;
+    if (interest != Interest::Forecast)
+        generationQueue_.move_to_front(it);
     return {};
+}
+
+bool WorldStorage::pending_arrival(std::chrono::steady_clock::time_point now) const {
+    return std::ranges::any_of(generationQueue_, [&](auto const& item) {
+        return item.second.interest == Interest::Arrival && item.second.arrivalUntil > now;
+    });
+}
+
+void WorldStorage::finish_interest(std::chrono::steady_clock::time_point now) {
+    Star::erase_if(generationQueue_, [&](auto& item) {
+        auto& entry = item.second;
+        if (entry.interest == Interest::Required)
+            return false;
+        bool renewed = std::exchange(entry.refreshed, false);
+        if (entry.interest == Interest::Arrival) {
+            if (entry.arrivalUntil > now)
+                return false;
+            // An abandoned warp cannot withdraw a concurrent viewer's demand.
+            entry.interest = Interest::Monitored;
+        }
+        if (renewed)
+            return false;
+        cancel_prefetch_(item.first);
+        return true;
+    });
+}
+
+bool WorldStorage::spare_capacity() const {
+    auto& pressure = services_.execution.world_budget();
+    if (pressure.saturated() || pressure.storage_pressure())
+        return false;
+    auto resident = (tileArray_->loaded_sector_count() + pendingTileSaves_.size()) *
+                        sizeof(TileArray) + saves_->cachedBytes + saves_->batchBytes;
+    return resident + PrefetchState::MAX_BYTES < prefetch_->residentBudget;
+}
+
+WorldStorage::GenerationView::GenerationView(RectF window, Vec2F position, Vec2F velocity)
+    : center(window.is_empty() ? position : window.center()),
+      halfSize(window.is_empty() ? Vec2F{} : window.size() * 0.5f),
+      player(position),
+      lead(velocity * 0.75f) {
+    // Use instantaneous velocity, not displacement across a warp or the world seam.
+    auto length = vmag(lead);
+    constexpr float MAX_LEAD = 4.f * WORLD_SECTOR_SIZE;
+    if (!std::isfinite(length) || length < 0.01f)
+        lead = {};
+    else if (length > MAX_LEAD)
+        lead *= MAX_LEAD / length;
+}
+
+WorldStorage::GenerationView::Priority
+WorldStorage::GenerationView::priority(WorldGeometry const& geometry, RectF const& sector) const {
+    auto delta = geometry.diff(sector.center(), center);
+    auto radius = sector.size() * 0.5f;
+    auto extent = halfSize + radius;
+    auto offset = geometry.diff(sector.center(), player);
+    auto distance = vmag_squared(offset);
+    auto inside = [](Vec2F d, Vec2F r) {
+        return std::abs(d[0]) < r[0] && std::abs(d[1]) < r[1];
+    };
+    if (inside(delta, extent) || inside(offset, radius))
+        return {0, 0.f, distance};
+    auto gap = [&](Vec2F d) {
+        auto x = std::max(0.f, std::abs(d[0]) - extent[0]);
+        auto y = std::max(0.f, std::abs(d[1]) - extent[1]);
+        return x * x + y * y;
+    };
+    auto now = gap(delta);
+    auto ahead = std::min(gap(delta - lead * 0.5f), gap(delta - lead));
+    return {ahead < now || inside(delta - lead, extent) ? 1u : 2u,
+            std::min(now, ahead), distance};
 }
 
 std::expected<void, StarException> WorldStorage::trigger_terraform_sector(Sector sector) {
@@ -1179,11 +1264,47 @@ std::expected<EntityId, StarException> WorldStorage::load_unique_entity(String c
 std::expected<void, StarException> WorldStorage::generate_queue(
     std::optional<std::size_t> sectorGenerationLevelLimit,
     std::function<GenerationPriorityPositions()> const& collectPriorityPositions,
-    std::function<GenerationPriorityPositions()> const& collectPredictions, bool deferPopulation) {
+    std::function<GenerationPriorityPositions()> const& collectPredictions, bool deferPopulation,
+    std::optional<GenerationSlice> slice) {
+    if (generationQueue_.empty())
+        return {};
     auto binding = services_.content.pin();
     SectorResources resources{binding.snapshot()};
     auto result = [&]() -> std::expected<void, StarException> {
-        if (generationQueue_.size() > 1 && collectPriorityPositions) {
+        if (slice && !slice->views.empty()) {
+            WorldGeometry geometry(tileArray_->size());
+            for (auto& [sector, entry] : generationQueue_) {
+                auto bounds = RectF(tileArray_->sector_region(sector));
+                entry.priority = slice->views.front().priority(geometry, bounds);
+                entry.viewer = 0;
+                for (std::size_t i = 1; i < slice->views.size(); ++i) {
+                    auto priority = slice->views[i].priority(geometry, bounds);
+                    if (priority < entry.priority) {
+                        entry.priority = priority;
+                        entry.viewer = i;
+                    }
+                }
+                // Only the warp has a short absolute deadline. Ordinary
+                // explicit requests (including distant simulation callbacks)
+                // keep their distance key within the foreground class.
+                if (entry.interest == Interest::Arrival)
+                    entry.priority = {0, 0.f, 0.f};
+                else if (entry.interest == Interest::Required)
+                    std::get<0>(entry.priority) = 0;
+                // Leave off-path monitoring padding to normal generation turns.
+                else if (entry.interest == Interest::Monitored &&
+                         (std::get<0>(entry.priority) == 2 || std::get<1>(entry.priority) > 0))
+                    std::get<0>(entry.priority) = 3;
+            }
+            // Rotate first service among viewers, never across priority classes.
+            generationQueue_.sort([](auto const& a, auto const& b) {
+                auto key = [](auto const& entry) {
+                    auto const& [tier, gap, distance] = entry.priority;
+                    return std::tie(tier, entry.viewer, gap, distance);
+                };
+                return key(a.second) < key(b.second);
+            });
+        } else if (generationQueue_.size() > 1 && collectPriorityPositions) {
             auto const positions = collectPriorityPositions();
             if (!positions.empty()) {
                 for (auto& [sector, entry] : generationQueue_) {
@@ -1199,9 +1320,14 @@ std::expected<void, StarException> WorldStorage::generate_queue(
             }
         }
 
-        // Pre-read only requested sectors. Predictions can change IO priority,
-        // never generation order, TTL, or the number of levels committed.
-        if (!generationQueue_.empty() && sectorGenerationLevelLimit.value_or(npos) != 0) {
+        auto offPath = [&] {
+            return slice && slice->idle && !slice->views.empty() &&
+                   std::get<0>(generationQueue_.begin()->second.priority) == 3;
+        };
+        if (offPath())
+            return {};
+        // The IO shortlist never changes the generation order or level cap.
+        if (sectorGenerationLevelLimit.value_or(npos) != 0) {
             auto predictions = generationQueue_.size() > 1 && collectPredictions
                                    ? collectPredictions()
                                    : GenerationPriorityPositions{};
@@ -1254,6 +1380,9 @@ std::expected<void, StarException> WorldStorage::generate_queue(
                     return read;
         }
 
+        using Clock = std::chrono::steady_clock;
+        auto deadline = slice ? slice->deadline : Clock::time_point::max();
+        bool progress = false;
         while (!generationQueue_.empty()) {
             if (sectorGenerationLevelLimit && *sectorGenerationLevelLimit == 0)
                 break;
@@ -1263,12 +1392,22 @@ std::expected<void, StarException> WorldStorage::generate_queue(
                 return std::unexpected(std::move(first.error()));
             // Generation callbacks can reorder the queue.
             auto sector = first->get();
+            if (offPath())
+                break;
+            if (slice && Clock::now() >= deadline) {
+                // Scheduled work always advances once, even on an overloaded
+                // server. Extra turns and purely speculative work may yield.
+                if (progress || slice->idle ||
+                    generationQueue_.begin()->second.interest == Interest::Forecast)
+                    break;
+            }
             auto generated =
                 generate_sector_to_level_(resources, sector, SectorGenerationLevel::Complete,
-                                          sectorGenerationLevelLimit.value_or(npos));
+                                          sectorGenerationLevelLimit.value_or(npos), deadline);
             if (!generated)
                 return std::unexpected(std::move(generated.error()));
             auto p = std::move((*generated));
+            progress = true;
 
             if (p.first) {
                 if (!deferPopulation && generatorFacade_->population_pending(sector))
@@ -2374,7 +2513,8 @@ std::expected<float, StarException> WorldStorage::randomized_sector_ttl_() const
 std::expected<std::pair<bool, std::size_t>, StarException>
 WorldStorage::generate_sector_to_level_(SectorResources& resources, Sector const& sector,
                                         SectorGenerationLevel targetGenerationLevel,
-                                        std::size_t sectorGenerationLevelLimit) {
+                                        std::size_t sectorGenerationLevelLimit,
+                                        std::chrono::steady_clock::time_point deadline) {
     performance::Span span(performance::Metric::Generate);
     if (!tileArray_->sector_valid(sector))
         return std::pair<bool, std::size_t>{false, 0};
@@ -2395,6 +2535,9 @@ WorldStorage::generate_sector_to_level_(SectorResources& resources, Sector const
     std::size_t depth = 1;
     std::size_t generated = 0;
     while (depth) {
+        using Clock = std::chrono::steady_clock;
+        if (generated && deadline != Clock::time_point::max() && Clock::now() >= deadline)
+            break;
         auto& step = stack[depth - 1];
         if (step.pending == Level::None) {
             if (auto loaded =
@@ -2470,6 +2613,8 @@ WorldStorage::generate_sector_to_level_(SectorResources& resources, Sector const
                         for (auto const& key : cold)
                             sectorMetadata_[key].generationLevel = Level::BaseTiles;
                         generated += cold.size();
+                        if (deadline != Clock::time_point::max() && Clock::now() >= deadline)
+                            break;
                     }
                 }
             }

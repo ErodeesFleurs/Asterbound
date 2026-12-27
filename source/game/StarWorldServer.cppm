@@ -176,6 +176,17 @@ public:
     [[nodiscard]] std::expected<bool, StarException>
     spawn_target_valid(SpawnTarget const& spawnTarget) const;
 
+    // A cold warp queues once, then only observes the destination. Immediate
+    // callers also cover direct admissions and a stalled or paused simulation.
+    enum class SpawnMode { Queue, Poll, Immediate };
+    struct SpawnRegion {
+        Vec2F position;
+        RectF region;
+        bool ready;
+    };
+    [[nodiscard]] std::expected<std::optional<SpawnRegion>, StarException>
+    prepare_spawn(SpawnTarget const& spawnTarget, SpawnMode mode);
+
     // Returns false if the client id already exists, or the spawn target is
     // invalid.
     [[nodiscard]] std::expected<bool, StarException>
@@ -601,6 +612,8 @@ private:
     struct WorldPersistence {
         std::unique_ptr<WorldStorage> storage;
         std::chrono::microseconds actorBudget{};
+        std::chrono::microseconds generationBudget{};
+        std::size_t firstViewer = 0;
         bool saveRequested = false;
 
         void mark_ready() {
@@ -627,9 +640,11 @@ private:
         [[nodiscard]] std::expected<WorldChunks, StarException>
         read_chunks(WorldServer const& world, ContentSnapshot const& content);
 
-        [[nodiscard]] std::expected<void, StarException> update(WorldServer& world);
-        [[nodiscard]] std::expected<bool, StarException> signal_region(RectI const& region,
-                                                                       bool generatingDungeon);
+        [[nodiscard]] std::expected<void, StarException>
+        update(WorldServer& world, std::chrono::steady_clock::time_point tickStart);
+        [[nodiscard]] std::expected<bool, StarException>
+        signal_region(RectI const& region, bool generatingDungeon,
+                      WorldStorage::Interest interest = WorldStorage::Interest::Required);
         [[nodiscard]] std::expected<void, StarException> generate_region(RectI const& region);
         [[nodiscard]] std::expected<bool, StarException> region_active(RectI const& region);
     private:
@@ -885,6 +900,8 @@ private:
     [[nodiscard]] std::expected<Vec2F, StarException>
     find_player_start_(std::optional<Vec2F> firstTry = {});
     [[nodiscard]] std::expected<Vec2F, StarException> find_player_space_start_(float targetX);
+    [[nodiscard]] std::expected<std::optional<Vec2F>, StarException>
+    unique_spawn_position_(SpawnTargetUniqueEntity const& uniqueId) const;
     [[nodiscard]] std::expected<float, StarException>
     gravity_from_tile_(ServerTile const& tile) const;
 
@@ -987,7 +1004,10 @@ struct WorldReplayAccess {
     static std::expected<void, StarException> update(WorldServer& world, float dt) {
         auto& budget = world.persistence_.actorBudget;
         auto previous = std::exchange(budget, std::chrono::microseconds{});
+        auto& generation = world.persistence_.generationBudget;
+        auto previousGeneration = std::exchange(generation, std::chrono::microseconds{});
         auto result = world.update(dt);
+        generation = previousGeneration;
         budget = previous;
         return result;
     }

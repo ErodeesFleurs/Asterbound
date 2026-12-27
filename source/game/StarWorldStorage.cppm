@@ -254,10 +254,15 @@ public:
     // Fully load, reset the TTL, and if necessary, fully generate the given
     // sector.
     [[nodiscard]] std::expected<void, StarException> activate_sector(Sector sector);
-    // Queue the given sector for activation, if it is not already active.  If
-    // the sector is loaded at all, also resets the TTL.
+    // Explicit requests outlive camera changes. Monitoring refreshes the loaded
+    // sector's TTL; speculative work alone must not keep a region resident.
+    enum class Interest { Required, Arrival, Monitored, Forecast };
+    static constexpr auto ARRIVAL_WINDOW = std::chrono::milliseconds(100);
     [[nodiscard]] std::expected<void, StarException>
-    queue_sector_activation(Sector sector, bool background = false);
+    queue_sector_activation(Sector sector, Interest interest = Interest::Required);
+    void finish_interest(std::chrono::steady_clock::time_point now);
+    bool pending_arrival(std::chrono::steady_clock::time_point now) const;
+    bool spare_capacity() const;
 
     // Immediately (synchronously) fully generates the sector, then flags it as requiring
     // terraforming (biome reapplication) which will be handled by the normal generation process
@@ -286,14 +291,31 @@ public:
 
     using GenerationPriorityPositions = SmallVector<Vec2F, 4>;
 
+    struct GenerationView {
+        Vec2F center;
+        Vec2F halfSize;
+        Vec2F player;
+        Vec2F lead;
+
+        GenerationView(RectF window, Vec2F position, Vec2F velocity);
+        using Priority = std::tuple<unsigned, float, float>;
+        Priority priority(WorldGeometry const& geometry, RectF const& sector) const;
+    };
+
+    struct GenerationSlice {
+        std::span<GenerationView const> views;
+        std::chrono::steady_clock::time_point deadline;
+        bool idle;
+    };
+
     // Limits the total number of generation level increases when a budget is given.
-    // With multiple queued sectors, collect the priority positions once and stably
-    // sort by distance to the nearest position before spending any of the budget.
+    // Live slices rank visible and approaching sectors across wrapped views.
+    // Without views the explicit position collector retains stable distance order.
     [[nodiscard]] std::expected<void, StarException> generate_queue(
         std::optional<std::size_t> sectorGenerationLevelLimit,
         std::function<GenerationPriorityPositions()> const& collectPriorityPositions = {},
         std::function<GenerationPriorityPositions()> const& collectPredictions = {},
-        bool deferPopulation = false);
+        bool deferPopulation = false, std::optional<GenerationSlice> slice = {});
     // Ticks down the TTL on sectors and generation queue entries, stores old
     // sectors, expires old generation queue entries, and unloads any zombie
     // entities.
@@ -374,6 +396,11 @@ private:
     struct GenerationQueueEntry {
         float timeToLive;
         float sortKey = 0.0f;  // Recomputed in place before each sort.
+        Interest interest = Interest::Required;
+        bool refreshed = false;
+        std::chrono::steady_clock::time_point arrivalUntil{};
+        GenerationView::Priority priority{};
+        std::size_t viewer = 0;
     };
 
     [[nodiscard]] static std::expected<ByteArray, StarException> metadata_key_();
@@ -436,7 +463,9 @@ private:
     [[nodiscard]] std::expected<std::pair<bool, std::size_t>, StarException>
     generate_sector_to_level_(SectorResources& resources, Sector const& sector,
                               SectorGenerationLevel targetGenerationLevel,
-                              std::size_t sectorGenerationLevelLimit = npos);
+                              std::size_t sectorGenerationLevelLimit = npos,
+                              std::chrono::steady_clock::time_point deadline =
+                                  std::chrono::steady_clock::time_point::max());
 
     // Bring the sector up to the given load level, and all surrounding sectors
     // as appropriate.  If the load level is brought up, also resets the TTL.

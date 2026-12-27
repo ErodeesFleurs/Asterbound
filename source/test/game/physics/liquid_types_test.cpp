@@ -388,6 +388,111 @@ const GameTestRegistration CAVE_LIQUID_SEALED(
         });
     });
 
+const GameTestRegistration GENERATION_INTEREST(
+    "WorldStorageGeneration", "VisibleBeforeLeadAndReversalRetiresOnlyOldInterest",
+    [](GameTest& fixture) {
+        using Sector = WorldStorage::Sector;
+        using Interest = WorldStorage::Interest;
+        using View = WorldStorage::GenerationView;
+        using Slice = WorldStorage::GenerationSlice;
+        using Time = std::chrono::steady_clock::time_point;
+        using Level = SectorGenerationLevel;
+        Vec2U const size{512, 160};
+        auto& root = fixture.root();
+        WorldServices services(root);
+        auto file = File::ephemeral_file(root.random());
+        ASSERT_TRUE(file);
+        auto world = WorldServer::create(root, size, std::move(*file));
+        ASSERT_TRUE(world) << world.error().what();
+        auto closeWorld = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
+        auto device = File::ephemeral_file(root.random());
+        ASSERT_TRUE(device);
+        auto made = WorldStorage::create(services, size, std::move(*device),
+                                         std::make_shared<WorldGenerator>(**world));
+        ASSERT_TRUE(made) << made.error().what();
+        auto& storage = **made;
+        auto closeStorage = make_scope_exit([&] { EXPECT_TRUE(storage.close()); });
+        auto level = [&](Sector sector) {
+            return storage.sector_generation_level(sector).value_or(Level::None);
+        };
+
+        Sector const seam{15, 2}, forward{1, 2}, reverse{13, 2}, stale{8, 2}, script{5, 2};
+        RectF window(-16.f, 72.f, 16.f, 88.f);
+        std::array views{View(window, {2, 80}, {1200, 0})};
+        EXPECT_EQ(views.front().lead, Vec2F(4.f * WORLD_SECTOR_SIZE, 0));
+        auto run = [&](Time deadline, bool idle, std::size_t cap = 6) {
+            return storage.generate_queue(cap, {}, {}, true, Slice{views, deadline, idle});
+        };
+        ASSERT_TRUE(storage.queue_sector_activation(seam, Interest::Monitored));
+        ASSERT_TRUE(storage.queue_sector_activation(forward, Interest::Forecast));
+        ASSERT_TRUE(storage.queue_sector_activation(reverse, Interest::Monitored));
+        ASSERT_TRUE(storage.queue_sector_activation(stale, Interest::Monitored));
+        storage.finish_interest(Time::min());
+        ASSERT_TRUE(run(Time::min(), true));
+        EXPECT_EQ(level(seam), Level::None);
+        ASSERT_TRUE(run(Time::min(), false));
+        EXPECT_EQ(level(seam), Level::BaseTiles);
+        EXPECT_EQ(level(forward), Level::None);
+        EXPECT_EQ(level(reverse), Level::None);
+
+        // Drop the old view and keep only its flanks. Neither a stale request
+        // nor the expired partial sector may be completed by the next drain.
+        ASSERT_TRUE(storage.queue_sector_activation(forward, Interest::Forecast));
+        ASSERT_TRUE(storage.queue_sector_activation(reverse, Interest::Monitored));
+        storage.finish_interest(Time::min());
+        ASSERT_TRUE(run(Time::max(), false, 1));
+        EXPECT_EQ(level(forward), Level::BaseTiles);
+        EXPECT_EQ(level(reverse), Level::None);
+        views.front() = View(window, {2, 80}, {-120, 0});
+        ASSERT_TRUE(run(Time::max(), true, 1));
+        EXPECT_EQ(level(reverse), Level::BaseTiles);
+        auto ttl = storage.sector_time_to_live(forward);
+        ASSERT_TRUE(ttl);
+        ASSERT_TRUE(storage.queue_sector_activation(forward, Interest::Forecast));
+        EXPECT_EQ(storage.sector_time_to_live(forward), ttl);
+        ASSERT_TRUE(storage.queue_sector_activation(script, Interest::Forecast));
+        ASSERT_TRUE(storage.queue_sector_activation(script));
+        ASSERT_TRUE(storage.queue_sector_activation(script, Interest::Monitored));
+        storage.finish_interest(Time::min());
+        storage.finish_interest(Time::min());
+        ASSERT_TRUE(storage.queue_sector_activation(stale, Interest::Arrival));
+        EXPECT_TRUE(storage.pending_arrival(Time::min()));
+        storage.finish_interest(Time::max());
+        EXPECT_FALSE(storage.pending_arrival(Time::max()));
+        ASSERT_TRUE(storage.generate_queue({}));
+        EXPECT_TRUE(storage.sector_active(script));
+        EXPECT_EQ(level(seam), Level::BaseTiles);
+        EXPECT_EQ(level(forward), Level::BaseTiles);
+        EXPECT_EQ(level(reverse), Level::BaseTiles);
+        EXPECT_EQ(level(stale), Level::None);
+        ASSERT_TRUE(storage.queue_sector_activation(stale, Interest::Arrival));
+        ASSERT_TRUE(storage.queue_sector_activation(stale, Interest::Monitored));
+        storage.finish_interest(Time::max());
+        ASSERT_TRUE(run(Time::max(), true));
+        EXPECT_EQ(level(stale), Level::None);
+        ASSERT_TRUE(run(Time::max(), false, 1));
+        EXPECT_EQ(level(stale), Level::BaseTiles);
+        // A distant explicit callback survives cancellation, but must not
+        // overtake the player's sector on every refresh.
+        ASSERT_TRUE(storage.queue_sector_activation(seam, Interest::Monitored));
+        ASSERT_TRUE(storage.queue_sector_activation(stale));
+        storage.finish_interest(Time::min());
+        ASSERT_TRUE(run(Time::max(), false, 1));
+        EXPECT_EQ(level(seam), Level::MicroDungeons);
+        EXPECT_EQ(level(stale), Level::BaseTiles);
+
+        auto& pressure = services.execution.world_budget();
+        {
+            WorldPressure::Reservation busy(pressure, 512u << 20);
+            EXPECT_FALSE(storage.spare_capacity());
+        }
+        EXPECT_TRUE(storage.spare_capacity());
+        ASSERT_TRUE(storage.tick(*ttl + 1000.f));
+        EXPECT_EQ(storage.sector_load_level(forward), SectorLoadLevel::None);
+        ASSERT_TRUE(storage.activate_sector(forward));
+        EXPECT_TRUE(storage.sector_active(forward));
+    });
+
 const GameTestRegistration FINITE_GENERATION_ORDER(
     "WorldStorageGeneration", "FiniteBudgetPreservesPriorityTiesAndDependencies",
     [](GameTest& fixture) {

@@ -575,10 +575,19 @@ private:
     std::shared_ptr<TeamManager> teamManager_;
 
     enum class WarpAttempt { Requested, Return, OwnShip };
+    struct WarpPreparation {
+        std::weak_ptr<WorldServerThread> destination;
+        std::chrono::steady_clock::time_point deadline;
+        // Space drops choose a random clear position. Poll and admit exactly
+        // that position, never a second roll or a different world's choice.
+        std::optional<float> spaceX;
+        Vec2F spaceStart;
+    };
     struct PendingPlayerWarp {
         WarpAction action;
         bool deploy;
         WarpAttempt attempt = WarpAttempt::Requested;
+        std::optional<WarpPreparation> preparation{};
     };
     HashMap<ConnectionId, PendingPlayerWarp> pendingPlayerWarps_;
     struct ClientSubWorldChange {

@@ -719,7 +719,8 @@ UniverseServer::client_warp_player(ConnectionId clientId, WarpAction action, boo
     lock_with_diagnostics(locker);
     // A late packet from the old world must not cancel a mandatory evacuation.
     auto& pending = pendingPlayerWarps_[clientId];
-    if (pending.attempt == WarpAttempt::Requested)
+    if (pending.attempt == WarpAttempt::Requested &&
+        (!pending.preparation || pending.deploy != deploy || pending.action != action))
         pending = {std::move(action), deploy};
     return {};
 }
@@ -1973,10 +1974,10 @@ std::expected<void, StarException> UniverseServer::warp_players_() {
     std::shared_lock clientsLocker(clientsLock_);
 
     for (auto const& clientId : pendingPlayerWarps_.keys()) {
-        auto warpEntry = pendingPlayerWarps_.get(clientId);
+        auto warpEntry = pendingPlayerWarps_.find_ref(clientId);
         if (!warpEntry)
-            return std::unexpected(std::move(warpEntry.error()));
-        auto [warpAction, deploy, attempt] = warpEntry->get();
+            continue;
+        auto [warpAction, deploy, attempt, preparation] = warpEntry->get();
 
         auto clientContext = clients_.value(clientId);
         if (!clientContext) {
@@ -2059,25 +2060,78 @@ std::expected<void, StarException> UniverseServer::warp_players_() {
         if (!created)
             return std::unexpected(std::move(created.error()));
         if (*created) {
-            auto warpName = Star::print_warp_action(warpToWorld);
-            if (!warpName)
-                return std::unexpected(std::move(warpName.error()));
-            if (auto logged = root_.logger().info("UniverseServer: Warping player {} to {}",
-                                                  clientId, *warpName);
-                !logged)
-                return logged;
+            if (!preparation) {
+                auto warpName = Star::print_warp_action(warpToWorld);
+                if (!warpName)
+                    return std::unexpected(std::move(warpName.error()));
+                if (auto logged = root_.logger().info("UniverseServer: Warping player {} to {}",
+                                                      clientId, *warpName);
+                    !logged)
+                    return logged;
+            }
             if (auto toWorld = **created; toWorld && !unavailable_for_warp(*toWorld)) {
+                using Mode = WorldServer::SpawnMode;
+                using Clock = std::chrono::steady_clock;
+                // Give the normal world queue a bounded head start, not a
+                // mandatory delay. An active destination transfers immediately.
+                auto source = clientContext->player_world();
+                auto mode = Mode::Queue;
+                bool const sameWorld = preparation && preparation->destination.lock() == toWorld;
+                if (!preparation) {
+                    preparation.emplace();
+                    preparation->deadline = Clock::now() + WorldStorage::ARRIVAL_WINDOW;
+                } else if (sameWorld) {
+                    mode = Mode::Poll;
+                }
+                // A stranded client or mandatory evacuation has no live source
+                // to keep playing in. Preserve synchronous recovery in that case.
+                if (!source || unavailable_for_warp(*source) || Clock::now() >= preparation->deadline)
+                    mode = Mode::Immediate;
+                bool const space = std::holds_alternative<SpawnTargetX>(warpToWorld.target);
+                SpawnTarget drop;
+                if (space && sameWorld &&
+                    preparation->spaceX == std::get<SpawnTargetX>(warpToWorld.target).value)
+                    drop = SpawnTargetPosition(preparation->spaceStart);
+
+                // Loading a target may run world scripts. Don't pin either
+                // registry across that turn; a superseding request clears the
+                // marker and must not detach the player for this destination.
+                warpEntry->get().preparation = preparation;
+                clientsLocker.unlock();
                 locker.unlock();
-                auto valid = toWorld->spawn_target_valid(warpToWorld.target);
-                if (!valid && !recoverable_content_error(valid.error()))
-                    return std::unexpected(std::move(valid.error()));
-                if (!valid || unavailable_for_warp(*toWorld)) {
-                    lock_with_diagnostics(locker);
+                auto spawn = toWorld->prepare_spawn(
+                    std::holds_alternative<SpawnTargetPosition>(drop) ? drop : warpToWorld.target,
+                    mode);
+                if (!spawn && !recoverable_content_error(spawn.error()))
+                    return std::unexpected(std::move(spawn.error()));
+                lock_with_diagnostics(locker);
+                clientsLocker.lock();
+                auto pending = pendingPlayerWarps_.find_ref(clientId);
+                if (!pending || !pending->get().preparation ||
+                    clients_.value(clientId) != clientContext ||
+                    pendingDisconnections_.contains(clientId) ||
+                    disconnectingClients_.contains(clientId))
+                    continue;
+                if (!spawn || unavailable_for_warp(*toWorld)) {
                     if (auto failed = failWarp(false); !failed)
                         return failed;
                     continue;
                 }
-                if (*valid) {
+                if (*spawn) {
+                    if (!(*spawn)->ready) {
+                        auto& waiting = *pending->get().preparation;
+                        waiting.destination = toWorld;
+                        if (space) {
+                            waiting.spaceX = std::get<SpawnTargetX>(warpToWorld.target).value;
+                            waiting.spaceStart = (*spawn)->position;
+                        } else {
+                            waiting.spaceX.reset();
+                        }
+                        continue;
+                    }
+                    if (space)
+                        drop = SpawnTargetPosition((*spawn)->position);
+                    locker.unlock();
                     if (auto currentWorld = clientContext->player_world()) {
                         if (!unavailable_for_warp(*currentWorld)) {
                             auto revive = currentWorld->player_revive_position(clientId);
@@ -2131,8 +2185,8 @@ std::expected<void, StarException> UniverseServer::warp_players_() {
                     // Checking the spawn target validity then adding the client is not
                     // perfect, it can still become invalid in between, if we fail at
                     // adding the client we need to warp them back.
-                    auto clientAdded =
-                        admit_warp_client(*toWorld, *clientContext, warpToWorld.target);
+                    auto clientAdded = admit_warp_client(*toWorld, *clientContext,
+                                                          space ? drop : warpToWorld.target);
 
                     lock_with_diagnostics(locker);
                     if (!clientAdded)
@@ -2177,7 +2231,6 @@ std::expected<void, StarException> UniverseServer::warp_players_() {
                                                 Star::print_spawn_target(warpToWorld.target));
                         !logged)
                         return logged;
-                    lock_with_diagnostics(locker);
                     if (auto failed = failWarp(true); !failed)
                         return failed;
                 }

@@ -595,17 +595,98 @@ std::expected<void, StarException> WorldServer::remove_central_structure() {
     return {};
 }
 
+std::expected<std::optional<Vec2F>, StarException>
+WorldServer::unique_spawn_position_(SpawnTargetUniqueEntity const& uniqueId) const {
+    auto id = persistence_.storage->load_unique_entity(uniqueId);
+    if (!id)
+        return std::unexpected(std::move(id.error()));
+    auto target = worldState_.entities->get<WarpTargetEntity>(*id);
+    if (!target)
+        return {};
+    auto foot = target->foot_position();
+    if (!foot)
+        return std::unexpected(std::move(foot.error()));
+    return target->position() + *foot;
+}
+
 std::expected<bool, StarException>
 WorldServer::spawn_target_valid(SpawnTarget const& spawnTarget) const {
-    if (std::holds_alternative<SpawnTargetUniqueEntity>(spawnTarget)) {
-        auto uniqueTarget = persistence_.storage->load_unique_entity(
-            std::get<SpawnTargetUniqueEntity>(spawnTarget));
-        if (!uniqueTarget)
-            return std::unexpected(std::move(uniqueTarget.error()));
-        return static_cast<bool>(
-            worldState_.entities->get<WarpTargetEntity>(std::move(*uniqueTarget)));
-    }
+    if (auto unique = std::get_if<SpawnTargetUniqueEntity>(&spawnTarget))
+        return unique_spawn_position_(*unique)
+            .transform([](auto const& pos) { return pos.has_value(); });
+    // X may cross the wrap seam. Reject non-finite or non-tile coordinates
+    // before the space search or a floating-to-integral region conversion.
+    auto validX = [](float const& x) {
+        // Beyond this range a float can no longer distinguish adjoining tiles.
+        constexpr auto EXTENT = 1u << std::numeric_limits<float>::digits;
+        return is_finite(x) && std::abs(x) < EXTENT;
+    };
+    if (auto pos = std::get_if<SpawnTargetPosition>(&spawnTarget))
+        return validX((*pos)[0]) && is_finite((*pos)[1]) && (*pos)[1] >= 0 &&
+               (*pos)[1] < worldState_.geometry().height();
+    if (auto x = std::get_if<SpawnTargetX>(&spawnTarget))
+        return validX(x->value);
     return true;
+}
+
+std::expected<std::optional<WorldServer::SpawnRegion>, StarException>
+WorldServer::prepare_spawn(SpawnTarget const& spawnTarget, SpawnMode mode) {
+    OperationScope preparation(*this, {});
+    auto binding = services().content.pin();
+    Vec2F playerStart;
+    if (auto unique = std::get_if<SpawnTargetUniqueEntity>(&spawnTarget)) {
+        auto position = unique_spawn_position_(*unique);
+        if (!position)
+            return std::unexpected(std::move(position.error()));
+        if (!*position)
+            return {};
+        playerStart = **position;
+    } else {
+        auto valid = spawn_target_valid(spawnTarget);
+        if (!valid)
+            return std::unexpected(std::move(valid.error()));
+        if (!*valid)
+            return {};
+        if (auto pos = std::get_if<SpawnTargetPosition>(&spawnTarget)) {
+            playerStart = *pos;
+        } else if (auto x = std::get_if<SpawnTargetX>(&spawnTarget)) {
+            auto spaceStart = find_player_space_start_(x->value);
+            if (!spaceStart)
+                return std::unexpected(std::move(spaceStart.error()));
+            playerStart = *spaceStart;
+        } else {
+            if (metadata_.adjustPlayerStart && mode != SpawnMode::Poll) {
+                auto spawnPoint = find_player_start_(metadata_.playerStart);
+                if (!spawnPoint)
+                    return std::unexpected(std::move(spawnPoint.error()));
+                metadata_.playerStart = *spawnPoint;
+            }
+            playerStart = metadata_.playerStart;
+        }
+    }
+    auto generationRadius = serverConfig_.get<std::int64_t>("playerStartInitialGenRadius");
+    if (!generationRadius)
+        return std::unexpected(std::move(generationRadius.error()));
+    auto region = RectF(playerStart, playerStart).padded(*generationRadius);
+    constexpr float TILE_LIMIT = static_cast<float>(std::numeric_limits<int>::max());
+    if (!is_finite(playerStart[0]) || !is_finite(playerStart[1]) ||
+        region.x_min() <= -TILE_LIMIT || region.x_max() >= TILE_LIMIT ||
+        region.y_min() <= -TILE_LIMIT || region.y_max() >= TILE_LIMIT)
+        return {};
+    auto tiles = RectI::integral(region);
+    if (mode == SpawnMode::Immediate) {
+        // Also refresh residency on already prepared sectors before admission.
+        if (auto generated = generate_region(tiles); !generated)
+            return std::unexpected(std::move(generated.error()));
+        return SpawnRegion{playerStart, region, true};
+    }
+    auto ready = mode == SpawnMode::Queue
+                     ? persistence_.signal_region(tiles, generatingDungeon_,
+                                                  WorldStorage::Interest::Arrival)
+                     : region_active(tiles);
+    if (!ready)
+        return std::unexpected(std::move(ready.error()));
+    return SpawnRegion{playerStart, region, *ready};
 }
 
 std::expected<bool, StarException>
@@ -625,49 +706,18 @@ WorldServer::add_client_(ConnectionId clientId, SpawnTarget const& spawnTarget, 
     if (replication_.clients.contains(clientId))
         return false;
 
-    Vec2F playerStart;
-    if (std::holds_alternative<SpawnTargetPosition>(spawnTarget)) {
-        playerStart = std::get<SpawnTargetPosition>(spawnTarget);
-    } else if (std::holds_alternative<SpawnTargetX>(spawnTarget)) {
-        auto targetX = std::get<SpawnTargetX>(spawnTarget).value;
-        auto spaceStart = find_player_space_start_(targetX);
-        if (!spaceStart)
-            return std::unexpected(std::move(spaceStart.error()));
-        playerStart = std::move(*spaceStart);
-    } else if (std::holds_alternative<SpawnTargetUniqueEntity>(spawnTarget)) {
-        auto uniqueTarget = persistence_.storage->load_unique_entity(
-            std::get<SpawnTargetUniqueEntity>(spawnTarget));
-        if (!uniqueTarget)
-            return std::unexpected(std::move(uniqueTarget.error()));
-        if (auto target = worldState_.entities->get<WarpTargetEntity>(std::move(*uniqueTarget))) {
-            auto footPosition = target->foot_position();
-            if (!footPosition)
-                return std::unexpected(std::move(footPosition.error()));
-            playerStart = target->position() + std::move(*footPosition);
-        } else {
-            return false;
-        }
-    } else {
-        playerStart = metadata_.playerStart;
-        if (metadata_.adjustPlayerStart) {
-            auto spawnPoint = find_player_start_(metadata_.playerStart);
-            if (!spawnPoint)
-                return std::unexpected(std::move(spawnPoint.error()));
-            metadata_.playerStart = std::move(*spawnPoint);
-            playerStart = metadata_.playerStart;
-        }
-    }
-    auto generationRadius = serverConfig_.get<std::int64_t>("playerStartInitialGenRadius");
-    if (!generationRadius)
-        return std::unexpected(std::move(generationRadius.error()));
-    RectF spawnRegion = RectF(playerStart, playerStart).padded(std::move(*generationRadius));
-    if (auto generated = generate_region(RectI::integral(spawnRegion)); !generated)
-        return std::unexpected(std::move(generated.error()));
-    if (auto result = spawner_->activate_empty_region(spawnRegion); !result)
+    // Departure scripts may have removed a unique target or changed the default
+    // spawn. Re-resolve it, but don't activate the already prepared sectors twice.
+    auto spawn = prepare_spawn(spawnTarget, SpawnMode::Immediate);
+    if (!spawn)
+        return std::unexpected(std::move(spawn.error()));
+    if (!*spawn)
+        return false;
+    if (auto result = spawner_->activate_empty_region((*spawn)->region); !result)
         return std::unexpected(std::move(result.error()));
 
-    return replication_.admit(*this, clientId, playerStart, isLocal, isAdmin, netRules, subWorldId,
-                              permissions);
+    return replication_.admit(*this, clientId, (*spawn)->position, isLocal, isAdmin, netRules,
+                              subWorldId, permissions);
 }
 
 std::expected<List<std::shared_ptr<Packet>>, StarException>
@@ -1718,7 +1768,7 @@ std::expected<void, StarException> WorldServer::refresh_physics_() {
 
 std::expected<void, StarException> WorldServer::update(float dt) {
     static bool const timings = std::getenv("ASTERBOUND_WORLD_TIMINGS") != nullptr;
-    auto const started = timings ? performance::Clock::now() : performance::Clock::time_point{};
+    auto const started = performance::Clock::now();
     auto binding = services().content.pin();
     if (auto refreshed = refresh_physics_(); !refreshed)
         return refreshed;
@@ -1769,7 +1819,7 @@ std::expected<void, StarException> WorldServer::update(float dt) {
                     }
                 case P::Storage:
                     {
-                        return persistence_.update(*this);
+                        return persistence_.update(*this, started);
                     }
                 case P::Removal:
                     {
@@ -3206,6 +3256,12 @@ std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& con
     if (!std::in_range<unsigned>(*actorBudget))
         return std::unexpected(WorldServerException("Invalid dungeonActorBudgetUs"));
     persistence_.actorBudget = std::chrono::microseconds(*actorBudget);
+    auto generationBudget = serverConfig_.get<std::int64_t>("worldGenerationBudgetUs", 6000);
+    if (!generationBudget)
+        return std::unexpected(std::move(generationBudget.error()));
+    if (!std::in_range<unsigned>(*generationBudget))
+        return std::unexpected(WorldServerException("Invalid worldGenerationBudgetUs"));
+    persistence_.generationBudget = std::chrono::microseconds(*generationBudget);
     auto navigationBudget = serverConfig_.get<std::int64_t>("navigationNodesPerTick", 0);
     if (!navigationBudget)
         return std::unexpected(std::move(navigationBudget.error()));

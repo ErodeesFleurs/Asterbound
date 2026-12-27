@@ -665,7 +665,10 @@ WorldServer::WorldReplication::flush(WorldServer& world, ContentSnapshot const& 
                     return std::unexpected(std::move(pad.error()));
                 activeRegionPad = *pad;
             }
-            if (auto active = world.signal_region(region.padded(*activeRegionPad)); !active)
+            if (auto active = world.persistence_.signal_region(
+                    region.padded(*activeRegionPad), world.generatingDungeon_,
+                    WorldStorage::Interest::Monitored);
+                !active)
                 return std::unexpected(std::move(active.error()));
         }
         // Dungeon activation can synchronously load tiles; ordinary activation
