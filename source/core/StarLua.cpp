@@ -2215,7 +2215,7 @@ int LuaEngine::context_loadstring_(lua_State* state) {
                 return std::unexpected(
                     LuaException("Exhausted the Lua stack while loading a function"));
             LuaStack stack(engine, *state);
-            // Validate even the ignored trailing arguments, as for other native callbacks.
+            // Validate even unused trailing arguments, as for other native callbacks.
             for (int i = 1, count = stack.top(); i <= count; ++i) {
                 if (auto valid = validate_native_lua_value(*state, i); !valid)
                     return std::unexpected(std::move(valid.error()));
@@ -2254,8 +2254,10 @@ int LuaEngine::context_loadstring_(lua_State* state) {
                 environment = arg.index();
             }
 
-            int status =
-                luaL_loadbufferx(state, contents.data(), contents.size(), name.utf8().c_str(), "t");
+            // Only an explicit true opts this chunk into strict loop controls.
+            bool strictLoops = lua_isboolean(state, 4) && lua_toboolean(state, 4);
+            int status = luaL_loadbufferx(state, contents.data(), contents.size(),
+                                          name.utf8().c_str(), strictLoops ? "ts" : "t");
             auto loaded = engine.handle_source_error_(*state, status, name);
             if (!loaded)
                 return std::unexpected(std::move(loaded.error()));

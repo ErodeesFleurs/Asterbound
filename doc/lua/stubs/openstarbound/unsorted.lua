@@ -6,5 +6,6 @@
 ---@param source string
 ---@param name? string
 ---@param env? LuaTable
+---@param strictLoops? boolean Reject writes to Lua 5.5 loop controls in this chunk (default false).
 ---@return LuaFunction
-function loadstring(source, name, env) end
+function loadstring(source, name, env, strictLoops) end

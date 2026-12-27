@@ -10,7 +10,9 @@ stored in this repository. The source URL and archive SHA-256 are locked in
 in `cmake/patches/lua-openstarbound.patch` against GitHub's root-level sources.
 Project changes retain compound assignment, safe navigation, `math.round`,
 `math.copysign`, 256-byte source descriptions and `max_align_t` userdata alignment.
-Loop variables and the `global` keyword use Lua 5.5 semantics.
+Asterbound accepts legacy assignments to loop controls in buffered text scripts
+by compiling writable per-iteration locals. The VM and bytecode format are
+unchanged. The `global` keyword uses Lua 5.5 semantics.
 The standalone interpreter/compiler and upstream build files are not built.
 
 > The MIT License (MIT)

@@ -10,12 +10,6 @@ from pathlib import Path
 PREFIX = "/scripts/asterbound/compat/"
 RECIPES = "/recipes/asterbound-compat/collection/"
 HELD = {"loadscript", "patch", "recipes"}
-LUA55 = {
-    "dump": "indent iterator step",
-    "loop": "before iterator step init",
-    "local": "before",
-    "global": "before rename",
-}
 
 
 def check(condition, message):
@@ -89,38 +83,16 @@ def literal(edit):
 
 def check_edit(edit, templates, used):
     check(positive(edit.get("count")), "expected positive edit count")
-    selectors = edit.keys() & {"template", "lua55"}
-    if not selectors:
+    if "template" in edit:
+        template = edit["template"]
+        check(
+            template in templates and edit.keys() == {"template", "count"},
+            f"invalid template reference {template}",
+        )
+        used.add(template)
+    else:
         literal(edit)
         check(edit.keys() == {"before", "after", "count"}, "unknown literal argument")
-        return
-    check(len(selectors) == 1, "multiple edit modes")
-    key = selectors.pop()
-    mode = edit[key]
-    if key == "template":
-        check(
-            mode in templates and edit.keys() == {key, "count"},
-            f"invalid template reference {mode}",
-        )
-        used.add(mode)
-        return
-    check(mode in LUA55, f"unknown {key} mode {mode}")
-    args = edit.keys() - {key, "count"}
-    check(args <= set(LUA55[mode].split()), f"invalid {mode} arguments: {sorted(args)}")
-    for arg in args:
-        value = edit[arg]
-        if arg in {"step", "indent"}:
-            ok = type(value) is int and value >= 0
-        else:
-            ok = text(value)
-        check(ok, f"bad {mode}.{arg}")
-    if mode in {"loop", "local"}:
-        pattern = (
-            r"[ \t]*for [a-zA-Z_][\w]*[^\n]* do"
-            if mode == "loop"
-            else r"[ \t]*[a-zA-Z_]"
-        )
-        check(re.match(pattern, edit.get("before", "")), f"bad {mode} before")
 
 
 def check_operations(ops):

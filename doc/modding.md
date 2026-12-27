@@ -77,12 +77,20 @@ Compound assignment, safe navigation, `math.round` and `math.copysign` remain av
 | Migration point               | Action or behavior                                                                                                                     |
 | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | Reserved `global`             | Rename the identifier or access the global field with `_ENV["global"]`.                                                                |
-| Read-only loop variables      | Numeric loop variables and the first generic-loop variable cannot be assigned. Use a local copy when the body needs to change a value. |
+| Loop variables                | Asterbound accepts legacy writes to loop controls. For unmodified Lua 5.5, declare a local copy at the start of the loop body.          |
 | Lua 5.3 bytecode              | Rebuild it for the target runtime; do not reuse old bytecode.                                                                          |
 | Finalizers and random numbers | Finalizer errors become warnings; `math.random` sequences may change.                                                                  |
 | Text templates                | Use `<name>` and `<<` for a literal `<`, not brace-format placeholders.                                                                |
 
-Asterbound repairs vanilla `/scripts/actions/flying.lua`, `/stagehands/coordinator/npccombat.lua` and the fossil game's tile helpers in memory, using writable local loop variables. The flying/combat repairs preserve fractional sample bounds. Mod scripts still need migration; the vanilla repairs do not migrate arbitrary scripts.
+In `for i = 1, n do` or `for i, value in ipairs(items) do`, assigning to `i`
+changes the value seen by the body and its closures, not the next iteration.
+This works for arbitrary mod sources, including `require` and `loadstring`,
+without rewriting files. The second and later generic variables are already
+writable. Explicit `<const>` declarations remain read-only.
+
+To check a script against Lua 5.5's loop restrictions without executing it,
+use `local ok, chunkOrError = pcall(loadstring, source, name, nil, true)`.
+This option applies only to the supplied source, not its dependencies.
 
 Use the [Lua API index](lua/README.md) to find the script host and related tables, and the [stub setup guide](lua/stubs/README.md) for LuaLS. Editor completion is not proof that an API exists in a particular runtime context.
 
@@ -210,7 +218,7 @@ Examples, not a guarantee for an entire mod or collection:
 
 | Mod and known versions                                                                                          | Repair                                                  | Boundary                                                                                                                        |
 | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| Arcana 1.4.2.9 / 1.4.2.10                                                                                       | Lua loop variables                                      | [Multipass](https://steamcommunity.com/sharedfiles/filedetails/?id=3526809885) 2.15.1 pane integration targets Arcana 1.4.2.10. |
+| [Multipass](https://steamcommunity.com/sharedfiles/filedetails/?id=3526809885) 2.15.1                              | Check optional addon panes before loading them           | Targets Arcana 1.4.2.10. |
 | [Frackin' Universe](https://steamcommunity.com/sharedfiles/filedetails/?id=729480149) 6.5.8                     | Lua, SAIL, item network, palette and timed effects      | Not a source of missing FU content. Standalone Frackin' Races fixes are separate.                                               |
 | [Galaxy in Conflict](https://steamcommunity.com/sharedfiles/filedetails/?id=2754886445) v4.3.2a                 | NPCs, helicopter, loot and optional integration recipes | CN United Front GIC 3.1.1 has separate rules. Missing `gic_cain_teleporterbomb` is not supplied.                                |
 | Futara's Dragon Engine 1.547 / 2.012                                                                            | Loader cycle; Vulkan effects and music lookup for 2.012 | Does not add optional music or Dragon Race.                                                                                     |

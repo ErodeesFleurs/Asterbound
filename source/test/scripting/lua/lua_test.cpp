@@ -442,6 +442,35 @@ TEST(LuaTest, EscapedLoadstringKeepsOnlyItsLuaEnvironment) {
     EXPECT_EQ(observer->eval<bool>("seen[1] == nil and seen[2] == nil"), true);
 }
 
+TEST(LuaTest, LoadstringStrictLoopCheckIsLocalToOneCompilation) {
+    auto engine = LuaEngine::create();
+    ASSERT_TRUE(engine);
+    auto context = (*engine)->create_context();
+    ASSERT_TRUE(context);
+    auto checked = context->load(R"LUA(
+      local source = [[
+        local count = 0
+        for i, v in ipairs({1, 2, 3}) do
+          assert(i == count + 1)
+          i -= 1
+          count = i + 1
+        end
+        return count
+      ]]
+      assert(loadstring(source)() == 3)
+      local ok, err = pcall(loadstring, source, "strict.lua", nil, true)
+      assert(not ok and err:find("strict.lua", 1, true))
+      assert(not pcall(loadstring, "for i=1,2 do i=0 end", nil, nil, true))
+      assert(loadstring("for k,v in ipairs({1}) do v += k; return v end", nil, nil, true)() == 2)
+      assert(loadstring(source, nil, nil, false)() == 3)
+      local fn = loadstring("for i=1,1 do\n i = 0\n error('failed')\nend", "where.lua")
+      ok, err = pcall(fn)
+      assert(not ok and err:find(":3:", 1, true))
+    )LUA");
+    ASSERT_TRUE(checked) << checked.error().what();
+    EXPECT_EQ(context->eval<int>("local n=0; for i=1,3 do i+=1; n+=i end; return n"), 9);
+}
+
 TEST(LuaTest, LoadstringKeepsTypedArgumentAndTextOnlyContract) {
     auto engine = LuaEngine::create(false);
     ASSERT_TRUE(engine);

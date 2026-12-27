@@ -371,16 +371,6 @@ patchVanilla(
   2
 )
 
--- Lua 5.5 makes loop controls read-only. Keep the fractional scan bounds
--- and round or clamp only the sample.
-patchVanilla(
-  "/scripts/actions/flying.lua",
-  9203,
-  0xf43a23f81add7511,
-  "(for y=groundLine%[1%]%[2%], groundPoint%[2%], %-1 do%s+)y = math%.floor%(y%)",
-  "%1local y = math.floor(y)"
-)
-
 -- Record vanilla helper identities at require time. A provider override or
 -- a later Lua replacement must still receive every individual point.
 patchVanilla("/scripts/rect.lua", 3477, 0x4d005b7d2e29e040, "$", [[
@@ -415,14 +405,12 @@ patchVanilla(
   "/stagehands/coordinator/npccombat.lua",
   9214,
   0xecffb7696e759933,
-  "(for range = math%.floor%(minRange%), math%.ceil%(maxRange%) do%s+)range = math%.max%(minRange, math%.min%(maxRange, range%)%)",
-  "%1local range = math.max(minRange, math.min(maxRange, range))",
-  1,
-  function(script)
+  "for _,([xy]Dir) in ipairs%(%{1, %-1%}%) do",
+  "for %1 = 1, -1, -2 do",
+  2,
+  function(scan)
     -- Preserve the order and duplicate points on each ring. Project the
     -- footprint once instead of exporting two masks and a floor per point.
-    local scan, count = script:gsub("for _,([xy]Dir) in ipairs%(%{1, %-1%}%) do", "for %1 = 1, -1, -2 do")
-    if count ~= 2 then return end
     local result, matches = scan:gsub("function validAttackPosition%(position, bounds, avoidLiquid%).-\nend",
       [[function validAttackPosition(position, bounds, avoidLiquid)
   return world.rectTileSupported(rect.translate(bounds, position), avoidLiquid and 0.1 or nil)
@@ -514,15 +502,6 @@ vanillaScan, vanillaPoint = attackPositionsInRange, validAttackPosition
 vanillaGround, vanillaFind = attackPositionsAlongGround, findGroundAttackPosition
 ]]
   end
-)
-
--- The fossil minigame uses a zero-based working index with a one-based iterator.
-patchVanilla(
-  "/interface/games/fossilgame/tileset.lua",
-  7167,
-  0x843c2874f21549c2,
-  "for i,value in ipairs%(self%.tiles%) do(%s+)i = i %- 1",
-  "for originalIndex,value in ipairs(self.tiles) do%1local i = originalIndex - 1"
 )
 
 -- Restore vanilla frame geometry when an SD cursor pack replaces our atlas.

@@ -76,9 +76,7 @@ local templates
 local function editText(bytes, edits, crlf, rejectPatched)
   for _, edit in ipairs(edits) do
     local before, after = edit.before, edit.after
-    if edit.lua55 then
-      before, after = AsterCompat.lua55Edit(edit)
-    elseif edit.template then
+    if edit.template then
       templates = templates or assets.json(root .. "edit_templates.config")
       local template = templates[edit.template]
       if not template then return end

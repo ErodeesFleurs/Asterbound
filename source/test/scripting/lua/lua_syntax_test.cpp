@@ -93,29 +93,99 @@ TEST(LuaSyntaxTest, CompoundAssignmentEvaluatesLvalueOnce) {
         << lua_tostring(state.get(), -1);
 }
 
-TEST(LuaSyntaxTest, ForControlVariablesAreReadOnly) {
+TEST(LuaSyntaxTest, LegacyControlWritesLeaveIteratorStateAlone) {
     std::unique_ptr<lua_State, decltype(&lua_close)> state(luaL_newstate(), &lua_close);
     ASSERT_NE(state.get(), nullptr);
-    EXPECT_EQ(luaL_loadstring(state.get(), "for index = 1, 3 do index = 0 end"), LUA_ERRSYNTAX);
-    lua_settop(state.get(), 0);
-    EXPECT_EQ(luaL_loadstring(state.get(), "for key in pairs({}) do key += 1 end"), LUA_ERRSYNTAX);
-    lua_settop(state.get(), 0);
-    EXPECT_EQ(luaL_loadstring(state.get(), "for key, value in pairs({}) do key = 0 end"),
-              LUA_ERRSYNTAX);
-    lua_settop(state.get(), 0);
     luaL_openlibs(state.get());
     EXPECT_EQ(luaL_dostring(state.get(), R"LUA(
     local sum = 0
-    for index = 1, 3 do
-      local mutable = index
-      mutable += 1
-      sum += mutable
+    for i = 1, 3 do
+      i += 1
+      sum += i
+      i = nil
     end
     assert(sum == 9)
-    for key, value in ipairs({10, 20}) do
-      value += 1
-      assert(value == key * 10 + 1)
+    local samples = {}
+    for y = 3.75, 1, -1 do
+      assert(#samples < 3 and y == 3.75 - #samples)
+      y = math.floor(y)
+      samples[#samples+1] = y
     end
+    assert(table.concat(samples) == "321")
+    local count = 0
+    for i = math.maxinteger - 1, math.maxinteger do
+      assert(i == math.maxinteger - 1 + count)
+      i, count = false, count + 1
+    end
+    assert(count == 2)
+    local values, normalized = {Alpha = 4, Beta = 8}, {}
+    for k, v in pairs(values) do
+      k, v = k:lower(), v + 1
+      assert(not normalized[k])
+      normalized[k] = v
+    end
+    assert(normalized.alpha == 5 and normalized.beta == 9 and values.Alpha == 4)
+    for key, value in next, values do
+      key = key:lower()
+      assert(normalized[key] == value + 1)
+    end
+    local calls, closed = 0, 0
+    local function iterator(state, previous)
+      assert(previous == calls and state == values)
+      calls += 1
+      if calls < 4 then return calls, calls * 10, calls * 100 end
+    end
+    local guard = setmetatable({}, {__close = function() closed += 1 end})
+    for key, value, extra in iterator, values, 0, guard do
+      assert(extra == key * 100 and value == key * 10)
+      key = false
+      if calls == 1 then goto continue end
+      if calls == 3 then break end
+      ::continue::
+    end
+    assert(calls == 3 and closed == 1)
+  )LUA"),
+              LUA_OK)
+        << lua_tostring(state.get(), -1);
+}
+
+TEST(LuaSyntaxTest, LoopCopiesFollowLexicalScopeAndSurviveBytecode) {
+    std::unique_ptr<lua_State, decltype(&lua_close)> state(luaL_newstate(), &lua_close);
+    ASSERT_NE(state.get(), nullptr);
+    luaL_openlibs(state.get());
+    EXPECT_EQ(luaL_dostring(state.get(), R"LUA(
+    local function make()
+      local getters, setters = {}, {}
+      for k, v in ipairs({10, 20, 30}) do
+        assert(k == #getters + 1)
+        getters[k] = function() return k end
+        local function setter()
+          return function(value) k = value end
+        end
+        setters[k] = setter()
+        if k ~= 2 then setters[k](v) end
+        for k = 1, 2 do k = false end
+        for k, k in ipairs({42}) do assert(k == 42) end
+      end
+      return getters, setters
+    end
+    local getters, setters = assert(load(string.dump(make)))()
+    assert(getters[1]() == 10 and getters[2]() == 2 and getters[3]() == 30)
+    setters[1](7)
+    assert(getters[1]() == 7 and getters[3]() == 30)
+
+    -- Only the loop that actually needs a copy can spend another local.
+    local names = {}
+    for i = 1, 197 do names[i] = "x"..i end
+    local chunk = assert(load("for i=1,1 do i=nil end; local " ..
+      table.concat(names, ",") .. "; for i=1,1 do return i end"))
+    assert(chunk() == 1)
+    assert(not load("for i=1,2 do i=0; local i <const> = {}; i=0 end"))
+    assert(not load("local i <const> = {}; for j=1,2 do j=0; local function f() i=0 end end"))
+    assert(not load("for i=1,2 do i=0; local x <close> = nil; x=nil end"))
+    assert(not load("for i=1,2 do i=0 end; global x <const> = 3; x += 1"))
+    local bad, err = load("for i=1,2 do i=0 end\nlocal = 3", "@bad.lua")
+    assert(not bad and err:find("bad.lua:2:", 1, true))
   )LUA"),
               LUA_OK)
         << lua_tostring(state.get(), -1);

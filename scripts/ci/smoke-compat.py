@@ -175,6 +175,13 @@ def fixtures(tmp):
         probe,
         "/probe.lua",
         r"""
+local labels = {}
+for k,v in pairs({Alpha=1, Beta=2}) do
+  k = k:lower()
+  assert(labels[k] == nil)
+  labels[k] = v
+end
+assert(labels.alpha == 1 and labels.beta == 2)
 assert(assets.bytes('/first.txt') == 'done\r\n' and assets.bytes('/last.txt') == 'done\r\n')
 assert(assets.bytes('/changed.txt') == 'other\r\n' and assets.bytes('/raw.txt') == 'input\r\n')
 assert(sb.jsonEqual(assets.json('/equal.config'), {later=true}))

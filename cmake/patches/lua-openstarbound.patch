@@ -1,6 +1,72 @@
 --- a/lparser.c
 +++ b/lparser.c
-@@ -1195,6 +1195,39 @@
+@@ -48,6 +48,7 @@
+ */
+ typedef struct BlockCnt {
+   struct BlockCnt *previous;  /* chain */
++  lua_Integer control;  /* nonzero only for the block declaring for variables */
+   int firstlabel;  /* index of first label in this block */
+   int firstgoto;  /* index of first pending goto in this block */
+   short nactvar;  /* number of active declarations at block entry */
+@@ -279,6 +280,40 @@
+ 
+ 
+ /*
++** Asterbound: identify the exact declaration, including writes through
++** nested closures. Scanner table integer keys are reserved for loop IDs;
++** ordinary strings and compiler objects use their own objects as keys.
++*/
++static int recordforwrite (LexState *ls, expdesc *e) {
++  FuncState *fs = ls->fs;
++  BlockCnt *bl;
++  int reg;
++  if (e->k == VLOCAL)
++    reg = e->u.var.ridx;
++  else if (e->k == VUPVAL) {
++    Upvaldesc *up = &fs->f->upvalues[e->u.info];
++    while (!up->instack) {
++      fs = fs->prev;
++      up = &fs->f->upvalues[up->idx];
++    }
++    fs = fs->prev;
++    reg = up->idx;
++  }
++  else return 0;
++  for (bl = fs->bl; bl; bl = bl->previous) {
++    if (bl->control && getlocalvardesc(fs, bl->nactvar)->vd.ridx == reg) {
++      TValue flag;
++      setbtvalue(&flag);
++      luaH_setint(ls->L, ls->h, bl->control, &flag);
++      ls->dyd->haswrites = 1;
++      return 1;
++    }
++  }
++  return 0;
++}
++
++
++/*
+ ** Raises an error if variable described by 'e' is read only; moreover,
+ ** if 'e' is t[exp] where t is the vararg parameter, change it to index
+ ** a real table. (Virtual vararg tables cannot be changed.)
+@@ -316,6 +351,8 @@
+       lua_assert(e->k == VINDEXI);  /* this one doesn't need any check */
+       return;  /* integer index cannot be read-only */
+   }
++  if (varname && ls->dyd->forpass == FOR_SCAN && recordforwrite(ls, e))
++    return;
+   if (varname)
+     luaK_semerror(ls, "attempt to assign to const variable '%s'",
+                       getstr(varname));
+@@ -720,6 +757,7 @@
+ static void enterblock (FuncState *fs, BlockCnt *bl, lu_byte isloop) {
+   bl->isloop = isloop;
+   bl->nactvar = fs->nactvar;
++  bl->control = 0;
+   bl->firstlabel = fs->ls->dyd->label.n;
+   bl->firstgoto = fs->ls->dyd->gt.n;
+   bl->upval = 0;
+@@ -1195,6 +1233,39 @@
  */
  
  
@@ -40,7 +106,7 @@
  static void primaryexp (LexState *ls, expdesc *v) {
    /* primaryexp -> NAME | '(' expr ')' */
    switch (ls->t.token) {
-@@ -1224,6 +1257,10 @@
+@@ -1224,6 +1295,10 @@
    primaryexp(ls, v);
    for (;;) {
      switch (ls->t.token) {
@@ -51,7 +117,7 @@
        case '.': {  /* fieldsel */
          fieldsel(ls, v);
          break;
-@@ -1528,6 +1565,41 @@
+@@ -1528,6 +1603,41 @@
  }
  
  
@@ -93,7 +159,34 @@
  static int cond (LexState *ls) {
    /* cond -> exp */
    expdesc v;
-@@ -2008,6 +2080,8 @@
+@@ -1670,8 +1780,26 @@
+   prep = luaK_codeABx(fs, forprep[isgen], base, 0);
+   fs->freereg--;  /* both 'forprep' remove one register from the stack */
+   enterblock(fs, &bl, 0);  /* scope for declared variables */
++  bl.control = ++ls->dyd->nloops;
+   adjustlocalvars(ls, nvars);
+   luaK_reserveregs(fs, nvars);
++  if (ls->dyd->forpass == FOR_REPLAY) {
++    TValue flag;
++    if (!tagisempty(luaH_getint(ls->h, bl.control, &flag))) {
++      /* Equivalent to 'local k = k' at body entry. Leave the VM control
++         and the iterator result count alone. Close captures each turn. */
++      Vardesc *control = getlocalvardesc(fs, bl.nactvar);
++      int reg = control->vd.ridx;
++      TString *name = control->vd.name;
++      /* Reuse the preceding hidden state's already anchored debug name. */
++      localdebuginfo(fs, bl.nactvar)->varname =
++          getlocalvardesc(fs, bl.nactvar - 1)->vd.name;
++      new_localvar(ls, name);
++      luaK_reserveregs(fs, 1);
++      luaK_codeABC(fs, OP_MOVE, fs->freereg - 1, reg, 0);
++      adjustlocalvars(ls, 1);
++    }
++  }
+   block(ls);
+   leaveblock(fs);  /* end of scope for declared variables */
+   fixforjump(fs, prep, luaK_getlabel(fs), 0);
+@@ -2008,6 +2136,8 @@
      v.prev = NULL;
      restassign(ls, &v, 1);
    }
@@ -102,6 +195,140 @@
    else {  /* stat -> func */
      Instruction *inst;
      check_condition(ls, v.v.k == VCALL, "syntax error");
+@@ -2174,6 +2304,7 @@
+   FuncState funcstate;
+   LClosure *cl;
+   lexstate.h = anchor;  /* table for scanner */
++  dyd->nloops = 0;
+   cl = luaF_newLclosure(L, 1);  /* create main closure */
+   luaD_anchorobj(L, anchor, obj2gco(cl));  /* anchor it in scanner table */
+   funcstate.f = cl->p = luaF_newproto(L);
+--- a/lparser.h
++++ b/lparser.h
+@@ -148,6 +148,9 @@
+ 
+ /* dynamic structures used by the parser */
+ typedef struct Dyndata {
++  enum { FOR_STRICT, FOR_SCAN, FOR_REPLAY } forpass;
++  lua_Integer nloops;  /* ordinal in this chunk, including nested functions */
++  int haswrites;
+   struct {  /* list of all active local variables */
+     Vardesc *arr;
+     int n;
+--- a/ldo.c
++++ b/ldo.c
+@@ -1146,8 +1146,26 @@
+     cl = luaU_undump(L, p->z, anchor, p->name, fixed);
+   }
+   else {
++    const char *start = p->z->p;  /* after the first character */
++    size_t remaining = p->z->n;
+     checkmode(L, mode, "text");
++    /* 's' requests strict Lua 5.5 loop controls. Never replay a streaming
++       reader: its data may expire and its calls may have side effects. */
++    p->dyd.forpass = (p->z->reader == luaZ_getS && !strchr(mode, 's'))
++                     ? FOR_SCAN : FOR_STRICT;
++    p->dyd.haswrites = 0;
+     cl = luaY_parser(L, p->z, anchor, &p->buff, &p->dyd, p->name, c);
++    if (p->dyd.haswrites) {
++      /* Never publish the probe prototype. Keep interned names and the
++         set of written controls, but let GC reclaim the discarded code. */
++      TValue key;
++      setclLvalue(L, &key, cl);
++      luaH_set(L, anchor, &key, &G(L)->nilvalue);
++      p->z->p = start;
++      p->z->n = remaining;
++      p->dyd.forpass = FOR_REPLAY;
++      cl = luaY_parser(L, p->z, anchor, &p->buff, &p->dyd, p->name, c);
++    }
+   }
+   L->top.p = restorestack(L, otop);  /* restore stack */
+   setclLvalue2s(L, L->top.p++, cl);  /* push closure */
+--- a/lauxlib.c
++++ b/lauxlib.c
+@@ -17,15 +17,11 @@
+ #include <string.h>
+ 
+ 
+-/*
+-** This file uses only the official API of Lua.
+-** Any function declared here could be written as an application function.
+-*/
+-
+ #include "lua.h"
+ 
+ #include "lauxlib.h"
+ #include "llimits.h"
++#include "lzio.h"
+ 
+ 
+ /*
+@@ -861,28 +857,12 @@
+ }
+ 
+ 
+-typedef struct LoadS {
+-  const char *s;
+-  size_t size;
+-} LoadS;
+-
+-
+-static const char *getS (lua_State *L, void *ud, size_t *size) {
+-  LoadS *ls = (LoadS *)ud;
+-  UNUSED(L);
+-  if (ls->size == 0) return NULL;
+-  *size = ls->size;
+-  ls->size = 0;
+-  return ls->s;
+-}
+-
+-
+ LUALIB_API int luaL_loadbufferx (lua_State *L, const char *buff, size_t size,
+                                  const char *name, const char *mode) {
+   LoadS ls;
+   ls.s = buff;
+   ls.size = size;
+-  return lua_load(L, getS, &ls, name, mode);
++  return lua_load(L, luaZ_getS, &ls, name, mode);
+ }
+ 
+ 
+--- a/lzio.c
++++ b/lzio.c
+@@ -21,6 +21,16 @@
+ #include "lzio.h"
+ 
+ 
++const char *luaZ_getS (lua_State *L, void *ud, size_t *size) {
++  LoadS *ls = (LoadS *)ud;
++  UNUSED(L);
++  if (ls->size == 0) return NULL;
++  *size = ls->size;
++  ls->size = 0;
++  return ls->s;
++}
++
++
+ int luaZ_fill (ZIO *z) {
+   size_t size;
+   lua_State *L = z->L;
+--- a/lzio.h
++++ b/lzio.h
+@@ -62,6 +62,14 @@
+ };
+ 
+ 
++/* Only a loadbuffer reader lends a stable span for both parser passes. */
++typedef struct LoadS {
++  const char *s;
++  size_t size;
++} LoadS;
++
++LUAI_FUNC const char *luaZ_getS (lua_State *L, void *ud, size_t *size);
++
+ LUAI_FUNC int luaZ_fill (ZIO *z);
+ 
+ #endif
 --- a/llex.c
 +++ b/llex.c
 @@ -49,6 +49,7 @@

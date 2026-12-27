@@ -196,6 +196,40 @@ const GameTestRegistration LUA_MODULES_EXECUTE_ONCE_PER_CONTEXT(
         EXPECT_EQ(first->eval<int>("state.value"), 12);
     });
 
+const GameTestRegistration LEGACY_LOOP_MODULES(
+    "RootTest", "LuaModulesPreserveLegacyLoopCapturesAcrossCacheHits", [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto settings = isolation_settings(fixture.root_settings(), *directory, "legacy-loops");
+        ASSERT_TRUE(settings) << settings.error().what();
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(write_test_assets(overlay, {{"entry.lua", R"LUA(
+          require("/legacy.lua")
+          for i = 1, 3 do
+            i -= 1
+            assert(readers[i]() == i * 10)
+          end
+        )LUA"},
+                                               {"legacy.lua", R"LUA(
+          readers = {}
+          for key, value in ipairs({0, 10, 20}) do
+            local read = function() return key end
+            assert(readers[key - 1] == nil)
+            readers[key - 1] = read
+            key = value
+          end
+        )LUA"}}));
+        auto root = Root::create(std::move(*settings));
+        ASSERT_TRUE(root) << root.error().what();
+        auto lua = isolation_lua(**root);
+        ASSERT_TRUE(lua) << lua.error().what();
+        for (int run = 0; run < 2; ++run) {
+            auto context = (*lua)->create_context("/entry.lua");
+            ASSERT_TRUE(context) << context.error().what();
+            EXPECT_EQ(context->eval<int>("readers[2]()"), 20);
+        }
+    });
+
 const GameTestRegistration LUA_MODULES_RETRY_FAILURES_AND_CYCLES(
     "RootTest", "LuaModulesRetryFailuresAndCycles", [](GameTest& fixture) {
         TestDirectory directory(fixture.root().random());
