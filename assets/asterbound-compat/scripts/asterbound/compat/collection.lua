@@ -1,4 +1,4 @@
--- A rule owns the policy. Each file retains its own source, fingerprint,
+-- A rule owns the policy. Each file retains its own source, matching criteria,
 -- guards and publication boundary, even in a batch or a shadowed patch slot.
 global AsterCompat, assets, sb, assert, ipairs, next, pairs, table
 local metadata, sources = AsterCompat.metadata, AsterCompat.sources
@@ -104,12 +104,25 @@ local function repair(rule, file, source, group, index, suffix)
   if (rule.kind == "patch" or rule.kind == "recipes") and not assets.exists(target) then
     return "missing-target", target
   end
-  -- Only literal Lua repairs can prove their own sites. Never guess a
-  -- variant, replace a binary, or erase a registration on a partial match.
-  local normalized, original, variant =
-    AsterCompat.verified(source, path, file.size, file.hash, rule.binary and "raw" or nil, file.variants, true)
-  local bySite
-  if not normalized then
+  -- Explicit structural rules must prove the defect even on a reviewed
+  -- release. All other non-Lua changes still require an exact fingerprint.
+  local normalized, original, variant, bySite
+  if rule.semantic == "reference" then
+    -- A later mod can provide the old path or replace the destination.
+    -- Resolve both when the asset is read, preserving all other patch slots.
+    local failed = checkDependencies(rule, file, source, group.guardSets)
+    if failed then return "dependency", failed end
+    assets.add(root .. "refs" .. path .. ".config", {name = rule.name, edits = rule.edits, guards = rule.guards})
+    assert(assets.patch(path, root .. "resource_refs.patch.lua"))
+    return "registered"
+  elseif rule.semantic then
+    original = AsterCompat.sourceBytes(source, path)
+    if not original then return "unverified" end
+  else
+    normalized, original, variant =
+      AsterCompat.verified(source, path, file.size, file.hash, rule.binary and "raw" or nil, file.variants, true)
+  end
+  if not normalized and not rule.semantic then
     if
       not original
       or rule.binary
@@ -137,7 +150,16 @@ local function repair(rule, file, source, group, index, suffix)
     if not AsterCompat.removeDuplicate(rule, source, normalized, effectiveGuard) then return "divergent" end
   else
     local bytes, recipes, reason
-    if rule.kind == "recipes" then
+    if rule.semantic then
+      if rule.semantic == "translation" then
+        bytes = AsterCompat.patchOps.translation(original, rule.operations, target)
+      elseif rule.semantic == "invalidEscape" then
+        bytes = AsterCompat.repairExplosion(original, rule.edits[1])
+      else
+        bytes = AsterCompat.repairValue(rule.semantic, original)
+      end
+      if not bytes then return "unverified" end
+    elseif rule.kind == "recipes" then
       recipes = AsterCompat.inlineRecipes(rule, normalized)
       if recipes then bytes = "[]" end
     elseif rule.suppressDuplicatePatch then

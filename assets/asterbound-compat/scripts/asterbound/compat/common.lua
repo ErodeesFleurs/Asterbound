@@ -63,11 +63,29 @@ local function matches(hash, expected)
   return hash == expected
 end
 
+-- Read the registered provider, not a higher priority file or the target's
+-- merged result. Missing paths and malformed updates are not matches.
+function AsterCompat.sourceBytes(source, path)
+  local ok, raw = pcall(assets.sourceBytes, source, path)
+  if ok then return raw end
+end
+
+function AsterCompat.parseJson(bytes)
+  if not bytes then return end
+  if bytes:sub(1, 3) == "\239\187\191" then bytes = bytes:sub(4) end
+  local ok, data = pcall(sb.parseJson, bytes)
+  if ok and type(data) == "table" then return data end
+end
+
+function AsterCompat.sourceJson(source, path)
+  return AsterCompat.parseJson(AsterCompat.sourceBytes(source, path))
+end
+
 -- A probe can inspect a changed script for exact repair sites. Only the
 -- second result carries unverified bytes; the first always requires a pin.
 function AsterCompat.verified(source, path, size, expected, mode, variants, probe)
-  local ok, raw = pcall(assets.sourceBytes, source, path)
-  if not ok then return end
+  local raw = AsterCompat.sourceBytes(source, path)
+  if not raw then return end
   local bytes = raw
   if not mode and raw:find("\r\n", 1, true) then bytes = raw:gsub("\r\n", "\n") end
   local hash

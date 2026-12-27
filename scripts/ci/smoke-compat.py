@@ -30,6 +30,80 @@ def pin(path, text):
     return {"path": path, "size": len(data), "hash": f"{digest:016x}"}
 
 
+def structural_fixtures(tmp):
+    """Use the shipped rules with future revisions, not copies of the selectors."""
+    providers = []
+    for name in (
+        "Maple32", "M32CN", "The Aether Mod", "The Aether mod 中文汉化",
+        "FrackinUniverse", "XRC_BETA_STARBOUND", "Weapon Fusion Station",
+    ):
+        root = tmp / name
+        put(root, "_metadata", {"name": name, "version": "future", "priority": -200 + len(providers)})
+        providers.append(root)
+
+    effect = "/stats/effects/augments/photosynthaug/photosynthaug.statuseffect"
+    put(tmp / "Maple32", effect, {"name": "photosynthaug", "defaultDuration": 15})
+    put(tmp / "M32CN", effect + ".patch", "\ufeff[\r\n"
+        '{"op":"add","path":"/extra","value":true},\r\n'
+        '{"op":"replace","path":"/label","value":"new text"}\r\n]')
+    fields = ["glitch", "floran", "novakid"]
+    for material in ("agrbrick", "canvas", "dirt", "log", "crudeScatterglass"):
+        path = f"/tiles/materials/AM_{material}.material"
+        put(tmp / "The Aether Mod", path, {
+            "materialName": f"AM_{material}", **{f"{race}Description": race for race in fields}
+        })
+        # An earlier slot makes even the erroneous paths readable. Verify
+        # actual field values rather than relying on patch error handling.
+        put(tmp / "The Aether Mod", path + ".patch",
+            {f"{race}description": "old" for race in fields})
+        ops = [
+            {"op": "replace", "path": f"/{race}description", "value": f"new {race}"}
+            for race in reversed(fields)
+        ]
+        if material == "canvas":
+            ops[1] = ops[0]  # Same count, but one selector missing.
+        elif material == "dirt":
+            ops[1]["value"] = 42
+        elif material == "log":
+            ops.append({"op": "replace", "path": "/glitchDescription", "value": "mixed"})
+        elif material == "crudeScatterglass":
+            ops[1]["op"] = "add"
+        put(tmp / "The Aether mod 中文汉化", path + ".patch", ops)
+
+    fu = tmp / "FrackinUniverse"
+    put(fu, "/items/armors/backitems/battlepack/battlepack.back", {
+        "itemName": "battlepack", "description": "bob3b6",
+        "colorOptions": [{"a85636": "bob3b6"}, {"a85636": "ff1122"}],
+    })
+    # A partial palette must not be mixed with an author's replacement.
+    palette = [
+        {"op": "add", "path": f"/bodyColor/{i}/odb100", "value": "123456"}
+        for i in range(10)
+    ]
+    palette[4]["path"] = "/bodyColor/4/0db100"
+    put(fu, "/species/shadow.species", {"bodyColor": [{} for _ in palette]})
+    put(fu, "/species/shadow.species.patch", palette)
+    put(tmp / "XRC_BETA_STARBOUND", "/sky.config.patch", [
+        [{"op": "test", "path": "/off", "inverse": True},
+         {"op": "add", "path": "/spaceDebrisFields/-", "value": {"velocityRange": [-7, -11]}}],
+        {"op": "add", "path": "/other", "value": {"velocityRange": [-7, -11]}},
+    ])
+    put(tmp / "Weapon Fusion Station", "/interface/WFstation/WFstation.config", {
+        "gui": {"close": {"type": "button", "base": "/interface/inventory/x.png",
+                          "hover": "/interface/xhover.png", "press": "/interface/inventory/xpress.png"}}
+    })
+    egg, later = tmp / "egg", tmp / "later"
+    put(egg, "_metadata", {"name": "Draconis Race(Humanoid Dragon Race)", "priority": -10})
+    put(egg, "/objects/generic/raptoregg/dragonpetspawner.object", {
+        "objectName": "raptorpeteggs", "shipPetType": "dragonpet",
+        "scripts": ["/objects/spawner/shipPetSpawner.lua"],
+    })
+    put(egg, "/objects/generic/raptoregg/shipPetSpawner.lua", "return 'bundled'")
+    put(later, "_metadata", {"name": "restored", "requires": ["asterbound_compat"]})
+    put(later, "/objects/spawner/shipPetSpawner.lua", "return 'restored'")
+    return [*providers, egg, later]
+
+
 def fixtures(tmp):
     base, mod, overlay = (tmp / name for name in ("targets", "source", "overlay"))
     compat = tmp / "compat"
@@ -105,11 +179,10 @@ def fixtures(tmp):
                 **pin(wrapper + ".patch", raw),
             )
         )
-    put(
-        compat,
-        f"{COMPAT}/collection.config",
-        [{"group": "smoke", "providers": ["source"], "guardSets": {"shared": [guard]}}],
-    )
+    structural = structural_fixtures(tmp)
+    groups = json.loads((compat / COMPAT / "collection.config").read_text())
+    groups.append({"group": "smoke", "providers": ["source"], "guardSets": {"shared": [guard]}})
+    put(compat, f"{COMPAT}/collection.config", groups)
     put(compat, f"{COMPAT}/collection_smoke.config", rules)
     # Check the merged object, including a period introduced by another provider.
     put(base, "/steady.object", {"lightColor": [10, 20, 30], "lightType": "Point"})
@@ -238,10 +311,34 @@ assert(sb.jsonEqual(ui.invalid, {type='label'}) and sb.jsonEqual(ui.null, {type=
 local row = assets.json('/objects/font-rows.config').paneLayout.itemList.schema.listTemplate
 assert(sb.jsonEqual(row.priceLabel, {type='label', visible=false}))
 assert(sb.jsonEqual(row.itemName, {type='label', visible=true}))
+local effect = assets.json('/stats/effects/augments/photosynthaug/photosynthaug.statuseffect')
+assert(effect.extra and effect.label == 'new text' and effect.defaultDuration == 15)
+local material = assets.json('/tiles/materials/AM_agrbrick.material')
+assert(material.glitchDescription == 'new glitch' and material.floranDescription == 'new floran'
+  and material.novakidDescription == 'new novakid')
+for _, name in ipairs({'canvas', 'dirt', 'log', 'crudeScatterglass'}) do
+  local target = '/tiles/materials/AM_' .. name .. '.material'
+  local original = assets.json(target)
+  assert(original.floranDescription == 'floran' and original.novakidDescription == 'novakid', name)
+  assert(original.glitchDescription == (name == 'log' and 'mixed' or 'glitch'), name)
+  assert(original.novakiddescription == 'new novakid', name)
+end
+local pack = assets.json('/items/armors/backitems/battlepack/battlepack.back')
+assert(pack.description == 'bob3b6' and pack.colorOptions[1].a85636 == 'b0b3b6'
+  and pack.colorOptions[2].a85636 == 'ff1122')
+local colors = assets.json('/species/shadow.species').bodyColor
+assert(colors[1].odb100 == '123456' and colors[5]['0db100'] == '123456')
+local sky = assets.json('/sky.config')
+assert(sb.jsonEqual(sky.spaceDebrisFields[#sky.spaceDebrisFields].velocityRange, {-11,-7}))
+assert(sb.jsonEqual(sky.other.velocityRange, {-7,-11}))
+local close = assets.json('/interface/WFstation/WFstation.config').gui.close
+assert(close.base == '/interface/inventory/x.png' and close.hover == '/interface/xhover.png')
+local egg = assets.json('/objects/generic/raptoregg/dragonpetspawner.object')
+assert(egg.scripts[1] == '/objects/spawner/shipPetSpawner.lua')
 sb.logInfo('Compatibility fixtures passed')
 """,
     )
-    return [base, mod, overlay, compat, probe]
+    return [base, mod, overlay, *structural, compat, probe]
 
 
 def main():

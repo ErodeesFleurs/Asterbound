@@ -200,6 +200,38 @@ def check_guards(guards, providers):
         seen.add(key)
 
 
+def check_semantic(rule, guards):
+    mode = rule["semantic"]
+    kinds = {
+        "translation": "patch",
+        "reference": "asset",
+        "invalidEscape": "asset",
+        "shadowPalette": "patch",
+        "battlePackDye": "asset",
+        "debrisVelocity": "patch",
+    }
+    check(kinds.get(mode) == rule["kind"], f"invalid semantic rule: {mode}")
+    check(
+        not rule.keys() & {"size", "hash", "binary", "variants", "suppressDuplicatePatch", "replacementTarget"}
+        and ("operations" in rule) == (mode == "translation")
+        and ("edits" in rule) == (mode in {"reference", "invalidEscape"}),
+        "ambiguous semantic rule",
+    )
+    if mode == "translation":
+        check(
+            any(g["path"] == rule["target"] and g.get("kind", "asset") == "asset" for g in guards),
+            "missing translation target owner",
+        )
+        ops = rule["operations"]
+        methods = ops.keys() - {"count"}
+        check(
+            len(methods) == 1 and methods <= {"optional", "remapPath", "whenExists"}
+            and isinstance(entries := ops[next(iter(methods))], dict)
+            and len(entries) == ops["count"],
+            "expected one translation selector per operation",
+        )
+
+
 def check_rule(rule, guards, providers, templates, used, seen, label):
     kind = rule["kind"]
     check(kind in HELD | {"asset", "orphanPatch", "erase"}, f"unknown kind {kind}")
@@ -235,6 +267,8 @@ def check_rule(rule, guards, providers, templates, used, seen, label):
     if "anyGuards" in rule:
         check(rule["anyGuards"], "empty anyGuards")
         check_guards(rule["anyGuards"], providers)
+    if "semantic" in rule:
+        check_semantic(rule, guards)
     if kind == "erase":
         check(path(rule["canonical"]) and text(rule["id"]), "invalid canonical asset")
         if "translation" in rule:
@@ -276,12 +310,16 @@ def check_rule(rule, guards, providers, templates, used, seen, label):
             "ambiguous operations",
         )
         check_operations(rule["operations"])
-    else:
+    elif not rule.get("semantic") or rule["semantic"] in {"reference", "invalidEscape"}:
         check(isinstance(rule.get("edits"), list) and rule["edits"], "missing edits")
     check_versions(rule)
     for row in [rule, *rule.get("variants", [])]:
-        pin = fingerprint(row)
+        pin = None if "semantic" in rule else fingerprint(row)
         key = (rule["name"], rule["path"].lower(), pin)
+        if pin is None:
+            check(not any(k[:2] == key[:2] for k in seen), "overlapping semantic rule")
+        else:
+            check((*key[:2], None) not in seen, "overlapping semantic rule")
         sources = seen.setdefault(key, {})
         steam_id = rule.get("steamContentId")
         if sources and (not steam_id or None in sources or steam_id in sources):
@@ -389,6 +427,7 @@ def validate(root):
         for i, parent in enumerate(rules, 1):
             label = f"{file.name}[{i}]"
             try:
+                check(not (entry.get("postLoad") and "semantic" in parent), "semantic rules require onLoad")
                 for rule, guards in expand(parent, sets, used_sets):
                     index += 1
                     label = f"{file.name}[{i}] {rule['path']}"
@@ -426,7 +465,8 @@ def validate(root):
         root, meta["scripts"], configs | {directory / "edit_templates.config"}
     )
     print(
-        f"Checked {len(groups)} compatibility groups, {len(seen)} provider/path/fingerprint combinations"
+        f"Checked {len(groups)} compatibility groups, {len(seen)} provider/path matches "
+        f"({sum(key[2] is None for key in seen)} structural)"
     )
 
 

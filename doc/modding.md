@@ -235,11 +235,13 @@ These rules affect loaded assets, not installed files. They can apply to new ver
 ### Guarded repairs
 
 Targeted fixes check the provider and the relevant content, not the release
-number. The versions below are examples of reviewed releases. A Lua repair
-can survive unrelated changes if its exact edit sites and occurrence counts
-still match. Layouts, dependencies, binary artwork and destructive operations
-retain their content checks. A rule with an unmatched edit is not partly
-applied. No Workshop packages or saves are rewritten.
+number. The versions below are examples of reviewed releases. Lua repairs can
+survive unrelated changes when the same edit sites still match. Selected
+translations, missing resource references, palette typos and reversed debris
+velocities are checked against the affected fields, not the entire file.
+An ambiguous or incomplete match is skipped. Layout migrations, binary artwork
+and destructive operations still require verified content. No Workshop packages
+or saves are rewritten.
 
 Examples, not a guarantee for an entire mod or collection:
 
@@ -273,9 +275,10 @@ before loading the source, then restart.
 
 | Log status     | What to check                                  |
 | -------------- | ---------------------------------------------- |
-| `unsupported`  | Version or Workshop ID mismatch                |
+| `registered`   | Reference checked when the asset is read       |
+| `unsupported`  | Workshop ID mismatch                           |
 | `overridden`   | Another source owns the effective file         |
-| `unverified`   | Source bytes unavailable or changed            |
+| `unverified`   | Missing source or unmatched content or structure |
 | `dependency`   | Missing or changed prerequisite                |
 | `missing-slot` | Patch not registered on this target            |
 | `divergent`    | Registrations not proven equivalent; both kept |

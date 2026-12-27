@@ -18,10 +18,15 @@ local function repair(name, path, length, hash, change, variants)
   -- Numeric legacy pins cover raw bytes. New hex strings use normalized FNV64.
   local mode = type(hash) == "number" and "fnv32" or nil
   for index, source in ipairs(sources) do
-    local bytes, _, variant = AsterCompat.verified(source, path, length, hash, mode, variants)
-    if bytes then
-      local patch = sb.parseJson((bytes:gsub("^\239\187\191", "")))
-      local apply = variant and variant.change or change
+    local patch, apply
+    if hash then
+      local bytes, _, variant = AsterCompat.verified(source, path, length, hash, mode, variants)
+      if bytes then patch = AsterCompat.parseJson(bytes) end
+      apply = variant and variant.change or change
+    else
+      patch, apply = AsterCompat.sourceJson(source, path), change
+    end
+    if patch then
       local replacement, replacementTarget = apply(patch, target)
       if replacement then
         local prefix = "/scripts/asterbound/compat/translation/" .. name:gsub("[^%w_]", "_")
@@ -49,15 +54,9 @@ end
 local function providerJson(path, name, length, hash)
   local source = provider(path, name)
   if not source then return end
-  local bytes
-  if hash then
-    bytes = AsterCompat.verified(source, path, length, hash, "fnv32")
-    if not bytes then return end
-  else
-    bytes = assets.sourceBytes(source, path)
-  end
-  local ok, data = pcall(sb.parseJson, (bytes:gsub("^\239\187\191", "")))
-  if ok and type(data) == "table" then return data end
+  if not hash then return AsterCompat.sourceJson(source, path) end
+  local bytes = AsterCompat.verified(source, path, length, hash, "fnv32")
+  if bytes then return AsterCompat.parseJson(bytes) end
 end
 
 local function hasTable(path, name, query)
@@ -305,10 +304,12 @@ repair(
 
 -- Voided 0.7.2 adds this action by identity, not by a stable array index. '-'
 -- can append an action but cannot address the last action's label.
-repair("voidedCN", "/interface/windowconfig/keybindingsmenu.config.patch", 102, 520175514, function(patch)
-  if Patch.mergeBy(patch[1], "/keyActions/player", { action = "PlayerTechAction2" }) then
-    return patch
-  end
+repair("voidedCN", "/interface/windowconfig/keybindingsmenu.config.patch", nil, nil, function(patch)
+  local actions, label = "/keyActions/player", "/keyActions/player/-/label"
+  local indices = Patch.replacements(patch, { [actions] = false, [label] = true })
+  if not indices then return end
+  local op = patch[indices[label]]
+  if op.value == "Special 2" and Patch.mergeBy(op, actions, { action = "PlayerTechAction2" }) then return patch end
 end)
 
 -- bk3k inventory 1.26 has no inventory heading. Deepwell's final operation only
