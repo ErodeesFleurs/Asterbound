@@ -296,22 +296,28 @@ std::expected<Json, StarException> WorldLayout::BlockNoise::to_json() const {
                       {"yNoise", std::move(*y)}};
 }
 
-std::expected<Vec2I, StarException> WorldLayout::BlockNoise::apply(Vec2I const& input,
-                                                                   Vec2U const& worldSize) const {
-    float angle = (input[0] / static_cast<float>(worldSize[0])) * 2 * std::numbers::pi;
-    float xc = std::sin(angle) / (2 * std::numbers::pi) * worldSize[0];
-    float zc = std::cos(angle) / (2 * std::numbers::pi) * worldSize[0];
+namespace {
 
-    auto horizontal = horizontalNoise.get(input[1]);
+Vec2F noise_projection(int x, unsigned width) {
+    float angle = (x / static_cast<float>(width)) * 2 * std::numbers::pi;
+    float xc = std::sin(angle) / (2 * std::numbers::pi) * width;
+    float zc = std::cos(angle) / (2 * std::numbers::pi) * width;
+    return Vec2F(xc, zc);
+}
+
+std::expected<Vec2I, StarException>
+apply_block_noise(WorldLayout::BlockNoise const& noise, Vec2I const& input, Vec2U const& worldSize,
+                  Vec2F const& projection, auto&& sampleHorizontal, auto&& sampleVertical) {
+    auto horizontal = sampleHorizontal();
     if (!horizontal)
         return std::unexpected(std::move(horizontal.error()));
-    auto x = xNoise.get(xc, input[1], zc);
+    auto x = noise.xNoise.get(projection[0], input[1], projection[1]);
     if (!x)
         return std::unexpected(std::move(x.error()));
-    auto vertical = verticalNoise.get(xc, zc);
+    auto vertical = sampleVertical();
     if (!vertical)
         return std::unexpected(std::move(vertical.error()));
-    auto y = yNoise.get(xc, input[1], zc);
+    auto y = noise.yNoise.get(projection[0], input[1], projection[1]);
     if (!y)
         return std::unexpected(std::move(y.error()));
     Vec2I noisePos =
@@ -319,6 +325,48 @@ std::expected<Vec2I, StarException> WorldLayout::BlockNoise::apply(Vec2I const& 
     noisePos[1] = clamp<int>(noisePos[1], 0, worldSize[1]);
 
     return noisePos;
+}
+
+}  // namespace
+
+std::expected<Vec2I, StarException> WorldLayout::BlockNoise::apply(Vec2I const& input,
+                                                                   Vec2U const& worldSize) const {
+    auto projection = noise_projection(input[0], worldSize[0]);
+    return apply_block_noise(
+        *this, input, worldSize, projection, [&] { return horizontalNoise.get(input[1]); },
+        [&] { return verticalNoise.get(projection[0], projection[1]); });
+}
+
+std::expected<Vec2I, StarException>
+WorldLayout::SamplingWindow::apply(BlockNoise const& noise, Vec2I const& input,
+                                   Vec2U const& worldSize) {
+    auto& column = vertical_[static_cast<unsigned>(input[0]) % RUN];
+    bool reuseColumn = column && column->x == input[0];
+    auto projection = reuseColumn ? column->projection : noise_projection(input[0], worldSize[0]);
+
+    // Fill lazily: a later coordinate or axis must not report an error first.
+    auto horizontal = [&]() -> std::expected<float, StarException> {
+        auto& row = horizontal_[static_cast<unsigned>(input[1]) % RUN];
+        if (row && row->y == input[1]) {
+            ++horizontalHits;
+            return row->value;
+        }
+        auto value = noise.horizontalNoise.get(input[1]);
+        if (value)
+            row = HorizontalSample{input[1], *value};
+        return value;
+    };
+    auto vertical = [&]() -> std::expected<float, StarException> {
+        if (reuseColumn) {
+            ++verticalHits;
+            return column->value;
+        }
+        auto value = noise.verticalNoise.get(projection[0], projection[1]);
+        if (value)
+            column = VerticalSample{input[0], projection, *value};
+        return value;
+    };
+    return apply_block_noise(noise, input, worldSize, projection, horizontal, vertical);
 }
 
 std::expected<WorldLayout, StarException> WorldLayout::build_terrestrial_layout(
@@ -730,10 +778,49 @@ List<RectI> const& WorldLayout::player_start_search_regions() const& {
     return playerStartSearchRegions_;
 }
 
-WorldLayout::RegionWeightings WorldLayout::get_weighting(int x, int y) const {
-    RegionWeightings weighting;
+WorldLayout::WeightingRow WorldLayout::weighting_row_(int y) const {
+    // Unlike editing, sampling below the first start has no layer. At repeated
+    // starts the exact row uses the first match, the row above uses the last.
+    auto yi = std::lower_bound(layers_.begin(), layers_.end(), y,
+                               [](WorldLayer const& layer, int y) { return layer.yStart < y; });
+    if (yi == layers_.end() || yi->yStart != y) {
+        if (yi == layers_.begin())
+            return {.y = y};
+        --yi;
+    }
 
-    auto cellWeighting = [&](WorldLayer const& layer, std::size_t cellIndex, int x) -> float {
+    auto index = static_cast<std::size_t>(yi - layers_.begin());
+    WeightingRow row{.y = y, .layer = index};
+    if (regionBlending_ == 0.0f)
+        return row;
+
+    if (y - yi->yStart < (regionBlending_ / 2)) {
+        if (yi != layers_.begin()) {
+            row.adjacent = index - 1;
+            row.weight = 0.5f + (y - yi->yStart) / regionBlending_;
+            row.adjacentWeight = 1.0f - row.weight;
+        }
+    } else if (auto next = yi + 1;
+               next != layers_.end() && y > next->yStart - (regionBlending_ / 2)) {
+        row.adjacent = index + 1;
+        row.adjacentWeight = 0.5f - (next->yStart - y) / regionBlending_;
+        row.weight = 1.0f - row.adjacentWeight;
+    }
+    return row;
+}
+
+WorldLayout::WeightingColumn WorldLayout::weighting_column_(std::size_t layerIndex, int x) const {
+    auto const& layer = layers_[layerIndex];
+    WeightingColumn column{.layer = layerIndex, .x = x};
+    if (layer.cells.empty())
+        return column;
+    std::tie(column.cell, column.wrappedX) = find_containing_cell_(layer, x);
+    if (regionBlending_ == 0.0f) {
+        column.inner = column.total = 1.0f;
+        return column;
+    }
+
+    auto cellWeighting = [&](std::size_t cellIndex, int cellX) -> float {
         int xMin = 0;
         if (cellIndex > 0)
             xMin = layer.boundaries[cellIndex - 1];
@@ -742,108 +829,83 @@ WorldLayout::RegionWeightings WorldLayout::get_weighting(int x, int y) const {
         if (cellIndex < layer.boundaries.size())
             xMax = layer.boundaries[cellIndex];
 
-        if (x > (xMin + xMax) / 2.0f)
-            return std::clamp<float>(0.5f - (x - xMax) / regionBlending_, 0.0f, 1.0f);
+        if (cellX > (xMin + xMax) / 2.0f)
+            return std::clamp<float>(0.5f - (cellX - xMax) / regionBlending_, 0.0f, 1.0f);
         else
-            return std::clamp<float>(0.5f - (xMin - x) / regionBlending_, 0.0f, 1.0f);
+            return std::clamp<float>(0.5f - (xMin - cellX) / regionBlending_, 0.0f, 1.0f);
     };
 
-    auto addLayerWeighting = [&](WorldLayer const& layer, int x, float weightFactor) {
-        if (layer.cells.empty())
+    column.inner = cellWeighting(column.cell, column.wrappedX);
+    auto [leftIndex, leftX] = left_cell_(layer, column.cell, column.wrappedX);
+    column.left = cellWeighting(leftIndex, leftX);
+    auto [rightIndex, rightX] = right_cell_(layer, column.cell, column.wrappedX);
+    column.right = cellWeighting(rightIndex, rightX);
+    column.total = column.inner + column.left + column.right;
+    return column;
+}
+
+template <typename Lookup>
+WorldLayout::RegionWeightings
+WorldLayout::combine_weightings_(WeightingRow const& row, Lookup&& column) const {
+    RegionWeightings weighting;
+    auto addLayer = [&](std::size_t index, float weightFactor) {
+        auto const& weights = column(index);
+        if (weights.total <= 0.0f)
             return;
-
-        std::size_t innerCellIndex;
-        int innerCellXValue;
-        std::tie(innerCellIndex, innerCellXValue) = find_containing_cell_(layer, x);
-        float innerCellWeight = cellWeighting(layer, innerCellIndex, innerCellXValue);
-
-        std::size_t leftCellIndex;
-        int leftCellXValue;
-        std::tie(leftCellIndex, leftCellXValue) =
-            left_cell_(layer, innerCellIndex, innerCellXValue);
-        float leftCellWeight = cellWeighting(layer, leftCellIndex, leftCellXValue);
-
-        std::size_t rightCellIndex;
-        int rightCellXValue;
-        std::tie(rightCellIndex, rightCellXValue) =
-            right_cell_(layer, innerCellIndex, innerCellXValue);
-        float rightCellWeight = cellWeighting(layer, rightCellIndex, rightCellXValue);
-
-        float totalWeight = innerCellWeight + leftCellWeight + rightCellWeight;
-        if (totalWeight <= 0.0f)
-            return;
-
-        innerCellWeight *= weightFactor / totalWeight;
-        leftCellWeight *= weightFactor / totalWeight;
-        rightCellWeight *= weightFactor / totalWeight;
-
-        if (innerCellWeight > 0.0f)
-            weighting.push_back(RegionWeighting{.weight = innerCellWeight,
-                                                .xValue = innerCellXValue,
-                                                .region = std::cref(*layer.cells[innerCellIndex])});
-
-        if (leftCellWeight > 0.0f)
-            weighting.push_back(RegionWeighting{.weight = leftCellWeight,
-                                                .xValue = leftCellXValue,
-                                                .region = std::cref(*layer.cells[leftCellIndex])});
-
-        if (rightCellWeight > 0.0f)
-            weighting.push_back(RegionWeighting{.weight = rightCellWeight,
-                                                .xValue = rightCellXValue,
-                                                .region = std::cref(*layer.cells[rightCellIndex])});
+        auto const& layer = layers_[index];
+        float scale = weightFactor / weights.total;
+        float inner = weights.inner * scale;
+        float left = weights.left * scale;
+        float right = weights.right * scale;
+        if (inner > 0.0f)
+            weighting.push_back(RegionWeighting{inner, weights.wrappedX,
+                                                std::cref(*layer.cells[weights.cell])});
+        if (left > 0.0f) {
+            auto [cell, x] = left_cell_(layer, weights.cell, weights.wrappedX);
+            weighting.push_back(RegionWeighting{left, x, std::cref(*layer.cells[cell])});
+        }
+        if (right > 0.0f) {
+            auto [cell, x] = right_cell_(layer, weights.cell, weights.wrappedX);
+            weighting.push_back(RegionWeighting{right, x, std::cref(*layer.cells[cell])});
+        }
     };
+    if (row.layer != NO_LAYER)
+        addLayer(row.layer, row.weight);
+    if (row.adjacent != NO_LAYER)
+        addLayer(row.adjacent, row.adjacentWeight);
 
-    auto yi = std::lower_bound(layers_.begin(), layers_.end(), y,
-                               [](WorldLayer const& layer, int y) { return layer.yStart < y; });
+    if (weighting.size() > 1)
+        std::sort(weighting.begin(), weighting.end(),
+                  [](RegionWeighting const& lhs, RegionWeighting const& rhs) {
+                      return lhs.weight > rhs.weight;
+                  });
+    return weighting;
+}
 
-    if (yi == layers_.end() || yi->yStart != y) {
-        if (yi == layers_.begin())
-            return weighting;
-        else
-            --yi;
-    }
+WorldLayout::RegionWeightings WorldLayout::get_weighting(int x, int y) const {
+    return combine_weightings_(weighting_row_(y), [&](std::size_t index) {
+        return weighting_column_(index, x);
+    });
+}
 
-    if (regionBlending_ == 0.0f) {
-        if (!yi->cells.empty()) {
-            auto [index, wrappedX] = find_containing_cell_(*yi, x);
-            weighting.emplace_back(RegionWeighting{.weight = 1.0f,
-                                                   .xValue = wrappedX,
-                                                   .region = std::cref(*yi->cells[index])});
+WorldLayout::RegionWeightings
+WorldLayout::SamplingWindow::get_weighting(WorldLayout const& layout, int x, int y) {
+    ++weightingCalls;
+    auto& row = rows_[static_cast<unsigned>(y) % rows_.size()];
+    bool hit = row && row->y == y;
+    if (!hit)
+        row = layout.weighting_row_(y);
+
+    auto column = [&](std::size_t index) -> WeightingColumn const& {
+        auto& entry = columns_[(static_cast<unsigned>(x) + index * RUN) % columns_.size()];
+        if (entry.layer != index || entry.x != x) {
+            entry = layout.weighting_column_(index, x);
+            hit = false;
         }
-        return weighting;
-    }
-
-    if (y - yi->yStart < (regionBlending_ / 2)) {
-        if (yi == layers_.begin()) {
-            addLayerWeighting(*yi, x, 1.0f);
-        } else {
-            auto ypi = yi;
-            --ypi;
-
-            float yWeight = 0.5f + (y - yi->yStart) / regionBlending_;
-            addLayerWeighting(*yi, x, yWeight);
-            addLayerWeighting(*ypi, x, 1.0f - yWeight);
-        }
-    } else {
-        auto yni = yi;
-        ++yni;
-        if (yni == layers_.end()) {
-            addLayerWeighting(*yi, x, 1.0f);
-        } else if (y <= yni->yStart - (regionBlending_ / 2)) {
-            addLayerWeighting(*yi, x, 1.0f);
-        } else {
-            float yWeight = 0.5f - (yni->yStart - y) / regionBlending_;
-            addLayerWeighting(*yi, x, 1.0f - yWeight);
-            addLayerWeighting(*yni, x, yWeight);
-        }
-    }
-
-    // Need to return weighting in order of greatest to least
-    std::sort(weighting.begin(), weighting.end(),
-              [](RegionWeighting const& lhs, RegionWeighting const& rhs) {
-                  return lhs.weight > rhs.weight;
-              });
-
+        return entry;
+    };
+    auto weighting = layout.combine_weightings_(*row, column);
+    weightingHits += hit;
     return weighting;
 }
 

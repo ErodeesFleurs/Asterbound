@@ -42,6 +42,17 @@ struct TerrainSelector {
     // considered solid, < 0.0 should be considered open space.
     [[nodiscard]] virtual std::expected<float, StarException> get(int x, int y) const = 0;
 
+    // Private to one selector and one x during a vertical scan. General 2-D
+    // selectors still evaluate each y; only axis-independent terms are reusable.
+    struct Column {
+        std::optional<float> xShift, yShift;
+        std::optional<std::pair<float, float>> islandLevels;
+    };
+    [[nodiscard]] virtual std::expected<float, StarException>
+    get_in_column(int x, int y, Column&) const {
+        return get(x, y);
+    }
+
     String type;
     Json config;
     TerrainSelectorParameters parameters;

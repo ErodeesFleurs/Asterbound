@@ -260,6 +260,17 @@ sector finalization, not successful entity spawns. Compare generated sector coun
 and successful draws before comparing timings; older candidate totals also
 included ordinary decorations.
 
+`terrain_cache` counts full block requests with a layout, ready-cell hits,
+shared page lookups, allocations and contended lookups (failed try-lock).
+`wait_ms` sums time waiting after those failures. Resident and capacity bytes
+cover the cell arrays in the LRU at phase end, not its index, worker scratch,
+temporarily pinned evictions or process RSS. `terrain_samples` sums worker time
+on misses for biome weighting and noise, terrain, caves and materials (including
+liquids and ore). These times overlap across workers; do **not** add them to
+stage wall time. Weighting calls and hits cover batch windows only: a hit reuses
+both the row and every contributing column. Vertical and horizontal hits count
+axis noise evaluations avoided. Keep `-detail` off for latency comparisons.
+
 `lua_detail` rows use the same columns as `detail`. Their self times plus
 `lua_other` (lifecycle and dispatch overhead) partition `detail,...,lua` **self**
 time. Do not add this breakdown to the stage totals again. `world_bindings`

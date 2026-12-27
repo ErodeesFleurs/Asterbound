@@ -56,6 +56,8 @@ public:
         : TerrainSelector(NAME, config, parameters) {}
 
     [[nodiscard]] std::expected<float, StarException> get(int x, int y) const override;
+    [[nodiscard]] std::expected<float, StarException>
+    get_in_column(int x, int y, Column& column) const override;
 
     PerlinF xDisplacementFunction;
     PerlinF yDisplacementFunction;
@@ -195,15 +197,25 @@ DisplacementSelector::create(Json const& config, TerrainSelectorParameters const
 }
 
 std::expected<float, StarException> DisplacementSelector::get(int x, int y) const {
-    auto xDisplacement = xDisplacementFunction.get(x * xXInfluence, y * xYInfluence);
-    if (!xDisplacement)
-        return std::unexpected(std::move(xDisplacement.error()));
-    auto yDisplacement = yDisplacementFunction.get(x * yXInfluence, y * yYInfluence);
-    if (!yDisplacement)
-        return std::unexpected(std::move(yDisplacement.error()));
-    auto displacedX = x + *xDisplacement;
-    auto displacedY = y + clamp_y(*yDisplacement);
-    return source->get(displacedX, displacedY);
+    Column column;
+    return get_in_column(x, y, column);
+}
+
+std::expected<float, StarException>
+DisplacementSelector::get_in_column(int x, int y, Column& column) const {
+    if (xYInfluence != 0 || !column.xShift) {
+        auto shift = xDisplacementFunction.get(x * xXInfluence, y * xYInfluence);
+        if (!shift)
+            return std::unexpected(std::move(shift.error()));
+        column.xShift = *shift;
+    }
+    if (yYInfluence != 0 || !column.yShift) {
+        auto shift = yDisplacementFunction.get(x * yXInfluence, y * yYInfluence);
+        if (!shift)
+            return std::unexpected(std::move(shift.error()));
+        column.yShift = clamp_y(*shift);
+    }
+    return source->get(x + *column.xShift, y + *column.yShift);
 }
 
 float DisplacementSelector::clamp_y(float v) const {

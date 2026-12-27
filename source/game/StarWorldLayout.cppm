@@ -109,6 +109,8 @@ public:
     // Up to three cell images in each of two contributing layers.
     using RegionWeightings = SmallList<RegionWeighting, 6>;
 
+    class SamplingWindow;
+
     [[nodiscard]] static std::expected<WorldLayout, StarException>
     build_terrestrial_layout(Root& root, TerrestrialWorldParameters const& terrestrialParameters,
                              std::uint64_t seed);
@@ -168,6 +170,35 @@ private:
         Deque<int> boundaries;
         Deque<std::shared_ptr<WorldRegion>> cells;
     };
+
+    static constexpr std::size_t NO_LAYER = std::numeric_limits<std::size_t>::max();
+
+    struct WeightingRow {
+        int y;
+        std::size_t layer = NO_LAYER;
+        std::size_t adjacent = NO_LAYER;
+        float weight = 1.0f;
+        float adjacentWeight = 0.0f;
+    };
+
+    // Store raw cell weights: the row factor must divide the sum before
+    // multiplying each weight. Normalizing the column first changes rounding.
+    struct WeightingColumn {
+        std::size_t layer = NO_LAYER;
+        int x = 0;
+        int wrappedX = 0;
+        std::size_t cell = 0;
+        float inner = 0.0f;
+        float left = 0.0f;
+        float right = 0.0f;
+        float total = 0.0f;
+    };
+
+    [[nodiscard]] WeightingRow weighting_row_(int y) const;
+    [[nodiscard]] WeightingColumn weighting_column_(std::size_t layerIndex, int x) const;
+    template <typename Lookup>
+    [[nodiscard]] RegionWeightings combine_weightings_(WeightingRow const& row,
+                                                       Lookup&& column) const;
 
     struct RegionParams {
         int baseHeight;
@@ -235,6 +266,41 @@ private:
     std::optional<BlockNoise> blockNoise_;
     std::optional<PerlinF> blendNoise_;
     List<RectI> playerStartSearchRegions_;
+};
+
+// Partition-local scratch for one immutable layout, its noise and world size.
+// Reset the window before using a revised layout. No region references are retained.
+class WorldLayout::SamplingWindow {
+public:
+    [[nodiscard]] RegionWeightings get_weighting(WorldLayout const& layout, int x, int y);
+    [[nodiscard]] std::expected<Vec2I, StarException>
+    apply(BlockNoise const& noise, Vec2I const& input, Vec2U const& worldSize);
+
+    // A weighting hit reuses the row and every contributing layer's column.
+    std::uint64_t weightingCalls = 0;
+    std::uint64_t weightingHits = 0;
+    // Each hit avoids one successful axis sample, at its original point of use.
+    std::uint64_t verticalHits = 0;
+    std::uint64_t horizontalHits = 0;
+private:
+    static constexpr std::size_t RUN = 32;
+
+    struct VerticalSample {
+        int x;
+        Vec2F projection;
+        float value;
+    };
+
+    struct HorizontalSample {
+        int y;
+        float value;
+    };
+
+    std::array<std::optional<VerticalSample>, RUN> vertical_;
+    std::array<std::optional<HorizontalSample>, RUN> horizontal_;
+    // Leave room for displaced rows and two overlapping runs in adjacent layers.
+    std::array<std::optional<WeightingRow>, 2 * RUN> rows_;
+    std::array<WeightingColumn, 2 * RUN> columns_;
 };
 
 [[nodiscard]] inline std::expected<std::reference_wrapper<std::shared_ptr<Biome const> const>,

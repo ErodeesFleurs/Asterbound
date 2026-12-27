@@ -39,6 +39,8 @@ public:
         : TerrainSelector(NAME, config, parameters) {}
 
     [[nodiscard]] std::expected<float, StarException> get(int x, int y) const override;
+    [[nodiscard]] std::expected<float, StarException>
+    get_in_column(int x, int y, Column& column) const override;
 
     [[nodiscard]] std::expected<IslandColumn, StarException> generate_column(int x) const;
 
@@ -129,26 +131,27 @@ std::expected<IslandColumn, StarException> IslandSurfaceSelector::generate_colum
 }
 
 std::expected<float, StarException> IslandSurfaceSelector::get(int x, int y) const {
-    auto height = [y](IslandColumn const& column) {
-        return (column.topLevel - column.bottomLevel) / 2 -
-               std::abs((column.topLevel + column.bottomLevel) / 2 - y);
-    };
-    {
+    Column column;
+    return get_in_column(x, y, column);
+}
+
+std::expected<float, StarException>
+IslandSurfaceSelector::get_in_column(int x, int y, Column& column) const {
+    if (!column.islandLevels) {
         std::lock_guard lock(columnCacheMutex);
         if (auto cached = columnCache.find_ref(x))
-            return height(cached->get());
+            column.islandLevels.emplace(cached->get().topLevel, cached->get().bottomLevel);
     }
-
-    auto column = generate_column(x);
-    if (!column)
-        return std::unexpected(std::move(column.error()));
-    auto value = height(*column);
-    {
-        // Columns are pure for an immutable selector; cache the copy after computing.
+    if (!column.islandLevels) {
+        auto levels = generate_column(x);
+        if (!levels)
+            return std::unexpected(std::move(levels.error()));
+        column.islandLevels.emplace(levels->topLevel, levels->bottomLevel);
         std::lock_guard lock(columnCacheMutex);
-        (void)columnCache.get(x, [&column](int) { return *column; });
+        (void)columnCache.get(x, [&levels](int) { return *levels; });
     }
-    return value;
+    auto [top, bottom] = *column.islandLevels;
+    return (top - bottom) / 2 - std::abs((top + bottom) / 2 - y);
 }
 
 }  // namespace Star

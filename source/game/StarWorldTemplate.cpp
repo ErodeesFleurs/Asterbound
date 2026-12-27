@@ -366,6 +366,7 @@ WorldTemplate::find_sensible_player_start() const {
     auto height = templateConfig_.get<std::int64_t>("playerStartFreeBlocksHeight");
     if (!height)
         return std::unexpected(std::move(height.error()));
+    BlockSampler samples(*this);
     for (int i = 0; i < *tries; ++i) {
         auto searchRegion = this->get_root_().random().sample_ref(playerStartSearchRegions);
         if (!searchRegion)
@@ -376,12 +377,12 @@ WorldTemplate::find_sensible_player_start() const {
             return std::unexpected(std::move(randomX.error()));
         int x = *randomX;
         for (int y = searchRegion->get().y_max() - 1; y >= searchRegion->get().y_min(); --y) {
-            auto block = get_block_info_(x, y);
+            auto block = samples.read_(x, y);
             if (!block)
                 return std::unexpected(std::move(block.error()));
             if (!block->terrain)
                 continue;
-            auto above = get_block_info_(x, y + 1);
+            auto above = samples.read_(x, y + 1);
             if (!above)
                 return std::unexpected(std::move(above.error()));
             if (!above->terrain) {
@@ -581,17 +582,24 @@ class BlockWeightingSamples {
     Sample block_;
     Sample transition_;
     std::array<WorldLayout::RegionWeightings, 3> samples_;
+    using Window = std::optional<std::reference_wrapper<WorldLayout::SamplingWindow>>;
+
+    static WorldLayout::RegionWeightings weights(WorldLayout const& layout, Vec2I pos,
+                                                 Window window) {
+        return window ? window->get().get_weighting(layout, pos[0], pos[1])
+                      : layout.get_weighting(pos[0], pos[1]);
+    }
 public:
     BlockWeightingSamples(WorldLayout const& layout, Vec2I flatPos, Vec2I blockPos,
-                          Vec2I blendedPos, int blendNoiseOffset)
+                          Vec2I blendedPos, int blendNoiseOffset, Window window)
         : block_(blendedPos == flatPos ? Flat : Blended),
           transition_(blockPos == flatPos      ? Flat
                       : blockPos == blendedPos ? block_
                                                : Displaced),
-          samples_{layout.get_weighting(flatPos[0], flatPos[1]),
-                   block_ == Blended ? layout.get_weighting(blendedPos[0], blendedPos[1])
+          samples_{weights(layout, flatPos, window),
+                   block_ == Blended ? weights(layout, blendedPos, window)
                                      : WorldLayout::RegionWeightings{},
-                   transition_ == Displaced ? layout.get_weighting(blockPos[0], blockPos[1])
+                   transition_ == Displaced ? weights(layout, blockPos, window)
                                             : WorldLayout::RegionWeightings{}},
           blockPos(blockPos),
           blendNoiseOffset(blendNoiseOffset) {}
@@ -599,7 +607,8 @@ public:
     // Blend noise uses the original coordinate type; cached queries supply unsigned tiles.
     template <typename Coordinate>
     [[nodiscard]] static std::expected<BlockWeightingSamples, StarException>
-    sample(WorldLayout const& layout, Coordinate x, Coordinate y, Vec2U const& worldSize) {
+    sample(WorldLayout const& layout, Coordinate x, Coordinate y, Vec2U const& worldSize,
+           Window window = {}) {
         int blendNoiseOffset = 0;
         if (auto const& blendNoise = layout.blend_noise()) {
             auto noise = blendNoise->get(x, y);
@@ -612,7 +621,8 @@ public:
         auto blockPos = flatPos;
         auto blendedPos = flatPos;
         if (auto const& blockNoise = layout.block_noise()) {
-            auto position = blockNoise->apply(flatPos, worldSize);
+            auto position = window ? window->get().apply(*blockNoise, flatPos, worldSize)
+                                   : blockNoise->apply(flatPos, worldSize);
             if (!position)
                 return std::unexpected(std::move(position.error()));
             blockPos = *position;
@@ -621,7 +631,7 @@ public:
 
         return std::expected<BlockWeightingSamples, StarException>(std::in_place, layout, flatPos,
                                                                    blockPos, blendedPos,
-                                                                   blendNoiseOffset);
+                                                                   blendNoiseOffset, window);
     }
 
     WorldLayout::RegionWeightings const& flat() const {
@@ -744,9 +754,10 @@ std::expected<bool, StarException> WorldTemplate::is_outside(int x, int y) const
 }
 
 std::expected<bool, StarException> WorldTemplate::is_outside(RectI const& region) const {
+    BlockSampler samples(*this);
     for (int x = region.x_min(); x < region.x_max(); ++x) {
         for (int y = region.y_min(); y < region.y_max(); ++y) {
-            auto block = get_block_info_(geometry_.xwrap(x), y);
+            auto block = samples.block_info(x, y);
             if (!block)
                 return std::unexpected(std::move(block.error()));
             if (block->terrain)
@@ -881,12 +892,18 @@ bool WorldTemplate::breathable(int, int) const {
 
 std::expected<WorldTemplate::BiomeItemSites, StarException>
 WorldTemplate::biome_item_sites_at(Vec2I position) const {
+    return BlockSampler(*this).biome_item_sites_at(position);
+}
+
+std::expected<WorldTemplate::BiomeItemSites, StarException>
+WorldTemplate::BlockSampler::biome_item_sites_at(Vec2I position) {
     BiomeItemSites sites;
     int y = position[1];
-    if (!layout_ || y <= 0 || y >= static_cast<int>(geometry_.height()) - 1)
+    auto const& world = reader_.world;
+    if (!world.layout_ || y <= 0 || y >= static_cast<int>(world.geometry_.height()) - 1)
         return sites;
-    auto x = geometry_.xwrap(position[0]);
-    auto block = get_block_info_(x, y);
+    auto x = world.geometry_.xwrap(position[0]);
+    auto block = read_(x, y);
     if (!block)
         return std::unexpected(std::move(block.error()));
     if (block->biomeTransition)
@@ -900,13 +917,13 @@ WorldTemplate::biome_item_sites_at(Vec2I position) const {
     if (block->terrain) {
         if (!block->backgroundCave)
             sites.caveBackground = block->blockBiomeIndex;
-        auto above = get_block_info_(x, y + 1);
+        auto above = read_(x, y + 1);
         if (!above)
             return std::unexpected(std::move(above.error()));
         if (!above->biomeTransition && above->terrain && !above->foregroundCave)
             sites.caveCeiling = above->blockBiomeIndex;
     }
-    auto below = get_block_info_(x, y - 1);
+    auto below = read_(x, y - 1);
     if (!below)
         return std::unexpected(std::move(below.error()));
     if (!below->biomeTransition && below->terrain && !below->foregroundCave) {
@@ -1052,12 +1069,17 @@ std::expected<void, StarException> WorldTemplate::initialize_() {
     auto cacheSize = templateConfig_.get<std::int64_t>("blockCacheSize");
     if (!cacheSize)
         return std::unexpected(std::move(cacheSize.error()));
-    // Preserve the total entry budget, including the LRU's minimum of one.
-    auto capacity = std::max<std::size_t>(1, *cacheSize);
-    auto stripes = capacity >= blockCaches_.size() ? blockCaches_.size() : std::size_t{1};
-    blockCacheMask_ = stripes - 1;
-    for (std::size_t i = 0; i < stripes; ++i)
-        blockCaches_[i].samples.set_capacity(capacity / stripes + (i < capacity % stripes));
+    // Keep complete pages within the configured tile budget, even for a
+    // one-tile cache. Narrow pages first to preserve vertical locality.
+    static_assert(std::has_single_bit(WORLD_SECTOR_SIZE));
+    auto capacity = static_cast<std::size_t>(std::max<std::int64_t>(1, *cacheSize));
+    while (pageWidth_ * pageHeight_ > capacity) {
+        if (pageWidth_ > 1)
+            pageWidth_ /= 2;
+        else
+            pageHeight_ /= 2;
+    }
+    blockPages_.set_capacity(capacity / (pageWidth_ * pageHeight_));
     biomeTransitionThreshold_ = templateConfig_.get<float>("biomeTransitionThreshold", 0);
     surfaceCaveAttenuationDist_ = templateConfig_.get<float>("surfaceCaveAttenuationDist", 0);
     surfaceCaveAttenuationFactor_ = templateConfig_.get<float>("surfaceCaveAttenuationFactor", 1);
@@ -1236,45 +1258,194 @@ WorldTemplate::custom_terrain_weighting_(int x, int y) const {
 
 void WorldTemplate::clear_block_cache_() {
     generation::DetailScope profile(generation::Detail::CacheClear);
-    for (auto& cache : blockCaches_) {
-        std::lock_guard lock(cache.mutex);
-        cache.samples.clear();
+    std::lock_guard lock(blockMutex_);
+    ++blockRevision_;
+    blockPages_.clear();
+}
+
+void WorldTemplate::enable_sampling_profile() {
+    samplingStats_.emplace();
+}
+
+WorldTemplate::SamplingStats WorldTemplate::take_sampling_stats() {
+    auto stats = std::exchange(*samplingStats_, {});
+    auto const bytes = pageWidth_ * pageHeight_ * sizeof(BlockCell);
+    stats.residentBytes = blockPages_.size() * bytes;
+    stats.capacityBytes = blockPages_.capacity() * bytes;
+    return stats;
+}
+
+WorldTemplate::BlockReader::BlockReader(WorldTemplate const& world) : world(world) {
+    if (world.samplingStats_)
+        stats.emplace();
+}
+
+WorldTemplate::BlockReader::~BlockReader() {
+    if (!stats)
+        return;
+    std::lock_guard lock(world.profileMutex_);
+    auto& total = *world.samplingStats_;
+    total.requests += stats->requests;
+    total.hits += stats->hits;
+    total.lookups += stats->lookups;
+    total.allocations += stats->allocations;
+    total.contended += stats->contended;
+    total.wait += stats->wait;
+    total.weighting += stats->weighting;
+    total.terrain += stats->terrain;
+    total.caves += stats->caves;
+    total.materials += stats->materials;
+    total.weightingCalls += stats->weightingCalls;
+    total.weightingHits += stats->weightingHits;
+    total.verticalHits += stats->verticalHits;
+    total.horizontalHits += stats->horizontalHits;
+}
+
+std::expected<WorldTemplate::BlockBatch, StarException>
+WorldTemplate::block_batch(Vec2I position) const {
+    BlockBatch batch(*this);
+    if (layout_) {
+        auto pinned =
+            BlockReader(*this).pin_page(geometry_.xwrap(position[0]), position[1], batch.pin_);
+        if (!pinned)
+            return std::unexpected(std::move(pinned.error()));
     }
+    return batch;
+}
+
+WorldTemplate::BlockSampler::BlockSampler(BlockBatch const& batch) : BlockSampler(batch.world_) {
+    if (batch.pin_.cells && batch.revision_ == revision_)
+        pins_[(batch.pin_.origin[1] / WORLD_SECTOR_SIZE) % pins_.size()] = batch.pin_;
+}
+
+WorldTemplate::BlockSampler::BlockSampler(WorldTemplate const& world)
+    : reader_(world),
+      revision_(world.blockRevision_) {}
+
+WorldTemplate::BlockSampler::~BlockSampler() {
+    reset_window_();
+}
+
+void WorldTemplate::BlockSampler::reset_window_() {
+    if (reader_.stats && scratch_) {
+        auto const& window = scratch_->window;
+        reader_.stats->weightingCalls += window.weightingCalls;
+        reader_.stats->weightingHits += window.weightingHits;
+        reader_.stats->verticalHits += window.verticalHits;
+        reader_.stats->horizontalHits += window.horizontalHits;
+    }
+    scratch_.reset();
+}
+
+std::expected<WorldTemplate::BlockInfo, StarException>
+WorldTemplate::BlockSampler::block_info(int x, int y) {
+    return read_(reader_.world.geometry_.xwrap(x), y);
+}
+
+std::expected<WorldTemplate::BlockInfo, StarException>
+WorldTemplate::BlockSampler::read_(std::uint32_t x, std::uint32_t y) {
+    if (revision_ != reader_.world.blockRevision_) {
+        pins_ = {};
+        reset_window_();
+        revision_ = reader_.world.blockRevision_;
+    }
+    return reader_.read(x, y, pins_[(y / WORLD_SECTOR_SIZE) % pins_.size()], std::ref(*this));
 }
 
 std::expected<WorldTemplate::BlockInfo, StarException>
 WorldTemplate::get_block_info_(std::uint32_t x, std::uint32_t y) const {
-    auto layout = layout_;
-    if (!layout)
-        return BlockInfo{};
+    PagePin pin;
+    return BlockReader(*this).read(x, y, pin, {});
+}
 
-    // A full generation partition walks four adjacent columns. Neighbour
-    // probes in the same column stay local without serializing all readers.
-    auto& cache = blockCaches_[((x >> 2) ^ (y >> 5)) & blockCacheMask_];
-    auto key = Vector<std::uint32_t, 2>(x, y);
-    {
-        std::lock_guard lock(cache.mutex);
-        if (auto cached = cache.samples.find_ref(key))
-            return cached->get();
+std::expected<void, StarException>
+WorldTemplate::BlockReader::pin_page(std::uint32_t x, std::uint32_t y, PagePin& pin) {
+    Vec2U origin{x & ~(world.pageWidth_ - 1), y & ~(world.pageHeight_ - 1)};
+    std::unique_lock lock(world.blockMutex_, std::defer_lock);
+    if (stats) {
+        ++stats->lookups;
+        if (!lock.try_lock()) {
+            ++stats->contended;
+            auto start = generation::Clock::now();
+            lock.lock();
+            stats->wait += generation::Clock::now() - start;
+        }
+    } else {
+        lock.lock();
+    }
+    auto page = world.blockPages_.get(origin, [&](auto const&) {
+        if (stats)
+            ++stats->allocations;
+        return std::make_shared_for_overwrite<BlockCell[]>(world.pageWidth_ * world.pageHeight_);
+    });
+    if (!page)
+        return std::unexpected(std::move(page.error()));
+    pin = {origin, page->get()};
+    return {};
+}
+
+std::expected<WorldTemplate::BlockInfo, StarException>
+WorldTemplate::BlockReader::read(std::uint32_t x, std::uint32_t y, PagePin& pin,
+                                 std::optional<std::reference_wrapper<BlockSampler>> batch) {
+    if (!world.layout_)
+        return BlockInfo{};
+    if (stats)
+        ++stats->requests;
+    // Unsigned subtraction also rejects coordinates below the page origin.
+    if (!pin.cells || x - pin.origin[0] >= world.pageWidth_ ||
+        y - pin.origin[1] >= world.pageHeight_) {
+        auto pinned = pin_page(x, y, pin);
+        if (!pinned)
+            return std::unexpected(std::move(pinned.error()));
     }
 
-    auto computed = sample_block_info_(*layout, x, y);
+    auto& cell = pin.cells[(x - pin.origin[0]) * world.pageHeight_ + (y - pin.origin[1])];
+    if (cell.state.load(std::memory_order_acquire) == BlockCell::Ready) {
+        if (stats)
+            ++stats->hits;
+        return cell.block;
+    }
+
+    std::optional<std::reference_wrapper<SamplingScratch>> scratch;
+    if (batch) {
+        auto& local = batch->get().scratch_;
+        if (!local)
+            local.emplace();
+        scratch = std::ref(*local);
+    }
+    auto computed = world.sample_block_info_(*world.layout_, x, y, scratch, stats);
     if (!computed)
         return std::unexpected(std::move(computed.error()));
-    {
-        // Values are pure for an immutable template; publish this sample after
-        // releasing compute so parallel readers do not hold the cache lock.
-        std::lock_guard lock(cache.mutex);
-        (void)cache.samples.get(key, [&computed](auto const&) { return *computed; });
+
+    // Publish once. Racing readers can return their own identical result;
+    // neither a failed sample nor an in-progress write is ever consumed.
+    auto empty = BlockCell::Empty;
+    if (cell.state.compare_exchange_strong(empty, BlockCell::Publishing,
+                                           std::memory_order_relaxed)) {
+        cell.block = *computed;
+        cell.state.store(BlockCell::Ready, std::memory_order_release);
     }
     return computed;
 }
 
 std::expected<WorldTemplate::BlockInfo, StarException>
-WorldTemplate::sample_block_info_(WorldLayout const& layout, std::uint32_t x,
-                                  std::uint32_t y) const {
+WorldTemplate::sample_block_info_(WorldLayout const& layout, std::uint32_t x, std::uint32_t y,
+                                  std::optional<std::reference_wrapper<SamplingScratch>> scratch,
+                                  std::optional<SamplingStats>& stats) const {
+    using Clock = generation::Clock;
+    auto start = stats ? Clock::now() : Clock::time_point{};
+    auto lap = [&](Clock::duration& elapsed) {
+        auto now = Clock::now();
+        elapsed += now - start;
+        start = now;
+    };
     BlockInfo blockInfo;
-    auto samples = BlockWeightingSamples::sample(layout, x, y, geometry_.size());
+    std::optional<std::reference_wrapper<WorldLayout::SamplingWindow>> window;
+    if (scratch)
+        window = std::ref(scratch->get().window);
+    auto samples = BlockWeightingSamples::sample(layout, x, y, geometry_.size(), window);
+    if (stats)
+        lap(stats->weighting);
     if (!samples)
         return std::unexpected(std::move(samples.error()));
     auto const& flatWeighting = samples->flat();
@@ -1299,11 +1470,23 @@ WorldTemplate::sample_block_info_(WorldLayout const& layout, std::uint32_t x,
     float foregroundCaveSelect = 0.0f;
     float backgroundCaveSelect = 0.0f;
 
-    // Terrain uses the flat weighting and blends the weighted selectors.
+    // Preserve the exact order of weighted sums, including wrapped copies
+    // of the same region, whose selector x values can be different.
+    std::size_t column = 0;
     for (auto const& weighting : flatWeighting) {
         auto index = weighting.region.get().terrainSelectorIndex;
         if (index != NULL_TERRAIN_SELECTOR_INDEX) {
-            auto value = sample_terrain_selector(layout, index, weighting.xValue, y);
+            auto selector = layout.get_terrain_selector(index);
+            if (!selector)
+                return std::unexpected(std::move(selector.error()));
+            auto value = [&] {
+                if (!scratch)
+                    return selector->get()->get(weighting.xValue, y);
+                auto& cached = scratch->get().columns[column++];
+                if (cached.index != index || cached.x != weighting.xValue)
+                    cached = {.index = index, .x = weighting.xValue, .values = {}};
+                return selector->get()->get_in_column(weighting.xValue, y, cached.values);
+            }();
             if (!value)
                 return std::unexpected(std::move(value.error()));
             float select = *value * weighting.weight;
@@ -1316,6 +1499,8 @@ WorldTemplate::sample_block_info_(WorldLayout const& layout, std::uint32_t x,
     if (!customWeighting)
         return std::unexpected(std::move(customWeighting.error()));
     terrainSelect = quintic2(customWeighting->second, terrainSelect, customWeighting->first);
+    if (stats)
+        lap(stats->terrain);
 
     if (terrainSelect > 0.0f) {
         blockInfo.terrain = true;
@@ -1351,6 +1536,8 @@ WorldTemplate::sample_block_info_(WorldLayout const& layout, std::uint32_t x,
 
     blockInfo.foregroundCave = foregroundCaveSelect > 0.0f;
     blockInfo.backgroundCave = backgroundCaveSelect > 0.0f;
+    if (stats)
+        lap(stats->caves);
 
     auto const& regionLiquids = primaryFlatWeighting.region.get().regionLiquids;
     blockInfo.caveLiquid = regionLiquids.caveLiquid;
@@ -1366,11 +1553,11 @@ WorldTemplate::sample_block_info_(WorldLayout const& layout, std::uint32_t x,
         blockInfo.foregroundCave = true;
     }
 
-    if (blockInfo.terrain) {
-        auto biomeResult = biome(blockInfo.blockBiomeIndex);
+    if (blockInfo.terrain && blockInfo.blockBiomeIndex != NULL_BIOME_INDEX) {
+        auto biomeResult = layout.get_biome(blockInfo.blockBiomeIndex);
         if (!biomeResult)
             return std::unexpected(std::move(biomeResult.error()));
-        if (auto const& blockBiome = *biomeResult) {
+        if (auto const& blockBiome = biomeResult->get()) {
             auto selected = select_block_materials(blockInfo, layout, *blockBiome,
                                                    primaryBlockWeighting, *samples);
             if (!selected)
@@ -1389,6 +1576,8 @@ WorldTemplate::sample_block_info_(WorldLayout const& layout, std::uint32_t x,
             }
         }
     }
+    if (stats)
+        lap(stats->materials);
     return blockInfo;
 }
 

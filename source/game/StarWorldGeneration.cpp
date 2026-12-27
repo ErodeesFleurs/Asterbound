@@ -1923,11 +1923,11 @@ struct FinalizedTilePatch {
     LiquidStore liquid;
 };
 
-std::expected<PreparedBaseTile, StarException> prepare_base_tile(WorldTemplate const& worldTemplate,
-                                                                 MaterialDatabase const& materials,
-                                                                 ServerTile const& source,
-                                                                 Vec2I const& position) {
-    auto blockInfoResult = worldTemplate.block_info(position[0], position[1]);
+std::expected<PreparedBaseTile, StarException>
+prepare_base_tile(WorldTemplate const& worldTemplate, WorldTemplate::BlockSampler& samples,
+                  MaterialDatabase const& materials, ServerTile const& source,
+                  Vec2I const& position) {
+    auto blockInfoResult = samples.block_info(position[0], position[1]);
     if (!blockInfoResult)
         return std::unexpected(std::move(blockInfoResult.error()));
     auto const& blockInfo = *blockInfoResult;
@@ -2046,14 +2046,14 @@ resolved_neighbor_fields(WorldTemplate const& worldTemplate, MaterialDatabase co
 }
 
 std::expected<FinalizedTilePatch, StarException>
-finalized_tile_patch(WorldTemplate const& worldTemplate, MaterialDatabase const& materials,
-                     ServerTile const& source, Vec2I const& position,
-                     TileNeighborFields const& above, TileNeighborFields const& below,
-                     bool adjustLiquidAndColor) {
+finalized_tile_patch(WorldTemplate const& worldTemplate, WorldTemplate::BlockSampler& samples,
+                     MaterialDatabase const& materials, ServerTile const& source,
+                     Vec2I const& position, TileNeighborFields const& above,
+                     TileNeighborFields const& below, bool adjustLiquidAndColor) {
     ServerTile computed = source;
     if (adjustLiquidAndColor) {
         if (computed.liquid.source) {
-            auto blockInfoResult = worldTemplate.block_info(position[0], position[1]);
+            auto blockInfoResult = samples.block_info(position[0], position[1]);
             if (!blockInfoResult)
                 return std::unexpected(std::move(blockInfoResult.error()));
             auto const& blockInfo = *blockInfoResult;
@@ -2122,6 +2122,7 @@ finalize_sector_tiles(WorldTemplate const& worldTemplate, MaterialDatabase const
                         std::size_t slot) -> std::expected<void, StarException> {
                         auto& output = partitions[slot];
                         output.reserve(last - first);
+                        WorldTemplate::BlockSampler samples(worldTemplate);
                         bool haveResolvedBelow = false;
                         TileNeighborFields resolvedBelow;
                         for (std::size_t index = first; index < last; ++index) {
@@ -2150,8 +2151,8 @@ finalize_sector_tiles(WorldTemplate const& worldTemplate, MaterialDatabase const
                                 continue;
                             }
                             auto patch =
-                                finalized_tile_patch(worldTemplate, materials, source, position,
-                                                     above, below, adjustLiquidAndColor);
+                                finalized_tile_patch(worldTemplate, samples, materials, source,
+                                                     position, above, below, adjustLiquidAndColor);
                             if (!patch)
                                 return std::unexpected(std::move(patch.error()));
                             resolvedBelow =
@@ -2191,15 +2192,19 @@ collect_sector_biome_placements(WorldTemplate const& worldTemplate,
         return {};
     auto const slotCount = SimulationBatches::partition_count(count, GENERATION_TILE_GRAIN);
     std::array<List<BiomeItemPlacement>, SimulationBatches::MAX_PARTITIONS> partitions;
+    auto batch = worldTemplate.block_batch(range.at(0));
+    if (!batch)
+        return std::unexpected(std::move(batch.error()));
     auto ran = batches.run(count, GENERATION_TILE_GRAIN,
                            [&](std::size_t first, std::size_t last,
                                std::size_t slot) -> std::expected<void, StarException> {
                                auto& output = partitions[slot];
+                               WorldTemplate::BlockSampler samples(*batch);
                                for (std::size_t index = first; index < last; ++index) {
                                    Vec2I position = range.at(index);
                                    if (tiles.tile(position).dungeonId != NO_DUNGEON_ID)
                                        continue;
-                                   auto sites = worldTemplate.biome_item_sites_at(position);
+                                   auto sites = samples.biome_item_sites_at(position);
                                    if (!sites)
                                        return std::unexpected(std::move(sites.error()));
                                    auto sampled =
@@ -2242,18 +2247,22 @@ WorldGenerator::prepare_tiles_(ContentSnapshot const& content, WorldStorage& wor
         return {};
     auto const slotCount = SimulationBatches::partition_count(count, GENERATION_TILE_GRAIN);
     std::array<List<PreparedBaseTile>, SimulationBatches::MAX_PARTITIONS> partitions;
+    auto batch = planet.block_batch(range.at(0));
+    if (!batch)
+        return std::unexpected(std::move(batch.error()));
     auto batches = worldServer_.root().simulation_batches().shared_world();
     auto ran = batches.run(count, GENERATION_TILE_GRAIN,
                            [&](std::size_t first, std::size_t last,
                                std::size_t slot) -> std::expected<void, StarException> {
                                auto& output = partitions[slot];
                                output.reserve(last - first);
+                               WorldTemplate::BlockSampler samples(*batch);
                                for (std::size_t index = first; index < last; ++index) {
                                    Vec2I position = range.at(index);
                                    if (!tileArray->tile_loaded(position))
                                        continue;
                                    auto prepared =
-                                       prepare_base_tile(planet, materialDatabase,
+                                       prepare_base_tile(planet, samples, materialDatabase,
                                                          tileArray->tile(position), position);
                                    if (!prepared)
                                        return std::unexpected(std::move(prepared.error()));
@@ -2335,12 +2344,16 @@ WorldGenerator::collect_micro_dungeon_trials_(WorldTemplate const& worldTemplate
     // and queue settlement stay on the owner, after the complete ordered join.
     GenerationTileRange range(sectorTiles);
     std::array<List<WorldTemplate::MicroDungeonItem>, SimulationBatches::MAX_PARTITIONS> partitions;
+    auto batch = worldTemplate.block_batch({range.xMin, range.yMin});
+    if (!batch)
+        return std::unexpected(std::move(batch.error()));
     auto sample = [&](std::size_t first, std::size_t last,
                       std::size_t slot) -> std::expected<void, StarException> {
         auto& output = partitions[slot];
+        WorldTemplate::BlockSampler samples(*batch);
         for (std::size_t i = first; i < last; ++i) {
             auto position = range.at(i);
-            auto sites = worldTemplate.biome_item_sites_at(position);
+            auto sites = samples.biome_item_sites_at(position);
             if (!sites)
                 return std::unexpected(std::move(sites.error()));
             auto natural = worldTemplate.append_micro_dungeons(position, *sites, output);

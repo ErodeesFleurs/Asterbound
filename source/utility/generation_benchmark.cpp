@@ -34,7 +34,8 @@ double ms(Clock::duration elapsed) {
     return std::chrono::duration<double, std::milli>(elapsed).count();
 }
 
-std::expected<void, StarException> report(std::string_view phase, Clock::duration elapsed) {
+std::expected<void, StarException> report(std::string_view phase, Clock::duration elapsed,
+                                          WorldTemplate& world) {
     auto const& profile = *generation::gProfile;
     constexpr std::array NAMES{"dungeons", "spawn_search", "spawn_region", "base",
                                "micro",    "liquid",       "finalize",     "population"};
@@ -52,6 +53,24 @@ std::expected<void, StarException> report(std::string_view phase, Clock::duratio
             return std::unexpected(std::move(written.error()));
     }
     if (generation::gDetails) {
+        auto terrain = world.take_sampling_stats();
+        if (auto written = Star::
+                print("terrain_cache,{},requests,{},hits,{},lookups,{},allocations,{},contended,{},"
+                      "wait_ms,{},resident_bytes,{},capacity_bytes,{}\n",
+                      phase, terrain.requests, terrain.hits, terrain.lookups, terrain.allocations,
+                      terrain.contended, ms(terrain.wait), terrain.residentBytes,
+                      terrain.capacityBytes);
+            !written)
+            return std::unexpected(std::move(written.error()));
+        if (auto written = Star::
+                print("terrain_samples,{},weighting_ms,{},terrain_ms,{},caves_ms,{},materials_ms,{}"
+                      ","
+                      "weighting_calls,{},weighting_hits,{},vertical_hits,{},horizontal_hits,{}\n",
+                      phase, ms(terrain.weighting), ms(terrain.terrain), ms(terrain.caves),
+                      ms(terrain.materials), terrain.weightingCalls, terrain.weightingHits,
+                      terrain.verticalHits, terrain.horizontalHits);
+            !written)
+            return std::unexpected(std::move(written.error()));
         constexpr std::array DETAILS{"lookup",
                                      "read",
                                      "parse",
@@ -166,7 +185,7 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
                              {"planet", "small terrestrial planet type (default garden)"},
                              {"seed", "fixture seed (default 1234)"},
                              {"route", "surface or random (default surface)"},
-                             {"detail", "dungeon breakdown: 0 (default) or 1"},
+                             {"detail", "terrain and dungeon breakdown: 0 (default) or 1"},
                              {"regions", "number of requests (default 16, zero for creation only)"},
                              {"regionsize", "request width and height (default 32)"},
                              {"reportevery", "requests per progress report (default 20)"}}) {
@@ -243,8 +262,10 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
     if (!world)
         return std::unexpected(std::move(world.error()));
     generation::gProfile.emplace();
-    if (*detail)
+    if (*detail) {
         generation::gDetails.emplace();
+        (*world)->enable_sampling_profile();
+    }
     auto serverStart = Clock::now();
     auto server = WorldServer::create(*root, *world, std::move(*storage));
     auto ready = Clock::now();
@@ -258,7 +279,7 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
                                    ms(serverStart - templateStart), ms(ready - parametersStart));
         !written)
         return std::unexpected(std::move(written.error()));
-    if (auto result = report("server", ready - serverStart); !result)
+    if (auto result = report("server", ready - serverStart, **world); !result)
         return result;
 
     if (*size > std::min(dimensions[0], dimensions[1]))
@@ -293,7 +314,7 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
         }
     }
     auto phase = random ? "random" : "surface";
-    if (auto result = report(phase, total); !result)
+    if (auto result = report(phase, total, **world); !result)
         return result;
     if (!samples.empty()) {
         std::ranges::sort(samples);

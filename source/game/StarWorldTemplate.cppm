@@ -38,6 +38,7 @@ import star.force_regions;
 import star.world_parameters;
 import star.celestial_parameters;
 import star.world_layout;
+import star.terrain_database;
 import star.damage_types;
 import star.world_geometry;
 import star.status_types;
@@ -128,6 +129,88 @@ public:
     // distribution. Disengaged means the terrain itself forbids placement.
     struct BiomeItemSites {
         std::optional<BiomeIndex> surface, caveFloor, caveCeiling, caveBackground, ocean;
+    };
+
+    class BlockSampler;
+    struct SamplingStats {
+        std::uint64_t requests{}, hits{}, lookups{}, allocations{}, contended{};
+        std::uint64_t weightingCalls{}, weightingHits{}, verticalHits{}, horizontalHits{};
+        std::chrono::steady_clock::duration wait{}, weighting{}, terrain{}, caves{}, materials{};
+        std::size_t residentBytes{}, capacityBytes{};
+    };
+
+    // Enable and drain between synchronous generation calls, after the worker join.
+    void enable_sampling_profile();
+    [[nodiscard]] SamplingStats take_sampling_stats();
+private:
+    struct BlockCell {
+        enum State : std::uint8_t { Empty, Publishing, Ready };
+        std::atomic<State> state{Empty};
+        BlockInfo block;
+    };
+    struct PagePin {
+        Vec2U origin;
+        std::shared_ptr<BlockCell[]> cells;
+    };
+    struct SamplingScratch {
+        WorldLayout::SamplingWindow window;
+        struct Column {
+            TerrainSelectorIndex index{};
+            int x{};
+            TerrainSelector::Column values;
+        };
+        // At most six contributors to the terrain at a given x.
+        std::array<Column, 6> columns;
+    };
+    struct BlockReader {
+        explicit BlockReader(WorldTemplate const& world);
+        ~BlockReader();
+        BlockReader(BlockReader const&) = delete;
+        BlockReader& operator=(BlockReader const&) = delete;
+
+        WorldTemplate const& world;
+        std::optional<SamplingStats> stats;
+        [[nodiscard]] std::expected<void, StarException> pin_page(std::uint32_t x, std::uint32_t y,
+                                                                  PagePin& pin);
+        [[nodiscard]] std::expected<BlockInfo, StarException>
+        read(std::uint32_t x, std::uint32_t y, PagePin& pin,
+             std::optional<std::reference_wrapper<BlockSampler>> batch);
+    };
+public:
+    // Pin the common page before dispatch. No terrain is evaluated here.
+    class BlockBatch {
+        friend class WorldTemplate;
+        friend class BlockSampler;
+        explicit BlockBatch(WorldTemplate const& world)
+            : world_(world),
+              revision_(world.blockRevision_) {}
+        WorldTemplate const& world_;
+        std::uint64_t revision_;
+        PagePin pin_;
+    };
+    [[nodiscard]] std::expected<BlockBatch, StarException> block_batch(Vec2I position) const;
+
+    // One per synchronous read partition. The template outlives the reader;
+    // mutations between calls are allowed, concurrent layout edits are not.
+    class BlockSampler {
+    public:
+        explicit BlockSampler(WorldTemplate const& world);
+        explicit BlockSampler(BlockBatch const& batch);
+        ~BlockSampler();
+        [[nodiscard]] std::expected<BlockInfo, StarException> block_info(int x, int y);
+        [[nodiscard]] std::expected<BiomeItemSites, StarException>
+        biome_item_sites_at(Vec2I position);
+    private:
+        friend class WorldTemplate;
+        friend struct BlockReader;
+        [[nodiscard]] std::expected<BlockInfo, StarException> read_(std::uint32_t x,
+                                                                    std::uint32_t y);
+        void reset_window_();
+        BlockReader reader_;
+        std::uint64_t revision_;
+        // A vertical scan can probe the previous and next sector at its edges.
+        std::array<PagePin, 3> pins_;
+        std::optional<SamplingScratch> scratch_;
     };
 
     struct MicroDungeonItem {
@@ -312,7 +395,9 @@ private:
     [[nodiscard]] std::expected<BlockInfo, StarException> get_block_info_(std::uint32_t x,
                                                                           std::uint32_t y) const;
     [[nodiscard]] std::expected<BlockInfo, StarException>
-    sample_block_info_(WorldLayout const& layout, std::uint32_t x, std::uint32_t y) const;
+    sample_block_info_(WorldLayout const& layout, std::uint32_t x, std::uint32_t y,
+                       std::optional<std::reference_wrapper<SamplingScratch>> scratch,
+                       std::optional<SamplingStats>& stats) const;
 
     Json templateConfig_;
     float customTerrainBlendSize_;
@@ -337,12 +422,13 @@ private:
 
     List<CustomTerrainRegion> customTerrainRegions_;
 
-    struct BlockCache {
-        std::mutex mutex;
-        HashLruCache<Vector<std::uint32_t, 2>, BlockInfo> samples;
-    };
-    mutable std::array<BlockCache, 8> blockCaches_;
-    std::size_t blockCacheMask_ = 0;
+    mutable std::mutex blockMutex_;
+    mutable HashLruCache<Vec2U, std::shared_ptr<BlockCell[]>> blockPages_;
+    std::uint32_t pageWidth_ = WORLD_SECTOR_SIZE;
+    std::uint32_t pageHeight_ = WORLD_SECTOR_SIZE;
+    std::uint64_t blockRevision_ = 0;
+    mutable std::mutex profileMutex_;
+    mutable std::optional<SamplingStats> samplingStats_;
     void clear_block_cache_();
 };
 

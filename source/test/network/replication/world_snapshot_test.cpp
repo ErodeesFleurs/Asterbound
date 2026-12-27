@@ -9,6 +9,7 @@ import star.compression;
 import star.either;
 import star.ordered_map;
 import star.rect;
+import star.poly;
 import star.vector;
 import star.game_types;
 import star.message_types;
@@ -1654,6 +1655,258 @@ const GameTestRegistration PARALLEL_CACHED_TERRAIN_SAMPLING(
             }
         }
         EXPECT_EQ(offset, serial.size());
+
+        auto batchTemplate = makeTemplate();
+        ASSERT_TRUE(batchTemplate) << batchTemplate.error().what();
+        WorldTemplate::BlockSampler reader(**batchTemplate);
+        for (std::size_t i = 0; i < serial.size(); ++i) {
+            auto block = reader.block_info(i / size[1], i % size[1]);
+            ASSERT_TRUE(block) << block.error().what();
+            EXPECT_EQ(block->to_json(), serial[i].to_json()) << "column sample " << i;
+        }
+    });
+
+const GameTestRegistration PARTITION_SAMPLING_PARITY(
+    "WorldTemplate", "PartitionSamplersMatchColdBlocksAndSites", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto materials = root.content().get<MaterialDatabase>();
+        ASSERT_TRUE(materials) << materials.error().what();
+        auto dirt = (*materials)->material_id("dirt");
+        auto stone = (*materials)->material_id("cobblestone");
+        auto copper = (*materials)->mod_id("copper");
+        ASSERT_TRUE(dirt && stone && copper);
+        Biome biome;
+        biome.mainBlock = *dirt;
+        auto soil = biome.to_json();
+        biome.mainBlock = *stone;
+        biome.ores = {{*copper, 1.0f}};
+        auto rock = biome.to_json();
+        ASSERT_TRUE(soil && rock);
+
+        Vec2U const size{97, 70};
+        WorldRegion region;
+        region.blockBiomeIndex = region.environmentBiomeIndex = 1;
+        region.regionLiquids.oceanLiquid = 1;
+        region.regionLiquids.oceanLiquidLevel = 55;
+        auto air = region.to_json();
+        region.terrainSelectorIndex = 3;
+        auto left = region.to_json();
+        region.terrainSelectorIndex = 4;
+        region.blockBiomeIndex = region.environmentBiomeIndex = 2;
+        region.regionLiquids = {.caveLiquid = 1,
+                                .caveLiquidSeedDensity = 0.375f,
+                                .encloseLiquids = true,
+                                .fillMicrodungeons = true};
+        region.foregroundOreSelectorIndexes = {2};
+        region.backgroundOreSelectorIndexes = {1};
+        auto right = region.to_json();
+        region.foregroundCaveSelectorIndex = 1;
+        auto cave = region.to_json();
+        region.backgroundCaveSelectorIndex = 1;
+        auto tunnel = region.to_json();
+        auto displaced = [&](float influence) {
+            return weighting_selector(size, "displacement",
+                                      {{"xType", "perlin"},
+                                       {"xOctaves", 1},
+                                       {"xFreq", 0.1},
+                                       {"xAmp", 3},
+                                       {"xAlpha", 2},
+                                       {"xBeta", 2},
+                                       {"xYInfluence", 1.0f - influence},
+                                       {"yType", "billow"},
+                                       {"yOctaves", 2},
+                                       {"yFreq", 0.1},
+                                       {"yAmp", 12},
+                                       {"yAlpha", 2},
+                                       {"yBeta", 2},
+                                       {"yYInfluence", influence},
+                                       {"yClamp", JsonArray{-7, 8}},
+                                       {"yClampSmoothing", 2},
+                                       {"source", JsonObject{{"type", "flatSurface"}}}},
+                                      36);
+        };
+        auto store =
+            weighting_layout_store(size, 6.5f,
+                                   {weighting_layer(0, {left, right}, {32}),
+                                    weighting_layer(24, {cave, tunnel}, {64}),
+                                    weighting_layer(34, {right, left}, {33}),
+                                    weighting_layer(48, {air})},
+                                   {*soil, *rock},
+                                   {weighting_selector(size, "constant", {{"value", 1000}}),
+                                    weighting_selector(size, "flatSurface", {}, 18), displaced(0),
+                                    displaced(1)});
+        auto noise = [](int seed) {
+            return JsonObject{{"type", "perlin"}, {"seed", seed},      {"frequency", 0.13f},
+                              {"octaves", 2},     {"amplitude", 3.5f}, {"bias", -0.25f}};
+        };
+        store["blockNoise"] = JsonObject{{"horizontalNoise", noise(41)},
+                                         {"verticalNoise", noise(42)},
+                                         {"xNoise", noise(43)},
+                                         {"yNoise", noise(44)}};
+        store["blendNoise"] = noise(45);
+        auto reference = WorldTemplate::create(root, size);
+        auto world = WorldTemplate::create(root, size);
+        ASSERT_TRUE(reference && world);
+        auto layout = WorldLayout::create(root, store);
+        auto independent = WorldLayout::create(root, store);
+        ASSERT_TRUE(layout) << layout.error().what();
+        ASSERT_TRUE(independent) << independent.error().what();
+        (*reference)->set_world_layout(*layout);
+        (*world)->set_world_layout(std::move(*independent));
+
+        WorldLayout::SamplingWindow window;
+        auto const& noiseField = (*layout)->block_noise();
+        ASSERT_TRUE(noiseField);
+        List<Vec2I> positions;
+        for (int x : {-98, -1, 0, 1, 16, 31, 32, 33, 49, 63, 64, 65, 96, 97, 129}) {
+            for (int y = -1; y <= 70; ++y) {
+                Vec2I pos{x, y};
+                SCOPED_TRACE(::testing::Message() << x << "," << y);
+                auto expected = (*layout)->get_weighting(x, y);
+                auto weights = window.get_weighting(**layout, x, y);
+                ASSERT_EQ(weights.size(), expected.size());
+                for (std::size_t i = 0; i < expected.size(); ++i) {
+                    EXPECT_EQ(weights[i].xValue, expected[i].xValue);
+                    EXPECT_EQ(weights[i].weight, expected[i].weight);
+                    EXPECT_EQ(std::addressof(weights[i].region.get()),
+                              std::addressof(expected[i].region.get()));
+                }
+                auto displaced = noiseField->apply(pos, size);
+                auto cached = window.apply(*noiseField, pos, size);
+                ASSERT_TRUE(displaced && cached);
+                EXPECT_EQ(*cached, *displaced);
+                if (y >= 0)
+                    positions.push_back(pos);
+            }
+        }
+
+        struct Sample {
+            WorldTemplate::BlockInfo block;
+            WorldTemplate::BiomeItemSites sites;
+        };
+        std::vector<Sample> samples(positions.size());
+        ExecutionRuntime runtime("partition sampling", 4);
+        SimulationBatches batches(runtime);
+        auto ran = batches.run(positions.size(), 64,
+                               [&](std::size_t first, std::size_t last,
+                                   std::size_t) -> std::expected<void, StarException> {
+                                   WorldTemplate::BlockSampler reader(**world);
+                                   for (auto i = first; i < last; ++i) {
+                                       auto pos = positions[i];
+                                       auto sites = reader.biome_item_sites_at(pos);
+                                       if (!sites)
+                                           return std::unexpected(std::move(sites.error()));
+                                       auto block = reader.block_info(pos[0], pos[1]);
+                                       if (!block)
+                                           return std::unexpected(std::move(block.error()));
+                                       samples[i] = {*block, *sites};
+                                   }
+                                   return {};
+                               });
+        ASSERT_TRUE(ran) << ran.error().what();
+        for (std::size_t i = 0; i < positions.size(); ++i) {
+            auto pos = positions[i];
+            SCOPED_TRACE(::testing::Message() << pos[0] << "," << pos[1]);
+            auto block = (*reference)->block_info(pos[0], pos[1]);
+            auto sites = (*reference)->biome_item_sites_at(pos);
+            ASSERT_TRUE(block) << block.error().what();
+            ASSERT_TRUE(sites) << sites.error().what();
+            EXPECT_EQ(samples[i].block.to_json(), block->to_json());
+            EXPECT_EQ(samples[i].sites.surface, sites->surface);
+            EXPECT_EQ(samples[i].sites.caveFloor, sites->caveFloor);
+            EXPECT_EQ(samples[i].sites.caveCeiling, sites->caveCeiling);
+            EXPECT_EQ(samples[i].sites.caveBackground, sites->caveBackground);
+            EXPECT_EQ(samples[i].sites.ocean, sites->ocean);
+        }
+    });
+
+const GameTestRegistration PARTITION_SAMPLING_INVALIDATION(
+    "WorldTemplate", "PartitionSamplerTracksEditsAndPageRevisits", [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        ASSERT_TRUE(write_test_assets(overlay, {{"preload.config", "[]"},
+                                                {"world_template.config",
+                                                 R"({"blockCacheSize":1,"customTerrainBlendSize":2,
+                                                     "customTerrainBlendWeight":100})"}}));
+        auto settings = private_root_settings(fixture.root_settings(), *directory);
+        settings.assetDirectories.clear();
+        settings.assetSources = {overlay};
+        auto root = Root::create(std::move(settings));
+        ASSERT_TRUE(root) << root.error().what();
+        Vec2U const size{513, 97};
+        auto world = WorldTemplate::create(**root, size);
+        ASSERT_TRUE(world) << world.error().what();
+        WorldTemplate::BlockSampler reader(**world);
+        WorldRegion region;
+        region.regionLiquids.oceanLiquidLevel = 41;
+        auto air = region.to_json();
+        region.terrainSelectorIndex = 1;
+        region.regionLiquids.oceanLiquidLevel = 57;
+        auto rock = region.to_json();
+        auto store = weighting_layout_store(size, 0, {weighting_layer(0, {air, rock}, {255})}, {},
+                                            {weighting_selector(size, "constant", {{"value", 1}})});
+        auto layout = WorldLayout::create(**root, store);
+        ASSERT_TRUE(layout) << layout.error().what();
+        (*world)->set_world_layout(std::move(*layout));
+
+        auto check = [&](int x, int y, bool solid, int level) {
+            auto block = reader.block_info(x, y);
+            ASSERT_TRUE(block) << block.error().what();
+            EXPECT_EQ(block->terrain, solid) << x << "," << y;
+            EXPECT_EQ(block->oceanLiquidLevel, level) << x << "," << y;
+        };
+        auto checkSurface = [&](bool present) {
+            auto sites = reader.biome_item_sites_at({32, 36});
+            ASSERT_TRUE(sites) << sites.error().what();
+            EXPECT_EQ(sites->surface.has_value(), present);
+        };
+        check(32, -1, false, 0);
+        check(32, 32, false, 41);
+        auto batch = (*world)->block_batch({32, 32});
+        ASSERT_TRUE(batch) << batch.error().what();
+        checkSurface(false);
+        (*world)->add_custom_terrain_region(PolyF(RectF(30, 30, 34, 34)));
+        // The solid hint extends one tile above the polygon; the surface is at y=36.
+        checkSurface(true);
+        check(32 + 513, 32, true, 41);
+        WorldTemplate::BlockSampler lateReader(*batch);
+        auto edited = lateReader.block_info(32, 32);
+        ASSERT_TRUE(edited) << edited.error().what();
+        EXPECT_TRUE(edited->terrain);
+        for (int x = 0; x <= 512; x += 32) {
+            for (int y : {0, 31, 32, 64, 96}) {
+                bool east = x >= 256;
+                check(x, y, east || (x == 32 && (y == 31 || y == 32)), east ? 57 : 41);
+            }
+        }
+        check(32, 32, true, 41);
+        (*world)->clear_custom_terrains();
+        checkSurface(false);
+        check(32, 32, false, 41);
+        store["layers"] = JsonArray{weighting_layer(0, {rock})};
+        auto replacement = WorldLayout::create(**root, store);
+        ASSERT_TRUE(replacement) << replacement.error().what();
+        (*world)->set_world_layout(std::move(*replacement));
+        check(32, 32, true, 57);
+        (*world)->add_custom_space_region(PolyF(RectF(30, 30, 34, 34)));
+        check(32, 32, false, 57);
+        (*world)->clear_custom_terrains();
+        check(32, 32, true, 57);
+        store["blendNoise"] = JsonObject{{"type", "uninitialized"}, {"seed", 0}};
+        auto broken = WorldLayout::create(**root, store);
+        ASSERT_TRUE(broken) << broken.error().what();
+        (*world)->set_world_layout(std::move(*broken));
+        auto failedBlock = reader.block_info(32, 32);
+        auto failedSites = reader.biome_item_sites_at({32, 32});
+        ASSERT_FALSE(failedBlock);
+        ASSERT_FALSE(failedSites);
+        EXPECT_TRUE(failedBlock.error().is<PerlinException>());
+        EXPECT_TRUE(failedSites.error().is<PerlinException>());
+        (*world)->set_world_layout({});
+        check(32, 32, false, 0);
+        checkSurface(false);
     });
 
 const GameTestRegistration BIOME_MIXED_SITES(
