@@ -128,6 +128,16 @@ order; use a new value for all-or-nothing decoding. Keep asymmetric codecs expli
 Preserve missing, null and empty distinctions, duplicate keys, comments and
 numeric spellings where the format requires them.
 
+Use `default_if_missing` when explicit null must reach the decoder, and
+`if_present` when a missing key must leave the destination untouched.
+`optional` writes null for an empty value; `optional_omit` leaves out the key.
+Use `optional_read_only` for legacy inputs that must never be emitted.
+Use `enum_codec<NAMES>()` for a fixed name table. Keep context-dependent
+validation and version selection outside the schema. When composing flat
+records, `encode_into` appends fields in order and rejects key collisions;
+discard the partial output on failure. Reserve `encode_infallible` for records
+whose writers all produce JSON directly.
+
 ## Lua embedding
 
 `LuaConverter<T>` works through `LuaStack` and `LuaStackValue`, including on

@@ -1,7 +1,7 @@
 import star.json;
 import star.json_diagnostic;
 import star.json_extra;
-import star.json_fields;
+import star.json_schema;
 import star.id_map;
 import star.bi_map;
 import star.a_star;
@@ -94,35 +94,43 @@ import star.performance;
 import star.algorithm;
 namespace Star {
 
+namespace {
+using namespace json_fields;
+constexpr auto JUMP_PROFILE_SCHEMA = json_schema(
+    optional("jumpSpeed", &ActorJumpProfile::jumpSpeed),
+    optional("jumpControlForce", &ActorJumpProfile::jumpControlForce),
+    optional("jumpInitialPercentage", &ActorJumpProfile::jumpInitialPercentage),
+    optional("jumpHoldTime", &ActorJumpProfile::jumpHoldTime),
+    optional("jumpTotalHoldTime", &ActorJumpProfile::jumpTotalHoldTime),
+    optional("multiJump", &ActorJumpProfile::multiJump),
+    optional("reJumpDelay", &ActorJumpProfile::reJumpDelay),
+    optional("autoJump", &ActorJumpProfile::autoJump),
+    optional("collisionCancelled", &ActorJumpProfile::collisionCancelled));
+
+using Modifiers = ActorMovementModifiers;
+constexpr auto MODIFIERS_SCHEMA = json_schema(
+    defaulted("groundMovementModifier", &Modifiers::groundMovementModifier, 1.0f),
+    defaulted("liquidMovementModifier", &Modifiers::liquidMovementModifier, 1.0f),
+    defaulted("speedModifier", &Modifiers::speedModifier, 1.0f),
+    defaulted("airJumpModifier", &Modifiers::airJumpModifier, 1.0f),
+    defaulted("liquidJumpModifier", &Modifiers::liquidJumpModifier, 1.0f),
+    defaulted("runningSuppressed", &Modifiers::runningSuppressed, false),
+    defaulted("jumpingSuppressed", &Modifiers::jumpingSuppressed, false),
+    defaulted("facingSuppressed", &Modifiers::facingSuppressed, false),
+    defaulted("movementSuppressed", &Modifiers::movementSuppressed, false));
+}  // namespace
+
 ActorJumpProfile::ActorJumpProfile() = default;
 
 std::expected<ActorJumpProfile, StarException> ActorJumpProfile::create(Json const& config) {
-    using namespace json_fields;
     ActorJumpProfile value;
-    if (auto fields = read_fields(config, optional("jumpSpeed", value.jumpSpeed),
-                                  optional("jumpControlForce", value.jumpControlForce),
-                                  optional("jumpInitialPercentage", value.jumpInitialPercentage),
-                                  optional("jumpHoldTime", value.jumpHoldTime),
-                                  optional("jumpTotalHoldTime", value.jumpTotalHoldTime),
-                                  optional("multiJump", value.multiJump),
-                                  optional("reJumpDelay", value.reJumpDelay),
-                                  optional("autoJump", value.autoJump),
-                                  optional("collisionCancelled", value.collisionCancelled));
-        !fields)
+    if (auto fields = JUMP_PROFILE_SCHEMA.read_into(config, value); !fields)
         return std::unexpected(std::move(fields.error()));
     return value;
 }
 
 Json ActorJumpProfile::to_json() const {
-    return JsonObject{{"jumpSpeed", json_from_optional(jumpSpeed)},
-                      {"jumpControlForce", json_from_optional(jumpControlForce)},
-                      {"jumpInitialPercentage", json_from_optional(jumpInitialPercentage)},
-                      {"jumpHoldTime", json_from_optional(jumpHoldTime)},
-                      {"jumpTotalHoldTime", json_from_optional(jumpTotalHoldTime)},
-                      {"multiJump", json_from_optional(multiJump)},
-                      {"reJumpDelay", json_from_optional(reJumpDelay)},
-                      {"autoJump", json_from_optional(autoJump)},
-                      {"collisionCancelled", json_from_optional(collisionCancelled)}};
+    return JUMP_PROFILE_SCHEMA.encode_infallible(*this);
 }
 
 namespace {
@@ -464,37 +472,17 @@ ActorMovementModifiers::ActorMovementModifiers() {
 
 std::expected<ActorMovementModifiers, StarException>
 ActorMovementModifiers::create(Json const& config) {
-    using namespace json_fields;
     ActorMovementModifiers value;
     if (config.is_null())
         return value;
 
-    if (auto fields =
-            read_fields(config,
-                        defaulted("groundMovementModifier", value.groundMovementModifier, 1.0f),
-                        defaulted("liquidMovementModifier", value.liquidMovementModifier, 1.0f),
-                        defaulted("speedModifier", value.speedModifier, 1.0f),
-                        defaulted("airJumpModifier", value.airJumpModifier, 1.0f),
-                        defaulted("liquidJumpModifier", value.liquidJumpModifier, 1.0f),
-                        defaulted("runningSuppressed", value.runningSuppressed, false),
-                        defaulted("jumpingSuppressed", value.jumpingSuppressed, false),
-                        defaulted("facingSuppressed", value.facingSuppressed, false),
-                        defaulted("movementSuppressed", value.movementSuppressed, false));
-        !fields)
+    if (auto fields = MODIFIERS_SCHEMA.read_into(config, value); !fields)
         return std::unexpected(std::move(fields.error()));
     return value;
 }
 
 Json ActorMovementModifiers::to_json() const {
-    return JsonObject{{"groundMovementModifier", groundMovementModifier},
-                      {"liquidMovementModifier", liquidMovementModifier},
-                      {"speedModifier", speedModifier},
-                      {"airJumpModifier", airJumpModifier},
-                      {"liquidJumpModifier", liquidJumpModifier},
-                      {"runningSuppressed", runningSuppressed},
-                      {"jumpingSuppressed", jumpingSuppressed},
-                      {"facingSuppressed", facingSuppressed},
-                      {"movementSuppressed", movementSuppressed}};
+    return MODIFIERS_SCHEMA.encode_infallible(*this);
 }
 
 ActorMovementModifiers ActorMovementModifiers::combine(ActorMovementModifiers const& rhs) const {

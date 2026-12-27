@@ -1,34 +1,35 @@
 import std;
 import star.json;
-import star.string;
+import star.json_schema;
 import star.data_stream;
-import star.bi_map;
 import star.game_types;
 import star.damage_types;
 import star.format;
 
 namespace Star {
 
+namespace {
+using namespace json_fields;
+
+constexpr auto DAMAGE_TEAM = json_schema(
+    required("type", &EntityDamageTeam::type, enum_codec<TEAM_TYPE_NAMES>()),
+    defaulted("team", &EntityDamageTeam::team, 0,
+              converted([](Json const& value) -> std::expected<TeamNumber, StarException> {
+                  return value.as<std::uint64_t>();
+              }, [](TeamNumber number) { return Json(number); })));
+}  // namespace
+
 EntityDamageTeam::EntityDamageTeam(TeamType type, TeamNumber team) : type(type), team(team) {}
 
 std::expected<EntityDamageTeam, StarException> EntityDamageTeam::create(Json const& json) {
-    auto name = json.get<String>("type");
-    if (!name)
-        return std::unexpected(std::move(name.error()));
-    auto type = enum_value<TEAM_TYPE_NAMES>(*name);
-    if (!type)
-        return std::unexpected(std::move(type.error()));
-    auto team = json.get<std::uint64_t>("team", 0);
-    if (!team)
-        return std::unexpected(std::move(team.error()));
-    return EntityDamageTeam(*type, *team);
+    EntityDamageTeam team;
+    if (auto read = DAMAGE_TEAM.read_into(json, team); !read)
+        return std::unexpected(std::move(read.error()));
+    return team;
 }
 
 std::expected<Json, StarException> EntityDamageTeam::to_json() const {
-    auto name = enum_name<TEAM_TYPE_NAMES>(type);
-    if (!name)
-        return std::unexpected(std::move(name.error()));
-    return JsonObject{{"type", String(*name)}, {"team", team}};
+    return DAMAGE_TEAM.encode(*this);
 }
 
 bool EntityDamageTeam::can_damage(EntityDamageTeam victim, bool victimIsSelf) const {

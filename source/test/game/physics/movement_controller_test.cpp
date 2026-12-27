@@ -36,6 +36,31 @@ import star.line;
 
 using namespace Star;
 
+const GameTestRegistration MOVEMENT_JSON(
+    "MovementController", "PreservesReadOnlyBounceAndNullPolicies", [](GameTest&) {
+        auto params = MovementParameters::create(
+            JsonObject{{"bounceFactor", 0.5f}, {"stopOnFirstBounce", false}});
+        ASSERT_TRUE(params);
+        EXPECT_EQ(params->bounceFactor, 0.5f);
+        auto stored = params->to_json();
+        ASSERT_TRUE(stored);
+        EXPECT_FALSE(stored->get("bounceFactor"));
+        auto restored = MovementParameters::create(*stored);
+        ASSERT_TRUE(restored);
+        EXPECT_FALSE(restored->bounceFactor);
+        EXPECT_EQ(restored->stopOnFirstBounce, false);
+
+        EXPECT_TRUE(MovementParameters::create(Json{}));
+        EXPECT_TRUE(ActorMovementModifiers::create(Json{}));
+        EXPECT_FALSE(ActorJumpProfile::create(Json{}));
+        auto jump = ActorJumpProfile::create(JsonObject{{"jumpSpeed", Json{}}, {"autoJump", false}});
+        ASSERT_TRUE(jump);
+        auto speed = jump->to_json().get("jumpSpeed");
+        ASSERT_TRUE(speed);
+        EXPECT_TRUE(speed->is_null());
+        EXPECT_EQ(jump->autoJump, false);
+    });
+
 const GameTestRegistration SHARED_ACTOR_MOTOR(
     "MovementController", "RegisteredHostsAgreeAcrossControlEdgesAndMediumChanges",
     [](GameTest& fixture) {

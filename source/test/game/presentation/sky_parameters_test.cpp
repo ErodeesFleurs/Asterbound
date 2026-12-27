@@ -20,6 +20,20 @@ import star.world_parameters;
 
 using namespace Star;
 
+TEST(SkyPresentationTest, SkyColorPairsReadOnlyTheFirstTwoEntries) {
+    auto const base = SkyColoring{}.to_json();
+    Json const red = JsonArray{255, 0, 0};
+    Json const blue = JsonArray{0, 0, 255};
+    auto extended = base.set("dayColors", JsonArray{red, blue, false});
+    auto truncated = base.set("dayColors", JsonArray{red});
+    ASSERT_TRUE(extended && truncated);
+    auto sky = SkyColoring::create(*extended);
+    ASSERT_TRUE(sky);
+    EXPECT_EQ(sky->dayColors.first, Color::rgb(255, 0, 0));
+    EXPECT_EQ(sky->dayColors.second, Color::rgb(0, 0, 255));
+    EXPECT_FALSE(SkyColoring::create(*truncated));
+}
+
 TEST(SkyPresentationTest, ChangingWorldKindDropsOnlyTerrestrialFields) {
     auto earth = std::make_shared<TerrestrialWorldParameters>();
     earth->dayLength = 111;

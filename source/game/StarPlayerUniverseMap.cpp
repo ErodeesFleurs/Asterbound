@@ -2,7 +2,7 @@ import std;
 import star.celestial_coordinate;
 import star.format;
 import star.json;
-import star.json_fields;
+import star.json_schema;
 import star.json_extra;
 import star.list;
 import star.set;
@@ -64,6 +64,16 @@ std::expected<T, StarException> bookmark_target_from_json(Json const& json) {
 }
 
 template <universe_bookmark_target T>
+constexpr auto BOOKMARK_SCHEMA = json_schema(
+    json_fields::required("target", &Bookmark<T>::target,
+                          json_fields::converted(bookmark_target_from_json<T>, [](T const& target) {
+                              return bookmark_target_to_json(target);
+                          })),
+    json_fields::required("targetName", &Bookmark<T>::targetName),
+    json_fields::required("bookmarkName", &Bookmark<T>::bookmarkName),
+    json_fields::required("icon", &Bookmark<T>::icon));
+
+template <universe_bookmark_target T>
 std::expected<JsonArray, StarException> bookmark_array(Set<Bookmark<T>> const& bookmarks) {
     JsonArray result;
     result.reserve(bookmarks.size());
@@ -80,27 +90,15 @@ std::expected<JsonArray, StarException> bookmark_array(Set<Bookmark<T>> const& b
 
 template <universe_bookmark_target T>
 std::expected<Bookmark<T>, StarException> Bookmark<T>::from_json(Json const& json) {
-    using namespace json_fields;
     Bookmark result;
-    if (auto parsed =
-            read_fields(json, required("target", result.target, bookmark_target_from_json<T>),
-                        required("targetName", result.targetName),
-                        required("bookmarkName", result.bookmarkName),
-                        required("icon", result.icon));
-        !parsed)
+    if (auto parsed = BOOKMARK_SCHEMA<T>.read_into(json, result); !parsed)
         return std::unexpected(std::move(parsed.error()));
     return result;
 }
 
 template <universe_bookmark_target T>
 std::expected<Json, StarException> Bookmark<T>::to_json() const {
-    auto storedTarget = bookmark_target_to_json(target);
-    if (!storedTarget)
-        return std::unexpected(std::move(storedTarget.error()));
-    return JsonObject{{"target", std::move(*storedTarget)},
-                      {"targetName", targetName},
-                      {"bookmarkName", bookmarkName},
-                      {"icon", icon}};
+    return BOOKMARK_SCHEMA<T>.encode(*this);
 }
 
 template struct Bookmark<OrbitTarget>;

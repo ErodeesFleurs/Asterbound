@@ -11,6 +11,7 @@ import star.format;
 import star.game_types;
 import star.json;
 import star.line;
+import star.list;
 import star.lua;
 import star.lua_game_converters;
 import star.map;
@@ -160,6 +161,25 @@ TEST(DamageValueTest, RequestAndNotificationRetainLegacyLayout) {
                        << event.damageSourceKind << event.targetMaterialKind);
     EXPECT_EQ(DataStreamBuffer::serialize(event), legacy.data());
     EXPECT_EQ(DataStreamBuffer::deserialize<DamageNotification>(legacy.span()), event);
+}
+
+TEST(DamageTypesTest, JsonNullPoliciesAndNarrowIdentifiers) {
+    EXPECT_FALSE(DamageRequest::create(JsonObject{{"damage", 3}, {"knockbackMomentum", Json()}}));
+    auto request = DamageRequest::create(
+        JsonObject{{"damage", 3}, {"sourceEntityId", 4294967297LL}, {"statusEffects", Json()}});
+    ASSERT_TRUE(request);
+    EXPECT_EQ(request->sourceEntityId, 1);
+    EXPECT_EQ(request->knockbackMomentum, Vec2F{});
+    EXPECT_TRUE(request->statusEffects.empty());
+
+    auto team = EntityDamageTeam::create(JsonObject{{"type", "enemy"}, {"team", 65537}});
+    ASSERT_TRUE(team);
+    EXPECT_EQ(team->team, 1);
+    auto effect = json_to_ephemeral_status_effect("burning");
+    ASSERT_TRUE(effect);
+    auto stored = json_from_ephemeral_status_effect(*effect);
+    EXPECT_EQ(stored, Json(JsonObject{{"effect", "burning"}, {"duration", Json()}}));
+    EXPECT_EQ(json_to_ephemeral_status_effect(stored), *effect);
 }
 
 TEST(DamageTypesTest, JsonDefaultsCanonicalNamesAndFirstError) {

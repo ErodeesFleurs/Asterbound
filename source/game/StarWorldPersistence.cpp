@@ -5,7 +5,7 @@ import star.format;
 import star.game_types;
 import star.json;
 import star.json_diagnostic;
-import star.json_fields;
+import star.json_schema;
 import star.json_extra;
 import star.list;
 import star.map;
@@ -99,13 +99,22 @@ WorldServer::WorldPersistence::read_chunks(WorldServer const& world,
     return storage->read_chunks();
 }
 
+namespace {
+template <typename Actor>
+constexpr auto DUNGEON_ACTOR_SCHEMA = json_schema(
+    json_fields::required("position", &Actor::position,
+                          json_fields::converted(json_decode<Vec2F>, json_from_vec2f)),
+    json_fields::required("npc", &Actor::npc),
+    json_fields::required("variant", &Actor::variant,
+                          json_fields::converted(json_decode<Json>,
+                                                 [](Json const& value) { return value; })));
+}  // namespace
+
 JsonArray WorldServer::Metadata::stored_actors() const {
     JsonArray records;
     for (auto const& [sector, population] : dungeonActors)
         for (auto const& actor : population.waiting)
-            records.emplace_back(JsonObject{{"position", json_from_vec2f(actor.position)},
-                                            {"npc", actor.npc},
-                                            {"variant", actor.variant}});
+            records.emplace_back(DUNGEON_ACTOR_SCHEMA<DungeonActor>.encode_infallible(actor));
     return records;
 }
 
@@ -155,10 +164,7 @@ std::expected<void, StarException> WorldServer::WorldPersistence::read_metadata(
         return std::unexpected(std::move(actors.error()));
     for (auto const& record : *actors) {
         DungeonActor actor;
-        if (auto decoded =
-                read_fields(record, required("position", actor.position),
-                            required("npc", actor.npc), required("variant", actor.variant));
-            !decoded)
+        if (auto decoded = DUNGEON_ACTOR_SCHEMA<DungeonActor>.read_into(record, actor); !decoded)
             return decoded;
         auto size = storage->tile_array()->size();
         if (!(actor.position[0] >= 0 && actor.position[0] < size[0] && actor.position[1] >= 0 &&

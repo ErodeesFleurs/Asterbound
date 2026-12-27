@@ -2,8 +2,9 @@ import star.format;
 import std;
 import star.string;
 import star.data_stream;
-import star.bi_map;
 import star.json;
+import star.json_schema;
+import star.map;
 import star.game_types;
 import star.chat_types;
 
@@ -23,16 +24,12 @@ operator<<(DataStream& ds, MessageContext const& context) {
     return ds << context.mode << context.channelName;
 }
 
-std::expected<ConnectionId, StarException> chat_connection_id(Json const& json,
-                                                              ConnectionId fallback) {
-    auto value = json.get<double>("fromConnection", fallback);
-    if (!value)
-        return std::unexpected(std::move(value.error()));
-
+namespace {
+std::expected<ConnectionId, StarException> checked_connection_id(double const& value) {
     // Classify the encoding before any float-to-int conversion. In a fast-math
     // build a floating comparison can treat a subnormal as zero.
     static_assert(std::numeric_limits<double>::is_iec559);
-    auto bits = std::bit_cast<std::uint64_t>(*value);
+    auto bits = std::bit_cast<std::uint64_t>(value);
     if ((bits << 1) == 0)
         return 0;  // Both signed zeros.
     constexpr auto MAXIMUM = static_cast<double>(std::numeric_limits<ConnectionId>::max());
@@ -41,63 +38,55 @@ std::expected<ConnectionId, StarException> chat_connection_id(Json const& json,
         // Exponent 0..15: the low 52 - exponent significand bits must all be zero.
         auto fractionalBits = 52 - ((bits >> 52) - 1023);
         if ((bits & ((std::uint64_t{1} << fractionalBits) - 1)) == 0)
-            return static_cast<ConnectionId>(*value);
+            return static_cast<ConnectionId>(value);
     }
     return std::unexpected(JsonException("fromConnection must be an integer between 0 and 65535"));
 }
 
+using namespace json_fields;
+constexpr auto NULLABLE_TEXT = converted(json_decode<String>, [](String const& text) {
+    return text.empty() ? Json() : Json(text);
+});
+constexpr auto CONTEXT_SCHEMA = json_schema(
+    required("mode", &MessageContext::mode, enum_codec<MESSAGE_CONTEXT_MODE_NAMES>()),
+    defaulted("channelName", &MessageContext::channelName, {}, NULLABLE_TEXT));
+
+std::expected<MessageContext, StarException> read_context(Json const& json) {
+    MessageContext context;
+    if (auto result = CONTEXT_SCHEMA.read_into(json, context); !result)
+        return std::unexpected(std::move(result.error()));
+    return context;
+}
+
+constexpr auto RECEIVED_MESSAGE_SCHEMA = json_schema(
+    required("context", &ChatReceivedMessage::context,
+             converted(read_context, [](MessageContext const& context) {
+                 return CONTEXT_SCHEMA.encode(context);
+             })),
+    defaulted("fromConnection", &ChatReceivedMessage::fromConnection, SERVER_CONNECTION_ID,
+              converted([](Json const& value) {
+                  return value.as<double>().and_then(checked_connection_id);
+              }, [](ConnectionId id) { return Json(id); })),
+    defaulted("fromNick", &ChatReceivedMessage::fromNick, {}, NULLABLE_TEXT),
+    defaulted("portrait", &ChatReceivedMessage::portrait, {}, NULLABLE_TEXT),
+    defaulted("text", &ChatReceivedMessage::text),
+    defaulted("data", &ChatReceivedMessage::data));
+}  // namespace
+
+std::expected<ConnectionId, StarException> chat_connection_id(Json const& json,
+                                                              ConnectionId fallback) {
+    return json.get<double>("fromConnection", fallback).and_then(checked_connection_id);
+}
+
 std::expected<ChatReceivedMessage, StarException> ChatReceivedMessage::create(Json const& json) {
     ChatReceivedMessage message;
-    auto context = json.get("context");
-    if (!context)
-        return std::unexpected(std::move(context.error()));
-    auto modeName = context->get<String>("mode");
-    if (!modeName)
-        return std::unexpected(std::move(modeName.error()));
-    auto mode = enum_value<MESSAGE_CONTEXT_MODE_NAMES>(*modeName);
-    if (!mode)
-        return std::unexpected(std::move(mode.error()));
-    auto channel = context->get<String>("channelName", "");
-    if (!channel)
-        return std::unexpected(std::move(channel.error()));
-    message.context = {*mode, std::move(*channel)};
-    auto from = chat_connection_id(json, SERVER_CONNECTION_ID);
-    if (!from)
-        return std::unexpected(std::move(from.error()));
-    message.fromConnection = *from;
-    auto nick = json.get<String>("fromNick", "");
-    if (!nick)
-        return std::unexpected(std::move(nick.error()));
-    message.fromNick = std::move(*nick);
-    auto portrait = json.get<String>("portrait", "");
-    if (!portrait)
-        return std::unexpected(std::move(portrait.error()));
-    message.portrait = std::move(*portrait);
-    auto text = json.get<String>("text", "");
-    if (!text)
-        return std::unexpected(std::move(text.error()));
-    message.text = std::move(*text);
-    auto data = json.get<JsonObject>("data", JsonObject());
-    if (!data)
-        return std::unexpected(std::move(data.error()));
-    message.data = std::move(*data);
+    if (auto result = RECEIVED_MESSAGE_SCHEMA.read_into(json, message); !result)
+        return std::unexpected(std::move(result.error()));
     return message;
 }
 
 std::expected<Json, StarException> ChatReceivedMessage::to_json() const {
-    auto mode = enum_name<MESSAGE_CONTEXT_MODE_NAMES>(context.mode);
-    if (!mode)
-        return std::unexpected(std::move(mode.error()));
-    return Json(
-        JsonObject{{"context",
-                    JsonObject{{"mode", *mode},
-                               {"channelName",
-                                context.channelName.empty() ? Json() : Json(context.channelName)}}},
-                   {"fromConnection", fromConnection},
-                   {"fromNick", fromNick.empty() ? Json() : fromNick},
-                   {"portrait", portrait.empty() ? Json() : portrait},
-                   {"text", text},
-                   {"data", data}});
+    return RECEIVED_MESSAGE_SCHEMA.encode(*this);
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>

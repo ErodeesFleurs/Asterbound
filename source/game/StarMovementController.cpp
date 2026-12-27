@@ -1,7 +1,7 @@
 import star.format;
 import star.json;
 import star.json_extra;
-import star.json_fields;
+import star.json_schema;
 import star.json_diagnostic;
 import star.interpolation;
 import star.id_map;
@@ -85,6 +85,39 @@ MovementParameters::sensible_defaults(Assets const& assets) {
                    });
 }
 
+namespace {
+using namespace json_fields;
+using Movement = MovementParameters;
+constexpr auto MOVEMENT_SCHEMA = json_schema(
+    optional("mass", &Movement::mass),
+    optional("gravityMultiplier", &Movement::gravityMultiplier),
+    optional("liquidBuoyancy", &Movement::liquidBuoyancy),
+    optional("airBuoyancy", &Movement::airBuoyancy),
+    optional_read_only("bounceFactor", &Movement::bounceFactor),
+    optional("stopOnFirstBounce", &Movement::stopOnFirstBounce),
+    optional("enableSurfaceSlopeCorrection", &Movement::enableSurfaceSlopeCorrection),
+    optional("slopeSlidingFactor", &Movement::slopeSlidingFactor),
+    optional("maxMovementPerStep", &Movement::maxMovementPerStep),
+    optional("maximumCorrection", &Movement::maximumCorrection),
+    optional("speedLimit", &Movement::speedLimit),
+    optional("discontinuityThreshold", &Movement::discontinuityThreshold),
+    optional("collisionPoly", &Movement::collisionPoly),
+    optional("stickyCollision", &Movement::stickyCollision),
+    optional("stickyForce", &Movement::stickyForce),
+    optional("airFriction", &Movement::airFriction),
+    optional("liquidFriction", &Movement::liquidFriction),
+    optional("groundFriction", &Movement::groundFriction),
+    optional("collisionEnabled", &Movement::collisionEnabled),
+    optional("frictionEnabled", &Movement::frictionEnabled),
+    optional("gravityEnabled", &Movement::gravityEnabled),
+    optional("ignorePlatformCollision", &Movement::ignorePlatformCollision),
+    optional("maximumPlatformCorrection", &Movement::maximumPlatformCorrection),
+    optional("maximumPlatformCorrectionVelocityFactor",
+             &Movement::maximumPlatformCorrectionVelocityFactor),
+    optional("physicsEffectCategories", &Movement::physicsEffectCategories),
+    optional("restDuration", &Movement::restDuration));
+}  // namespace
+
 MovementParameters::MovementParameters() = default;
 
 std::expected<MovementParameters, StarException> MovementParameters::create(Json const& config) {
@@ -92,37 +125,7 @@ std::expected<MovementParameters, StarException> MovementParameters::create(Json
     if (config.is_null())
         return value;
 
-    using namespace json_fields;
-    if (auto read =
-            read_fields(config, optional("mass", value.mass),
-                        optional("gravityMultiplier", value.gravityMultiplier),
-                        optional("liquidBuoyancy", value.liquidBuoyancy),
-                        optional("airBuoyancy", value.airBuoyancy),
-                        optional("bounceFactor", value.bounceFactor),
-                        optional("stopOnFirstBounce", value.stopOnFirstBounce),
-                        optional("enableSurfaceSlopeCorrection",
-                                 value.enableSurfaceSlopeCorrection),
-                        optional("slopeSlidingFactor", value.slopeSlidingFactor),
-                        optional("maxMovementPerStep", value.maxMovementPerStep),
-                        optional("maximumCorrection", value.maximumCorrection),
-                        optional("speedLimit", value.speedLimit),
-                        optional("discontinuityThreshold", value.discontinuityThreshold),
-                        optional("collisionPoly", value.collisionPoly),
-                        optional("stickyCollision", value.stickyCollision),
-                        optional("stickyForce", value.stickyForce),
-                        optional("airFriction", value.airFriction),
-                        optional("liquidFriction", value.liquidFriction),
-                        optional("groundFriction", value.groundFriction),
-                        optional("collisionEnabled", value.collisionEnabled),
-                        optional("frictionEnabled", value.frictionEnabled),
-                        optional("gravityEnabled", value.gravityEnabled),
-                        optional("ignorePlatformCollision", value.ignorePlatformCollision),
-                        optional("maximumPlatformCorrection", value.maximumPlatformCorrection),
-                        optional("maximumPlatformCorrectionVelocityFactor",
-                                 value.maximumPlatformCorrectionVelocityFactor),
-                        optional("physicsEffectCategories", value.physicsEffectCategories),
-                        optional("restDuration", value.restDuration));
-        !read)
+    if (auto read = MOVEMENT_SCHEMA.read_into(config, value); !read)
         return std::unexpected(std::move(read.error()));
     return value;
 }
@@ -211,40 +214,7 @@ MovementParameters MovementParameters::merge(MovementParameters const& patch) co
 }
 
 std::expected<Json, StarException> MovementParameters::to_json() const {
-    auto collisionPolyJson = json_from_optional(collisionPoly, json_from_polyf);
-    if (!collisionPolyJson)
-        return collisionPolyJson;
-    auto categoriesJson = json_from_optional(physicsEffectCategories, json_from_string_set);
-    if (!categoriesJson)
-        return categoriesJson;
-
-    return JsonObject{{"mass", json_from_optional(mass)},
-                      {"gravityMultiplier", json_from_optional(gravityMultiplier)},
-                      {"liquidBuoyancy", json_from_optional(liquidBuoyancy)},
-                      {"airBuoyancy", json_from_optional(airBuoyancy)},
-                      {"stopOnFirstBounce", json_from_optional(stopOnFirstBounce)},
-                      {"enableSurfaceSlopeCorrection",
-                       json_from_optional(enableSurfaceSlopeCorrection)},
-                      {"slopeSlidingFactor", json_from_optional(slopeSlidingFactor)},
-                      {"maxMovementPerStep", json_from_optional(maxMovementPerStep)},
-                      {"maximumCorrection", json_from_optional(maximumCorrection)},
-                      {"speedLimit", json_from_optional(speedLimit)},
-                      {"discontinuityThreshold", json_from_optional(discontinuityThreshold)},
-                      {"collisionPoly", *collisionPolyJson},
-                      {"stickyCollision", json_from_optional(stickyCollision)},
-                      {"stickyForce", json_from_optional(stickyForce)},
-                      {"airFriction", json_from_optional(airFriction)},
-                      {"liquidFriction", json_from_optional(liquidFriction)},
-                      {"groundFriction", json_from_optional(groundFriction)},
-                      {"collisionEnabled", json_from_optional(collisionEnabled)},
-                      {"frictionEnabled", json_from_optional(frictionEnabled)},
-                      {"gravityEnabled", json_from_optional(gravityEnabled)},
-                      {"ignorePlatformCollision", json_from_optional(ignorePlatformCollision)},
-                      {"maximumPlatformCorrection", json_from_optional(maximumPlatformCorrection)},
-                      {"maximumPlatformCorrectionVelocityFactor",
-                       json_from_optional(maximumPlatformCorrectionVelocityFactor)},
-                      {"physicsEffectCategories", *categoriesJson},
-                      {"restDuration", json_from_optional(restDuration)}};
+    return MOVEMENT_SCHEMA.encode(*this);
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>

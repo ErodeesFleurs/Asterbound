@@ -3,6 +3,7 @@ import star.asset_path;
 import star.assets;
 import star.format;
 import star.json;
+import star.json_schema;
 import star.math_common;
 import star.perlin;
 import star.random;
@@ -28,33 +29,25 @@ TerrainSelectorParameters::TerrainSelectorParameters(RandomService& random) {
     commonality = 1.0f;
 }
 
+namespace {
+using Parameters = TerrainSelectorParameters;
+constexpr auto TERRAIN_PARAMETERS_SCHEMA =
+    json_schema(json_fields::required("worldWidth", &Parameters::worldWidth),
+                json_fields::required("baseHeight", &Parameters::baseHeight),
+                json_fields::required("seed", &Parameters::seed),
+                json_fields::required("commonality", &Parameters::commonality));
+}  // namespace
+
 std::expected<TerrainSelectorParameters, StarException>
 TerrainSelectorParameters::create(Json const& v) {
     TerrainSelectorParameters result;
-    auto worldWidth = v.get<std::uint64_t>("worldWidth");
-    if (!worldWidth)
-        return std::unexpected(std::move(worldWidth.error()));
-    result.worldWidth = *worldWidth;
-    auto baseHeight = v.get<float>("baseHeight");
-    if (!baseHeight)
-        return std::unexpected(std::move(baseHeight.error()));
-    result.baseHeight = *baseHeight;
-    auto seed = v.get<std::uint64_t>("seed");
-    if (!seed)
-        return std::unexpected(std::move(seed.error()));
-    result.seed = *seed;
-    auto commonality = v.get<float>("commonality");
-    if (!commonality)
-        return std::unexpected(std::move(commonality.error()));
-    result.commonality = *commonality;
+    if (auto read = TERRAIN_PARAMETERS_SCHEMA.read_into(v, result); !read)
+        return std::unexpected(std::move(read.error()));
     return result;
 }
 
 Json TerrainSelectorParameters::to_json() const {
-    return JsonObject{{"worldWidth", worldWidth},
-                      {"baseHeight", baseHeight},
-                      {"seed", seed},
-                      {"commonality", commonality}};
+    return TERRAIN_PARAMETERS_SCHEMA.encode_infallible(*this);
 }
 
 TerrainSelectorParameters TerrainSelectorParameters::with_seed(std::uint64_t seed) const {

@@ -185,6 +185,38 @@ static_assert(json_decodable<SchemaTable> && json_encodable<SchemaTable>);
 static_assert(!json_decodable<DerivedTable> && !json_encodable<DerivedTable>);
 }  // namespace
 
+TEST(JsonSchemaTest, SparseFieldsDistinguishOmissionNullAndReadOnlyInput) {
+    struct Settings {
+        int count = 1;
+        int offset = 2;
+        std::optional<int> limit;
+        std::optional<bool> legacy;
+    };
+    using namespace json_fields;
+    constexpr auto schema = json_schema(default_if_missing("count", &Settings::count, 5),
+                                        if_present("offset", &Settings::offset),
+                                        optional_omit("limit", &Settings::limit),
+                                        optional_read_only("legacy", &Settings::legacy));
+    Settings value;
+    ASSERT_TRUE(schema.read_into(JsonObject{{"offset", 7}, {"legacy", true}, {"limit", 0}}, value));
+    EXPECT_EQ(value.legacy, true);
+    Json expected = JsonObject{{"count", 5}, {"offset", 7}, {"limit", 0}};
+    EXPECT_EQ(schema.encode_infallible(value), expected);
+    EXPECT_EQ(schema.encode(value), expected);
+    ASSERT_TRUE(schema.read_into(JsonObject{{"limit", Json()}}, value));
+    EXPECT_FALSE(value.legacy);
+    EXPECT_EQ(schema.encode_infallible(value), (JsonObject{{"count", 5}, {"offset", 7}}));
+    for (std::string_view key : {"count", "offset"}) {
+        auto error = schema.read_into(JsonObject{{String(key), Json()}}, value);
+        ASSERT_FALSE(error);
+        ASSERT_TRUE(error.error().diagnostic_summary()->json);
+        EXPECT_EQ(error.error().diagnostic_summary()->json->path(), key);
+    }
+    JsonObject output{{"offset", 42}};
+    EXPECT_FALSE(schema.encode_into(output, value));
+    EXPECT_EQ(Json(output).get<int>("offset"), 42);
+}
+
 TEST(JsonSchemaTest, NestedMembersNormalizeDefaultsAndPreserveWireNames) {
     Json input =
         JsonObject{{"ranges", JsonArray{JsonObject{{"min", 2}, {"extra", 3}},

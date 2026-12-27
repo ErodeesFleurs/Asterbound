@@ -60,11 +60,6 @@ inline constexpr auto WORLD_EDGE_FORCE_REGION_TYPE_NAMES =
 
 namespace {
 
-template <auto const& names>
-auto read_world_enum(Json const& value) {
-    return value.string_ref().and_then([](auto text) { return enum_value<names>(text.get()); });
-}
-
 using namespace json_fields;
 using World = VisitableWorldParameters;
 using Planet = TerrestrialWorldParameters;
@@ -82,14 +77,12 @@ constexpr auto WORLD_SCHEMA =
                 optional("overrideTech", &World::overrideTech),
                 optional("globalDirectives", &World::globalDirectives),
                 defaulted("beamUpRule", &World::beamUpRule, BeamUpRule::Surface,
-                          converted(read_world_enum<BEAM_UP_RULE_NAMES>,
-                                    enum_name<BEAM_UP_RULE_NAMES>)),
+                          enum_codec<BEAM_UP_RULE_NAMES>()),
                 defaulted("disableDeathDrops", &World::disableDeathDrops, false),
                 defaulted("terraformed", &World::terraformed, false),
                 defaulted("worldEdgeForceRegions", &World::worldEdgeForceRegions,
                           WorldEdgeForceRegionType::None,
-                          converted(read_world_enum<WORLD_EDGE_FORCE_REGION_TYPE_NAMES>,
-                                    enum_name<WORLD_EDGE_FORCE_REGION_TYPE_NAMES>)));
+                          enum_codec<WORLD_EDGE_FORCE_REGION_TYPE_NAMES>()));
 
 constexpr auto PLANET_SCHEMA =
     WORLD_SCHEMA.extend(required("primaryBiome", &Planet::primaryBiome),

@@ -5,6 +5,7 @@ import star.string;
 import star.data_stream;
 import star.json;
 import star.json_codec;
+import star.json_schema;
 import star.color;
 import star.sky_types;
 import star.sky_render_data;
@@ -28,83 +29,52 @@ SkyColoring::SkyColoring() {
     nightLightColor = Color::PALETTE_CLEAR;
 }
 
+namespace {
+using ColorPair = std::pair<Color, Color>;
+
+std::expected<ColorPair, StarException> read_color_pair(Json const& pair) {
+    // Legacy arrays may have trailing entries. Check both slots before decoding colors.
+    auto first = pair.get(0);
+    if (!first)
+        return std::unexpected(std::move(first.error()));
+    auto second = pair.get(1);
+    if (!second)
+        return std::unexpected(std::move(second.error()));
+    auto firstColor = first->as<Color>();
+    if (!firstColor)
+        return std::unexpected(std::move(firstColor.error()));
+    auto secondColor = second->as<Color>();
+    if (!secondColor)
+        return std::unexpected(std::move(secondColor.error()));
+    return ColorPair{*firstColor, *secondColor};
+}
+
+constexpr auto COLOR_CODEC = json_fields::converted(json_decode<Color>, json_from_color);
+constexpr auto PAIR_CODEC = json_fields::converted(read_color_pair, [](ColorPair const& pair) -> Json {
+    return JsonArray{json_from_color(pair.first), json_from_color(pair.second)};
+});
+
+constexpr auto SKY_COLORING_SCHEMA = json_schema(
+    json_fields::required("mainColor", &SkyColoring::mainColor, COLOR_CODEC),
+    json_fields::required("morningColors", &SkyColoring::morningColors, PAIR_CODEC),
+    json_fields::required("dayColors", &SkyColoring::dayColors, PAIR_CODEC),
+    json_fields::required("eveningColors", &SkyColoring::eveningColors, PAIR_CODEC),
+    json_fields::required("nightColors", &SkyColoring::nightColors, PAIR_CODEC),
+    json_fields::required("morningLightColor", &SkyColoring::morningLightColor, COLOR_CODEC),
+    json_fields::required("dayLightColor", &SkyColoring::dayLightColor, COLOR_CODEC),
+    json_fields::required("eveningLightColor", &SkyColoring::eveningLightColor, COLOR_CODEC),
+    json_fields::required("nightLightColor", &SkyColoring::nightLightColor, COLOR_CODEC));
+}  // namespace
+
 std::expected<SkyColoring, StarException> SkyColoring::create(Json const& variant) {
     SkyColoring coloring;
-    auto getColor = [&](String const& key) -> std::expected<Color, StarException> {
-        return variant.get(key).and_then(&Json::as<Color>);
-    };
-    auto getColorPair =
-        [&](String const& key) -> std::expected<std::pair<Color, Color>, StarException> {
-        auto pair = variant.get(key);
-        if (!pair)
-            return std::unexpected(std::move(pair.error()));
-        auto first = pair->get(0);
-        if (!first)
-            return std::unexpected(std::move(first.error()));
-        auto second = pair->get(1);
-        if (!second)
-            return std::unexpected(std::move(second.error()));
-        auto firstColor = first->as<Color>();
-        if (!firstColor)
-            return std::unexpected(std::move(firstColor.error()));
-        auto secondColor = second->as<Color>();
-        if (!secondColor)
-            return std::unexpected(std::move(secondColor.error()));
-        return std::pair{*firstColor, *secondColor};
-    };
-    auto mainColor = getColor("mainColor");
-    if (!mainColor)
-        return std::unexpected(std::move(mainColor.error()));
-    coloring.mainColor = *mainColor;
-    auto morningColors = getColorPair("morningColors");
-    if (!morningColors)
-        return std::unexpected(std::move(morningColors.error()));
-    coloring.morningColors = *morningColors;
-    auto dayColors = getColorPair("dayColors");
-    if (!dayColors)
-        return std::unexpected(std::move(dayColors.error()));
-    coloring.dayColors = *dayColors;
-    auto eveningColors = getColorPair("eveningColors");
-    if (!eveningColors)
-        return std::unexpected(std::move(eveningColors.error()));
-    coloring.eveningColors = *eveningColors;
-    auto nightColors = getColorPair("nightColors");
-    if (!nightColors)
-        return std::unexpected(std::move(nightColors.error()));
-    coloring.nightColors = *nightColors;
-    auto morningLightColor = getColor("morningLightColor");
-    if (!morningLightColor)
-        return std::unexpected(std::move(morningLightColor.error()));
-    coloring.morningLightColor = *morningLightColor;
-    auto dayLightColor = getColor("dayLightColor");
-    if (!dayLightColor)
-        return std::unexpected(std::move(dayLightColor.error()));
-    coloring.dayLightColor = *dayLightColor;
-    auto eveningLightColor = getColor("eveningLightColor");
-    if (!eveningLightColor)
-        return std::unexpected(std::move(eveningLightColor.error()));
-    coloring.eveningLightColor = *eveningLightColor;
-    auto nightLightColor = getColor("nightLightColor");
-    if (!nightLightColor)
-        return std::unexpected(std::move(nightLightColor.error()));
-    coloring.nightLightColor = *nightLightColor;
+    if (auto read = SKY_COLORING_SCHEMA.read_into(variant, coloring); !read)
+        return std::unexpected(std::move(read.error()));
     return coloring;
 }
 
 Json SkyColoring::to_json() const {
-    auto makeColorPair = [](std::pair<Color, Color> const& p) {
-        return JsonArray{json_from_color(p.first), json_from_color(p.second)};
-    };
-
-    return JsonObject{{"mainColor", json_from_color(mainColor)},
-                      {"morningColors", makeColorPair(morningColors)},
-                      {"dayColors", makeColorPair(dayColors)},
-                      {"eveningColors", makeColorPair(eveningColors)},
-                      {"nightColors", makeColorPair(nightColors)},
-                      {"morningLightColor", json_from_color(morningLightColor)},
-                      {"dayLightColor", json_from_color(dayLightColor)},
-                      {"eveningLightColor", json_from_color(eveningLightColor)},
-                      {"nightLightColor", json_from_color(nightLightColor)}};
+    return SKY_COLORING_SCHEMA.encode_infallible(*this);
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>

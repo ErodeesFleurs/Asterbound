@@ -42,6 +42,22 @@ import star.vector;
 
 using namespace Star;
 
+TEST(HumanoidIdentity, FlatAppearanceDefaultsAndOmittedImagePath) {
+    for (auto const& emote : {Json(), Json("")}) {
+        auto identity = HumanoidIdentity::create(JsonObject{
+            {"bodyDirectives", "?flipx"}, {"emoteDirectives", emote},
+            {"personalityHeadOffset", JsonArray{2, -1}}, {"imagePath", Json()}});
+        ASSERT_TRUE(identity);
+        auto saved = identity->to_json();
+        ASSERT_TRUE(saved);
+        EXPECT_EQ(saved->get("emoteDirectives"), emote.is_null() ? Json("?flipx") : Json(""));
+        EXPECT_EQ(saved->get("personalityHeadOffset"), Json(JsonArray{2, -1}));
+        EXPECT_EQ(saved->contains("imagePath"), false);
+    }
+    EXPECT_FALSE(HumanoidIdentity::create(JsonObject{{"color", Json()}}));
+    EXPECT_FALSE(HumanoidIdentity::create(JsonObject{{"personalityArmOffset", Json()}}));
+}
+
 namespace {
 // Vanilla species use the legacy renderer; opt in through the real builder,
 // which supplies the state tables and attachment points for animator rendering.

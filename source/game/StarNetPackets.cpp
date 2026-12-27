@@ -105,6 +105,39 @@ using namespace json_fields;
 // Preserve the packet protocol's unsigned conversion followed by narrowing.
 constexpr auto PACKET_U16 =
     converted(json_decode<std::uint64_t>, [](std::uint16_t value) { return Json(value); });
+constexpr auto MESSAGE_UUID =
+    converted(read_message_uuid, [](Uuid const& id) { return id.hex(); });
+
+using MessageTarget = std::variant<EntityId, String>;
+std::expected<MessageTarget, StarException> read_message_target(Json const& value) {
+    if (value.can_convert(Json::Type::Int))
+        return value.as<std::int64_t>().transform(
+            [](std::int64_t id) -> MessageTarget { return static_cast<EntityId>(id); });
+    return value.as<String>().transform([](String id) -> MessageTarget { return id; });
+}
+
+constexpr auto CHAT_RECEIVE_SCHEMA = json_schema(
+    required("receivedMessage", &ChatReceivePacket::receivedMessage,
+             converted(ChatReceivedMessage::create, &ChatReceivedMessage::to_json)));
+constexpr auto GIVE_ITEM_SCHEMA = json_schema(required(
+    "item", &GiveItemPacket::item,
+    converted([](Json const& value) { return ItemDescriptor::create(value); },
+              &ItemDescriptor::to_json)));
+constexpr auto ENTITY_MESSAGE_SCHEMA = json_schema(
+    required("entityId", &EntityMessagePacket::entityId,
+             converted(read_message_target, [](MessageTarget const& target) {
+                 return std::visit([](auto const& id) { return Json(id); }, target);
+             })),
+    required("message", &EntityMessagePacket::message),
+    required("args", &EntityMessagePacket::args),
+    required("uuid", &EntityMessagePacket::uuid, MESSAGE_UUID),
+    required("fromConnection", &EntityMessagePacket::fromConnection, PACKET_U16));
+constexpr auto WORLD_PROPERTIES_SCHEMA =
+    json_schema(required("updatedProperties", &UpdateWorldPropertiesPacket::updatedProperties));
+constexpr auto PLAYER_START_SCHEMA =
+    json_schema(required("playerStart", &SetPlayerStartPacket::playerStart,
+                         converted(json_decode<Vec2F>, json_from_vec2f)),
+                required("respawnInWorld", &SetPlayerStartPacket::respawnInWorld));
 constexpr auto PAUSE_SCHEMA = json_schema(required("pause", &PausePacket::pause),
                                           defaulted("timescale", &PausePacket::timescale, 1.0f));
 constexpr auto SERVER_INFO_SCHEMA =
@@ -123,8 +156,7 @@ constexpr auto UNIVERSE_MESSAGE_SCHEMA =
     json_schema(required("connection", &UniverseMessage::connection, PACKET_U16),
                 required("message", &UniverseMessage::message),
                 required("args", &UniverseMessage::args),
-                required("uuid", &UniverseMessage::uuid,
-                         converted(read_message_uuid, [](Uuid const& id) { return id.hex(); })),
+                required("uuid", &UniverseMessage::uuid, MESSAGE_UUID),
                 required("fromConnection", &UniverseMessage::fromConnection, PACKET_U16));
 
 using PacketRandomSource = std::optional<std::reference_wrapper<RandomService>>;
@@ -494,21 +526,11 @@ std::expected<void, StarException> ChatReceivePacket::write(DataStream& ds) cons
 }
 
 std::expected<void, StarException> ChatReceivePacket::read_json(Json const& json) {
-    auto data = json.get("receivedMessage");
-    if (!data)
-        return std::unexpected(std::move(data.error()));
-    auto decoded = ChatReceivedMessage::create(*data);
-    if (!decoded)
-        return std::unexpected(std::move(decoded.error()));
-    receivedMessage = std::move(*decoded);
-    return {};
+    return CHAT_RECEIVE_SCHEMA.read_into(json, *this);
 }
 
 std::expected<Json, StarException> ChatReceivePacket::write_json() const {
-    auto encoded = receivedMessage.to_json();
-    if (!encoded)
-        return encoded;
-    return JsonObject{{"receivedMessage", std::move(*encoded)}};
+    return CHAT_RECEIVE_SCHEMA.encode(*this);
 }
 
 UniverseTimeUpdatePacket::UniverseTimeUpdatePacket() {
@@ -1203,18 +1225,11 @@ std::expected<void, StarException> GiveItemPacket::write(DataStream& ds) const {
 }
 
 std::expected<void, StarException> GiveItemPacket::read_json(Json const& json) {
-    auto data = json.get("item");
-    if (!data)
-        return std::unexpected(std::move(data.error()));
-    auto decoded = ItemDescriptor::create(*data);
-    if (!decoded)
-        return std::unexpected(std::move(decoded.error()));
-    item = std::move(*decoded);
-    return {};
+    return GIVE_ITEM_SCHEMA.read_into(json, *this);
 }
 
 std::expected<Json, StarException> GiveItemPacket::write_json() const {
-    return JsonObject{{"item", item.to_json()}};
+    return GIVE_ITEM_SCHEMA.encode(*this);
 }
 
 EnvironmentUpdatePacket::EnvironmentUpdatePacket() = default;
@@ -1729,34 +1744,11 @@ std::expected<void, StarException> EntityMessagePacket::write(DataStream& ds) co
 }
 
 std::expected<void, StarException> EntityMessagePacket::read_json(Json const& json) {
-    auto jsonEntityId = json.get("entityId");
-    if (!jsonEntityId)
-        return std::unexpected(std::move(jsonEntityId.error()));
-    if (jsonEntityId->can_convert(Json::Type::Int)) {
-        auto id = jsonEntityId->as<std::int64_t>();
-        if (!id)
-            return std::unexpected(std::move(id.error()));
-        entityId = static_cast<EntityId>(*id);
-    } else {
-        auto id = jsonEntityId->as<String>();
-        if (!id)
-            return std::unexpected(std::move(id.error()));
-        entityId = std::move(*id);
-    }
-    using namespace json_fields;
-    return read_fields(json, required("message", message), required("args", args),
-                       required("uuid", uuid, read_message_uuid),
-                       required("fromConnection", fromConnection, json_decode<std::uint64_t>));
+    return ENTITY_MESSAGE_SCHEMA.read_into(json, *this);
 }
 
 std::expected<Json, StarException> EntityMessagePacket::write_json() const {
-    return JsonObject{{"entityId", std::holds_alternative<EntityId>(entityId)
-                                       ? Json(std::get<EntityId>(entityId))
-                                       : Json(std::get<String>(entityId))},
-                      {"message", message},
-                      {"args", args},
-                      {"uuid", uuid.hex()},
-                      {"fromConnection", fromConnection}};
+    return ENTITY_MESSAGE_SCHEMA.encode(*this);
 }
 
 EntityMessageResponsePacket::EntityMessageResponsePacket()
@@ -1794,19 +1786,11 @@ std::expected<void, StarException> UpdateWorldPropertiesPacket::write(DataStream
 }
 
 std::expected<void, StarException> UpdateWorldPropertiesPacket::read_json(Json const& json) {
-    {
-        auto result = json.get<JsonObject>("updatedProperties");
-        if (!result)
-            return std::unexpected(std::move(result.error()));
-        updatedProperties = std::move(*result);
-    }
-    return {};
+    return WORLD_PROPERTIES_SCHEMA.read_into(json, *this);
 }
 
 std::expected<Json, StarException> UpdateWorldPropertiesPacket::write_json() const {
-    return JsonObject{
-        {"updatedProperties", updatedProperties},
-    };
+    return WORLD_PROPERTIES_SCHEMA.encode(*this);
 }
 
 UpdateTileProtectionPacket::UpdateTileProtectionPacket() = default;
@@ -1891,22 +1875,11 @@ std::expected<void, StarException> SetPlayerStartPacket::write(DataStream& ds) c
 }
 
 std::expected<void, StarException> SetPlayerStartPacket::read_json(Json const& json) {
-    auto start = json.get("playerStart").and_then(&Json::as<Vec2F>);
-    if (!start)
-        return std::unexpected(std::move(start.error()));
-    playerStart = *start;
-    {
-        auto result = json.get<bool>("respawnInWorld");
-        if (!result)
-            return std::unexpected(std::move(result.error()));
-        respawnInWorld = std::move(*result);
-    }
-    return {};
+    return PLAYER_START_SCHEMA.read_into(json, *this);
 }
 
 std::expected<Json, StarException> SetPlayerStartPacket::write_json() const {
-    return JsonObject{{"playerStart", json_from_vec2f(playerStart)},
-                      {"respawnInWorld", respawnInWorld}};
+    return PLAYER_START_SCHEMA.encode(*this);
 }
 
 FindUniqueEntityResponsePacket::FindUniqueEntityResponsePacket() = default;

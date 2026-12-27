@@ -2,6 +2,7 @@ import star.memory;
 import star.json_extra;
 import star.json;
 import star.json_codec;
+import star.json_schema;
 import star.list;
 import star.rect;
 import star.image_processing;
@@ -241,59 +242,29 @@ WorldLayout::BlockNoise::build(Json const& config, std::uint64_t seed) {
     return result;
 }
 
+namespace {
+using Noise = WorldLayout::BlockNoise;
+constexpr auto PERLIN_CODEC = json_fields::converted(
+    [](Json const& value) { return PerlinF::create(value); }, &PerlinF::to_json);
+constexpr auto BLOCK_NOISE_SCHEMA =
+    json_schema(json_fields::required("horizontalNoise", &Noise::horizontalNoise, PERLIN_CODEC),
+                json_fields::required("verticalNoise", &Noise::verticalNoise, PERLIN_CODEC),
+                json_fields::required("xNoise", &Noise::xNoise, PERLIN_CODEC),
+                json_fields::required("yNoise", &Noise::yNoise, PERLIN_CODEC));
+}  // namespace
+
 WorldLayout::BlockNoise::BlockNoise() = default;
 
 std::expected<WorldLayout::BlockNoise, StarException>
 WorldLayout::BlockNoise::create(Json const& store) {
     BlockNoise result;
-    auto horizontalNoiseResult = store.get("horizontalNoise");
-    if (!horizontalNoiseResult)
-        return std::unexpected(std::move(horizontalNoiseResult.error()));
-    auto resulthorizontalNoisePerlin = PerlinF::create((*horizontalNoiseResult));
-    if (!resulthorizontalNoisePerlin)
-        return std::unexpected(std::move(resulthorizontalNoisePerlin.error()));
-    result.horizontalNoise = std::move(*resulthorizontalNoisePerlin);
-    auto verticalNoiseResult = store.get("verticalNoise");
-    if (!verticalNoiseResult)
-        return std::unexpected(std::move(verticalNoiseResult.error()));
-    auto resultverticalNoisePerlin = PerlinF::create((*verticalNoiseResult));
-    if (!resultverticalNoisePerlin)
-        return std::unexpected(std::move(resultverticalNoisePerlin.error()));
-    result.verticalNoise = std::move(*resultverticalNoisePerlin);
-    auto xNoiseResult = store.get("xNoise");
-    if (!xNoiseResult)
-        return std::unexpected(std::move(xNoiseResult.error()));
-    auto resultxNoisePerlin = PerlinF::create((*xNoiseResult));
-    if (!resultxNoisePerlin)
-        return std::unexpected(std::move(resultxNoisePerlin.error()));
-    result.xNoise = std::move(*resultxNoisePerlin);
-    auto yNoiseResult = store.get("yNoise");
-    if (!yNoiseResult)
-        return std::unexpected(std::move(yNoiseResult.error()));
-    auto resultyNoisePerlin = PerlinF::create((*yNoiseResult));
-    if (!resultyNoisePerlin)
-        return std::unexpected(std::move(resultyNoisePerlin.error()));
-    result.yNoise = std::move(*resultyNoisePerlin);
+    if (auto read = BLOCK_NOISE_SCHEMA.read_into(store, result); !read)
+        return std::unexpected(std::move(read.error()));
     return result;
 }
 
 std::expected<Json, StarException> WorldLayout::BlockNoise::to_json() const {
-    auto horizontal = horizontalNoise.to_json();
-    if (!horizontal)
-        return horizontal;
-    auto vertical = verticalNoise.to_json();
-    if (!vertical)
-        return vertical;
-    auto x = xNoise.to_json();
-    if (!x)
-        return x;
-    auto y = yNoise.to_json();
-    if (!y)
-        return y;
-    return JsonObject{{"horizontalNoise", std::move(*horizontal)},
-                      {"verticalNoise", std::move(*vertical)},
-                      {"xNoise", std::move(*x)},
-                      {"yNoise", std::move(*y)}};
+    return BLOCK_NOISE_SCHEMA.encode(*this);
 }
 
 namespace {

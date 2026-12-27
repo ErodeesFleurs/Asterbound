@@ -1,5 +1,5 @@
 import star.json;
-import star.json_codec;
+import star.json_schema;
 import star.json_extra;
 import star.vector;
 import star.data_stream;
@@ -63,14 +63,35 @@ std::expected<DamageSource::DamageArea, StarException> read_damage_area(Json con
     return PolyF(std::move(*vertices));
 }
 
-std::expected<List<EphemeralStatusEffect>, StarException> read_status_effects(Json const& config) {
-    auto effects = config.find("statusEffects");
-    if (!effects)
-        return std::unexpected(std::move(effects.error()));
-    if (!*effects || (*effects)->get().is_null())
-        return List<EphemeralStatusEffect>{};
-    return json_to_list<EphemeralStatusEffect>((*effects)->get(), json_to_ephemeral_status_effect);
-}
+using namespace json_fields;
+
+constexpr auto STATUS_EFFECTS = converted(
+    [](Json const& value) {
+        return json_to_list<EphemeralStatusEffect>(value, json_to_ephemeral_status_effect);
+    },
+    [](List<EphemeralStatusEffect> const& effects) -> Json {
+        return effects.transformed(json_from_ephemeral_status_effect);
+    });
+
+constexpr auto DAMAGE_REQUEST = json_schema(
+    defaulted("hitType", &DamageRequest::hitType, HitType::Hit, enum_codec<HIT_TYPE_NAMES>()),
+    defaulted("damageType", &DamageRequest::damageType, DamageType::Damage,
+              enum_codec<DAMAGE_TYPE_NAMES>()),
+    required("damage", &DamageRequest::damage),
+    default_if_missing("knockbackMomentum", &DamageRequest::knockbackMomentum, Vec2F{}),
+    defaulted("sourceEntityId", &DamageRequest::sourceEntityId, NULL_ENTITY_ID),
+    defaulted("damageSourceKind", &DamageRequest::damageSourceKind),
+    defaulted("statusEffects", &DamageRequest::statusEffects, {}, STATUS_EFFECTS));
+
+constexpr auto DAMAGE_NOTIFICATION = json_schema(
+    required("sourceEntityId", &DamageNotification::sourceEntityId),
+    required("targetEntityId", &DamageNotification::targetEntityId),
+    required("position", &DamageNotification::position),
+    required("damageDealt", &DamageNotification::damageDealt),
+    required("healthLost", &DamageNotification::healthLost),
+    required("hitType", &DamageNotification::hitType, enum_codec<HIT_TYPE_NAMES>()),
+    required("damageSourceKind", &DamageNotification::damageSourceKind),
+    required("targetMaterialKind", &DamageNotification::targetMaterialKind));
 }  // namespace
 
 std::expected<DamageSource, StarException> DamageSource::create(Json const& config) {
@@ -134,10 +155,15 @@ std::expected<DamageSource, StarException> DamageSource::create(Json const& conf
     if (!kind)
         return std::unexpected(std::move(kind.error()));
     source.damageSourceKind = std::move(*kind);
-    auto effects = read_status_effects(config);
+    auto effects = config.find("statusEffects");
     if (!effects)
         return std::unexpected(std::move(effects.error()));
-    source.statusEffects = std::move(*effects);
+    if (*effects && !(*effects)->get().is_null()) {
+        auto decoded = STATUS_EFFECTS.decode((*effects)->get());
+        if (!decoded)
+            return std::unexpected(std::move(decoded.error()));
+        source.statusEffects = std::move(*decoded);
+    }
     auto knockback = config.get("knockback", Json(0.0f));
     if (!knockback)
         return std::unexpected(std::move(knockback.error()));
@@ -187,8 +213,7 @@ std::expected<Json, StarException> DamageSource::to_json() const {
                       {"damageRepeatGroup", json_from_optional(damageRepeatGroup)},
                       {"damageRepeatTimeout", json_from_optional(damageRepeatTimeout)},
                       {"damageSourceKind", damageSourceKind},
-                      {"statusEffects",
-                       statusEffects.transformed(json_from_ephemeral_status_effect)},
+                      {"statusEffects", STATUS_EFFECTS.encode(statusEffects)},
                       {"knockback", std::move(knockbackJson)},
                       {"rayCheck", rayCheck}};
     // Keep the legacy Lua-visible array. Only two-point shapes need a discriminator.
@@ -251,61 +276,13 @@ std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(Data
 
 std::expected<DamageRequest, StarException> DamageRequest::create(Json const& v) {
     DamageRequest request;
-    auto hitName = v.get<String>("hitType", "hit");
-    if (!hitName)
-        return std::unexpected(std::move(hitName.error()));
-    auto hit = enum_value<HIT_TYPE_NAMES>(*hitName);
-    if (!hit)
-        return std::unexpected(std::move(hit.error()));
-    request.hitType = *hit;
-    auto typeName = v.get<String>("damageType", "damage");
-    if (!typeName)
-        return std::unexpected(std::move(typeName.error()));
-    auto type = enum_value<DAMAGE_TYPE_NAMES>(*typeName);
-    if (!type)
-        return std::unexpected(std::move(type.error()));
-    request.damageType = *type;
-    auto damage = v.get<float>("damage");
-    if (!damage)
-        return std::unexpected(std::move(damage.error()));
-    request.damage = *damage;
-    auto momentumJson = v.get("knockbackMomentum", JsonArray{0, 0});
-    if (!momentumJson)
-        return std::unexpected(std::move(momentumJson.error()));
-    auto momentum = momentumJson->as<Vec2F>();
-    if (!momentum)
-        return std::unexpected(std::move(momentum.error()));
-    request.knockbackMomentum = *momentum;
-    auto id = v.get<std::int64_t>("sourceEntityId", NULL_ENTITY_ID);
-    if (!id)
-        return std::unexpected(std::move(id.error()));
-    request.sourceEntityId = *id;
-    auto kind = v.get<String>("damageSourceKind", "");
-    if (!kind)
-        return std::unexpected(std::move(kind.error()));
-    request.damageSourceKind = std::move(*kind);
-    auto effects = read_status_effects(v);
-    if (!effects)
-        return std::unexpected(std::move(effects.error()));
-    request.statusEffects = std::move(*effects);
+    if (auto read = DAMAGE_REQUEST.read_into(v, request); !read)
+        return std::unexpected(std::move(read.error()));
     return request;
 }
 
 std::expected<Json, StarException> DamageRequest::to_json() const {
-    auto hit = enum_name<HIT_TYPE_NAMES>(hitType);
-    if (!hit)
-        return std::unexpected(std::move(hit.error()));
-    auto type = enum_name<DAMAGE_TYPE_NAMES>(damageType);
-    if (!type)
-        return std::unexpected(std::move(type.error()));
-    return JsonObject{{"hitType", String(*hit)},
-                      {"damageType", String(*type)},
-                      {"damage", damage},
-                      {"knockbackMomentum", json_from_vec2f(knockbackMomentum)},
-                      {"sourceEntityId", sourceEntityId},
-                      {"damageSourceKind", damageSourceKind},
-                      {"statusEffects",
-                       statusEffects.transformed(json_from_ephemeral_status_effect)}};
+    return DAMAGE_REQUEST.encode(*this);
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>
@@ -324,56 +301,13 @@ operator>>(DataStream& ds, DamageRequest& request) {
 
 std::expected<DamageNotification, StarException> DamageNotification::create(Json const& v) {
     DamageNotification notification;
-    auto source = v.get<std::int64_t>("sourceEntityId");
-    if (!source)
-        return std::unexpected(std::move(source.error()));
-    notification.sourceEntityId = *source;
-    auto target = v.get<std::int64_t>("targetEntityId");
-    if (!target)
-        return std::unexpected(std::move(target.error()));
-    notification.targetEntityId = *target;
-    auto position = v.get<Vec2F>("position");
-    if (!position)
-        return std::unexpected(std::move(position.error()));
-    notification.position = *position;
-    auto damage = v.get<float>("damageDealt");
-    if (!damage)
-        return std::unexpected(std::move(damage.error()));
-    notification.damageDealt = *damage;
-    auto health = v.get<float>("healthLost");
-    if (!health)
-        return std::unexpected(std::move(health.error()));
-    notification.healthLost = *health;
-    auto hitName = v.get<String>("hitType");
-    if (!hitName)
-        return std::unexpected(std::move(hitName.error()));
-    auto hit = enum_value<HIT_TYPE_NAMES>(*hitName);
-    if (!hit)
-        return std::unexpected(std::move(hit.error()));
-    notification.hitType = *hit;
-    auto sourceKind = v.get<String>("damageSourceKind");
-    if (!sourceKind)
-        return std::unexpected(std::move(sourceKind.error()));
-    notification.damageSourceKind = std::move(*sourceKind);
-    auto material = v.get<String>("targetMaterialKind");
-    if (!material)
-        return std::unexpected(std::move(material.error()));
-    notification.targetMaterialKind = std::move(*material);
+    if (auto read = DAMAGE_NOTIFICATION.read_into(v, notification); !read)
+        return std::unexpected(std::move(read.error()));
     return notification;
 }
 
 std::expected<Json, StarException> DamageNotification::to_json() const {
-    auto hit = enum_name<HIT_TYPE_NAMES>(hitType);
-    if (!hit)
-        return std::unexpected(std::move(hit.error()));
-    return JsonObject{{"sourceEntityId", sourceEntityId},
-                      {"targetEntityId", targetEntityId},
-                      {"position", json_from_vec2f(position)},
-                      {"damageDealt", damageDealt},
-                      {"healthLost", healthLost},
-                      {"hitType", String(*hit)},
-                      {"damageSourceKind", damageSourceKind},
-                      {"targetMaterialKind", targetMaterialKind}};
+    return DAMAGE_NOTIFICATION.encode(*this);
 }
 
 std::expected<std::reference_wrapper<DataStream>, StarException>

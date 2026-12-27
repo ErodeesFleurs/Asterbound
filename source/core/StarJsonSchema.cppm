@@ -2,6 +2,7 @@ export module star.json_schema;
 
 export import star.json_fields;
 import std;
+import star.bi_map;
 import star.format;
 import star.json_diagnostic;
 import star.json_extra;
@@ -26,7 +27,10 @@ concept bidirectional = (std::same_as<Codec, Native> && json_decodable<T> && jso
 
 using json_fields::detail::Mode;
 
-template <Mode mode, typename Owner, typename T, typename Codec, typename Default = std::monostate>
+enum class Output { Always, Engaged, Never };
+
+template <Mode mode, typename Owner, typename T, typename Codec, typename Default = std::monostate,
+          Output output = Output::Always>
 struct Member {
     using Object = Owner;
     using Target = std::conditional_t<mode == Mode::Optional, std::optional<T>, T>;
@@ -40,7 +44,7 @@ struct Member {
     auto bind(Owner& object) const {
         auto bindWith = [&]<typename Decoder>(Decoder&& decoder) {
             using Binding = json_fields::detail::Field<mode, T, Decoder, std::string_view>;
-            if constexpr (mode == Mode::Defaulted && !std::same_as<Default, std::monostate>)
+            if constexpr (!std::same_as<Default, std::monostate>)
                 return Binding{key, object.*member, std::forward<Decoder>(decoder), T(fallback)};
             else
                 return Binding{key, object.*member, std::forward<Decoder>(decoder), {}};
@@ -49,6 +53,38 @@ struct Member {
             return bindWith(json_fields::detail::UseCodec{});
         else
             return bindWith(codec.decode);
+    }
+
+    bool included(Owner const& object) const {
+        if constexpr (output == Output::Engaged)
+            return (object.*member).has_value();
+        return output != Output::Never;
+    }
+
+    static constexpr bool INFALLIBLE = [] {
+        if constexpr (std::same_as<Codec, Native>)
+            return std::same_as<T, Json> || std::same_as<T, String> || std::same_as<T, bool> ||
+                   std::same_as<T, int> || std::same_as<T, unsigned> ||
+                   std::same_as<T, std::int64_t> || std::same_as<T, std::uint64_t> ||
+                   std::same_as<T, float> || std::same_as<T, double>;
+        else
+            return requires(Codec const& c, T const& v) {
+                { std::invoke(c.encode, v) } -> std::same_as<Json>;
+            };
+    }();
+
+    Json encode_infallible(Owner const& object) const requires INFALLIBLE {
+        auto write = [&](T const& value) {
+            if constexpr (std::same_as<Codec, Native>)
+                return Json(value);
+            else
+                return std::invoke(codec.encode, value);
+        };
+        auto const& value = object.*member;
+        if constexpr (mode == Mode::Optional)
+            return value ? write(*value) : Json();
+        else
+            return write(value);
     }
 
     std::expected<Json, StarException> encode(Owner const& object) const {
@@ -126,20 +162,44 @@ public:
         return result;
     }
 
-    [[nodiscard]] std::expected<Json, StarException> encode(T const& object) const {
+    [[nodiscard]] Json encode_infallible(T const& object) const
+    requires (Fields::INFALLIBLE && ...)
+    {
         JsonObject output;
         output.reserve(sizeof...(Fields));
+        auto write = [&](auto const& field) {
+            if (field.included(object))
+                output.try_emplace(String(field.key), field.encode_infallible(object));
+        };
+        std::apply([&](auto const&... fields) { (write(fields), ...); }, fields_);
+        return Json(std::move(output));
+    }
+
+    [[nodiscard]] std::expected<void, StarException> encode_into(JsonObject& output,
+                                                                 T const& object) const {
         std::expected<void, StarException> result;
         auto write = [&](auto const& field) {
+            if (!field.included(object))
+                return true;
             auto value = field.encode(object);
             if (!value) {
                 result = std::unexpected(json_diagnostic::at(std::move(value.error()), field.key));
                 return false;
             }
-            output.try_emplace(String(field.key), std::move(*value));
+            if (!output.try_emplace(String(field.key), std::move(*value)).second) {
+                result = std::unexpected(JsonException::format("Duplicate schema key '{}'", field.key));
+                return false;
+            }
             return true;
         };
         std::apply([&](auto const&... fields) { (void)(write(fields) && ...); }, fields_);
+        return result;
+    }
+
+    [[nodiscard]] std::expected<Json, StarException> encode(T const& object) const {
+        JsonObject output;
+        output.reserve(sizeof...(Fields));
+        auto result = encode_into(output, object);
         if (!result)
             return std::unexpected(std::move(result.error()));
         return Json(std::move(output));
@@ -159,6 +219,45 @@ export namespace Star::json_fields {
 template <typename Read, typename Write>
 [[nodiscard]] constexpr auto converted(Read decode, Write encode) {
     return json_schema_detail::Conversion<Read, Write>{decode, encode};
+}
+
+template <auto const& names>
+[[nodiscard]] constexpr auto enum_codec() {
+    return converted([](Json const& source) {
+        return source.string_ref().and_then([](auto text) { return enum_value<names>(text.get()); });
+    }, enum_name<names>);
+}
+
+template <typename Owner, typename T, typename Codec = json_schema_detail::Native>
+requires json_schema_detail::bidirectional<Codec, T> && std::is_move_assignable_v<T>
+[[nodiscard]] constexpr auto if_present(std::string_view key, T Owner::* member, Codec codec = {}) {
+    return json_schema_detail::Member<detail::Mode::IfPresent, Owner, T, Codec>{key, member, codec, {}};
+}
+
+template <typename Owner, typename T, typename Default, typename Codec = json_schema_detail::Native>
+requires json_schema_detail::bidirectional<Codec, T> && std::is_move_assignable_v<T> &&
+         std::constructible_from<T, Default const&>
+[[nodiscard]] constexpr auto default_if_missing(std::string_view key, T Owner::* member,
+                                               Default fallback, Codec codec = {}) {
+    return json_schema_detail::Member<detail::Mode::MissingDefault, Owner, T, Codec, Default>{
+        key, member, codec, fallback};
+}
+
+template <typename Owner, typename T, typename Codec = json_schema_detail::Native>
+requires json_schema_detail::bidirectional<Codec, T> && std::is_move_constructible_v<T>
+[[nodiscard]] constexpr auto optional_omit(std::string_view key, std::optional<T> Owner::* member,
+                                          Codec codec = {}) {
+    return json_schema_detail::Member<detail::Mode::Optional, Owner, T, Codec, std::monostate,
+                                      json_schema_detail::Output::Engaged>{key, member, codec, {}};
+}
+
+template <typename Owner, typename T>
+requires json_decodable<T> && json_encodable<T> && std::is_move_constructible_v<T>
+[[nodiscard]] constexpr auto optional_read_only(std::string_view key,
+                                               std::optional<T> Owner::* member) {
+    return json_schema_detail::Member<detail::Mode::Optional, Owner, T, json_schema_detail::Native,
+                                      std::monostate, json_schema_detail::Output::Never>{
+        key, member, {}, {}};
 }
 
 template <typename Owner, typename T, typename Codec = json_schema_detail::Native>

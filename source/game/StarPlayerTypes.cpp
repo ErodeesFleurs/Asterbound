@@ -3,6 +3,7 @@ import std;
 import star.string;
 import star.json;
 import star.json_extra;
+import star.json_schema;
 import star.bi_map;
 import star.item_database;
 import star.player_types;
@@ -81,15 +82,8 @@ std::expected<PlayerModeConfig, StarException> PlayerModeConfig::create(Json con
     return result;
 }
 
-static std::expected<std::optional<unsigned>, StarException> opt_ship_unsigned(Json const& config,
-                                                                               String const& key) {
-    auto entry = config.find(key);
-    if (!entry)
-        return std::unexpected(std::move(entry.error()));
-    if (!*entry || (*entry)->get().is_null())
-        return std::nullopt;
-
-    auto integer = (*entry)->get().exact_int();
+static std::expected<unsigned, StarException> ship_unsigned(Json const& value, std::string_view key) {
+    auto integer = value.exact_int();
     if (!integer || !std::in_range<unsigned>(*integer))
         return std::unexpected(
             JsonException::format("{} must be a nonnegative integer representable as unsigned",
@@ -97,15 +91,20 @@ static std::expected<std::optional<unsigned>, StarException> opt_ship_unsigned(J
     return static_cast<unsigned>(*integer);
 }
 
-static std::expected<bool, StarException> add_ship_capabilities(StringSet& target,
-                                                                Json const& config) {
-    auto entry = config.find("capabilities");
+static std::expected<std::optional<unsigned>, StarException> opt_ship_unsigned(Json const& config,
+                                                                               std::string_view key) {
+    auto entry = config.find(key);
     if (!entry)
         return std::unexpected(std::move(entry.error()));
-    if (!*entry)
-        return false;
+    if (!*entry || (*entry)->get().is_null())
+        return std::nullopt;
 
-    auto capabilities = (*entry)->get().array_ptr();
+    return ship_unsigned((*entry)->get(), key);
+}
+
+static std::expected<bool, StarException> add_ship_capabilities(StringSet& target,
+                                                                Json const& value) {
+    auto capabilities = value.array_ptr();
     if (!capabilities)
         return std::unexpected(std::move(capabilities.error()));
 
@@ -121,43 +120,48 @@ static std::expected<bool, StarException> add_ship_capabilities(StringSet& targe
     return changed;
 }
 
+namespace {
+constexpr auto SHIP_UPGRADES = [] {
+    using namespace json_fields;
+    constexpr auto number = [](std::string_view key, unsigned ShipUpgrades::* member) {
+        return defaulted(key, member, 0u,
+                         converted([key](Json const& value) { return ship_unsigned(value, key); },
+                                   [](unsigned value) { return Json(value); }));
+    };
+    constexpr auto capabilities = converted(
+        [](Json const& value) -> std::expected<StringSet, StarException> {
+            StringSet result;
+            if (auto added = add_ship_capabilities(result, value); !added)
+                return std::unexpected(std::move(added.error()));
+            return result;
+        },
+        [](StringSet const& values) {
+            JsonArray output;
+            output.reserve(values.size());
+            for (auto const& value : values)
+                output.push_back(value);
+            return Json(std::move(output));
+        });
+    return json_schema(number("shipLevel", &ShipUpgrades::shipLevel),
+                       number("maxFuel", &ShipUpgrades::maxFuel),
+                       number("crewSize", &ShipUpgrades::crewSize),
+                       defaulted("fuelEfficiency", &ShipUpgrades::fuelEfficiency, 1.0f),
+                       defaulted("shipSpeed", &ShipUpgrades::shipSpeed, 0.0f),
+                       if_present("capabilities", &ShipUpgrades::capabilities, capabilities));
+}();
+}  // namespace
+
 std::expected<ShipUpgrades, StarException> ShipUpgrades::create(Json const& config) {
-    if (config.is_null())
-        return ShipUpgrades();
     ShipUpgrades result;
-    auto level = opt_ship_unsigned(config, "shipLevel");
-    if (!level)
-        return std::unexpected(std::move(level.error()));
-    result.shipLevel = level->value_or(result.shipLevel);
-    auto fuel = opt_ship_unsigned(config, "maxFuel");
-    if (!fuel)
-        return std::unexpected(std::move(fuel.error()));
-    result.maxFuel = fuel->value_or(result.maxFuel);
-    auto crew = opt_ship_unsigned(config, "crewSize");
-    if (!crew)
-        return std::unexpected(std::move(crew.error()));
-    result.crewSize = crew->value_or(result.crewSize);
-    auto efficiency = config.get<float>("fuelEfficiency", 1.0f);
-    if (!efficiency)
-        return std::unexpected(std::move(efficiency.error()));
-    result.fuelEfficiency = *efficiency;
-    auto speed = config.get<float>("shipSpeed", 0.0f);
-    if (!speed)
-        return std::unexpected(std::move(speed.error()));
-    result.shipSpeed = *speed;
-    if (auto added = add_ship_capabilities(result.capabilities, config); !added)
-        return std::unexpected(std::move(added.error()));
+    if (!config.is_null()) {
+        if (auto read = SHIP_UPGRADES.read_into(config, result); !read)
+            return std::unexpected(std::move(read.error()));
+    }
     return result;
 }
 
 Json ShipUpgrades::to_json() const {
-    JsonArray capabilitiesJson;
-    capabilitiesJson.reserve(capabilities.size());
-    for (auto const& capability : capabilities)
-        capabilitiesJson.push_back(capability);
-    return JsonObject{{"shipLevel", shipLevel}, {"maxFuel", maxFuel},
-                      {"crewSize", crewSize},   {"fuelEfficiency", fuelEfficiency},
-                      {"shipSpeed", shipSpeed}, {"capabilities", std::move(capabilitiesJson)}};
+    return SHIP_UPGRADES.encode_infallible(*this);
 }
 
 std::expected<bool, StarException> ShipUpgrades::apply(Json const& upgrades) {
@@ -176,14 +180,21 @@ std::expected<bool, StarException> ShipUpgrades::apply(Json const& upgrades) {
     auto speed = upgrades.opt<float>("shipSpeed");
     if (!speed)
         return std::unexpected(std::move(speed.error()));
-    auto added = add_ship_capabilities(capabilities, upgrades);
-    if (!added)
-        return added;
+    auto entry = upgrades.find("capabilities");
+    if (!entry)
+        return std::unexpected(std::move(entry.error()));
+    bool added = false;
+    if (*entry) {
+        auto change = add_ship_capabilities(capabilities, (*entry)->get());
+        if (!change)
+            return change;
+        added = *change;
+    }
 
     auto nextLevel = std::max(shipLevel, level->value_or(shipLevel));
     auto nextFuel = fuel->value_or(maxFuel);
     auto nextCrew = std::max(crewSize, crew->value_or(crewSize));
-    bool changed = *added || nextLevel != shipLevel || nextFuel != maxFuel ||
+    bool changed = added || nextLevel != shipLevel || nextFuel != maxFuel ||
                    nextCrew != crewSize || (*efficiency && **efficiency != fuelEfficiency) ||
                    (*speed && **speed != shipSpeed);
     if (changed) {

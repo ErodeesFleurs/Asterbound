@@ -786,6 +786,69 @@ TEST(PacketWire, JsonSchemaKeepsDefaultsNullsAndCommittedPrefix) {
     EXPECT_EQ(protection.write_json(), update);
 }
 
+TEST(PacketWire, ChatJsonDefaultsAndStrictSenderAreAtomic) {
+    ChatReceivePacket packet;
+    Json context = JsonObject{{"mode", "Party"}, {"channelName", Json()}};
+    Json input = JsonObject{{"context", context}, {"fromConnection", Json()}, {"data", Json()}};
+    ASSERT_TRUE(packet.read_json(JsonObject{{"receivedMessage", input}}));
+    Json expected = JsonObject{{"receivedMessage", JsonObject{{"context", context},
+                                                              {"fromConnection", SERVER_CONNECTION_ID},
+                                                              {"fromNick", Json()},
+                                                              {"portrait", Json()},
+                                                              {"text", ""},
+                                                              {"data", JsonObject{}}}}};
+    EXPECT_EQ(packet.write_json(), expected);
+    for (double sender : {-1.0, 0.5, 65537.0, std::numeric_limits<double>::denorm_min()}) {
+        Json invalid = JsonObject{{"context", JsonObject{{"mode", "Local"}}},
+                                  {"fromConnection", sender},
+                                  {"data", false}};
+        auto result = packet.read_json(JsonObject{{"receivedMessage", invalid}});
+        ASSERT_FALSE(result);
+        ASSERT_TRUE(result.error().diagnostic_summary()->json);
+        EXPECT_EQ(result.error().diagnostic_summary()->json->path(), "receivedMessage.fromConnection");
+        EXPECT_EQ(packet.write_json(), expected);
+    }
+}
+
+TEST(PacketWire, EntityMessageJsonKeepsTargetKindAndNarrowsSenderAfterUuid) {
+    EntityMessagePacket packet;
+    Json source = JsonObject{{"entityId", "target"},
+                             {"message", "event"},
+                             {"args", JsonArray{}},
+                             {"uuid", "00112233445566778899aabbccddeeff"},
+                             {"fromConnection", 65537}};
+    ASSERT_TRUE(packet.read_json(source));
+    auto normalized = source.set_all({{"fromConnection", 1}});
+    ASSERT_TRUE(normalized);
+    EXPECT_EQ(packet.write_json(), *normalized);
+    auto malformed = source.set_all({{"entityId", -42}, {"uuid", "bad"}, {"fromConnection", 7}});
+    ASSERT_TRUE(malformed);
+    ASSERT_FALSE(packet.read_json(*malformed));
+    auto prefix = normalized->set_all({{"entityId", -42}});
+    ASSERT_TRUE(prefix);
+    EXPECT_EQ(packet.write_json(), *prefix);
+}
+
+TEST(PacketWire, ItemAndWorldJsonPreserveNestedDataAndPlayerStartPrefix) {
+    GiveItemPacket give;
+    Json parameters = JsonObject{{"custom", false}};
+    ASSERT_TRUE(give.read_json(JsonObject{{"item", JsonArray{"stone", 2, parameters}}}));
+    Json item = JsonObject{{"name", "stone"}, {"count", 2}, {"parameters", parameters}};
+    ASSERT_FALSE(give.read_json(JsonObject{{"item", JsonArray{"other", 3, false}}}));
+    EXPECT_EQ(give.write_json(), (Json(JsonObject{{"item", item}})));
+
+    UpdateWorldPropertiesPacket properties;
+    Json update = JsonObject{{"updatedProperties", JsonObject{{"removed", Json()}}}};
+    ASSERT_TRUE(properties.read_json(update));
+    ASSERT_FALSE(properties.read_json(JsonObject{{"updatedProperties", Json()}}));
+    EXPECT_EQ(properties.write_json(), update);
+
+    SetPlayerStartPacket start(Vec2F(0, 0), true);
+    Json position = JsonArray{1.5f, -2.5f};
+    ASSERT_FALSE(start.read_json(JsonObject{{"playerStart", position}, {"respawnInWorld", "bad"}}));
+    EXPECT_EQ(start.write_json(), (Json(JsonObject{{"playerStart", position}, {"respawnInWorld", true}})));
+}
+
 TEST(PacketWire, UniverseMessageJsonPreservesUuidAndStopsBeforeSenderOnError) {
     Json source = JsonObject{{"connection", 3},
                              {"message", "event"},

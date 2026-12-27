@@ -9,7 +9,7 @@ import star.json_extra;
 import star.string;
 
 export namespace Star::json_fields::detail {
-enum class Mode { Required, Defaulted, Optional, IfPresent };
+enum class Mode { Required, Defaulted, Optional, IfPresent, MissingDefault };
 struct UseCodec {};
 
 template <typename T, typename Converter>
@@ -24,7 +24,8 @@ struct Field {
     Key key;
     Target& target;
     [[no_unique_address]] Converter converter;
-    [[no_unique_address]] std::conditional_t<mode == Mode::Defaulted, T, std::monostate> fallback;
+    static constexpr bool HAS_DEFAULT = mode == Mode::Defaulted || mode == Mode::MissingDefault;
+    [[no_unique_address]] std::conditional_t<HAS_DEFAULT, T, std::monostate> fallback;
 
     std::expected<void, StarException> assign(Json const& value) {
         auto decoded = [&] {
@@ -60,11 +61,12 @@ struct Field {
             auto field = source.find(key);
             if (!field)
                 return std::unexpected(std::move(field.error()));
-            if (*field && (mode == Mode::IfPresent || !(*field)->get().is_null()))
+            if (*field && (mode == Mode::IfPresent || mode == Mode::MissingDefault ||
+                           !(*field)->get().is_null()))
                 return assign((*field)->get());
             if constexpr (mode == Mode::Optional)
                 target.reset();
-            else if constexpr (mode == Mode::Defaulted)
+            else if constexpr (HAS_DEFAULT)
                 target = std::move(fallback);
             return {};
         }

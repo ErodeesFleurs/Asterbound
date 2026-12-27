@@ -1,7 +1,7 @@
 import star.memory;
 import star.json;
 import star.array;
-import star.json_fields;
+import star.json_schema;
 import star.json_extra;
 import star.data_stream;
 import star.game_types;
@@ -205,83 +205,81 @@ void HumanoidIdentity::record_image_changes(HumanoidIdentity const& previous) {
     record("personalityArmIdle", personality.armIdle != previous.personality.armIdle);
 }
 
+namespace {
+using namespace json_fields;
+constexpr auto IDENTITY_DIRECTIVES = converted(json_decode<String>, [](Directives const& value) {
+    return Json(value.string());
+});
+constexpr auto IDENTITY_APPEARANCE = json_schema(
+    defaulted("name", &HumanoidIdentity::name, std::string_view("Humanoid")),
+    defaulted("species", &HumanoidIdentity::species, std::string_view("human")),
+    defaulted("gender", &HumanoidIdentity::gender, Gender::Male, enum_codec<GENDER_NAMES>()),
+    defaulted("hairGroup", &HumanoidIdentity::hairGroup, std::string_view("hair")),
+    defaulted("hairType", &HumanoidIdentity::hairType, std::string_view("male1")),
+    defaulted("hairDirectives", &HumanoidIdentity::hairDirectives, {}, IDENTITY_DIRECTIVES),
+    defaulted("bodyDirectives", &HumanoidIdentity::bodyDirectives, {}, IDENTITY_DIRECTIVES));
+constexpr auto IDENTITY_FACE = json_schema(
+    defaulted("facialHairGroup", &HumanoidIdentity::facialHairGroup),
+    defaulted("facialHairType", &HumanoidIdentity::facialHairType),
+    defaulted("facialHairDirectives", &HumanoidIdentity::facialHairDirectives, {},
+              IDENTITY_DIRECTIVES),
+    defaulted("facialMaskGroup", &HumanoidIdentity::facialMaskGroup),
+    defaulted("facialMaskType", &HumanoidIdentity::facialMaskType),
+    defaulted("facialMaskDirectives", &HumanoidIdentity::facialMaskDirectives, {},
+              IDENTITY_DIRECTIVES));
+constexpr auto IDENTITY_PERSONALITY = json_schema(
+    defaulted("personalityIdle", &Personality::idle, std::string_view("idle.1")),
+    defaulted("personalityArmIdle", &Personality::armIdle, std::string_view("idle.1")),
+    if_present("personalityHeadOffset", &Personality::headOffset),
+    if_present("personalityArmOffset", &Personality::armOffset));
+constexpr auto IDENTITY_IMAGE = json_schema(
+    if_present("color", &HumanoidIdentity::color,
+               converted([](Json const& value) {
+                   return value.as<Color>().transform([](Color const& color) {
+                       return color.to_rgba();
+                   });
+               }, [](Vec4B const& value) { return json_from_color(Color::rgba(value)); })),
+    optional_omit("imagePath", &HumanoidIdentity::imagePath));
+}  // namespace
+
 std::expected<HumanoidIdentity, StarException> HumanoidIdentity::create(Json config) {
-    using namespace json_fields;
     HumanoidIdentity identity;
     if (config.is_null())
         return identity;
+    if (auto read = IDENTITY_APPEARANCE.read_into(config, identity); !read)
+        return std::unexpected(std::move(read.error()));
 
-    std::optional<String> emoteDirectives;
-    if (auto appearance = read_fields(config, defaulted("name", identity.name, "Humanoid"),
-                                      defaulted("species", identity.species, "human"),
-                                      defaulted("gender", identity.gender, Gender::Male,
-                                                read_humanoid_enum<GENDER_NAMES>),
-                                      defaulted("hairGroup", identity.hairGroup, "hair"),
-                                      defaulted("hairType", identity.hairType, "male1"),
-                                      defaulted("hairDirectives", identity.hairDirectives, {},
-                                                json_decode<String>),
-                                      defaulted("bodyDirectives", identity.bodyDirectives, {},
-                                                json_decode<String>),
-                                      optional("emoteDirectives", emoteDirectives));
-        !appearance)
-        return std::unexpected(std::move(appearance.error()));
-    if (emoteDirectives)
-        identity.emoteDirectives = std::move(*emoteDirectives);
+    // Missing and null inherit the decoded body; an explicit empty string overrides it.
+    std::optional<String> emote;
+    if (auto read = json_fields::read_fields(config, json_fields::optional("emoteDirectives", emote));
+        !read)
+        return std::unexpected(std::move(read.error()));
+    if (emote)
+        identity.emoteDirectives = std::move(*emote);
     else
         identity.emoteDirectives = identity.bodyDirectives;
 
-    if (auto details =
-            read_fields(std::move(config),
-                        defaulted("facialHairGroup", identity.facialHairGroup, ""),
-                        defaulted("facialHairType", identity.facialHairType, ""),
-                        defaulted("facialHairDirectives", identity.facialHairDirectives, {},
-                                  json_decode<String>),
-                        defaulted("facialMaskGroup", identity.facialMaskGroup, ""),
-                        defaulted("facialMaskType", identity.facialMaskType, ""),
-                        defaulted("facialMaskDirectives", identity.facialMaskDirectives, {},
-                                  json_decode<String>),
-                        defaulted("personalityIdle", identity.personality.idle, "idle.1"),
-                        defaulted("personalityArmIdle", identity.personality.armIdle, "idle.1"),
-                        if_present("personalityHeadOffset", identity.personality.headOffset),
-                        if_present("personalityArmOffset", identity.personality.armOffset),
-                        if_present("color", identity.color,
-                                   [](Json const& value) {
-                                       return value.as<Color>().transform(
-                                           [](Color const& color) { return color.to_rgba(); });
-                                   }),
-                        optional("imagePath", identity.imagePath));
-        !details)
-        return std::unexpected(std::move(details.error()));
+    if (auto read = IDENTITY_FACE.read_into(config, identity); !read)
+        return std::unexpected(std::move(read.error()));
+    if (auto read = IDENTITY_PERSONALITY.read_into(config, identity.personality); !read)
+        return std::unexpected(std::move(read.error()));
+    if (auto read = IDENTITY_IMAGE.read_into(config, identity); !read)
+        return std::unexpected(std::move(read.error()));
     return identity;
 }
 
 std::expected<Json, StarException> HumanoidIdentity::to_json() const {
-    auto genderName = enum_name<GENDER_NAMES>(gender);
-    if (!genderName)
-        return std::unexpected(std::move(genderName.error()));
-    auto result = JsonObject{
-        {"name", name},
-        {"species", species},
-        {"gender", String(*genderName)},
-        {"hairGroup", hairGroup},
-        {"hairType", hairType},
-        {"hairDirectives", hairDirectives.string()},
-        {"bodyDirectives", bodyDirectives.string()},
-        {"emoteDirectives", emoteDirectives.string()},
-        {"facialHairGroup", facialHairGroup},
-        {"facialHairType", facialHairType},
-        {"facialHairDirectives", facialHairDirectives.string()},
-        {"facialMaskGroup", facialMaskGroup},
-        {"facialMaskType", facialMaskType},
-        {"facialMaskDirectives", facialMaskDirectives.string()},
-        {"personalityIdle", personality.idle},
-        {"personalityArmIdle", personality.armIdle},
-        {"personalityHeadOffset", json_from_vec2f(personality.headOffset)},
-        {"personalityArmOffset", json_from_vec2f(personality.armOffset)},
-        {"color", json_from_color(Color::rgba(color))},
-    };
-    if (imagePath)
-        result["imagePath"] = *imagePath;
+    JsonObject result;
+    result.reserve(20);
+    if (auto write = IDENTITY_APPEARANCE.encode_into(result, *this); !write)
+        return std::unexpected(std::move(write.error()));
+    result.try_emplace("emoteDirectives", emoteDirectives.string());
+    if (auto write = IDENTITY_FACE.encode_into(result, *this); !write)
+        return std::unexpected(std::move(write.error()));
+    if (auto write = IDENTITY_PERSONALITY.encode_into(result, personality); !write)
+        return std::unexpected(std::move(write.error()));
+    if (auto write = IDENTITY_IMAGE.encode_into(result, *this); !write)
+        return std::unexpected(std::move(write.error()));
     return result;
 }
 
