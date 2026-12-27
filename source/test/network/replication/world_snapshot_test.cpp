@@ -1556,8 +1556,8 @@ const GameTestRegistration ADAPTIVE_TERRAIN_SAMPLING(
         (*fresh)->set_world_layout(*layout);
         auto saved = (*fresh)->store();
         ASSERT_TRUE(saved) << saved.error().what();
-        EXPECT_EQ(saved->get<int>("terrainSamplingVersion"), 1);
-        for (auto version : {Json(2), Json(-1), Json(0.5)}) {
+        EXPECT_EQ(saved->get<int>("terrainSamplingVersion"), 2);
+        for (auto version : {Json(3), Json(-1), Json(0.5)}) {
             auto unsupported = saved->set("terrainSamplingVersion", version);
             ASSERT_TRUE(unsupported);
             EXPECT_FALSE(WorldTemplate::create(root, *unsupported));
@@ -1799,6 +1799,129 @@ const GameTestRegistration ADAPTIVE_TERRAIN_DISCRETE(
         EXPECT_LT(gaps, 67);
     });
 
+const GameTestRegistration ADAPTIVE_CAVE_LAYERS(
+    "WorldTemplate", "CaveContoursShareOnlyIdenticalLayersAndSurviveReload", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        Vec2U const size{93, 75};
+        WorldRegion region;
+        region.terrainSelectorIndex = 1;
+        region.foregroundCaveSelectorIndex = region.backgroundCaveSelectorIndex = 2;
+        JsonObject noise{{"function", "perlin"}, {"octaves", 2}, {"freq", 0.0125}, {"amp", 40}};
+        auto solid = weighting_selector(size, "constant", {{"value", 1000}});
+        auto field = weighting_selector(size, "perlin", noise);
+        auto seeded = field.set("parameters", JsonObject{{"worldWidth", size[0]},
+                                                         {"baseHeight", 0},
+                                                         {"seed", 1234},
+                                                         {"commonality", 1}});
+        ASSERT_TRUE(seeded);
+        auto makeLayout = [&] {
+            return WorldLayout::create(
+                root, weighting_layout_store(size, 0, {weighting_layer(0, {region.to_json()})},
+                                             {}, {solid, field, *seeded}));
+        };
+        auto layout = makeLayout();
+        ASSERT_TRUE(layout) << layout.error().what();
+        auto world = WorldTemplate::create(root, size);
+        ASSERT_TRUE(world);
+        (*world)->set_world_layout(*layout);
+        auto saved = (*world)->store();
+        ASSERT_TRUE(saved);
+        auto original = saved->set("terrainSamplingVersion", 1);
+        ASSERT_TRUE(original);
+        auto legacy = WorldTemplate::create(root, *original);
+        auto current = WorldTemplate::create(root, *saved);
+        ASSERT_TRUE(legacy && current);
+        auto roundTrip = (*legacy)->store();
+        ASSERT_TRUE(roundTrip);
+        EXPECT_EQ(roundTrip->get<int>("terrainSamplingVersion"), 1);
+        (*current)->enable_sampling_profile();
+        (*legacy)->enable_sampling_profile();
+        auto raw = (*layout)->get_terrain_selector(2);
+        ASSERT_TRUE(raw);
+        unsigned openings = 0, rock = 0;
+        {
+            WorldTemplate::BlockSampler reader(**current);
+            WorldTemplate::BlockSampler old(**legacy);
+            for (int x = 92; x >= 0; --x) {
+                for (int y = 74; y >= 0; --y) {
+                    auto density = raw->get()->get(x, y);
+                    auto block = reader.block_info(x - 93, y);
+                    auto prior = old.block_info(x, y);
+                    ASSERT_TRUE(density && block && prior);
+                    ASSERT_EQ(block->foregroundCave, *density > 0) << x << "," << y;
+                    ASSERT_EQ(block->backgroundCave, block->foregroundCave);
+                    ASSERT_EQ(block->foregroundCave, prior->foregroundCave);
+                    if (*density > 0)
+                        ++openings;
+                    else
+                        ++rock;
+                }
+            }
+        }
+        EXPECT_GT(openings, 0u);
+        EXPECT_GT(rock, 0u);
+        auto stats = (*current)->take_sampling_stats().cave;
+        EXPECT_EQ(stats.shared, openings + rock);
+        EXPECT_EQ(stats.coarse + stats.refined + stats.exact, stats.shared);
+        EXPECT_GT(stats.coarse, 0u);
+        EXPECT_GT(stats.refined, 0u);
+        EXPECT_GT(stats.exact, 0u);
+        EXPECT_LT(stats.noise, stats.shared);
+        auto exact = (*legacy)->take_sampling_stats().cave;
+        EXPECT_EQ(exact.nodes, 0u);
+        EXPECT_GT(exact.batches, 0u);
+        EXPECT_EQ(exact.exact, openings + rock);
+
+        // A one-cell stratum can contribute both images to a wrapped blend.
+        // Sampling complete columns must not recompute four lanes per tile.
+        TerrainSelector::CaveStats seam;
+        TerrainSelector::CaveContext context;
+        context.batch = true;
+        context.stats = seam;
+        context.begin_column(1);
+        for (int y = -4; y < 4; ++y) {
+            for (int x : {1, -92, 94}) {
+                auto expected = raw->get()->get(x, y);
+                auto actual = raw->get()->get_cave(x, y, context);
+                ASSERT_TRUE(expected && actual);
+                EXPECT_EQ(*actual, *expected);
+            }
+        }
+        EXPECT_LE(seam.noise, seam.exact);
+
+        // Reuse the reader across a layout revision with two independent seeds.
+        WorldTemplate::BlockSampler reader(**world);
+        ASSERT_TRUE(reader.block_info(0, 0));
+        region.backgroundCaveSelectorIndex = 3;
+        auto changed = makeLayout();
+        ASSERT_TRUE(changed);
+        (*world)->set_world_layout(*changed);
+        auto background = (*changed)->get_terrain_selector(3);
+        ASSERT_TRUE(background);
+        bool distinct = false;
+        for (int x = 0; x < 93; ++x) {
+            auto block = reader.block_info(x, 1);
+            auto value = background->get()->get(x, 1);
+            ASSERT_TRUE(value && block);
+            ASSERT_EQ(block->backgroundCave, *value > 0);
+            distinct |= block->foregroundCave != block->backgroundCave;
+        }
+        EXPECT_TRUE(distinct);
+    });
+
+const GameTestRegistration INVALID_CAVE_GRID(
+    "WorldTemplate", "CaveGridRejectsInvalidStridesBeforeSampling", [](GameTest& fixture) {
+        Vec2U const size{32, 32};
+        for (auto selector : {weighting_selector(size, "wormcave", {{"sectorSize", 0}}),
+                              weighting_selector(size, "karstcave", {{"sectorSize", 0}}),
+                              weighting_selector(size, "karstcave", {{"layerResolution", 0}})}) {
+            auto layout = WorldLayout::create(
+                fixture.root(), weighting_layout_store(size, 0, {}, {}, {selector}));
+            ASSERT_FALSE(layout);
+            EXPECT_TRUE(layout.error().is<TerrainException>());
+        }
+    });
+
 const GameTestRegistration PARALLEL_CACHED_TERRAIN_SAMPLING(
     "WorldTemplate", "ParallelCachedSamplingMatchesSerial", [](GameTest& fixture) {
         auto& root = fixture.root();
@@ -1839,7 +1962,7 @@ const GameTestRegistration PARALLEL_CACHED_TERRAIN_SAMPLING(
                                                  {"islandDepth", perlin("billow")},
                                                  {"islandDecision", perlin("ridgedMulti")}}));
         selectors.push_back(
-            selector("karstcave", JsonObject{{"sectorSize", 8},
+            selector("karstcave", JsonObject{{"sectorSize", 7},
                                              {"layerResolution", 1},
                                              {"layerDensity", 1.0f},
                                              {"bufferHeight", 1},
@@ -1868,6 +1991,8 @@ const GameTestRegistration PARALLEL_CACHED_TERRAIN_SAMPLING(
             WorldRegion region;
             region.regionLiquids = {};
             region.terrainSelectorIndex = static_cast<TerrainSelectorIndex>(band + 1);
+            region.foregroundCaveSelectorIndex = 3;
+            region.backgroundCaveSelectorIndex = 4;
             region.blockBiomeIndex = 1;
             region.environmentBiomeIndex = 1;
             layers.push_back(JsonObject{{"yStart", band * 10},
@@ -1890,6 +2015,28 @@ const GameTestRegistration PARALLEL_CACHED_TERRAIN_SAMPLING(
 
         auto serialTemplate = makeTemplate();
         ASSERT_TRUE(serialTemplate) << serialTemplate.error().what();
+        // Cross sector boundaries, including negative images, with a cache
+        // smaller than the working set. A retained sector must survive eviction.
+        auto catalog = (*serialTemplate)->world_layout();
+        TerrainSelector::CaveContext context;
+        context.batch = true;
+        TerrainSelector::CaveStats counters;
+        context.stats = counters;
+        for (auto index : {2, 3, 4}) {
+            auto selector = catalog->get_terrain_selector(index);
+            ASSERT_TRUE(selector);
+            for (int x : {-9, -8, -1, 0, 7, 8, 64, -9}) {
+                for (int y = -10; y <= 18; ++y) {
+                    auto value = selector->get()->get_cave(x, y, context);
+                    auto expected = selector->get()->get(x, y);
+                    ASSERT_TRUE(value && expected);
+                    EXPECT_EQ(*value, *expected) << index << " at " << x << "," << y;
+                }
+            }
+        }
+        EXPECT_GT(counters.sectorHits, 0u);
+        EXPECT_GT(counters.sectorBuilds, 0u);
+        EXPECT_GT(counters.batches, 0u);
         List<WorldTemplate::BlockInfo> serial;
         serial.reserve(static_cast<std::size_t>(size[0]) * size[1]);
         for (int x = 0; x < static_cast<int>(size[0]); ++x) {

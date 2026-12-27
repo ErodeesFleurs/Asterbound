@@ -1,18 +1,13 @@
 module;
 import std;
 import star.format;
-import star.list;
 import star.json;
 import star.json_extra;
+import star.string;
 
-import star.ordered_map;
-import star.lru_cache;
+import star.small_vector;
 import star.vector;
-import star.bi_map;
-import star.random;
 import star.perlin;
-import star.game_types;
-import star.logging;
 import star.math_common;
 
 export module star.terrain_karst_cave;
@@ -37,36 +32,20 @@ public:
         : TerrainSelector(NAME, config, parameters) {}
 
     [[nodiscard]] std::expected<float, StarException> get(int x, int y) const override;
+    [[nodiscard]] std::expected<float, StarException>
+    get_cave(int x, int y, CaveContext& context) const override;
 private:
     struct LayerPerlins {
         PerlinF caveDecision;
-        PerlinF layerHeight;
-        PerlinF caveHeight;
-        PerlinF caveFloor;
+        // No variation tables are needed until this layer actually has a cave.
+        mutable std::once_flag variations;
+        mutable PerlinF layerHeight;
+        mutable PerlinF caveHeight;
+        mutable PerlinF caveFloor;
     };
 
-    struct Sector {
-        Sector(KarstCaveSelector const& parent, Vec2I sector)
-            : parent(parent),
-              sector(sector),
-              values(square(parent.sectorSize_)) {}
-        [[nodiscard]] static std::expected<Sector, StarException>
-        create(KarstCaveSelector const& parent, Vec2I sector);
-
-        float get(int x, int y) const;
-
-        bool inside(int x, int y);
-        void set(int x, int y, float value);
-
-        std::reference_wrapper<KarstCaveSelector const> parent;
-        Vec2I sector;
-        List<float> values;
-
-        float maxValue = 0;
-    };
-
-    [[nodiscard]] std::expected<std::shared_ptr<LayerPerlins const>, StarException>
-    layer_perlins_(int y) const;
+    [[nodiscard]] std::expected<std::shared_ptr<CaveSector const>, StarException>
+    create_sector_(Vec2I sector, std::optional<std::reference_wrapper<CaveStats>> stats) const;
 
     int sectorSize_;
     int layerResolution_;
@@ -82,10 +61,8 @@ private:
     int worldWidth_;
     std::uint64_t seed_;
 
-    mutable HashLruCache<int, std::shared_ptr<LayerPerlins const>> layerCache_;
-    mutable std::mutex layerCacheMutex_;
-    mutable HashLruCache<Vec2I, Sector> sectorCache_;
-    mutable std::mutex sectorCacheMutex_;
+    CaveCache<int, LayerPerlins> layerCache_;
+    CaveCache<Vec2I, CaveSector> sectorCache_;
 };
 
 }  // namespace Star
@@ -100,10 +77,14 @@ KarstCaveSelector::create(Json const& config, TerrainSelectorParameters const& p
     auto sectorSize = config.get<std::uint64_t>("sectorSize", 64);
     if (!sectorSize)
         return std::unexpected(std::move(sectorSize.error()));
+    if (!*sectorSize || !std::in_range<int>(*sectorSize))
+        return std::unexpected(TerrainException("Invalid karst cave sector size"));
     result->sectorSize_ = *sectorSize;
     auto layerResolution = config.get<std::int64_t>("layerResolution");
     if (!layerResolution)
         return std::unexpected(std::move(layerResolution.error()));
+    if (!*layerResolution || !std::in_range<int>(*layerResolution))
+        return std::unexpected(TerrainException("Invalid karst cave layer resolution"));
     result->layerResolution_ = *layerResolution;
     auto layerDensity = config.get<float>("layerDensity");
     if (!layerDensity)
@@ -162,135 +143,131 @@ KarstCaveSelector::create(Json const& config, TerrainSelectorParameters const& p
 }
 
 std::expected<float, StarException> KarstCaveSelector::get(int x, int y) const {
-    Vec2I key = Vec2I(x - positive_mod(x, sectorSize_), y - positive_mod(y, sectorSize_));
-    {
-        std::lock_guard lock(sectorCacheMutex_);
-        if (auto cached = sectorCache_.find_ref(key))
-            return cached->get().get(x, y);
-    }
-
-    auto sector = Sector::create(*this, key);
-    if (!sector)
-        return std::unexpected(std::move(sector.error()));
-    auto value = sector->get(x, y);
-    {
-        // Generated sectors are pure for an immutable selector; publish after computing.
-        std::lock_guard lock(sectorCacheMutex_);
-        (void)sectorCache_.get(key, [&sector](Vec2I const&) { return std::move(*sector); });
-    }
-    return value;
+    return sectorCache_.sample(*this, x, y, sectorSize_, std::nullopt,
+                               [&](Vec2I sector) { return create_sector_(sector, std::nullopt); });
 }
 
-std::expected<KarstCaveSelector::Sector, StarException>
-KarstCaveSelector::Sector::create(KarstCaveSelector const& parent, Vec2I sector) {
-    Sector result(parent, sector);
+std::expected<float, StarException>
+KarstCaveSelector::get_cave(int x, int y, CaveContext& context) const {
+    if (context.stats)
+        ++context.stats->get().karst;
+    return sectorCache_.sample(*this, x, y, sectorSize_, context,
+                               [&](Vec2I sector) { return create_sector_(sector, context.stats); });
+}
 
-    for (int y = sector[1] - parent.bufferHeight_;
-         y < sector[1] + parent.sectorSize_ + parent.bufferHeight_; y++) {
-        float layerChance = parent.layerDensity_ * parent.layerResolution_;
-        // determine whether this layer has caves
-        if (y % parent.layerResolution_ == 0 &&
-            static_random_float(parent.seed_, y) <= layerChance) {
-            auto perlins = parent.layer_perlins_(y);
-            if (!perlins)
-                return std::unexpected(std::move(perlins.error()));
-            LayerPerlins const& layer = **perlins;
+std::expected<std::shared_ptr<TerrainSelector::CaveSector const>, StarException>
+KarstCaveSelector::create_sector_(Vec2I sector,
+                                  std::optional<std::reference_wrapper<CaveStats>> stats) const {
+    auto result = std::make_shared<CaveSector>(sectorSize_, sector[0], sector[1]);
+    struct Columns {
+        std::array<float, 4> xs, ys;
+    };
+    SmallVector<Columns, 16> columns;  // One default 64-column sector fits inline.
+    auto sample = [&](PerlinF const& noise, float const& x, float const& y) {
+        if (stats)
+            ++stats->get().noise;
+        return noise.get(x, y);
+    };
 
-            // carve out cave layer
-            for (int x = sector[0]; x < sector[0] + parent.sectorSize_; x++) {
-                // use wrapping noise
-                float noiseAngle = 2 * std::numbers::pi * x / parent.worldWidth_;
-                float noiseX = (std::cos(noiseAngle) * parent.worldWidth_) / (2 * std::numbers::pi);
-                float noiseY = (std::sin(noiseAngle) * parent.worldWidth_) / (2 * std::numbers::pi);
+    // Step directly between candidate layers, including below y=0.
+    float const layerChance = layerDensity_ * layerResolution_;
+    auto const stride = std::abs(std::int64_t(layerResolution_));
+    auto const first = std::int64_t(sector[1]) - bufferHeight_;
+    auto const end = std::int64_t(sector[1]) + sectorSize_ + bufferHeight_;
+    for (auto row = first + positive_mod(-first, stride); row < end; row += stride) {
+        int const y = static_cast<int>(row);
+        if (!(static_random_float(seed_, y) <= layerChance))
+            continue;
+        auto perlins = layerCache_.get(y, [&](int key) {
+            auto layer = std::make_shared<LayerPerlins>();
+            layer->caveDecision =
+                PerlinF(caveDecisionParameters_, static_random_u64(key, seed_, "CaveDecision"));
+            return layer;
+        });
+        if (!perlins)
+            return std::unexpected(std::move(perlins.error()));
+        LayerPerlins const& layer = **perlins;
 
-                // determine where caves be at
-                auto caveDecision = layer.caveDecision.get(noiseX, noiseY);
-                if (!caveDecision)
-                    return std::unexpected(std::move(caveDecision.error()));
-                float isThereACaveHere = *caveDecision;
-                if (isThereACaveHere > 0) {
-                    float taperFactor = isThereACaveHere < parent.caveTaperPoint_
-                                            ? std::sin((0.5 * std::numbers::pi * isThereACaveHere) /
-                                                       parent.caveTaperPoint_)
-                                            : 1.0f;
+        // All layers wrap at the same world coordinates. Compute these once,
+        // only if at least one layer needs sampling.
+        if (columns.empty()) {
+            columns.resize((std::size_t(sectorSize_) + 3) / 4);
+            for (int col = 0; col < sectorSize_; ++col) {
+                int x = sector[0] + col;
+                float angle = 2 * std::numbers::pi * x / worldWidth_;
+                auto& group = columns[col / 4];
+                group.xs[col % 4] = (std::cos(angle) * worldWidth_) / (2 * std::numbers::pi);
+                group.ys[col % 4] = (std::sin(angle) * worldWidth_) / (2 * std::numbers::pi);
+            }
+        }
 
-                    auto layerHeight = layer.layerHeight.get(noiseX, noiseY);
-                    if (!layerHeight)
-                        return std::unexpected(std::move(layerHeight.error()));
-                    int baseY = y + *layerHeight;
-                    auto caveHeight = layer.caveHeight.get(noiseX, noiseY);
-                    if (!caveHeight)
-                        return std::unexpected(std::move(caveHeight.error()));
-                    int ceilingY = baseY + *caveHeight * taperFactor;
-                    auto caveFloor = layer.caveFloor.get(noiseX, noiseY);
-                    if (!caveFloor)
-                        return std::unexpected(std::move(caveFloor.error()));
-                    int floorY = baseY + *caveFloor * taperFactor;
-                    float halfHeight = std::abs(ceilingY - floorY + 1) / 2.0f;
-                    float midpointY = (floorY + ceilingY) / 2.0f;
+        for (int col = 0; col < sectorSize_; col += 4) {
+            auto const& [xs, ys] = columns[col / 4];
+            int const count = std::min(4, sectorSize_ - col);
+            std::expected<std::array<float, 4>, StarException> decisions;
+            if (count == 4) {
+                if (stats) {
+                    stats->get().noise += 4;
+                    ++stats->get().batches;
+                }
+                decisions = layer.caveDecision.get4(xs, ys);
+            }
+            for (int lane = 0; lane < count; ++lane) {
+                float decision;
+                if (count == 4 && decisions) {
+                    decision = (*decisions)[lane];
+                } else {
+                    // A short tail is scalar. On batch failure, visit the lanes
+                    // in original order so earlier variation errors still win.
+                    auto value = sample(layer.caveDecision, xs[lane], ys[lane]);
+                    if (!value)
+                        return std::unexpected(std::move(value.error()));
+                    decision = *value;
+                }
+                if (!(decision > 0))
+                    continue;
 
-                    result.maxValue = std::max(result.maxValue, halfHeight);
+                std::call_once(layer.variations, [&] {
+                    layer.layerHeight = PerlinF(layerHeightParameters_,
+                                                static_random_u64(y, seed_, "LayerHeightVariation"));
+                    layer.caveHeight = PerlinF(caveHeightParameters_,
+                                               static_random_u64(y, seed_, "CaveHeightVariation"));
+                    layer.caveFloor = PerlinF(caveFloorParameters_,
+                                              static_random_u64(y, seed_, "CaveFloorVariation"));
+                });
+                float taperFactor = decision < caveTaperPoint_
+                                        ? std::sin((0.5 * std::numbers::pi * decision) /
+                                                   caveTaperPoint_)
+                                        : 1.0f;
+                auto layerHeight = sample(layer.layerHeight, xs[lane], ys[lane]);
+                if (!layerHeight)
+                    return std::unexpected(std::move(layerHeight.error()));
+                int baseY = y + *layerHeight;
+                auto caveHeight = sample(layer.caveHeight, xs[lane], ys[lane]);
+                if (!caveHeight)
+                    return std::unexpected(std::move(caveHeight.error()));
+                int ceilingY = baseY + *caveHeight * taperFactor;
+                auto caveFloor = sample(layer.caveFloor, xs[lane], ys[lane]);
+                if (!caveFloor)
+                    return std::unexpected(std::move(caveFloor.error()));
+                int floorY = baseY + *caveFloor * taperFactor;
+                float halfHeight = std::abs(ceilingY - floorY + 1) / 2.0f;
+                float midpointY = (floorY + ceilingY) / 2.0f;
 
-                    for (int pointY = floorY; pointY < ceilingY; pointY++)
-                        if (result.inside(x, pointY))
-                            result.set(x, pointY,
-                                       std::max(result.get(x, pointY),
-                                                halfHeight - std::abs(midpointY - pointY)));
+                // Even columns outside this sector affect the empty-cell value.
+                result->maxValue = std::max(result->maxValue, halfHeight);
+                int const stop = std::min(ceilingY, sector[1] + sectorSize_);
+                for (int py = std::max(floorY, sector[1]); py < stop; ++py) {
+                    auto index = std::size_t(py - sector[1]) * sectorSize_ + col + lane;
+                    auto& value = result->values[index];
+                    value = std::max(value, halfHeight - std::abs(midpointY - py));
                 }
             }
+            if (!decisions)
+                return std::unexpected(std::move(decisions.error()));
         }
     }
     return result;
-}
-
-float KarstCaveSelector::Sector::get(int x, int y) const {
-    auto val = values[(x - sector[0]) + parent.get().sectorSize_ * (y - sector[1])];
-    if (val > 0)
-        return val;
-    else
-        return -maxValue;
-}
-
-bool KarstCaveSelector::Sector::inside(int x, int y) {
-    int localX = x - sector[0];
-    if (localX < 0 || localX >= parent.get().sectorSize_)
-        return false;
-    int localY = y - sector[1];
-    if (localY < 0 || localY >= parent.get().sectorSize_)
-        return false;
-    return true;
-}
-
-void KarstCaveSelector::Sector::set(int x, int y, float value) {
-    values[(x - sector[0]) + parent.get().sectorSize_ * (y - sector[1])] = value;
-}
-
-std::expected<std::shared_ptr<KarstCaveSelector::LayerPerlins const>, StarException>
-KarstCaveSelector::layer_perlins_(int y) const {
-    {
-        std::lock_guard lock(layerCacheMutex_);
-        if (auto cached = layerCache_.find_ref(y))
-            return cached->get();
-    }
-
-    auto layer = std::make_shared<LayerPerlins>();
-    layer->caveDecision =
-        PerlinF(caveDecisionParameters_, static_random_u64(y, seed_, "CaveDecision"));
-    layer->layerHeight =
-        PerlinF(layerHeightParameters_, static_random_u64(y, seed_, "LayerHeightVariation"));
-    layer->caveHeight =
-        PerlinF(caveHeightParameters_, static_random_u64(y, seed_, "CaveHeightVariation"));
-    layer->caveFloor =
-        PerlinF(caveFloorParameters_, static_random_u64(y, seed_, "CaveFloorVariation"));
-    std::shared_ptr<LayerPerlins const> shared = std::move(layer);
-    {
-        // Layer noise recipes are pure for an immutable selector; publish after computing.
-        std::lock_guard lock(layerCacheMutex_);
-        auto cached = layerCache_.get(y, [&shared](int const&) { return shared; });
-        if (!cached)
-            return std::unexpected(std::move(cached.error()));
-        return cached->get();
-    }
 }
 
 }  // namespace Star

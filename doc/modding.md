@@ -143,12 +143,15 @@ loading an unmodified sprite sheet.
 
 New planets use adaptive sampling for smooth terrain density. Sharp displacement
 can still move the sampling point one tile at a time. Discrete terrain such as
-islands, worm caves and karst, dungeon terrain overrides, cave masks, ores and
-biome materials keep their individual tile rules. No `.terrain` changes are
-required. A smooth selector used for ore or caves is still evaluated per tile.
+islands, worm caves and karst, dungeon terrain overrides, ores and biome
+materials keep their individual tile rules. No `.terrain` changes are required.
+Smooth Perlin cave fields can use four- and two-tile spacing. Near tunnel edges,
+in blended regions and where caves fade out near the surface, the engine uses
+tile-resolution samples instead. Foreground and background retain separate seeds.
 
-The planet template records `terrainSamplingVersion` (1 for new worlds). Older
-templates without the field keep their original sampling rules, including in
+The planet template records `terrainSamplingVersion` (2 for new worlds).
+Version 1 keeps adaptive terrain with tile-resolution caves. Templates with
+version 0 or no field keep their original sampling rules, including in
 unexplored regions. Do not remove or change this field when editing a save:
 adjacent sectors could otherwise use different contours.
 

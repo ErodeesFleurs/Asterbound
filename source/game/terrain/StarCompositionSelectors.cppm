@@ -29,6 +29,8 @@ public:
 
     [[nodiscard]] std::expected<float, StarException> get(int x, int y) const override;
     [[nodiscard]] std::expected<float, StarException> continuous(float x, float y) const override;
+    [[nodiscard]] std::expected<float, StarException>
+    get_cave(int x, int y, CaveContext& context) const override;
 
     List<std::shared_ptr<TerrainSelector const>> sources;
 };
@@ -48,6 +50,8 @@ public:
         : TerrainSelector(NAME, config, parameters) {}
 
     [[nodiscard]] std::expected<float, StarException> get(int x, int y) const override;
+    [[nodiscard]] std::expected<float, StarException>
+    get_cave(int x, int y, CaveContext& context) const override;
 
     List<std::shared_ptr<TerrainSelector const>> sources;
 };
@@ -148,6 +152,11 @@ std::expected<float, StarException> MaxSelector::get(int x, int y) const {
     return sample_max(*this, [=](auto const& field) { return field.get(x, y); });
 }
 
+std::expected<float, StarException>
+MaxSelector::get_cave(int x, int y, CaveContext& context) const {
+    return sample_max(*this, [&](auto const& field) { return field.get_cave(x, y, context); });
+}
+
 std::expected<float, StarException> MaxSelector::continuous(float x, float y) const {
     return sample_max(*this, [=](auto const& field) { return field.continuous(x, y); });
 }
@@ -163,10 +172,12 @@ MinMaxSelector::create(Json const& config, TerrainSelectorParameters const& para
     return result;
 }
 
-std::expected<float, StarException> MinMaxSelector::get(int x, int y) const {
+namespace {
+
+std::expected<float, StarException> sample_minmax(MinMaxSelector const& selector, auto read) {
     float value = 0.0f;
-    for (auto const& source : sources) {
-        auto sample = source->get(x, y);
+    for (auto const& source : selector.sources) {
+        auto sample = read(*source);
         if (!sample)
             return std::unexpected(std::move(sample.error()));
         float srcVal = *sample;
@@ -176,6 +187,17 @@ std::expected<float, StarException> MinMaxSelector::get(int x, int y) const {
             value = std::min(value, srcVal);
     }
     return value;
+}
+
+}  // namespace
+
+std::expected<float, StarException> MinMaxSelector::get(int x, int y) const {
+    return sample_minmax(*this, [=](auto const& field) { return field.get(x, y); });
+}
+
+std::expected<float, StarException>
+MinMaxSelector::get_cave(int x, int y, CaveContext& context) const {
+    return sample_minmax(*this, [&](auto const& field) { return field.get_cave(x, y, context); });
 }
 
 std::string_view const MixSelector::NAME = "mix";

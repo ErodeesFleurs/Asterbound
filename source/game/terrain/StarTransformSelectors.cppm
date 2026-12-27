@@ -58,6 +58,8 @@ public:
     [[nodiscard]] std::expected<float, StarException> get(int x, int y) const override;
     [[nodiscard]] std::expected<float, StarException>
     get_in_column(int x, int y, Column& column) const override;
+    [[nodiscard]] std::expected<float, StarException>
+    get_cave(int x, int y, CaveContext& context) const override;
     [[nodiscard]] std::expected<float, StarException> continuous(float x, float y) const override;
     [[nodiscard]] std::expected<DensityPoint, StarException>
     density_point(int x, int y, Column& column) const override;
@@ -245,6 +247,47 @@ DisplacementSelector::get_in_column(int x, int y, Column& column) const {
     if (!point)
         return std::unexpected(std::move(point.error()));
     return point->field.get().get(point->x, point->y);
+}
+
+std::expected<float, StarException>
+DisplacementSelector::get_cave(int x, int y, CaveContext& context) const {
+    auto scalar = [&]() -> std::expected<float, StarException> {
+        Column column;
+        auto point = density_point(x, y, column);
+        if (!point)
+            return std::unexpected(std::move(point.error()));
+        if (context.stats)
+            context.stats->get().noise += 2;
+        return source->get_cave(point->x, point->y, context);
+    };
+    if (!context.batch)
+        return scalar();
+
+    // Displace each tile before selecting its worm sector. Batching must not
+    // round a shift at a coarser resolution or move a one-tile passage.
+    int bottom = y & ~3;
+    auto& warp = context.column(*this, x, bottom);
+    if (!warp.owner) {
+        auto shifts = [&](PerlinF const& noise, float ix, float iy) {
+            std::array<float, 4> xs, ys;
+            xs.fill(x * ix);
+            for (int i = 0; i < 4; ++i)
+                ys[i] = (bottom + i) * iy;
+            return noise.get4(xs, ys);
+        };
+        auto dx = shifts(xDisplacementFunction, xXInfluence, xYInfluence);
+        auto dy = shifts(yDisplacementFunction, yXInfluence, yYInfluence);
+        if (!dx || !dy)
+            return scalar();  // An unrequested lane may have failed.
+        warp = {std::cref(*this), x, bottom, *dx, *dy};
+        if (context.stats) {
+            context.stats->get().noise += 8;
+            context.stats->get().batches += 2;
+        }
+    }
+    int lane = y - bottom;
+    return source->get_cave(static_cast<int>(x + warp.values[lane]),
+                            static_cast<int>(y + clamp_y(warp.offsets[lane])), context);
 }
 
 std::expected<TerrainSelector::DensityPoint, StarException>

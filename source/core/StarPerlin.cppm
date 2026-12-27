@@ -8,6 +8,7 @@ import star.string_view;
 import star.bi_map;
 import star.interpolation;
 import star.random;
+import star.simd;
 
 import star.math_common;
 namespace Star {
@@ -74,6 +75,9 @@ public:
     [[nodiscard]] std::expected<Float, StarException> get(Float const& x, Float const& y) const;
     [[nodiscard]] std::expected<Float, StarException> get(Float const& x, Float const& y,
                                                           Float const& z) const;
+    [[nodiscard]] std::expected<std::array<float, 4>, StarException>
+    get4(std::array<float, 4> const& xs, std::array<float, 4> const& ys) const
+    requires std::same_as<Float, float>;
 
     PerlinType type() const noexcept {
         return parameters_.type_;
@@ -329,6 +333,93 @@ template <finite_classifiable Float>
 std::expected<Float, StarException> Perlin<Float>::get(Float const& x, Float const& y,
                                                        Float const& z) const {
     return sample_(std::array{x, y, z});
+}
+
+template <finite_classifiable Float>
+std::expected<std::array<float, 4>, StarException>
+Perlin<Float>::get4(std::array<float, 4> const& xs, std::array<float, 4> const& ys) const
+requires std::same_as<Float, float>
+{
+    auto scalar = [&]() -> std::expected<std::array<float, 4>, StarException> {
+        std::array<float, 4> result;
+        for (unsigned lane = 0; lane < result.size(); ++lane) {
+            auto value = get(xs[lane], ys[lane]);
+            if (!value)
+                return std::unexpected(std::move(value.error()));
+            result[lane] = *value;
+        }
+        return result;
+    };
+    if (!simd::NATIVE_128 || parameters_.type_ != PerlinType::Perlin)
+        return scalar();
+
+    using Four = simd::RawFloat4;
+    using simd::Int4;
+    struct Axis {
+        Int4 lo, hi;
+        Four nearOffset, farOffset;
+    };
+    auto lattice = [](Four point) {
+        Int4 cell = __builtin_convertvector(point, Int4);
+        // A true lane is -1: correct truncation to floor for negative fractions.
+        cell += point < __builtin_convertvector(cell, Four);
+        Int4 lo = cell & (SAMPLE_SIZE - 1);
+        Four offset = point - __builtin_convertvector(cell, Four);
+        return Axis{lo, (lo + 1) & (SAMPLE_SIZE - 1), offset, offset - 1.0f};
+    };
+    auto curve = [](Four t) {
+        // s_curve_ rounds the square in float, then evaluates the cubic in double.
+        using Wide = double __attribute__((vector_size(32)));
+        Wide value = __builtin_convertvector(t * t, Wide) *
+                     (3.0 - 2.0 * __builtin_convertvector(t, Wide));
+        return __builtin_convertvector(value, Four);
+    };
+
+    Four px = std::bit_cast<Four>(xs), py = std::bit_cast<Four>(ys), sum{};
+    float scale = 1, factor = parameters_.frequency_;
+    for (unsigned octave = 0; octave < parameters_.octaves_; ++octave) {
+        {
+#pragma float_control(precise, on)
+            px *= factor;
+            py *= factor;
+            // No out-of-range conversion, even under fast-math. Let lattice_axis_
+            // handle wide finite coordinates and report nonfinite inputs as usual.
+            constexpr float LIMIT = 0x1p31f;
+            Int4 valid = (px >= -LIMIT) & (px < LIMIT) & (py >= -LIMIT) & (py < LIMIT);
+            if (__builtin_reduce_or(~valid)) [[unlikely]]
+                return scalar();
+        }
+        auto x = lattice(px), y = lattice(py);
+        auto const& t = *tables_;
+        auto permute = [&](Int4 index) {
+            return Int4{t.p[index[0]], t.p[index[1]], t.p[index[2]], t.p[index[3]]};
+        };
+        auto dot = [&](Int4 index, Four dx, Four dy) {
+            Int4 g = permute(index);
+            auto const& a = t.g2[g[0]];
+            auto const& b = t.g2[g[1]];
+            auto const& c = t.g2[g[2]];
+            auto const& d = t.g2[g[3]];
+            return dx * Four{a[0], b[0], c[0], d[0]} + dy * Four{a[1], b[1], c[1], d[1]};
+        };
+        Int4 i = permute(x.lo), j = permute(x.hi);
+        Four sx = curve(x.nearOffset);
+        auto row = [&](Int4 by, Four ry) {
+            Four u = dot(i + by, x.nearOffset, ry);
+            Four v = dot(j + by, x.farOffset, ry);
+            return lerp(sx, u, v);
+        };
+        Four lower = row(y.lo, y.nearOffset), upper = row(y.hi, y.farOffset);
+        Four value = lerp(curve(y.nearOffset), lower, upper);
+        {
+            // Packed division must not turn into a reciprocal estimate.
+#pragma float_control(precise, on)
+            sum += value / scale;
+        }
+        scale *= parameters_.alpha_;
+        factor = parameters_.beta_;
+    }
+    return std::bit_cast<std::array<float, 4>>(sum * parameters_.amplitude_ + parameters_.bias_);
 }
 
 template <finite_classifiable Float>

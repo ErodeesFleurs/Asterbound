@@ -76,6 +76,22 @@ TerrainSelector::TerrainSelector(String type, Json config, TerrainSelectorParame
 
 TerrainSelector::~TerrainSelector() = default;
 
+void TerrainSelector::CaveStats::merge(CaveStats const& other) {
+    foreground += other.foreground;
+    background += other.background;
+    shared += other.shared;
+    worm += other.worm;
+    karst += other.karst;
+    sectorHits += other.sectorHits;
+    sectorBuilds += other.sectorBuilds;
+    noise += other.noise;
+    batches += other.batches;
+    nodes += other.nodes;
+    coarse += other.coarse;
+    refined += other.refined;
+    exact += other.exact;
+}
+
 std::expected<float, StarException> TerrainSelector::continuous(float, float) const {
     return std::unexpected(TerrainException::format("No continuous terrain field for '{}'", type));
 }

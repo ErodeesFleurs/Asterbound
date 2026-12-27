@@ -137,6 +137,7 @@ public:
         std::uint64_t weightingCalls{}, weightingHits{}, verticalHits{}, horizontalHits{};
         std::uint64_t density8{}, density4{}, density2{}, density1{}, densityNodes{};
         std::uint64_t airTiles{}, rockTiles{}, densityRechecks{};
+        TerrainSelector::CaveStats cave;
         std::chrono::steady_clock::duration wait{}, weighting{}, terrain{}, caves{}, materials{};
         std::size_t residentBytes{}, capacityBytes{};
     };
@@ -187,6 +188,7 @@ private:
         std::array<DensityPatch, 32> density;
         // The four adjoining patches may share a lattice vertex.
         std::array<DensityCorner, 32> corners;
+        TerrainSelector::CaveContext cave;
     };
     struct BlockReader {
         explicit BlockReader(WorldTemplate const& world);
@@ -426,7 +428,7 @@ private:
                        std::optional<SamplingStats>& stats) const;
 
     Json templateConfig_;
-    unsigned terrainSamplingVersion_ = 1;
+    unsigned terrainSamplingVersion_ = 2;
     float customTerrainBlendSize_;
     float customTerrainBlendWeight_;
     // Decode once, but report malformed fields only when their sampling branches use them.

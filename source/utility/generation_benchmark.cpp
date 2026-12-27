@@ -35,13 +35,141 @@ double ms(Clock::duration elapsed) {
     return std::chrono::duration<double, std::milli>(elapsed).count();
 }
 
+std::expected<void, StarException> report_caves(std::string_view phase,
+                                                WorldTemplate::SamplingStats const& stats) {
+    auto const& cave = stats.cave;
+    return Star::print(
+        "cave_samples,{},foreground,{},background,{},shared,{},worm,{},karst,{},"
+        "sector_hits,{},sector_builds,{},noise,{},batches,{},nodes,{},coarse,{},refined,{},exact,{}\n",
+        phase, cave.foreground, cave.background, cave.shared, cave.worm, cave.karst,
+        cave.sectorHits, cave.sectorBuilds, cave.noise, cave.batches, cave.nodes,
+        cave.coarse, cave.refined, cave.exact);
+}
+
+struct CaveCell {
+    bool inside{};
+    bool cave{};
+    bool ore{};
+    bool seen{};
+};
+
+struct CaveMetrics {
+    std::size_t caves{}, components{}, largest{}, small{}, thin{}, ores{}, exposed{};
+
+    // A one-cell empty rim lets us walk across the internal world seam, but
+    // never into another band or around the ends of a sampled column.
+    void measure(std::span<CaveCell> cells, std::size_t stride, std::vector<std::size_t>& queue) {
+        for (std::size_t i = 0; i < cells.size(); ++i) {
+            if (cells[i].ore) {
+                ++ores;
+                exposed += cells[i - 1].cave || cells[i + 1].cave ||
+                           cells[i - stride].cave || cells[i + stride].cave;
+            }
+            if (!cells[i].cave || cells[i].seen)
+                continue;
+
+            queue.clear();
+            queue.push_back(i);
+            cells[i].seen = true;
+            bool clipped = false;
+            for (std::size_t j = 0; j < queue.size(); ++j) {
+                auto p = queue[j];
+                bool edge = false;
+                for (auto n : {p - 1, p + 1, p - stride, p + stride}) {
+                    auto& neighbor = cells[n];
+                    edge |= !neighbor.inside;
+                    if (neighbor.cave && !neighbor.seen) {
+                        neighbor.seen = true;
+                        queue.push_back(n);
+                    }
+                }
+                clipped |= edge;
+                if (!edge) {
+                    bool vertical = cells[p - 1].cave && cells[p + 1].cave;
+                    bool horizontal = cells[p - stride].cave && cells[p + stride].cave;
+                    thin += (vertical && !cells[p - stride].cave && !cells[p + stride].cave) ||
+                            (horizontal && !cells[p - 1].cave && !cells[p + 1].cave);
+                }
+            }
+            ++components;
+            caves += queue.size();
+            largest = std::max(largest, queue.size());
+            small += !clipped && queue.size() <= 4;
+        }
+    }
+};
+
+std::expected<void, StarException> check_caves(WorldTemplate const& previous, WorldTemplate& current) {
+    constexpr int BANDS = 4;
+    auto size = current.size();
+    int width = std::min(96u, size[0] / BANDS);
+    int surface = static_cast<int>(current.surface_level());
+    int low = std::max(0, surface - 768);
+    int high = std::min(static_cast<int>(size[1]), surface + 128);
+    if (width < 2 || low >= high)
+        return std::unexpected(StarException("No cave comparison window"));
+
+    auto stride = std::size_t(high - low + 2);
+    std::vector<CaveCell> oldCells((width + 2) * stride), newCells(oldCells.size());
+    std::vector<std::size_t> queue;
+    auto cell = [](WorldTemplate::BlockInfo const& block) {
+        return CaveCell{true, block.foregroundCave, block.foregroundMod != NO_MOD_ID};
+    };
+    CaveMetrics oldMetrics, newMetrics;
+    std::size_t terrainChanges{}, foregroundChanges{}, backgroundChanges{}, oreChanges{};
+    for (int band = 0; band < BANDS; ++band) {
+        WorldTemplate::BlockSampler before(previous), after(current);
+        int start = static_cast<int>(std::uint64_t(size[0]) * band / BANDS) - width / 2;
+        for (int x = start; x < start + width; ++x) {
+            auto i = (x - start + 1) * stride + 1;
+            for (int y = low; y < high; ++y, ++i) {
+                auto a = before.block_info(x, y);
+                auto b = after.block_info(x, y);
+                if (!a || !b)
+                    return std::unexpected(!a ? std::move(a.error()) : std::move(b.error()));
+                oldCells[i] = cell(*a);
+                newCells[i] = cell(*b);
+                terrainChanges += a->terrain != b->terrain;
+                foregroundChanges += a->foregroundCave != b->foregroundCave;
+                backgroundChanges += a->backgroundCave != b->backgroundCave;
+                oreChanges += a->foregroundMod != b->foregroundMod;
+            }
+        }
+        oldMetrics.measure(oldCells, stride, queue);
+        newMetrics.measure(newCells, stride, queue);
+    }
+    if (auto written = Star::print(
+            "cave_check,tiles,{},bands,{},width,{},bottom,{},top_exclusive,{},surface_y,{},"
+            "old_caves,{},new_caves,{},old_components,{},new_components,{},"
+            "old_largest,{},new_largest,{},old_small,{},new_small,{},old_thin,{},new_thin,{},"
+            "old_ores,{},new_ores,{},old_exposed,{},new_exposed,{},terrain_changes,{},"
+            "foreground_changes,{},background_changes,{},ore_changes,{}\n",
+            BANDS * width * (high - low), BANDS, width, low, high, surface,
+            oldMetrics.caves, newMetrics.caves, oldMetrics.components, newMetrics.components,
+            oldMetrics.largest, newMetrics.largest, oldMetrics.small, newMetrics.small,
+            oldMetrics.thin, newMetrics.thin, oldMetrics.ores, newMetrics.ores,
+            oldMetrics.exposed, newMetrics.exposed, terrainChanges, foregroundChanges,
+            backgroundChanges, oreChanges);
+        !written)
+        return std::unexpected(std::move(written.error()));
+    return report_caves("check", current.take_sampling_stats());
+}
+
 // Compare the same serialized planet on both sampling versions. Do this
 // instead of creating a server: it must not warm a timed generation run.
-std::expected<void, StarException> check_terrain(Root& root, WorldTemplate const& planet) {
+std::expected<void, StarException> check_terrain(Root& root, WorldTemplate const& planet,
+                                                 bool caves) {
     auto store = planet.store();
     if (!store)
         return std::unexpected(std::move(store.error()));
-    auto previous = store->set("terrainSamplingVersion", 0);
+    if (caves) {
+        auto version = store->get("terrainSamplingVersion", Json(0));
+        if (!version)
+            return std::unexpected(std::move(version.error()));
+        if (*version != 2)
+            return std::unexpected(StarException("Expected terrain sampling version 2 for -cavecheck"));
+    }
+    auto previous = store->set("terrainSamplingVersion", caves ? 1 : 0);
     if (!previous)
         return std::unexpected(std::move(previous.error()));
     auto legacy = WorldTemplate::create(root, *previous);
@@ -50,6 +178,8 @@ std::expected<void, StarException> check_terrain(Root& root, WorldTemplate const
         return std::unexpected(!legacy ? std::move(legacy.error()) : std::move(current.error()));
 
     (*current)->enable_sampling_profile();
+    if (caves)
+        return check_caves(**legacy, **current);
     auto size = planet.size();
     int surface = static_cast<int>(planet.surface_level());
     int low = std::max(0, surface - 128);
@@ -157,6 +287,8 @@ std::expected<void, StarException> report(std::string_view phase, Clock::duratio
                 terrain.densityNodes, terrain.airTiles, terrain.rockTiles, terrain.densityRechecks);
             !written)
             return std::unexpected(std::move(written.error()));
+        if (auto written = report_caves(phase, terrain); !written)
+            return written;
         constexpr std::array DETAILS{"lookup",
                                      "read",
                                      "parse",
@@ -273,6 +405,7 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
                              {"route", "surface or random (default surface)"},
                              {"detail", "terrain and dungeon breakdown: 0 (default) or 1"},
                              {"terraincheck", "compare legacy and current surface bands instead: 0 or 1"},
+                             {"cavecheck", "compare cave sampling versions 1 and 2 instead: 0 or 1"},
                              {"regions", "number of requests (default 16, zero for creation only)"},
                              {"regionsize", "request width and height (default 32)"},
                              {"reportevery", "requests per progress report (default 20)"}}) {
@@ -298,6 +431,11 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
     auto terrainCheck = numeric_option(options, "terraincheck", 0u, EmptyParameterList::Reject);
     if (!terrainCheck || *terrainCheck > 1)
         return std::unexpected(StarException("Expected -terraincheck 0 or 1"));
+    auto caveCheck = numeric_option(options, "cavecheck", 0u, EmptyParameterList::Reject);
+    if (!caveCheck || *caveCheck > 1)
+        return std::unexpected(StarException("Expected -cavecheck 0 or 1"));
+    if (*terrainCheck && *caveCheck)
+        return std::unexpected(StarException("-terraincheck and -cavecheck are mutually exclusive"));
     auto regions = numeric_option(options, "regions", 16u, EmptyParameterList::Reject);
     auto size = numeric_option(options, "regionsize", 32u, EmptyParameterList::Reject);
     auto interval = numeric_option(options, "reportevery", 20u, EmptyParameterList::Reject);
@@ -351,8 +489,8 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
     auto world = WorldTemplate::create(*root, parameters, SkyParameters(), *seed);
     if (!world)
         return std::unexpected(std::move(world.error()));
-    if (*terrainCheck)
-        return check_terrain(*root, **world);
+    if (*terrainCheck || *caveCheck)
+        return check_terrain(*root, **world, *caveCheck != 0);
     generation::gProfile.emplace();
     if (*detail) {
         generation::gDetails.emplace();

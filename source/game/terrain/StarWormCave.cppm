@@ -1,14 +1,12 @@
 module;
 import std;
 import star.format;
-import star.list;
+import star.small_vector;
 import star.json;
 import star.json_codec;
 import star.string;
 import star.json_extra;
 
-import star.ordered_map;
-import star.lru_cache;
 import star.vector;
 import star.random;
 import star.math_common;
@@ -18,27 +16,6 @@ import star.terrain_database;
 
 import star.static_random;
 export namespace Star {
-
-class WormCaveSector {
-public:
-    [[nodiscard]] static std::expected<WormCaveSector, StarException>
-    create(int sectorSize, Vec2I sector, Json const& config, std::size_t seed, float commonality);
-
-    float get(int x, int y) const;
-private:
-    WormCaveSector(int sectorSize, Vec2I sector)
-        : sectorSize_(sectorSize),
-          sector_(sector),
-          values_(sectorSize * sectorSize) {}
-    bool inside_(int x, int y);
-    void set_(int x, int y, float value);
-
-    int sectorSize_;
-    Vec2I sector_;
-    List<float> values_;
-
-    float maxValue_;
-};
 
 class WormCaveSelector : public TerrainSelector {
 public:
@@ -57,10 +34,14 @@ public:
           sectorSize_(sectorSize) {}
 
     [[nodiscard]] std::expected<float, StarException> get(int x, int y) const override;
+    [[nodiscard]] std::expected<float, StarException>
+    get_cave(int x, int y, CaveContext& context) const override;
 private:
+    [[nodiscard]] std::expected<std::shared_ptr<CaveSector const>, StarException>
+    create_sector_(Vec2I sector) const;
+
     int sectorSize_;
-    mutable HashLruCache<Vec2I, WormCaveSector> cache_;
-    mutable std::mutex cacheMutex_;
+    CaveCache<Vec2I, CaveSector> cache_;
 };
 
 }  // namespace Star
@@ -69,11 +50,11 @@ namespace Star {
 
 std::string_view const WormCaveSelector::NAME = "wormcave";
 
-std::expected<WormCaveSector, StarException> WormCaveSector::create(int sectorSize, Vec2I sector,
-                                                                    Json const& config,
-                                                                    std::size_t seed,
-                                                                    float commonality) {
-    WormCaveSector result(sectorSize, sector);
+std::expected<std::shared_ptr<TerrainSelector::CaveSector const>, StarException>
+WormCaveSelector::create_sector_(Vec2I sector) const {
+    int const sectorSize = sectorSize_;
+    std::size_t const seed = parameters.seed;
+    float const commonality = parameters.commonality;
     struct Worm {
         Vec2F pos;
         float angle;
@@ -82,7 +63,7 @@ std::expected<WormCaveSector, StarException> WormCaveSector::create(int sectorSi
         float length;
         float goalLength;
     };
-    List<Worm> worms;
+    SmallVector<Worm, 16> worms;
 
     auto readRange = [&](String const& name) -> std::expected<Vec2F, StarException> {
         auto value = config.get(name);
@@ -124,8 +105,6 @@ std::expected<WormCaveSector, StarException> WormCaveSector::create(int sectorSi
     float wormSpeed = *speed;
 
     float twoPi = std::numbers::pi * 2;
-
-    result.maxValue_ = wormSizeRange[1] / 2;
 
     // determine worms for the neighbouring sectors
     auto configuredRadius = config.get<std::int64_t>("sectorRadius");
@@ -173,6 +152,10 @@ std::expected<WormCaveSector, StarException> WormCaveSector::create(int sectorSi
             }
         }
 
+    auto result = std::make_shared<CaveSector>(sectorSize, sector[0], sector[1]);
+    result->maxValue = wormSizeRange[1] / 2;
+    int const endX = sector[0] + sectorSize;
+    int const endY = sector[1] + sectorSize;
     while (true) {
         bool idle = true;
 
@@ -192,20 +175,28 @@ std::expected<WormCaveSector, StarException> WormCaveSector::create(int sectorSi
                                        wormTaperDistance);
             wormRadius *= taperFactor;
 
-            // carve out worm area
-            int size = std::ceil(wormRadius);
-            for (float dx = -size; dx <= size; dx += 1)
+            // Distant worms must still turn and advance. Reject only their
+            // brush, retaining floor(offset + position) even at negative seams.
+            float size = std::ceil(wormRadius);
+            if (double(worm.pos[0] + size) >= sector[0] && double(worm.pos[0] - size) < endX &&
+                double(worm.pos[1] + size) >= sector[1] && double(worm.pos[1] - size) < endY) {
                 for (float dy = -size; dy <= size; dy += 1) {
-                    float m = std::sqrt((dx * dx) + (dy * dy));
-                    if (m <= wormRadius) {
+                    int y = std::floor(dy + worm.pos[1]);
+                    if (y < sector[1] || y >= endY)
+                        continue;
+                    auto row = std::size_t(y - sector[1]) * sectorSize;
+                    for (float dx = -size; dx <= size; dx += 1) {
                         int x = std::floor(dx + worm.pos[0]);
-                        int y = std::floor(dy + worm.pos[1]);
-                        if (result.inside_(x, y)) {
-                            float v = result.get(x, y);
-                            result.set_(x, y, std::max(v, wormRadius - m));
+                        if (x < sector[0] || x >= endX)
+                            continue;
+                        float m = std::sqrt((dx * dx) + (dy * dy));
+                        if (m <= wormRadius) {
+                            auto& value = result->values[row + (x - sector[0])];
+                            value = std::max(value > 0 ? value : -result->maxValue, wormRadius - m);
                         }
                     }
                 }
+            }
 
             // move the worm, slowing down a bit as we reach the ends to reduce
             // stutter
@@ -246,33 +237,13 @@ std::expected<WormCaveSector, StarException> WormCaveSector::create(int sectorSi
     return result;
 }
 
-float WormCaveSector::get(int x, int y) const {
-    auto val = values_[(x - sector_[0]) + sectorSize_ * (y - sector_[1])];
-    if (val > 0)
-        return val;
-    else
-        return -maxValue_;
-}
-
-bool WormCaveSector::inside_(int x, int y) {
-    int localX = x - sector_[0];
-    if (localX < 0 || localX >= sectorSize_)
-        return false;
-    int localY = y - sector_[1];
-    if (localY < 0 || localY >= sectorSize_)
-        return false;
-    return true;
-}
-
-void WormCaveSector::set_(int x, int y, float value) {
-    values_[(x - sector_[0]) + sectorSize_ * (y - sector_[1])] = value;
-}
-
 std::expected<std::shared_ptr<WormCaveSelector>, StarException>
 WormCaveSelector::create(Json const& config, TerrainSelectorParameters const& parameters) {
     auto sectorSize = config.get<std::uint64_t>("sectorSize", 64);
     if (!sectorSize)
         return std::unexpected(std::move(sectorSize.error()));
+    if (!*sectorSize || !std::in_range<int>(*sectorSize))
+        return std::unexpected(TerrainException("Invalid worm cave sector size"));
     auto result =
         std::make_shared<WormCaveSelector>(ConstructionKey{}, config, parameters, *sectorSize);
     auto cacheSize = config.get<std::uint64_t>("lruCacheSize", 16);
@@ -283,24 +254,16 @@ WormCaveSelector::create(Json const& config, TerrainSelectorParameters const& pa
 }
 
 std::expected<float, StarException> WormCaveSelector::get(int x, int y) const {
-    Vec2I sector = Vec2I(x - positive_mod(x, sectorSize_), y - positive_mod(y, sectorSize_));
-    {
-        std::lock_guard lock(cacheMutex_);
-        if (auto cached = cache_.find_ref(sector))
-            return cached->get().get(x, y);
-    }
+    return cache_.sample(*this, x, y, sectorSize_, std::nullopt,
+                         [&](Vec2I sector) { return create_sector_(sector); });
+}
 
-    auto computed = WormCaveSector::create(sectorSize_, sector, config, parameters.seed,
-                                           parameters.commonality);
-    if (!computed)
-        return std::unexpected(std::move(computed.error()));
-    auto value = computed->get(x, y);
-    {
-        // Generated sectors are pure for an immutable selector; publish after computing.
-        std::lock_guard lock(cacheMutex_);
-        (void)cache_.get(sector, [&computed](Vec2I const&) { return std::move(*computed); });
-    }
-    return value;
+std::expected<float, StarException>
+WormCaveSelector::get_cave(int x, int y, CaveContext& context) const {
+    if (context.stats)
+        ++context.stats->get().worm;
+    return cache_.sample(*this, x, y, sectorSize_, context,
+                         [&](Vec2I sector) { return create_sector_(sector); });
 }
 
 }  // namespace Star

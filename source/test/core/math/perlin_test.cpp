@@ -39,7 +39,67 @@ void expect_same_samples(PerlinD const& lhs, PerlinD const& rhs) {
         }
     }
 }
+
+void expect_batch(PerlinF const& noise, std::array<float, 4> const& xs,
+                  std::array<float, 4> const& ys) {
+    auto batch = noise.get4(xs, ys);
+    ASSERT_TRUE(batch);
+    for (unsigned lane = 0; lane < xs.size(); ++lane) {
+        auto sample = noise.get(xs[lane], ys[lane]);
+        ASSERT_TRUE(sample);
+        EXPECT_EQ(std::bit_cast<std::uint32_t>((*batch)[lane]),
+                  std::bit_cast<std::uint32_t>(*sample))
+            << "lane " << lane << " at " << xs[lane] << ", " << ys[lane];
+    }
+}
 }  // namespace
+
+TEST(PerlinTest, FourLaneSamplesMatchIndividualBits) {
+    for (auto type : {PerlinType::Perlin, PerlinType::Billow, PerlinType::RidgedMulti}) {
+        auto noise = PerlinF::create(type, 5, -0.031, -3.7, 0.15, -1.9, 2.17, 913);
+        ASSERT_TRUE(noise);
+        for (int x = -32; x < 32; ++x)
+            expect_batch(*noise, {x + 0.13f, 1024.73f - x, -x * 23.17f, x + 0.37f},
+                         {x * 3.7f, x - 10.35f, 511.875f, -0.275f});
+        auto zero = PerlinF::create(type, 0, 2, 3, -1, 0, 0, 19);
+        ASSERT_TRUE(zero);
+        expect_batch(*zero, {0, 1, 2, std::numeric_limits<float>::max()}, {3, 4, 5, 6});
+    }
+}
+
+TEST(PerlinTest, FourLaneLatticeBoundariesAndWrapping) {
+    auto noise = PerlinF::create(PerlinType::Perlin, 1, 1, 1, 0, 2, 2, 637);
+    ASSERT_TRUE(noise);
+    expect_batch(*noise, {-512.125f, -512, -0x1p-25f, -0.0f}, {511.5f, -0.1f, 512.25f, 0});
+    expect_batch(*noise, {-0x1p31f, 0x1.fffffep30f, 511.99997f, 512}, {-1.5f, 2.5f, -5, 3.25f});
+    expect_batch(*noise, {0x1p31f, -0x1.000002p31f, std::numeric_limits<float>::max(), -25.3f},
+                 {0.75f, -0.3f, 17.5f, -0x1p46f});
+}
+
+TEST(PerlinTest, FourLaneErrorsRejectTheWholeBatch) {
+    EXPECT_FALSE(PerlinF{}.get4({}, {}));
+    // The first octave fits the SIMD lattice; only the last lane overflows on the next.
+    auto late = PerlinF::create(PerlinType::Perlin, 2, 1, 1, 0, 2, 0x1p127, 37);
+    ASSERT_TRUE(late);
+    EXPECT_FALSE(late->get4({}, {0, 0, 0, -2}));
+    for (auto type : {PerlinType::Perlin, PerlinType::Billow, PerlinType::RidgedMulti}) {
+        auto noise = PerlinF::create(type, 2, 2, 1, 0, 2, 4, 33);
+        ASSERT_TRUE(noise);
+        for (unsigned lane = 0; lane < 4; ++lane) {
+            std::array<float, 4> points{1, 2, 3, 4};
+            for (auto bits : {0x7f800000u, 0xff800000u, 0x7fc00001u, 0x7f7fffffu}) {
+                volatile std::uint32_t input = bits;
+                points[lane] = std::bit_cast<float>(static_cast<std::uint32_t>(input));
+                auto invalidX = noise->get4(points, {});
+                auto invalidY = noise->get4({}, points);
+                ASSERT_FALSE(invalidX);
+                ASSERT_FALSE(invalidY);
+                EXPECT_TRUE(invalidX.error().is<PerlinException>());
+                EXPECT_TRUE(invalidY.error().is<PerlinException>());
+            }
+        }
+    }
+}
 
 TEST(PerlinTest, EmptyCopiesAndMovedFromObjectsHaveCanonicalState) {
     static_assert(std::is_nothrow_move_constructible_v<PerlinD>);

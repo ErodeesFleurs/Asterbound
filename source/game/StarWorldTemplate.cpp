@@ -185,9 +185,9 @@ WorldTemplate::create(Root& root, Json const& store) {
     auto version = store.get("terrainSamplingVersion", Json(0));
     if (!version)
         return std::unexpected(std::move(version.error()));
-    if (!version->is_type(Json::Type::Int) || (*version != 0 && *version != 1))
+    if (!version->is_type(Json::Type::Int) || (*version != 0 && *version != 1 && *version != 2))
         return std::unexpected(StarException("Unknown terrain sampling version"));
-    result->terrainSamplingVersion_ = *version == 1 ? 1 : 0;
+    result->terrainSamplingVersion_ = *version == 2 ? 2 : *version == 1 ? 1 : 0;
     auto celestial = store.get("celestialParameters", {});
     if (!celestial)
         return std::unexpected(std::move(celestial.error()));
@@ -1315,6 +1315,7 @@ WorldTemplate::BlockReader::~BlockReader() {
     total.airTiles += stats->airTiles;
     total.rockTiles += stats->rockTiles;
     total.densityRechecks += stats->densityRechecks;
+    total.cave.merge(stats->cave);
 }
 
 std::expected<WorldTemplate::BlockBatch, StarException>
@@ -1708,21 +1709,53 @@ WorldTemplate::sample_block_info_(WorldLayout const& layout, std::uint32_t x, st
 
     if (terrainSelect > 0.0f) {
         blockInfo.terrain = true;
-        for (auto const& weighting : flatWeighting) {
-            auto const& region = weighting.region.get();
-            if (region.foregroundCaveSelectorIndex != NULL_TERRAIN_SELECTOR_INDEX) {
-                auto value = sample_terrain_selector(layout, region.foregroundCaveSelectorIndex,
-                                                     weighting.xValue, y);
-                if (!value)
-                    return std::unexpected(std::move(value.error()));
-                foregroundCaveSelect += *value * weighting.weight;
-            }
-            if (region.backgroundCaveSelectorIndex != NULL_TERRAIN_SELECTOR_INDEX) {
-                auto value = sample_terrain_selector(layout, region.backgroundCaveSelectorIndex,
-                                                     weighting.xValue, y);
-                if (!value)
-                    return std::unexpected(std::move(value.error()));
-                backgroundCaveSelect += *value * weighting.weight;
+        if (hasCaves) {
+            std::optional<TerrainSelector::CaveContext> local;
+            auto& cave = scratch ? scratch->get().cave : local.emplace();
+            cave.batch = scratch.has_value();
+            if (cave.batch)
+                cave.begin_column(x);
+            if (stats)
+                cave.stats = stats->cave;
+            // Blending and attenuation consume the magnitude, not just the sign.
+            cave.signOnly = terrainSamplingVersion_ >= 2 && single && adaptive &&
+                            terrainSelect >= attenuation;
+            for (auto const& weighting : flatWeighting) {
+                auto const& region = weighting.region.get();
+                auto sample = [&](TerrainSelectorIndex index) -> std::expected<float, StarException> {
+                    auto selector = layout.get_terrain_selector(index);
+                    if (!selector)
+                        return std::unexpected(std::move(selector.error()));
+                    return selector->get()->get_cave(weighting.xValue, y, cave);
+                };
+                auto fg = region.foregroundCaveSelectorIndex;
+                auto bg = region.backgroundCaveSelectorIndex;
+                if (fg != NULL_TERRAIN_SELECTOR_INDEX) {
+                    if (stats)
+                        ++stats->cave.foreground;
+                    auto value = sample(fg);
+                    if (!value)
+                        return std::unexpected(std::move(value.error()));
+                    foregroundCaveSelect += *value * weighting.weight;
+                    // Equal names need not be equal fields: ordinary generated
+                    // layers have independent seeds. Only reuse the same index.
+                    if (fg == bg) {
+                        if (stats) {
+                            ++stats->cave.background;
+                            ++stats->cave.shared;
+                        }
+                        backgroundCaveSelect += *value * weighting.weight;
+                        continue;
+                    }
+                }
+                if (bg != NULL_TERRAIN_SELECTOR_INDEX) {
+                    if (stats)
+                        ++stats->cave.background;
+                    auto value = sample(bg);
+                    if (!value)
+                        return std::unexpected(std::move(value.error()));
+                    backgroundCaveSelect += *value * weighting.weight;
+                }
             }
         }
 

@@ -41,6 +41,8 @@ public:
     [[nodiscard]] std::expected<float, StarException> get(int x, int y) const override;
     [[nodiscard]] std::expected<float, StarException>
     get_in_column(int x, int y, Column& column) const override;
+    [[nodiscard]] std::expected<float, StarException>
+    get_cave(int x, int y, CaveContext& context) const override;
 
     [[nodiscard]] std::expected<IslandColumn, StarException> generate_column(int x) const;
 
@@ -133,6 +135,16 @@ std::expected<IslandColumn, StarException> IslandSurfaceSelector::generate_colum
 std::expected<float, StarException> IslandSurfaceSelector::get(int x, int y) const {
     Column column;
     return get_in_column(x, y, column);
+}
+
+std::expected<float, StarException>
+IslandSurfaceSelector::get_cave(int x, int y, CaveContext& context) const {
+    for (auto& entry : context.islands)
+        if (entry.owner && &entry.owner->get() == this && entry.x == x)
+            return get_in_column(x, y, entry.column);
+    auto& entry = context.islands[context.nextIsland++ % context.islands.size()];
+    entry = {std::cref(*this), x, {}};
+    return get_in_column(x, y, entry.column);
 }
 
 std::expected<float, StarException>

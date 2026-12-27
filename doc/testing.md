@@ -247,6 +247,7 @@ fresh process with a private boot configuration and identical assets:
 generation_benchmark -bootconfig "$BOOT" -planet garden -seed 1234 -regions 16
 generation_benchmark -bootconfig "$BOOT" -planet ocean -seed 1234 -route random -regions 8
 generation_benchmark -bootconfig "$BOOT" -planet forest -seed 1234 -terraincheck 1
+generation_benchmark -bootconfig "$BOOT" -planet forest -seed 1234 -cavecheck 1
 ```
 
 The small terrestrial fixture uses an ephemeral world. `-coordinate` replaces
@@ -304,6 +305,13 @@ and exact rechecks near a blended surface or cave attenuation band. Counts are
 not unique tiles: several regions can contribute to one block, and an evicted
 sample can be recomputed. Exact-only selector graphs are outside these counters.
 
+`cave_samples` reports foreground and background selector contributions, shared
+work, worm and karst evaluations, sector hits and builds. `noise` counts actual
+2D Perlin sample points for interpolation, displacement and karst; `batches`
+counts four-point groups, not additional points. Compare `nodes`, `coarse`,
+`refined` and `exact` to see how much cave sampling used the sparse grid versus
+finer or full-resolution evaluation. These are work counts, not cave areas.
+
 `-terraincheck 1` runs a separate quality comparison instead of starting the
 server. It reloads the same layout with the legacy and current terrain versions
 and scans eight evenly spaced bands, including the horizontal seam, up to 32
@@ -313,6 +321,29 @@ highest terrain tile within each column, foreground cave flags and ore-bearing
 layers. `cave_changes` and `ore_changes` compare both layers at each coordinate;
 `sparse_contributions` and `nodes` distinguish adaptive work from a fully exact
 layout. These are sampled bands before structures, not a whole-planet census.
+
+`-cavecheck 1` instead compares sampling versions 1 (`old`, G1) and 2 (`new`,
+G1X) from the same serialized planet. It cannot be combined with `-terraincheck 1`.
+Both options accept only 0 (default) or 1. `cave_check` covers four evenly spaced
+vertical bands up to 96 tiles wide, extending continuously from 768 tiles below
+nominal surface to 128 above it, clipped to the world. The first band straddles
+the horizontal wrap seam, so the last and first world columns are neighbors.
+The outer edges of each band are cuts; different bands are never connected.
+
+- `caves` counts foreground cave flags, including enclosed ocean space where
+  flagged. `components` counts four-connected groups and `largest` gives the
+  largest group's area in tiles. Both include groups cut by the sample boundary.
+  `small` counts only groups of at most four tiles that touch no edge. `thin`
+  counts interior cave tiles with exactly two opposite cave neighbors among
+  the four cardinal neighbors, not the number of passages.
+- `ores` counts foreground ore-bearing tiles. `exposed` counts each such tile
+  once if any cardinal neighbor **in the band** is a foreground cave. Exposure
+  outside the sample is unknown. `ore_changes` compares foreground ore IDs.
+- `terrain_changes`, `foreground_changes` and `background_changes` count tiles
+  with changed terrain occupancy, foreground cave flags and background cave
+  flags respectively. `cave_samples,check` reports version 2 work without needing
+  `-detail 1`. These are template samples before structures or liquid placement,
+  not measurements of walkability, loot or whole-world connectivity.
 
 `lua_detail` rows use the same columns as `detail`. Their self times plus
 `lua_other` (lifecycle and dispatch overhead) partition `detail,...,lua` **self**
