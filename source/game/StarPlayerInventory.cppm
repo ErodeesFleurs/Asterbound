@@ -120,6 +120,7 @@ public:
     std::uint64_t has_count_of_item(ItemDescriptor const& descriptor,
                                     bool exactMatch = false) const;
 
+    [[nodiscard]] bool consume_recipe_inputs(ItemRecipe const& recipe, std::uint64_t batches);
     // Consume items based on ItemDescriptor. Can take from any manageable item slot.
     [[nodiscard]] std::expected<bool, StarException> consume_recipe(ItemRecipe const& recipe,
                                                                     std::uint64_t batches);

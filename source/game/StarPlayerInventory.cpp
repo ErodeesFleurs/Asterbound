@@ -740,7 +740,14 @@ bool PlayerInventory::consume_items(ItemDescriptor const& descriptor, bool exact
 std::expected<bool, StarException> PlayerInventory::consume_recipe(ItemRecipe const& recipe,
                                                                    std::uint64_t batches) {
     constexpr auto MAXIMUM = std::numeric_limits<std::uint64_t>::max();
-    if (!batches || recipe.output.is_empty() || batches > MAXIMUM / recipe.output.count())
+    if (recipe.output.is_empty() || batches > MAXIMUM / recipe.output.count())
+        return false;
+    return consume_recipe_inputs(recipe, batches);
+}
+
+bool PlayerInventory::consume_recipe_inputs(ItemRecipe const& recipe, std::uint64_t batches) {
+    constexpr auto MAXIMUM = std::numeric_limits<std::uint64_t>::max();
+    if (!batches)
         return false;
 
     struct CurrencyDebit {

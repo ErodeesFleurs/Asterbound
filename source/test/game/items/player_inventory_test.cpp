@@ -849,6 +849,17 @@ const GameTestRegistration
         EXPECT_EQ(limit(), 3u);
         recipe.matchInputParameters = true;
         recipe.inputs[1] = plainId;
+        auto upgrade = recipe;
+        upgrade.output = {};
+        EXPECT_FALSE(ItemDatabase::can_make_recipe(upgrade, *stock, inventory.available_currencies()));
+        EXPECT_EQ(inventory.consume_recipe(upgrade, 1), false);
+        EXPECT_EQ(ItemDatabase::max_affordable_batches(*stock, inventory.available_currencies(),
+                                                       upgrade),
+                  2u);
+        EXPECT_FALSE(inventory.consume_recipe_inputs(upgrade, 0));
+        EXPECT_FALSE(inventory.consume_recipe_inputs(upgrade, 3));
+        EXPECT_EQ(inventory.currency("money"), 6u);
+        EXPECT_EQ(inventory.has_count_of_item(plainId, true), 4u);
         auto invalidOutput = recipe;
         invalidOutput.output = recipe.output.with_count(0);
         fixture.check((*db)->craft_recipe(player, invalidOutput, 1) == false,
@@ -877,6 +888,13 @@ const GameTestRegistration
         ASSERT_EQ((*db)->craft_recipe(player, recipe, 1), true);
         EXPECT_EQ(inventory.has_count_of_item(markedId, true), 5u);
         EXPECT_EQ(inventory.currency("money"), 0u);
+        EXPECT_EQ(inventory.has_count_of_item(productId, true), 9u);
+
+        upgrade.inputs = {markedId.with_count(3), markedId.with_count(2)};
+        upgrade.currencyInputs.clear();
+        ASSERT_TRUE(inventory.consume_recipe_inputs(upgrade, 1));
+        EXPECT_EQ(inventory.has_count_of_item(markedId, true), 0u);
+        EXPECT_FALSE(inventory.consume_recipe_inputs(upgrade, 1));
         EXPECT_EQ(inventory.has_count_of_item(productId, true), 9u);
 
         constexpr auto MAXIMUM = std::numeric_limits<std::uint64_t>::max();

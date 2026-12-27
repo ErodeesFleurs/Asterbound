@@ -565,13 +565,8 @@ std::expected<void, StarException> CraftingPane::upgrade_table_() {
     if (sourceEntityId_ == NULL_ENTITY_ID || !upgradeRecipe_)
         return {};
 
-    if (!player_->is_admin()) {
-        auto consumed = player_->inventory()->consume_recipe(*upgradeRecipe_, 1);
-        if (!consumed)
-            return std::unexpected(std::move(consumed.error()));
-        if (!*consumed)
-            return refresh_recipes_();
-    }
+    if (!player_->is_admin() && !player_->inventory()->consume_recipe_inputs(*upgradeRecipe_, 1))
+        return refresh_recipes_();
 
     auto requestUpgrade = worldClient_->send_entity_message(sourceEntityId_, "requestUpgrade");
     if (!requestUpgrade)
@@ -718,7 +713,8 @@ CraftingPane::update_craft_buttons_(RecipeInventory const& inventory, bool selec
         bool canUpgrade =
             upgradeRecipe_ &&
             (inventory.admin ||
-             ItemDatabase::can_make_recipe(*upgradeRecipe_, inventory.stock, inventory.balances));
+             ItemDatabase::max_affordable_batches(inventory.stock, inventory.balances,
+                                                  *upgradeRecipe_) != 0);
         (*upgradeButton)->set_enabled(canUpgrade);
     }
     return {};

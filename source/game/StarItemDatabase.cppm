@@ -222,6 +222,10 @@ public:
                               StringMap<std::uint64_t> const& availableCurrencies,
                               StringSet const& allowedTypes) const;
 
+    // Station upgrades pay only the inputs; they do not produce an item.
+    static std::uint64_t max_affordable_batches(RecipeStock const& stock,
+                                                StringMap<std::uint64_t> const& currencies,
+                                                ItemRecipe const& recipe);
     static std::uint64_t max_craftable_in_bag(RecipeStock const& bag,
                                               StringMap<std::uint64_t> const& availableCurrencies,
                                               ItemRecipe const& recipe);

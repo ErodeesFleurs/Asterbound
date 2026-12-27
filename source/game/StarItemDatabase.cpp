@@ -500,7 +500,14 @@ std::uint64_t ItemDatabase::max_craftable_in_bag(RecipeStock const& stock,
                                                  ItemRecipe const& recipe) {
     if (recipe.output.is_empty())
         return 0;
-    auto limit = std::numeric_limits<std::uint64_t>::max() / recipe.output.count();
+    return std::min(max_affordable_batches(stock, currencies, recipe),
+                    std::numeric_limits<std::uint64_t>::max() / recipe.output.count());
+}
+
+std::uint64_t ItemDatabase::max_affordable_batches(RecipeStock const& stock,
+                                                   StringMap<std::uint64_t> const& currencies,
+                                                   ItemRecipe const& recipe) {
+    auto limit = std::numeric_limits<std::uint64_t>::max();
     for (auto const& [name, amount] : recipe.currencyInputs) {
         if (amount) {
             limit = std::min(limit, currencies.value(name, 0) / amount);
