@@ -126,6 +126,9 @@ struct Details {
     Detail currentDetail = Detail::Count;
     Clock::duration accounted{};
     std::uint64_t candidates{}, attempts{}, placed{};
+    std::uint64_t liquidSeeds{}, liquidProbes{}, liquidRepeated{}, liquidCandidates{};
+    std::uint64_t liquidLeaked{}, liquidPools{}, liquidFilled{};
+    std::uint64_t liquidSourceHits{}, liquidSourceMisses{};
     std::uint64_t inBounds{}, filtered{}, validated{}, decorations{};
     struct Trial {
         Clock::duration elapsed{};

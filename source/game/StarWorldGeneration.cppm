@@ -363,9 +363,22 @@ private:
                                                                     WorldStorage& worldStorage,
                                                                     Sector const& sector);
 
-    Map<Vec2I, float> determine_liquid_level_(Set<Vec2I> openSet, Set<Vec2I> const& exposed);
-    void level_cluster_(Set<Vec2I> const& cluster, Set<Vec2I> const& exposed,
-                        Map<Vec2I, float>& results);
+    // Neighbor planning and the flood share only template data. Never cache
+    // live openings or a neighbor's generation level across world operations.
+    struct CaveSource {
+        RectI bounds;
+        std::weak_ptr<WorldTemplate const> world;
+        std::uint64_t revision;
+        std::int64_t x{}, y{}, step{};
+        LiquidId liquid{};
+        bool fillMicrodungeons{}, enclose{};
+    };
+    mutable std::array<std::optional<CaveSource>, 16> caveSources_;
+    [[nodiscard]] std::expected<std::reference_wrapper<CaveSource const>, StarException>
+    cave_source_(std::shared_ptr<WorldTemplate const> const& world, Sector sector,
+                 RectI const& bounds) const;
+    struct CaveFlood;
+    std::unique_ptr<CaveFlood> caveFlood_;
 
     // Special plant placement routine that does slight terrain adjustments to
     // fit plants.

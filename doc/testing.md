@@ -272,7 +272,14 @@ Compare these counts alongside first-entry and exploration timings. Expect
 different layouts on newly explored terrain; check whole structures, supports,
 loot and liquid seams in both activation orders rather than matching old maps.
 
-Add `-detail 1` for a separate diagnostic run. `detail` rows give phase, parent
+Add `-detail 1` for a separate diagnostic run. `cave_liquid` counts seed points,
+neighbor probes (including repeats), candidate cells, cells lost to leaks,
+surviving pools and filled cells. Cells are counted in search coordinates, not
+deduplicated across wrapped aliases. A surviving pool can drain down to its
+lowest opening. Source hits and misses include both dependency planning and
+the fill itself; change the layout to invalidate cached source settings.
+
+`detail` rows give phase, parent
 stage, operation, calls, inclusive ms and self ms. Omitted operations have zero
 calls. Sum self times and `detail_other` to recover the parent stage's **self**
 time. `lookup` can include a cold definition header (`read`, `parse`).

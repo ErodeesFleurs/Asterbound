@@ -323,6 +323,75 @@ const GameTestRegistration CAVE_LIQUID_ERRORS(
         });
     });
 
+const GameTestRegistration
+    CAVE_LIQUID_LARGE_POOL("CaveLiquidGeneration", "OneSideOpeningDrainsTheWholeBasinUntilResealed",
+                           [](GameTest& fixture) {
+                               with_cave_liquid(fixture, {96, 96}, [](CaveLiquidFixture& cave) {
+                                   ASSERT_TRUE(cave.set_layout(100.0f));
+                                   for (int x = 3; x <= 93; ++x)
+                                       for (int y = 3; y <= 63; ++y)
+                                           cave.tile({x, y}).foreground = EMPTY_MATERIAL_ID;
+
+                                   // x=1 is the outer search boundary. A single opening at the
+                                   // bottom reaches every candidate, including diagonal sectors.
+                                   cave.clear_foreground({{2, 3}});
+                                   ASSERT_TRUE(cave.generate({1, 1}));
+                                   for (int x = 3; x <= 93; ++x)
+                                       for (int y = 3; y <= 63; ++y)
+                                           cave.expect_tile({x, y}, 0, EMPTY_MATERIAL_ID);
+
+                                   cave.tile({2, 3}).foreground = cave.wall;
+                                   ASSERT_TRUE(cave.generate({1, 1}));
+                                   for (int x = 3; x <= 93; ++x)
+                                       for (int y = 3; y <= 63; ++y)
+                                           cave.expect_tile({x, y}, 64.0f - y, cave.biomeBlock);
+                               });
+                           });
+
+const GameTestRegistration
+    CAVE_LIQUID_FOREIGN("CaveLiquidGeneration",
+                        "LayoutChangesRefreshBordersWithoutOverwritingForeignLiquid",
+                        [](GameTest& fixture) {
+                            with_cave_liquid(fixture, {96, 96}, [](CaveLiquidFixture& cave) {
+                                auto liquids = cave.world.root().content().get<LiquidsDatabase>();
+                                ASSERT_TRUE(liquids);
+                                auto lava = (*liquids)->liquid_id("lava");
+                                ASSERT_TRUE(lava);
+                                cave.clear_foreground({{30, 49},
+                                                       {31, 49},
+                                                       {32, 49},
+                                                       {33, 49},
+                                                       {34, 49},
+                                                       {31, 48},
+                                                       {31, 47},
+                                                       {34, 48},
+                                                       {34, 47}});
+                                auto& foreign = cave.tile({32, 49});
+                                foreign.liquid = LiquidStore::endless(*lava, 7.0f);
+                                cave.tile({31, 47}).background = cave.wall;
+                                cave.tile({31, 48}).background = cave.wall;
+                                ASSERT_TRUE(cave.set_layout(100.0f, false));
+                                ASSERT_TRUE(cave.generate({1, 1}));
+                                // The solid seeds in column 32 also propose cells to their left.
+                                // Only the branch with a background accepts water in this layout.
+                                cave.expect_tile({31, 47}, 2, cave.wall);
+                                cave.expect_tile({31, 48}, 1, cave.wall);
+                                cave.expect_tile({34, 47}, 0, EMPTY_MATERIAL_ID);
+
+                                ASSERT_TRUE(cave.set_layout(100.0f, true));
+                                ASSERT_TRUE(cave.generate({1, 1}));
+                                for (int x : {30, 31, 33, 34})
+                                    cave.expect_tile({x, 49}, 0, EMPTY_MATERIAL_ID);
+                                for (int y : {47, 48}) {
+                                    cave.expect_tile({31, y}, 49.0f - y, cave.wall);
+                                    cave.expect_tile({34, y}, 49.0f - y, cave.biomeBlock);
+                                }
+                                EXPECT_EQ(foreign.liquid.liquid, *lava);
+                                EXPECT_TRUE(foreign.liquid.source);
+                                EXPECT_EQ(foreign.liquid.pressure, 7.0f);
+                            });
+                        });
+
 const GameTestRegistration CAVE_LIQUID_OWNER_WINDOW(
     "WorldStorageGeneration", "DryBordersSettleOnlyReachableBuildingOwners", [](GameTest& fixture) {
         with_cave_liquid(fixture, {224, 224}, [](CaveLiquidFixture& cave) {

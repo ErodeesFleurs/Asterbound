@@ -41,12 +41,12 @@ double ms(Clock::duration elapsed) {
 std::expected<void, StarException> report_caves(std::string_view phase,
                                                 WorldTemplate::SamplingStats const& stats) {
     auto const& cave = stats.cave;
-    return Star::print(
-        "cave_samples,{},foreground,{},background,{},shared,{},worm,{},karst,{},"
-        "sector_hits,{},sector_builds,{},noise,{},batches,{},nodes,{},coarse,{},refined,{},exact,{}\n",
-        phase, cave.foreground, cave.background, cave.shared, cave.worm, cave.karst,
-        cave.sectorHits, cave.sectorBuilds, cave.noise, cave.batches, cave.nodes,
-        cave.coarse, cave.refined, cave.exact);
+    return Star::print("cave_samples,{},foreground,{},background,{},shared,{},worm,{},karst,{},"
+                       "sector_hits,{},sector_builds,{},noise,{},batches,{},nodes,{},coarse,{},"
+                       "refined,{},exact,{}\n",
+                       phase, cave.foreground, cave.background, cave.shared, cave.worm, cave.karst,
+                       cave.sectorHits, cave.sectorBuilds, cave.noise, cave.batches, cave.nodes,
+                       cave.coarse, cave.refined, cave.exact);
 }
 
 struct CaveCell {
@@ -65,8 +65,8 @@ struct CaveMetrics {
         for (std::size_t i = 0; i < cells.size(); ++i) {
             if (cells[i].ore) {
                 ++ores;
-                exposed += cells[i - 1].cave || cells[i + 1].cave ||
-                           cells[i - stride].cave || cells[i + stride].cave;
+                exposed += cells[i - 1].cave || cells[i + 1].cave || cells[i - stride].cave ||
+                           cells[i + stride].cave;
             }
             if (!cells[i].cave || cells[i].seen)
                 continue;
@@ -102,7 +102,8 @@ struct CaveMetrics {
     }
 };
 
-std::expected<void, StarException> check_caves(WorldTemplate const& previous, WorldTemplate& current) {
+std::expected<void, StarException> check_caves(WorldTemplate const& previous,
+                                               WorldTemplate& current) {
     constexpr int BANDS = 4;
     auto size = current.size();
     int width = std::min(96u, size[0] / BANDS);
@@ -141,18 +142,18 @@ std::expected<void, StarException> check_caves(WorldTemplate const& previous, Wo
         oldMetrics.measure(oldCells, stride, queue);
         newMetrics.measure(newCells, stride, queue);
     }
-    if (auto written = Star::print(
-            "cave_check,tiles,{},bands,{},width,{},bottom,{},top_exclusive,{},surface_y,{},"
-            "old_caves,{},new_caves,{},old_components,{},new_components,{},"
-            "old_largest,{},new_largest,{},old_small,{},new_small,{},old_thin,{},new_thin,{},"
-            "old_ores,{},new_ores,{},old_exposed,{},new_exposed,{},terrain_changes,{},"
-            "foreground_changes,{},background_changes,{},ore_changes,{}\n",
-            BANDS * width * (high - low), BANDS, width, low, high, surface,
-            oldMetrics.caves, newMetrics.caves, oldMetrics.components, newMetrics.components,
-            oldMetrics.largest, newMetrics.largest, oldMetrics.small, newMetrics.small,
-            oldMetrics.thin, newMetrics.thin, oldMetrics.ores, newMetrics.ores,
-            oldMetrics.exposed, newMetrics.exposed, terrainChanges, foregroundChanges,
-            backgroundChanges, oreChanges);
+    if (auto written = Star::
+            print("cave_check,tiles,{},bands,{},width,{},bottom,{},top_exclusive,{},surface_y,{},"
+                  "old_caves,{},new_caves,{},old_components,{},new_components,{},"
+                  "old_largest,{},new_largest,{},old_small,{},new_small,{},old_thin,{},new_thin,{},"
+                  "old_ores,{},new_ores,{},old_exposed,{},new_exposed,{},terrain_changes,{},"
+                  "foreground_changes,{},background_changes,{},ore_changes,{}\n",
+                  BANDS * width * (high - low), BANDS, width, low, high, surface, oldMetrics.caves,
+                  newMetrics.caves, oldMetrics.components, newMetrics.components,
+                  oldMetrics.largest, newMetrics.largest, oldMetrics.small, newMetrics.small,
+                  oldMetrics.thin, newMetrics.thin, oldMetrics.ores, newMetrics.ores,
+                  oldMetrics.exposed, newMetrics.exposed, terrainChanges, foregroundChanges,
+                  backgroundChanges, oreChanges);
         !written)
         return written;
     return report_caves("check", current.take_sampling_stats());
@@ -170,7 +171,8 @@ std::expected<void, StarException> check_terrain(Root& root, WorldTemplate const
         if (!version)
             return std::unexpected(std::move(version.error()));
         if (*version != 2)
-            return std::unexpected(StarException("Expected terrain sampling version 2 for -cavecheck"));
+            return std::unexpected(
+                StarException("Expected terrain sampling version 2 for -cavecheck"));
     }
     auto previous = store->set("terrainSamplingVersion", caves ? 1 : 0);
     if (!previous)
@@ -219,8 +221,8 @@ std::expected<void, StarException> check_terrain(Root& root, WorldTemplate const
                 materialChanges += a->foreground != b->foreground || a->background != b->background;
                 caveChanges += a->foregroundCave != b->foregroundCave ||
                                a->backgroundCave != b->backgroundCave;
-                oreChanges += a->foregroundMod != b->foregroundMod ||
-                              a->backgroundMod != b->backgroundMod;
+                oreChanges +=
+                    a->foregroundMod != b->foregroundMod || a->backgroundMod != b->backgroundMod;
                 oldCaves += a->foregroundCave;
                 newCaves += b->foregroundCave;
                 oldOres += ores(*a);
@@ -230,13 +232,13 @@ std::expected<void, StarException> check_terrain(Root& root, WorldTemplate const
         }
     }
     auto stats = (*current)->take_sampling_stats();
-    return Star::print(
-        "terrain_check,tiles,{},terrain_changes,{},biome_changes,{},material_changes,{},"
-        "max_top_delta,{},old_caves,{},new_caves,{},old_ores,{},new_ores,{},"
-        "cave_changes,{},ore_changes,{},sparse_contributions,{},nodes,{}\n",
-        tiles, changed, biomeChanges, materialChanges, maxHeightDelta, oldCaves, newCaves,
-        oldOres, newOres, caveChanges, oreChanges, stats.density8 + stats.density4 + stats.density2,
-        stats.densityNodes);
+    return Star::
+        print("terrain_check,tiles,{},terrain_changes,{},biome_changes,{},material_changes,{},"
+              "max_top_delta,{},old_caves,{},new_caves,{},old_ores,{},new_ores,{},"
+              "cave_changes,{},ore_changes,{},sparse_contributions,{},nodes,{}\n",
+              tiles, changed, biomeChanges, materialChanges, maxHeightDelta, oldCaves, newCaves,
+              oldOres, newOres, caveChanges, oreChanges,
+              stats.density8 + stats.density4 + stats.density2, stats.densityNodes);
 }
 
 std::expected<void, StarException> report(std::string_view phase, Clock::duration elapsed,
@@ -250,11 +252,11 @@ std::expected<void, StarException> report(std::string_view phase, Clock::duratio
                                    profile.attempts, profile.placed);
         !written)
         return written;
-    if (auto written = Star::print(
-            "footprint,{},base_tiles,{},border_tiles,{},liquid_sources,{},liquid_skipped,{},"
-            "base_runs,{}\n",
-            phase, profile.baseTiles, profile.borderTiles, profile.liquidSources,
-            profile.liquidSkipped, profile.baseRuns);
+    if (auto written = Star::
+            print("footprint,{},base_tiles,{},border_tiles,{},liquid_sources,{},liquid_skipped,{},"
+                  "base_runs,{}\n",
+                  phase, profile.baseTiles, profile.borderTiles, profile.liquidSources,
+                  profile.liquidSkipped, profile.baseRuns);
         !written)
         return written;
     for (std::size_t i = 0; i < NAMES.size(); ++i) {
@@ -265,19 +267,19 @@ std::expected<void, StarException> report(std::string_view phase, Clock::duratio
             return written;
     }
     if (generation::gDetails) {
-        if (auto written = Star::print(
-                "generation_waves,{},waves,{},sectors,{},tasks,{},peak_lanes,{},join_ms,{},"
-                "busy_ms,{},busiest_ms,{},micro_hits,{},decoration_hits,{}\n",
-                phase, profile.waves, profile.waveSectors, profile.waveTasks, profile.peakLanes,
-                ms(profile.waveTime), ms(profile.busy), ms(profile.busiest), profile.microHits,
-                profile.decorationHits);
+        if (auto written = Star::
+                print("generation_waves,{},waves,{},sectors,{},tasks,{},peak_lanes,{},join_ms,{},"
+                      "busy_ms,{},busiest_ms,{},micro_hits,{},decoration_hits,{}\n",
+                      phase, profile.waves, profile.waveSectors, profile.waveTasks,
+                      profile.peakLanes, ms(profile.waveTime), ms(profile.busy),
+                      ms(profile.busiest), profile.microHits, profile.decorationHits);
             !written)
             return written;
-        if (auto written = Star::print(
-                "base_work,{},tasks,{},serial_batches,{},warm_sectors,{},reused_buffers,{},"
-                "run_bytes,{},commit_ms,{}\n",
-                phase, profile.baseTasks, profile.serialBatches, profile.warmSectors,
-                profile.reusedRuns, profile.runBytes, ms(profile.baseCommit));
+        if (auto written = Star::
+                print("base_work,{},tasks,{},serial_batches,{},warm_sectors,{},reused_buffers,{},"
+                      "run_bytes,{},commit_ms,{}\n",
+                      phase, profile.baseTasks, profile.serialBatches, profile.warmSectors,
+                      profile.reusedRuns, profile.runBytes, ms(profile.baseCommit));
             !written)
             return written;
         auto terrain = world.take_sampling_stats();
@@ -298,11 +300,12 @@ std::expected<void, StarException> report(std::string_view phase, Clock::duratio
                       terrain.verticalHits, terrain.horizontalHits);
             !written)
             return written;
-        if (auto written = Star::print(
-                "terrain_density,{},stride8,{},stride4,{},stride2,{},exact,{},nodes,{},"
-                "air,{},rock,{},rechecks,{}\n",
-                phase, terrain.density8, terrain.density4, terrain.density2, terrain.density1,
-                terrain.densityNodes, terrain.airTiles, terrain.rockTiles, terrain.densityRechecks);
+        if (auto written =
+                Star::print("terrain_density,{},stride8,{},stride4,{},stride2,{},exact,{},nodes,{},"
+                            "air,{},rock,{},rechecks,{}\n",
+                            phase, terrain.density8, terrain.density4, terrain.density2,
+                            terrain.density1, terrain.densityNodes, terrain.airTiles,
+                            terrain.rockTiles, terrain.densityRechecks);
             !written)
             return written;
         if (auto written = report_caves(phase, terrain); !written)
@@ -357,29 +360,41 @@ std::expected<void, StarException> report(std::string_view phase, Clock::duratio
         static_assert(DETAILS.size() + LUA_DETAILS.size() ==
                       std::size_t(generation::Detail::Count));
         auto& details = *generation::gDetails;
-        if (auto written = Star::print(
-                "dungeon_load,{},declared,{},compiled,{},layout_hits,{},layout_builds,{},"
-                "layer_cells,{},layer_bytes,{},tile_reuses,{},groups,{},prefetched,{},work_ms,{}\n",
-                phase, details.declaredParts, details.compiledParts, details.layoutHits,
-                details.layoutBuilds, details.denseGids, details.layerBytes, details.tileReuses,
-                details.prefetchGroups, details.prefetched, ms(details.prefetchWork));
+        if (auto written =
+                Star::print("cave_liquid,{},seeds,{},probes,{},repeated,{},candidates,{},leaked,{},"
+                            "pools,{},filled,{},source_hits,{},source_misses,{}\n",
+                            phase, details.liquidSeeds, details.liquidProbes,
+                            details.liquidRepeated, details.liquidCandidates, details.liquidLeaked,
+                            details.liquidPools, details.liquidFilled, details.liquidSourceHits,
+                            details.liquidSourceMisses);
             !written)
             return written;
-        if (auto written = Star::print(
-                "building_layout,{},groups,{},parts,{},helper_parts,{},work_ms,{},"
-                "tuned_residents,{}\n", phase, details.layoutGroups, details.layoutParts,
-                details.helperParts, ms(details.layoutWork), details.tunedResidents);
+        if (auto written = Star::
+                print("dungeon_load,{},declared,{},compiled,{},layout_hits,{},layout_builds,{},"
+                      "layer_cells,{},layer_bytes,{},tile_reuses,{},groups,{},prefetched,{},work_"
+                      "ms,{}\n",
+                      phase, details.declaredParts, details.compiledParts, details.layoutHits,
+                      details.layoutBuilds, details.denseGids, details.layerBytes,
+                      details.tileReuses, details.prefetchGroups, details.prefetched,
+                      ms(details.prefetchWork));
+            !written)
+            return written;
+        if (auto written =
+                Star::print("building_layout,{},groups,{},parts,{},helper_parts,{},work_ms,{},"
+                            "tuned_residents,{}\n",
+                            phase, details.layoutGroups, details.layoutParts, details.helperParts,
+                            ms(details.layoutWork), details.tunedResidents);
             !written)
             return written;
         for (auto& building : details.buildings) {
             auto& name = building.name;
             for (auto i = name.find('"'); i != std::string::npos; i = name.find('"', i + 2))
                 name.insert(i, 1, '"');
-            if (auto written = Star::print(
-                    "building,{},dungeon,\"{}\",x,{},y,{},parts,{},modified,{},marked,{},"
-                    "front,{},back,{},tile_digest,{}\n",
-                    phase, name, building.x, building.y, building.parts, building.modified,
-                    building.marked, building.front, building.back, building.digest);
+            if (auto written = Star::
+                    print("building,{},dungeon,\"{}\",x,{},y,{},parts,{},modified,{},marked,{},"
+                          "front,{},back,{},tile_digest,{}\n",
+                          phase, name, building.x, building.y, building.parts, building.modified,
+                          building.marked, building.front, building.back, building.digest);
                 !written)
                 return written;
         }
@@ -430,8 +445,8 @@ std::expected<void, StarException> report(std::string_view phase, Clock::duratio
                             details.inBounds, details.filtered, details.validated);
             !written)
             return written;
-        constexpr std::array OUTCOMES{"no_anchor", "bounds", "sealed", "conflict", "support",
-                                      "space", "bitmap", "collision", "rules", "placed"};
+        constexpr std::array OUTCOMES{"no_anchor", "bounds", "sealed",    "conflict", "support",
+                                      "space",     "bitmap", "collision", "rules",    "placed"};
         static_assert(OUTCOMES.size() == std::size_t(generation::MicroOutcome::Count));
         for (auto const& [i, trial] : std::views::enumerate(details.outcomes)) {
             if (!trial.count)
@@ -443,21 +458,21 @@ std::expected<void, StarException> report(std::string_view phase, Clock::duratio
         }
         if (auto written =
                 Star::print("micro_sites,{},common_rejected,{},admitted,{},rejected,{},"
-                            "survivors,{},regions,{}\n", phase, details.commonRejected,
-                            details.siteLanes, details.siteRejected, details.siteSurvivors,
-                            details.siteRegions);
+                            "survivors,{},regions,{}\n",
+                            phase, details.commonRejected, details.siteLanes, details.siteRejected,
+                            details.siteSurvivors, details.siteRegions);
             !written)
             return written;
         for (auto& placement : details.microPlacements) {
             auto& name = placement.dungeon;
             for (auto i = name.find('"'); i != std::string::npos; i = name.find('"', i + 2))
                 name.insert(i, 1, '"');
-            if (auto written = Star::print(
-                    "micro_placement,{},dungeon,\"{}\",trial_x,{},trial_y,{},block_biome,{},"
-                    "bounds,{},modified,{},seam,{},outside_owner,{},tile_digest,{}\n",
-                    phase, name, placement.trialX, placement.trialY, placement.blockBiome,
-                    placement.bounds, placement.modified, int(placement.seam),
-                    int(placement.outsideOwner), placement.tileDigest);
+            if (auto written = Star::
+                    print("micro_placement,{},dungeon,\"{}\",trial_x,{},trial_y,{},block_biome,{},"
+                          "bounds,{},modified,{},seam,{},outside_owner,{},tile_digest,{}\n",
+                          phase, name, placement.trialX, placement.trialY, placement.blockBiome,
+                          placement.bounds, placement.modified, int(placement.seam),
+                          int(placement.outsideOwner), placement.tileDigest);
                 !written)
                 return written;
         }
@@ -468,10 +483,9 @@ std::expected<void, StarException> report(std::string_view phase, Clock::duratio
                                        details.deferredActors, details.activatedActors);
             !written)
             return written;
-        if (auto written =
-                Star::print("dungeon_actor_peaks,{},self_ms,{},create_ms,{},lua_ms,{}\n", phase,
-                            ms(details.actorPeak), ms(details.actorCreatePeak),
-                            ms(details.actorLuaPeak));
+        if (auto written = Star::print("dungeon_actor_peaks,{},self_ms,{},create_ms,{},lua_ms,{}\n",
+                                       phase, ms(details.actorPeak), ms(details.actorCreatePeak),
+                                       ms(details.actorLuaPeak));
             !written)
             return written;
         generation::gDetails.reset();
@@ -488,17 +502,18 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
         return std::unexpected(std::move(loader.error()));
     auto& rootLoader = *loader;
     using Parameter = std::pair<std::string_view, std::string_view>;
-    for (auto [key, help] : {Parameter{"coordinate", "celestial coordinate instead of a fixture"},
-                             {"planet", "small terrestrial planet type (default garden)"},
-                             {"seed", "fixture seed (default 1234)"},
-                             {"route", "surface or random (default surface)"},
-                             {"detail", "terrain and dungeon breakdown: 0 (default) or 1"},
-                             {"lanes", "cap shared world computation including owner (1-8)"},
-                             {"terraincheck", "compare legacy and current surface bands instead: 0 or 1"},
-                             {"cavecheck", "compare cave sampling versions 1 and 2 instead: 0 or 1"},
-                             {"regions", "number of requests (default 16, zero for creation only)"},
-                             {"regionsize", "request width and height (default 32)"},
-                             {"reportevery", "requests per progress report (default 20)"}}) {
+    for (auto [key, help] :
+         {Parameter{"coordinate", "celestial coordinate instead of a fixture"},
+          {"planet", "small terrestrial planet type (default garden)"},
+          {"seed", "fixture seed (default 1234)"},
+          {"route", "surface or random (default surface)"},
+          {"detail", "terrain and dungeon breakdown: 0 (default) or 1"},
+          {"lanes", "cap shared world computation including owner (1-8)"},
+          {"terraincheck", "compare legacy and current surface bands instead: 0 or 1"},
+          {"cavecheck", "compare cave sampling versions 1 and 2 instead: 0 or 1"},
+          {"regions", "number of requests (default 16, zero for creation only)"},
+          {"regionsize", "request width and height (default 32)"},
+          {"reportevery", "requests per progress report (default 20)"}}) {
         if (auto added = rootLoader.add_parameter(key, key, OptionParser::Optional, help); !added)
             return added;
     }
@@ -530,7 +545,8 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
     if (!caveCheck || *caveCheck > 1)
         return std::unexpected(StarException("Expected -cavecheck 0 or 1"));
     if (*terrainCheck && *caveCheck)
-        return std::unexpected(StarException("-terraincheck and -cavecheck are mutually exclusive"));
+        return std::unexpected(
+            StarException("-terraincheck and -cavecheck are mutually exclusive"));
     auto regions = numeric_option(options, "regions", 16u, EmptyParameterList::Reject);
     auto size = numeric_option(options, "regionsize", 32u, EmptyParameterList::Reject);
     auto interval = numeric_option(options, "reportevery", 20u, EmptyParameterList::Reject);

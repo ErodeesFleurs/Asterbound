@@ -2581,6 +2581,63 @@ struct WorldGenerator::BaseScratch {
     List<BaseSlice> slices;
 };
 
+// One padded sector, including both edges. Index order is Vec2I key order
+// (x, then y), even where several keys wrap onto the same physical column.
+struct WorldGenerator::CaveFlood {
+    static constexpr int STRIDE = 3 * WORLD_SECTOR_SIZE - 1;
+    static constexpr int CELLS = STRIDE * STRIDE;
+    static_assert(CELLS <= std::numeric_limits<std::uint16_t>::max());
+    static_assert(STRIDE <= std::numeric_limits<std::uint8_t>::max());
+
+    std::bitset<CELLS> examined, bad, candidate;
+    std::array<std::uint16_t, CELLS> queue;
+    std::array<std::uint8_t, CELLS> pressure;
+    std::array<std::uint64_t, (CELLS + 63) / 64> roots;
+
+    void reset() {
+        examined.reset();
+        bad.reset();
+        candidate.reset();
+        roots.fill(0);
+    }
+
+    // Any reverse leak entering a candidate from outside the set must cross
+    // one of its three proposed edges. Its predecessor was therefore already
+    // rejected. Do not search unrelated air from the entire perimeter.
+    int drain_leaks(int count) {
+        int leaked = 0;
+        auto drain = [&](int id) {
+            if (candidate[id]) {
+                candidate.reset(id);
+                queue[leaked++] = static_cast<std::uint16_t>(id);
+            }
+        };
+        // Compact direct leaks in place before propagating sideways and up.
+        for (int i = 0; i < count; ++i) {
+            int id = queue[i];
+            if (bad[id - STRIDE] || bad[id + STRIDE] || bad[id - 1])
+                drain(id);
+            else
+                roots[id / 64] |= std::uint64_t{1} << (id % 64);
+        }
+        for (int i = 0; i < leaked; ++i) {
+            int id = queue[i];
+            drain(id - STRIDE);
+            drain(id + STRIDE);
+            drain(id + 1);
+            roots[id / 64] &= ~(std::uint64_t{1} << (id % 64));
+        }
+        return leaked;
+    }
+
+    // Keep the list of surviving keys independent of the reused BFS queue.
+    void each(auto&& visit) const {
+        for (std::size_t i = 0; i < roots.size(); ++i)
+            for (auto word = roots[i]; word; word &= word - 1)
+                visit(static_cast<int>(i * 64) + std::countr_zero(word));
+    }
+};
+
 namespace {
 void sort_trials(List<WorldTemplate::MicroDungeonItem>& trials) {
     std::sort(trials.begin(), trials.end(), [](auto const& a, auto const& b) {
@@ -3556,6 +3613,33 @@ bool has_liquid_inlet(ServerTileSectorArray const& tiles, RectI const& target) {
 }
 }  // namespace
 
+std::expected<std::reference_wrapper<WorldGenerator::CaveSource const>, StarException>
+WorldGenerator::cave_source_(std::shared_ptr<WorldTemplate const> const& world, Sector sector,
+                             RectI const& bounds) const {
+    // A direct-mapped neighborhood. A partial sector at the wrap can add a
+    // fourth column; aliases or a jump simply replace the previous hint.
+    auto& slot = caveSources_[(sector[0] % 4) * 4 + sector[1] % 4];
+    if (slot && slot->bounds == bounds && slot->revision == world->block_revision() &&
+        slot->world.lock() == world) {
+        if (generation::gDetails)
+            ++generation::gDetails->liquidSourceHits;
+        return std::cref(*slot);
+    }
+    if (generation::gDetails)
+        ++generation::gDetails->liquidSourceMisses;
+    auto center = bounds.center();
+    auto info = world->block_info(center.x(), center.y());
+    if (!info)
+        return std::unexpected(std::move(info.error()));
+    auto grid = cave_seed_grid(bounds, info->caveLiquidSeedDensity);
+    if (!grid)
+        return std::unexpected(std::move(grid.error()));
+    auto [x, y, step] = grid->value_or(CaveSeedGrid{});
+    slot.emplace(bounds, world, world->block_revision(), x, y, step, info->caveLiquid,
+                 info->fillMicrodungeons, info->encloseLiquids);
+    return std::cref(*slot);
+}
+
 std::expected<List<WorldGenerator::Sector>, StarException>
 WorldGenerator::generation_dependencies(WorldStorage const& storage, Sector const& sector,
                                         SectorGenerationLevel level) const {
@@ -3585,15 +3669,10 @@ WorldGenerator::generation_dependencies(WorldStorage const& storage, Sector cons
         if (level == Level::Finalize) {
             if (storage.sector_generation_level(candidate) >= Level::CaveLiquid)
                 continue;
-            auto source = tiles.sector_region(candidate);
-            auto center = source.center();
-            auto info = world->block_info(center[0], center[1]);
-            if (!info)
-                return std::unexpected(std::move(info.error()));
-            auto grid = cave_seed_grid(source, info->caveLiquidSeedDensity);
-            if (!grid)
-                return std::unexpected(std::move(grid.error()));
-            if (!*grid) {
+            auto source = cave_source_(world, candidate, tiles.sector_region(candidate));
+            if (!source)
+                return std::unexpected(std::move(source.error()));
+            if (!source->get().step) {
                 if (generation::gProfile)
                     ++generation::gProfile->liquidSkipped;
                 continue;
@@ -3614,133 +3693,113 @@ WorldGenerator::generate_cave_liquid_(ContentSnapshot const& content, WorldStora
     auto const worldTemplate = worldServer_.world_template();
     auto const sectorTiles = tileArray->sector_region(sector);
     auto const samplePoint = sectorTiles.center();
-    auto blockInfo = worldTemplate->block_info(samplePoint.x(), samplePoint.y());
-    if (!blockInfo)
-        return std::unexpected(std::move(blockInfo.error()));
-    auto grid = cave_seed_grid(sectorTiles, blockInfo->caveLiquidSeedDensity);
-    if (!grid)
-        return std::unexpected(std::move(grid.error()));
-    if (!*grid)
+    auto source = cave_source_(worldTemplate, sector, sectorTiles);
+    if (!source)
+        return std::unexpected(std::move(source.error()));
+    auto const& seed = source->get();
+    if (!seed.step)
         return {};
-    auto const [firstX, firstY, step] = **grid;
-    Set<Vec2I> openNodes;
-    for (auto y = firstY; y < sectorTiles.y_max(); y += step)
-        for (auto x = firstX; x < sectorTiles.x_max(); x += step)
-            openNodes.add({static_cast<int>(x), static_cast<int>(y)});
+    auto materials = content.get<MaterialDatabase>();
+    if (!materials)
+        return std::unexpected(std::move(materials.error()));
 
-    Vec2I const dimensions{tileArray->size()};
     auto bounds = sectorTiles.padded(WORLD_SECTOR_SIZE - 1);
-    bounds.min()[1] = clamp(bounds.min()[1], 0, dimensions.y() - 1);
-    bounds.max()[1] = clamp(bounds.max()[1], 0, dimensions.y() - 1);
+    bounds.min()[1] = std::max(0, bounds.y_min());
+    bounds.max()[1] = std::min(int(tileArray->size().y()) - 1, bounds.y_max());
+    constexpr int STRIDE = CaveFlood::STRIDE;
+    auto position = [&](int id) { return bounds.min() + Vec2I{id / STRIDE, id % STRIDE}; };
+    if (!caveFlood_)
+        caveFlood_ = std::make_unique_for_overwrite<CaveFlood>();
+    auto& flood = *caveFlood_;
+    flood.reset();
+    auto& queue = flood.queue;
+    int count = 0;
 
-    auto materialDatabaseResult = content.get<MaterialDatabase>();
-    if (!materialDatabaseResult)
-        return std::unexpected(std::move(materialDatabaseResult.error()));
-    auto const& materialDatabase = *materialDatabaseResult;
-    auto const fillLiquid = blockInfo->caveLiquid;
-    bool const fillMicrodungeons = blockInfo->fillMicrodungeons;
-    bool const encloseLiquids = blockInfo->encloseLiquids;
+    // Only valid during this synchronous fill. A player may open a border or
+    // the neighbor may finish generation before the next source is visited.
+    struct Boundary {
+        Sector sector;
+        bool sealed;
+    };
+    std::array<std::optional<Boundary>, 16> boundaries;
+    auto sealed = [&](Vec2I pos) {
+        if (pos.x() >= sectorTiles.x_min() && pos.x() < sectorTiles.x_max() &&
+            pos.y() >= sectorTiles.y_min() && pos.y() < sectorTiles.y_max())
+            return false;
+        auto neighbor = tileArray->sector_for(pos);
+        auto& entry = boundaries[(neighbor[0] % 4) * 4 + neighbor[1] % 4];
+        if (!entry || entry->sector != neighbor)
+            entry.emplace(neighbor,
+                          neighbor != sector && worldStorage.sector_generation_level(neighbor) >=
+                                                    SectorGenerationLevel::Complete);
+        return entry->sealed;
+    };
 
-    Set<Vec2I> badNodes;
-
-    for (int i = bounds.x_min(); i <= bounds.x_max(); i++) {
-        badNodes.add({i, bounds.y_min()});
-        badNodes.add({i, bounds.y_max()});
-    }
-    for (int i = bounds.y_min(); i <= bounds.y_max(); i++) {
-        badNodes.add({bounds.x_min(), i});
-        badNodes.add({bounds.x_max(), i});
-    }
-
-    Set<Vec2I> candidateNodes;
-
-    auto propose = [&](Vec2I const& position) -> std::expected<void, StarException> {
-        if (!bounds.contains(position))
+    // Seeds expand even from solid cells. They do not themselves qualify as
+    // candidates unless proposed by another seed or an open neighbor.
+    auto propose = [&](int id) -> std::expected<void, StarException> {
+        if (flood.examined[id])
             return {};
-        if (candidateNodes.contains(position))
+        flood.examined.set(id);
+        auto pos = position(id);
+        if (!bounds.contains(pos, false)) {
+            flood.bad.set(id);
             return {};
-        if (badNodes.contains(position))
-            return {};
-        auto const& tile = tileArray->tile(position);
-        if constexpr (Star::DEBUG_ENABLED) {
-            Star::star_assert_failed((tile.foreground != NULL_MATERIAL_ID));
         }
+        auto const& tile = tileArray->tile(pos);
+        if constexpr (Star::DEBUG_ENABLED)
+            Star::star_assert_failed(tile.foreground != NULL_MATERIAL_ID);
         if (tile.foreground != EMPTY_MATERIAL_ID) {
-            // Non-blocking foreground lets an attempted fill leak.
-            auto collision = materialDatabase->material_collision_kind(tile.foreground);
+            auto collision = (*materials)->material_collision_kind(tile.foreground);
             if (!collision)
                 return std::unexpected(std::move(collision.error()));
             if (!BLOCK_COLLISION_SET.contains(*collision))
-                badNodes.add(position);
-            return {};
+                flood.bad.set(id);
+        } else if (sealed(pos) ||
+                   (tile.dungeonId != NO_DUNGEON_ID &&
+                    (!seed.fillMicrodungeons || tile.dungeonId != BIOME_MICRO_DUNGEON_ID)) ||
+                   (!seed.enclose && tile.background == EMPTY_MATERIAL_ID) ||
+                   (tile.liquid.liquid != seed.liquid && tile.liquid.liquid != EMPTY_LIQUID_ID)) {
+            flood.bad.set(id);
+        } else {
+            flood.candidate.set(id);
+            queue[count++] = static_cast<std::uint16_t>(id);
         }
-        // A previously sealed wall can have been dug out by a player since
-        // activation. Never turn that new opening into a late worldgen fill.
-        if (auto neighbor = tileArray->sector_for(position);
-            neighbor != sector &&
-            worldStorage.sector_generation_level(neighbor) >= SectorGenerationLevel::Complete) {
-            badNodes.add(position);
-            return {};
-        }
-        if ((tile.dungeonId != NO_DUNGEON_ID &&
-             (!fillMicrodungeons || tile.dungeonId != BIOME_MICRO_DUNGEON_ID)) ||
-            (!encloseLiquids && tile.background == EMPTY_MATERIAL_ID) ||
-            (tile.liquid.liquid != fillLiquid && tile.liquid.liquid != EMPTY_LIQUID_ID)) {
-            badNodes.add(position);
-            return {};
-        }
-        candidateNodes.add(position);
-        openNodes.add(position);
         return {};
     };
-
-    while (!openNodes.empty()) {
-        auto const next = openNodes.begin();
-        auto const node = *next;
-        openNodes.erase(next);
-        for (auto const offset : {Vec2I{-1, 0}, Vec2I{1, 0}, Vec2I{0, -1}}) {
-            if (auto result = propose(node + offset); !result)
-                return result;
-        }
-    }
-
-    Set<Vec2I> visitedNodes;
-
-    auto poison = [&](Vec2I const& position) {
-        if (!bounds.contains(position) || !visitedNodes.add(position))
-            return;
-        auto const& tile = tileArray->tile(position);
-        if constexpr (Star::DEBUG_ENABLED) {
-            Star::star_assert_failed((tile.foreground != NULL_MATERIAL_ID));
-        }
-        if (tile.foreground != EMPTY_MATERIAL_ID)
-            return;
-        badNodes.add(position);
+    auto expand = [&](int id) -> std::expected<void, StarException> {
+        if (auto applied = propose(id - STRIDE); !applied)
+            return applied;
+        if (auto applied = propose(id + STRIDE); !applied)
+            return applied;
+        // A seed (unlike a candidate) can sit on the bottom world row.
+        if (id % STRIDE)
+            return propose(id - 1);
+        return {};
     };
-
-    while (!badNodes.empty()) {
-        auto const next = badNodes.begin();
-        auto const node = *next;
-        badNodes.erase(next);
-        candidateNodes.remove(node);
-        poison(node + Vec2I(-1, 0));
-        poison(node + Vec2I(1, 0));
-        poison(node + Vec2I(0, 1));  // upwards, not downwards
-    }
-
-    // An empty left/right/lower neighbor of a surviving candidate also survived:
-    // it was proposed, and any leak that removed it would have reached this cell.
-    // Only the roof can be open. Record that before clustering consumes candidates.
-    Set<Vec2I> exposedNodes;
-    for (auto const& position : candidateNodes) {
-        auto const above = position + Vec2I{0, 1};
-        auto const& tile = tileArray->tile(above);
-        if constexpr (Star::DEBUG_ENABLED) {
-            Star::star_assert_failed((tile.foreground != NULL_MATERIAL_ID));
+    for (auto y = seed.y; y < sectorTiles.y_max(); y += seed.step) {
+        for (auto x = seed.x; x < sectorTiles.x_max(); x += seed.step) {
+            if (auto applied = expand(int((x - bounds.x_min()) * STRIDE + y - bounds.y_min()));
+                !applied)
+                return applied;
         }
-        if (tile.foreground == EMPTY_MATERIAL_ID && !candidateNodes.contains(above))
-            exposedNodes.add(position);
     }
+    for (int i = 0; i < count; ++i)
+        if (auto applied = expand(queue[i]); !applied)
+            return applied;
+    int leaked = flood.drain_leaks(count);
+    if (generation::gDetails) {
+        auto& details = *generation::gDetails;
+        auto columns = 1 + (sectorTiles.x_max() - 1 - seed.x) / seed.step;
+        auto rows = 1 + (sectorTiles.y_max() - 1 - seed.y) / seed.step;
+        auto probes = 3 * (columns * rows + count) - (seed.y == bounds.y_min() ? columns : 0);
+        details.liquidSeeds += columns * rows;
+        details.liquidProbes += probes;
+        details.liquidRepeated += probes - flood.examined.count();
+        details.liquidCandidates += count;
+        details.liquidLeaked += leaked;
+    }
+
     auto sampleBiome = worldTemplate->biome(tileArray->tile(samplePoint).blockBiomeIndex);
     if (!sampleBiome)
         return std::unexpected(std::move(sampleBiome.error()));
@@ -3748,20 +3807,75 @@ WorldGenerator::generate_cave_liquid_(ContentSnapshot const& content, WorldStora
         return std::unexpected(
             StarException("Cave liquid generation requires a biome at the sector center"));
     auto const biomeBlock = (*sampleBiome)->mainBlock;
-    auto const drops = determine_liquid_level_(std::move(candidateNodes), exposedNodes);
-    // Search keys can alias the same physical tile. Keep writes in key order.
-    for (auto const& [position, pressure] : drops) {
-        auto tile = tileArray->modify_tile(position);
-        if constexpr (Star::DEBUG_ENABLED) {
-            Star::star_assert_failed((tile));
-        }
-        if (!tile)
-            continue;
-        tile->get().liquid = LiquidStore::filled(fillLiquid, 1.0f, pressure);
-        if (encloseLiquids && tile->get().background == EMPTY_MATERIAL_ID)
-            tile->get().background = biomeBlock;
-    }
+    if (count == leaked)
+        return {};
 
+    // Only cluster adjacency wraps. Flood, exposure and write keys stay in
+    // search coordinates; on a narrow world this makes adjacency asymmetric.
+    auto const& geometry = worldServer_.geometry();
+    auto const wraps = bounds.x_min() < 0 || bounds.x_max() >= int(geometry.width());
+    auto unclaimed = flood.candidate;
+    flood.each([&](int root) {
+        if (!unclaimed[root])
+            return;
+        if (generation::gDetails)
+            ++generation::gDetails->liquidPools;
+        int size = 0;
+        auto enqueue = [&](int id) {
+            if (unclaimed[id]) {
+                unclaimed.reset(id);
+                queue[size++] = static_cast<std::uint16_t>(id);
+            }
+        };
+        enqueue(root);
+        int top = 0, opening = STRIDE;
+        for (int i = 0; i < size; ++i) {
+            int id = queue[i];
+            int y = id % STRIDE;
+            top = std::max(top, y);
+            if (y < opening && !flood.candidate[id + 1] &&
+                tileArray->tile(position(id + 1)).foreground == EMPTY_MATERIAL_ID)
+                opening = y;
+            if (!wraps) {
+                enqueue(id - STRIDE);
+                enqueue(id + STRIDE);
+                enqueue(id - 1);
+                enqueue(id + 1);
+            } else {
+                auto const x = position(id).x();
+                auto wrapped = [&](int column, int row) {
+                    int local = geometry.xwrap(column) - bounds.x_min();
+                    if (local >= 0 && local <= bounds.width())
+                        enqueue(local * STRIDE + row);
+                };
+                wrapped(x - 1, y);
+                wrapped(x + 1, y);
+                wrapped(x, y - 1);
+                wrapped(x, y + 1);
+            }
+        }
+        int level = std::min(top, opening);
+        for (int i = 0; i < size; ++i) {
+            int id = queue[i];
+            flood.pressure[id] = static_cast<std::uint8_t>(std::max(0, level + 1 - id % STRIDE));
+        }
+    });
+
+    // Later keys win if two unwrapped cells address the same physical tile.
+    flood.each([&](int id) {
+        if (!flood.pressure[id])
+            return;
+        auto tile = tileArray->modify_tile(position(id));
+        if constexpr (Star::DEBUG_ENABLED)
+            Star::star_assert_failed((tile));
+        if (!tile)
+            return;
+        tile->get().liquid = LiquidStore::filled(seed.liquid, 1.0f, flood.pressure[id]);
+        if (seed.enclose && tile->get().background == EMPTY_MATERIAL_ID)
+            tile->get().background = biomeBlock;
+        if (generation::gDetails)
+            ++generation::gDetails->liquidFilled;
+    });
     return {};
 }
 
@@ -4282,49 +4396,6 @@ WorldGenerator::reapply_biome_(ContentSnapshot const& content, WorldStorage& wor
     }
 
     return {};
-}
-
-Map<Vec2I, float> WorldGenerator::determine_liquid_level_(Set<Vec2I> openSet,
-                                                          Set<Vec2I> const& exposed) {
-    Map<Vec2I, float> results;
-
-    auto const& geometry = worldServer_.geometry();
-
-    while (!openSet.empty()) {
-        Set<Vec2I> cluster;
-        Set<Vec2I> openCluster;
-        openCluster.add(*openSet.begin());
-        while (!openCluster.empty()) {
-            auto const next = openCluster.begin();
-            auto const node = *next;
-            openCluster.erase(next);
-            if (openSet.remove(node)) {
-                cluster.add(node);
-                openCluster.add(geometry.xwrap(Vec2I(node.x(), node.y() + 1)));
-                openCluster.add(geometry.xwrap(Vec2I(node.x(), node.y() - 1)));
-                openCluster.add(geometry.xwrap(Vec2I(node.x() + 1, node.y())));
-                openCluster.add(geometry.xwrap(Vec2I(node.x() - 1, node.y())));
-            }
-        }
-        level_cluster_(cluster, exposed, results);
-    }
-    return results;
-}
-
-void WorldGenerator::level_cluster_(Set<Vec2I> const& cluster, Set<Vec2I> const& exposed,
-                                    Map<Vec2I, float>& results) {
-    int maxY = std::numeric_limits<int>::min();
-    int minY = std::numeric_limits<int>::max();
-    for (auto const& droplet : cluster) {
-        maxY = std::max(maxY, droplet.y());
-        if (exposed.contains(droplet))
-            minY = std::min(minY, droplet.y());
-    }
-    int const liquidLevel = std::min(maxY, minY);
-    for (auto const& droplet : cluster) {
-        if (droplet.y() <= liquidLevel)
-            results[droplet] = 1.0f + (liquidLevel - droplet.y());
-    }
 }
 
 std::expected<bool, StarException> WorldGenerator::place_plant_(MaterialDatabase const& materials,
