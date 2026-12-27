@@ -13,6 +13,7 @@ import star.game_types;
 import star.json;
 import star.liquid_types;
 import star.material_types;
+import star.micro_dungeon;
 import star.rect;
 import star.set;
 import star.world_generation;
@@ -189,9 +190,12 @@ const GameTestRegistration CONNECTOR_PLACEMENT(
         };
 
         // Tiled layers can sit outside the one-tile nominal rectangle.
-        JsonObject tileProperties{{"0", JsonObject{{"front", "dirt"}}}};
+        JsonObject tileProperties{{"0", JsonObject{{"front", "dirt"}}},
+                                  {"1", JsonObject{{"front", "dirt"},
+                                                   {"playerstart", "true"},
+                                                   {"allowOverdrawing", "true"}}}};
         auto map = [&](String const& name, std::initializer_list<ConnectorTile> connectors,
-                       Vec2I paint = {}) {
+                       Vec2I paint = {}, bool overdraw = false) {
             auto layer = [](Vec2I pos, std::size_t gid) {
                 return JsonObject{{"type", "tilelayer"},
                                   {"name", "front"},
@@ -201,7 +205,7 @@ const GameTestRegistration CONNECTOR_PLACEMENT(
                                   {"y", -static_cast<std::int64_t>(pos.y())},
                                   {"data", JsonArray{gid}}};
             };
-            JsonArray layers{layer(paint, 1)};
+            JsonArray layers{layer(paint, overdraw ? 2 : 1)};
             for (auto const& connector : connectors) {
                 auto const index = tileProperties.size();
                 tileProperties[String(std::to_string(index))] =
@@ -282,6 +286,14 @@ const GameTestRegistration CONNECTOR_PLACEMENT(
                         {part("override_anchor", true), part("vetoed", true), part("near"),
                          part("wrapped_near")}) ||
             !definition("connector_blocked", 200, "override_anchor", {part("override_anchor")}))
+            return;
+        if (!map("edge_anchor", {{"edge", {1, 0}, "any", true}}, {}, true) ||
+            !map("edge_child", {{"edge", {0, 0}}}, {2, 0}) ||
+            !map("edge_alias", {{"edge", {0, 0}}}, {127, 0}) ||
+            !definition("edge_dungeon", 200, "edge_anchor",
+                        {part("edge_anchor", true), part("edge_child")}) ||
+            !definition("alias_dungeon", 200, "edge_anchor",
+                        {part("edge_anchor", true), part("edge_alias")}))
             return;
         auto const tileCount = tileProperties.size();
         if (!put("connector_test_tiles.json",
@@ -375,6 +387,70 @@ const GameTestRegistration CONNECTOR_PLACEMENT(
             fixture.check(facade.liquidsCleared == facade.painted,
                           "solid paint clears liquids at wrapped tiles");
         }
+
+        if (!check_result(fixture, (*world)->generate_region({{126, 116}, {132, 128}}),
+                          "generate seam tiles for owner probes"))
+            return;
+        MicroDungeonFactory factory(**root);
+        DungeonGeneratorWorld live(**world, false);
+        auto draw = [&](String const& name, RectI bounds, dungeon::PrepareFootprint const& prepare) {
+            return factory.generate(bounds, name, {-1, bounds.y_min() + 1}, 43, 0, **world, prepare);
+        };
+        RectI const seam{{-1, 120}, {3, 121}};
+        RectI const anchorArea{{-1, 120}, {1, 121}};
+        RectI const childArea{{0, 120}, {3, 121}};
+        std::vector<RectI> prepared;
+        auto before = WorldReplayAccess::metadata(**world);
+        if (!check_result(fixture, before, "capture player start before probing"))
+            return;
+        auto failed = draw("edge_dungeon", seam,
+                           [&](RectI const& area) -> std::expected<bool, StarException> {
+                               prepared.push_back(area);
+                               if (area == childArea)
+                                   return std::unexpected(StarException("unavailable terrain"));
+                               return true;
+                           });
+        fixture.check(!failed && prepared == std::vector<RectI>{anchorArea, childArea},
+                      "prepare unwrapped outlier layers and propagate a connector load failure");
+        auto after = WorldReplayAccess::metadata(**world);
+        fixture.check(after && *after == *before,
+                      "connector failure cannot publish the anchor's player start");
+        fixture.check(live.get_dungeon_id_at({127, 120}) == NO_DUNGEON_ID &&
+                          live.get_dungeon_id_at({2, 120}) == NO_DUNGEON_ID,
+                      "failed connector probing does not flush any piece");
+
+        auto vetoed = draw("edge_dungeon", seam, [&](RectI const& area) { return area != childArea; });
+        fixture.check(vetoed && *vetoed && (**vetoed).modifiedTiles == Set<Vec2I>{{-1, 120}} &&
+                          live.get_dungeon_id_at({2, 120}) == NO_DUNGEON_ID,
+                      "a sealed child footprint vetoes that entire option");
+        auto allow = [](RectI const&) { return true; };
+        if (!check_result(fixture, live.set_dungeon_id_at({127, 120}, CONSTRUCTION_DUNGEON_ID),
+                          "mark player construction under an overdrawable brush"))
+            return;
+        auto protectedTile = draw("edge_dungeon", seam, allow);
+        fixture.check(protectedTile && !*protectedTile &&
+                          live.get_dungeon_id_at({127, 120}) == CONSTRUCTION_DUNGEON_ID,
+                      "override and overdraw cannot replace player construction at the seam");
+        auto alias = draw("alias_dungeon", {{-1, 122}, {128, 123}}, allow);
+        fixture.check(alias && *alias && (**alias).modifiedTiles == Set<Vec2I>{{-1, 122}},
+                      "a connector cannot reach a second copy of the anchor's physical tile");
+        auto clipped = draw("edge_dungeon", {{-1, 124}, {2, 125}}, allow);
+        fixture.check(clipped && *clipped && (**clipped).modifiedTiles == Set<Vec2I>{{-1, 124}} &&
+                          live.get_dungeon_id_at({2, 124}) == NO_DUNGEON_ID,
+                      "a child paint offset on the exclusive owner edge cannot slip through");
+        prepared.clear();
+        auto shifted = draw("edge_dungeon", {{-1, 126}, {3, 132}}, [&](RectI const& area) {
+            prepared.push_back(area);
+            return area.y_min() != 126;
+        });
+        fixture.check(shifted && *shifted &&
+                          (**shifted).modifiedTiles == Set<Vec2I>{{-1, 127}, {2, 127}} &&
+                          live.get_dungeon_id_at({2, 127}) == BIOME_MICRO_DUNGEON_ID,
+                      "the next approved shift places both pieces across the seam");
+        fixture.check(prepared == std::vector<RectI>{{{-1, 126}, {1, 127}},
+                                                      {{-1, 127}, {1, 128}},
+                                                      {{0, 127}, {3, 128}}},
+                      "do not prepare lanes beyond the world ceiling or pad event bounds");
     });
 
 const GameTestRegistration CONNECTOR_METADATA(

@@ -24,6 +24,7 @@ struct Profile {
     std::array<Timing, std::size_t(Stage::Count)> timings{};
     Clock::duration accounted{};
     std::uint64_t attempts{}, placed{};
+    std::uint64_t baseTiles{}, baseRuns{}, borderTiles{}, liquidSources{}, liquidSkipped{};
 };
 // Only the benchmark opts in. The owner measures wall time including worker joins.
 inline thread_local constinit std::optional<Profile> gProfile;

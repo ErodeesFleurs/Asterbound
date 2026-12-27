@@ -27,15 +27,19 @@ public:
     generate(RectI const& bounds, String const& dungeonName, Vec2I const& position,
              std::uint64_t seed, float threatLevel, DungeonGeneratorWorldFacade& facade,
              bool forcePlacement = false);
+    // With prepare, bounds and each requested footprint are unwrapped [min,max).
+    // False vetoes only this shift/connector; an error aborts before drawing.
     [[nodiscard]] std::expected<std::optional<DungeonBuildResult>, StarException>
     generate(RectI const& bounds, String const& dungeonName, Vec2I const& position,
-             std::uint64_t seed, float threatLevel, WorldServer& world);
+             std::uint64_t seed, float threatLevel, WorldServer& world,
+             dungeon::PrepareFootprint const& prepare = {});
 private:
     [[nodiscard]] std::expected<std::optional<DungeonBuildResult>, StarException>
     generate_(RectI const& bounds, String const& dungeonName, Vec2I const& position,
               std::uint64_t seed, float threatLevel, DungeonGeneratorWorldFacade& facade,
               bool forcePlacement,
-              std::optional<std::reference_wrapper<WorldServer const>> placementWorld);
+              std::optional<std::reference_wrapper<WorldServer const>> placementWorld,
+              dungeon::PrepareFootprint const& prepare);
     bool generating_ = false;
 };
 

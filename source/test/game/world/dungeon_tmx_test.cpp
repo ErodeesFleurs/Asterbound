@@ -1218,6 +1218,29 @@ const GameTestRegistration MICRO_DUNGEON_ANCHOR(
         auto filled = search();
         EXPECT_TRUE(filled && !*filled);
 
+        auto prepared = factory.generate(
+            {{-1, 20}, {1, 22}}, name, position, 43, 0.0f, **world,
+            [&](RectI const& area) -> std::expected<bool, StarException> {
+                // Only one event in the nominal 2x2 map. The bitmap must see
+                // newly prepared terrain, not the old occupied tile.
+                if (area != RectI({0, 20}, {1, 21}))
+                    return false;
+                if (auto reset = live.set_dungeon_id_at({128, 20}, NO_DUNGEON_ID); !reset)
+                    return std::unexpected(std::move(reset.error()));
+                return true;
+            });
+        ASSERT_TRUE(prepared && *prepared);
+        EXPECT_TRUE((**prepared).modifiedTiles.contains({0, 20}));
+        EXPECT_EQ(live.get_dungeon_id_at({128, 20}), BIOME_MICRO_DUNGEON_ID);
+
+        bool probed = false;
+        auto unsafe = factory.generate(RectI::inf(), name, {std::numeric_limits<int>::max(), 22},
+                                       43, 0.0f, **world, [&](RectI const&) {
+                                           probed = true;
+                                           return true;
+                                       });
+        EXPECT_TRUE(unsafe && !*unsafe && !probed);
+
         facade.markedRegions.clear();
         auto overflow = factory.generate(RectI::inf(), name, {std::numeric_limits<int>::max(), 22},
                                          43, 0.0f, facade, true);

@@ -926,6 +926,30 @@ std::expected<RectI, StarException> Part::placement_bounds(Vec2I origin) const {
     return RectI(origin, Vec2I(max));
 }
 
+std::optional<RectI> Part::worldgen_footprint(Vec2I origin, PlacementScope const& scope,
+                                             RectI const& placed) const {
+    if (tileBounds_.is_null())
+        return {};
+    auto const base = WideTilePosition(origin);
+    auto const min = base + WideTilePosition(tileBounds_.min());
+    auto const max = base + WideTilePosition(tileBounds_.max()) + WideTilePosition{1, 1};
+    // A nominal map can have empty margins, or events beyond any edge. Require
+    // both to fit, but prepare only the region actually read or painted.
+    Rect<std::int64_t> const bounds(scope.bounds);
+    auto const end = base + WideTilePosition(size_);
+    if (!bounds.contains(base) || !bounds.contains(end) || !bounds.contains(min) ||
+        !bounds.contains(max) || std::min(base.y(), min.y()) < 0 ||
+        std::max(end.y(), max.y()) > scope.worldSize.y())
+        return {};
+    RectI const footprint{Vec2I(min), Vec2I(max)};
+    // Keep one lift of the whole assembly on a cylinder: raw coordinates are
+    // the keys used for part collisions, while the world wraps them on flush.
+    auto const all = placed.combined(footprint);
+    if (std::int64_t{all.x_max()} - all.x_min() > scope.worldSize.x())
+        return {};
+    return footprint;
+}
+
 std::expected<bool, StarException> Part::collides_with_places(Vec2I pos,
                                                               Set<Vec2I> const& places) const {
     generation::DetailScope profile(generation::Detail::Collision);
@@ -1203,7 +1227,7 @@ std::expected<void, StarException> Part::scan_tiles_() {
     placementAir_ = {0, height};
     placementGround_ = {0, 0};
     int placementLiquid = 0;
-    RectI tileBounds{Vec2I{}, Vec2I{}};
+    tileBounds_ = RectI::null();
     RectI paintBounds{Vec2I{}, Vec2I{}};
 
     auto visited = reader_->for_each_tile(
@@ -1213,7 +1237,7 @@ std::expected<void, StarException> Part::scan_tiles_() {
                 if (!added)
                     return std::unexpected(std::move(added.error()));
             }
-            tileBounds.combine(pos);
+            tileBounds_.combine(pos);
             if (tile.modifies_places()) {
                 auto const usesPlaces = tile.uses_places();
                 std::uint16_t phases = 0;
@@ -1269,7 +1293,7 @@ std::expected<void, StarException> Part::scan_tiles_() {
         return std::unexpected(DungeonException(Star::format("Exception in connector {}", name_),
                                                 ExceptionDiagnostic(visited.error())));
 
-    tileOrigins_ = valid_part_origins(tileBounds);
+    tileOrigins_ = valid_part_origins(tileBounds_.combined(Vec2I{}));
     paintOrigins_ = valid_part_origins(paintBounds);
     placementGround_[1] = std::max(placementGround_.y(), placementLiquid);
     if (highestGround == -1)
@@ -2091,29 +2115,32 @@ bool within_dungeon_radius(WidePosition const& delta, int radius) {
 
 std::expected<DungeonBuildResult, StarException>
 DungeonGenerator::build_dungeon(dungeon::Part const& anchor, Vec2I basePos,
-                                dungeon::DungeonGeneratorWriter& writer, bool forcePlacement) {
+                                dungeon::DungeonGeneratorWriter& writer, bool forcePlacement,
+                                std::optional<dungeon::PlacementScope> const& scope) {
     generation::DetailScope profile(generation::Detail::Assembly);
     writer.reset();
 
-    Deque<std::pair<std::reference_wrapper<dungeon::Part const>, Vec2I>> openSet;
+    struct Piece {
+        std::reference_wrapper<dungeon::Part const> part;
+        Vec2I position;
+        RectI bounds;
+    };
+    SmallList<Piece, 1> pieces;
+    RectI placed = RectI::null();
     StringMap<int> placementCounts;
     Set<Vec2I> modifiedTiles;
     Set<Vec2I> preserveTiles;
-    int piecesPlaced = 0;
 
     if (auto logged = root().logger().debug("Placing dungeon entrance at {}", basePos); !logged)
         return std::unexpected(std::move(logged.error()));
 
-    auto placePart = [&](dungeon::Part const& part,
-                         Vec2I const& placePos) -> std::expected<void, StarException> {
+    auto paint = [&](dungeon::Part const& part, Vec2I placePos,
+                     RectI const& partBounds) -> std::expected<void, StarException> {
         generation::DetailScope partProfile(generation::Detail::Part);
-        auto partBounds = part.placement_bounds(placePos);
-        if (!partBounds)
-            return std::unexpected(std::move(partBounds.error()));
         Set<Vec2I> clearPositions;
         for (auto offset : part.modified_offsets())
             clearPositions.insert(writer.wrap_position(placePos + offset));
-        if (auto result = writer.clear_tile_entities(*partBounds, clearPositions,
+        if (auto result = writer.clear_tile_entities(partBounds, clearPositions,
                                                      part.clear_anchored_objects());
             !result)
             return std::unexpected(std::move(result.error()));
@@ -2126,34 +2153,55 @@ DungeonGenerator::build_dungeon(dungeon::Part const& anchor, Vec2I basePos,
         if (auto result = part.place(placePos, preserveTiles, writer); !result)
             return std::unexpected(std::move(result.error()));
         writer.finish_part();
-
-        for (auto offset : part.occupied_offsets())
-            preserveTiles.insert(placePos + offset);
         for (auto offset : part.modified_offsets())
             modifiedTiles.insert(placePos + offset);
-        openSet.emplace_back(std::cref(part), placePos);
+        return {};
+    };
+
+    auto preserve = [&](dungeon::Part const& part, Vec2I placePos) {
+        for (auto offset : part.occupied_offsets())
+            preserveTiles.insert(placePos + offset);
+    };
+    auto accept = [&](dungeon::Part const& part, Vec2I placePos,
+                      std::optional<RectI> footprint) -> std::expected<void, StarException> {
+        if (scope) {
+            placed.combine(*footprint);
+        } else {
+            // Arbitrary facades may observe each clear while probing later parts.
+            auto bounds = part.placement_bounds(placePos);
+            if (!bounds)
+                return std::unexpected(std::move(bounds.error()));
+            if (auto result = paint(part, placePos, *bounds); !result)
+                return result;
+            footprint = *bounds;
+        }
+        if (!pieces.empty() || !part.connections().empty())
+            preserve(part, placePos);
+        pieces.push_back(Piece{std::cref(part), placePos, *footprint});
 
         ++placementCounts[part.name()];
-        ++piecesPlaced;
 
         if (auto logged = root().logger().debug("placed {}", part.name()); !logged)
             return std::unexpected(std::move(logged.error()));
         return {};
     };
 
-    auto placedAnchor = placePart(anchor, basePos);
+    std::optional<RectI> anchorFootprint;
+    if (scope) {
+        anchorFootprint = anchor.worldgen_footprint(basePos, *scope, placed);
+        if (!anchorFootprint)
+            return std::unexpected(DungeonException("Invalid prepared dungeon anchor"));
+    }
+    auto placedAnchor = accept(anchor, basePos, anchorFootprint);
     if (!placedAnchor)
         return std::unexpected(std::move(placedAnchor.error()));
 
     auto const origin = WidePosition(basePos) + WidePosition(anchor.size()) / 2;
     Set<Vec2I> closedConnectors;
     dungeon::ConnectorCandidates options;
-    while (!openSet.empty()) {
-        auto next = openSet.take_front();
-        if (!next)
-            return std::unexpected(std::move(next.error()));
-        auto const& parentPart = next->first.get();
-        auto const parentPos = WidePosition(next->second);
+    for (std::size_t i = 0; i < pieces.size(); ++i) {
+        auto const& parentPart = pieces[i].part.get();
+        auto const parentPos = WidePosition(pieces[i].position);
         if (auto logged = root().logger().debug("Trying to add part {} at {} connectors: {}",
                                                 parentPart.name(), parentPos,
                                                 parentPart.connections().size());
@@ -2181,7 +2229,7 @@ DungeonGenerator::build_dungeon(dungeon::Part const& anchor, Vec2I basePos,
                     wideConnectorPos + WidePosition(option.position_adjustment());
                 auto const widePartPos = optionPos - WidePosition(option.offset());
                 if (!optionPart.ignores_part_maximum()) {
-                    if (piecesPlaced >= def_->max_parts())
+                    if (std::cmp_greater_equal(pieces.size(), def_->max_parts()))
                         continue;
 
                     if (!within_dungeon_radius(widePartPos - origin, def_->max_radius())) {
@@ -2210,6 +2258,12 @@ DungeonGenerator::build_dungeon(dungeon::Part const& anchor, Vec2I basePos,
                 if (!is_dungeon_position(widePartPos) || !is_dungeon_position(optionPos))
                     continue;
                 Vec2I const partPos(widePartPos);
+                std::optional<RectI> footprint;
+                if (scope) {
+                    footprint = optionPart.worldgen_footprint(partPos, *scope, placed);
+                    if (!footprint)
+                        continue;
+                }
                 auto collides = optionPart.collides_with_places(partPos, preserveTiles);
                 if (!collides)
                     return std::unexpected(std::move(collides.error()));
@@ -2233,6 +2287,13 @@ DungeonGenerator::build_dungeon(dungeon::Part const& anchor, Vec2I basePos,
                         return std::unexpected(std::move(logged.error()));
                     continue;
                 }
+                if (scope) {
+                    auto ready = scope->prepare(*footprint);
+                    if (!ready)
+                        return std::unexpected(std::move(ready.error()));
+                    if (!*ready)
+                        continue;
+                }
                 bool allowed = forcePlacement;
                 if (!allowed) {
                     auto canPlace = optionPart.can_place(partPos, writer);
@@ -2241,9 +2302,9 @@ DungeonGenerator::build_dungeon(dungeon::Part const& anchor, Vec2I basePos,
                     allowed = *canPlace;
                 }
                 if (allowed) {
-                    auto placed = placePart(optionPart, partPos);
-                    if (!placed)
-                        return std::unexpected(std::move(placed.error()));
+                    auto accepted = accept(optionPart, partPos, footprint);
+                    if (!accepted)
+                        return std::unexpected(std::move(accepted.error()));
                     closedConnectors.add(connectorPos);
                     closedConnectors.add(Vec2I(optionPos));
                     break;
@@ -2252,6 +2313,18 @@ DungeonGenerator::build_dungeon(dungeon::Part const& anchor, Vec2I basePos,
                         return std::unexpected(std::move(logged.error()));
                 }
             }
+        }
+    }
+    if (scope) {
+        // No entity clear, spawn change, or brush draw until *all* probes have
+        // succeeded. Replay the same accepted order and earlier-piece mask.
+        preserveTiles.clear();
+        for (std::size_t i = 0; i < pieces.size(); ++i) {
+            if (i)
+                preserve(pieces[i - 1].part, pieces[i - 1].position);
+            auto const& piece = pieces[i];
+            if (auto result = paint(piece.part, piece.position, piece.bounds); !result)
+                return std::unexpected(std::move(result.error()));
         }
     }
     if (auto logged = root().logger().debug("Settling dungeon water."); !logged)

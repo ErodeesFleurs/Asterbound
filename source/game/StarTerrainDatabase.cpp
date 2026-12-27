@@ -3,6 +3,8 @@ import star.asset_path;
 import star.assets;
 import star.format;
 import star.json;
+import star.math_common;
+import star.perlin;
 import star.random;
 import star.string;
 
@@ -73,6 +75,48 @@ TerrainSelector::TerrainSelector(String type, Json config, TerrainSelectorParame
       parameters(std::move(parameters)) {}
 
 TerrainSelector::~TerrainSelector() = default;
+
+std::expected<float, StarException> TerrainSelector::continuous(float, float) const {
+    return std::unexpected(TerrainException::format("No continuous terrain field for '{}'", type));
+}
+
+std::expected<TerrainSelector::DensityPoint, StarException>
+TerrainSelector::density_point(int, int, Column&) const {
+    return std::unexpected(TerrainException::format("No warped terrain field for '{}'", type));
+}
+
+TerrainSelector::NoiseBand TerrainSelector::noise_band(PerlinF const& noise, float const& x,
+                                                        float const& y) {
+    // Perlin already validates its scalar parameters. Keep unusual transforms,
+    // nonlinear kernels and growing octave amplitudes on the original path.
+    if (noise.type() != PerlinType::Perlin || !is_finite(x) || !is_finite(y) ||
+        std::abs(x) > 8 || std::abs(y) > 8 || std::abs(noise.frequency()) > 1 ||
+        std::abs(noise.amplitude()) > 512 || std::abs(noise.bias()) > 4096 ||
+        noise.octaves() > 8 ||
+        (noise.octaves() > 1 && (noise.alpha() < 1 || noise.alpha() > 4 ||
+                                 std::abs(noise.beta()) > 4)))
+        return NoiseBand::Unsafe;
+
+    // Screen every active octave in tile space, not just the base frequency.
+    // Zero-amplitude axes contribute only bias, even with a high nominal frequency.
+    float frequency = std::abs(noise.frequency()) * std::max(std::abs(x), std::abs(y));
+    float amplitude = std::abs(noise.amplitude());
+    float variation = 0;
+    for (unsigned i = 0; i < noise.octaves() && amplitude != 0; ++i) {
+        if (frequency > 0.04f)
+            return NoiseBand::Rough;
+        variation += frequency * amplitude;
+        if (i + 1 < noise.octaves()) {
+            frequency *= std::abs(noise.beta());
+            amplitude /= noise.alpha();
+        }
+    }
+    if (variation > 4)
+        return NoiseBand::Rough;
+    // A slowly varying but large-amplitude signal can still switch between
+    // the two saturated ends of a mix in just one or two tiles.
+    return variation <= 0.125f ? NoiseBand::Gentle : NoiseBand::Smooth;
+}
 
 std::expected<std::shared_ptr<TerrainDatabase>, StarException>
 TerrainDatabase::create(Assets const& assets) {

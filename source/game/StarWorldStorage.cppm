@@ -120,6 +120,12 @@ struct WorldGeneratorFacade {
     WorldGeneratorFacade() = default;
     virtual ~WorldGeneratorFacade() = default;
 
+    // Spatial prerequisites, each at the preceding level. The sector itself
+    // advances in order and is never a dependency of its own.
+    [[nodiscard]] virtual std::expected<List<Sector>, StarException>
+    generation_dependencies(WorldStorage const& storage, Sector const& sector,
+                            SectorGenerationLevel level) const = 0;
+
     // Should bring a given sector from generationLevel - 1 to generationLevel.
     [[nodiscard]] virtual std::expected<void, StarException>
     generate_sector_level(WorldStorage& storage, Sector const& sector,
@@ -168,9 +174,8 @@ struct WorldGeneratorFacade {
 
 // Handles paging entity and tile data in / out of disk backed storage for
 // WorldServer and triggers initial generation.  Ties tile sectors to entity
-// sectors, and allows for multiple stage generation of those sectors.  Sector
-// generation is done in stages, so that lower generation stages are done in a
-// one sector border around the higher generation stages.
+// sectors. Loading an entity still requires a full border of resident tiles;
+// the generator separately specifies which neighbors need completed stages.
 //
 // WorldStorage is designed so that once constructed, any exceptions triggered
 // during loading, unloading, or generation that would result in an

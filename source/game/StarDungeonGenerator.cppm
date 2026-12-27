@@ -715,6 +715,15 @@ using ConnectorCandidates = List<std::reference_wrapper<Connector const>>;
 // true still means the original early exit, not a generation failure.
 using TileCallback = std::function<std::expected<bool, StarException>(Vec2I, Tile const&)>;
 
+using PrepareFootprint = std::function<std::expected<bool, StarException>(RectI const&)>;
+
+// Only for owner-sector generation. Both rectangles are unwrapped and half-open.
+struct PlacementScope {
+    RectI const& bounds;
+    Vec2U worldSize;
+    PrepareFootprint const& prepare;
+};
+
 class PartReader {
 public:
     virtual ~PartReader() = default;
@@ -772,6 +781,9 @@ public:
     }
     // Also validates actual paint and occupied offsets outside the nominal rectangle.
     [[nodiscard]] std::expected<RectI, StarException> placement_bounds(Vec2I origin) const;
+    // Complete tile event envelope, including off-map layers and object anchors.
+    [[nodiscard]] std::optional<RectI> worldgen_footprint(Vec2I origin, PlacementScope const& scope,
+                                                         RectI const& placed = RectI::null()) const;
     [[nodiscard]] std::expected<bool, StarException>
     collides_with_places(Vec2I pos, Set<Vec2I> const& places) const;
 
@@ -829,6 +841,7 @@ private:
     // Same order and indices as modified_offsets_. reader_ owns the tiles.
     List<PaintEvent> paintEvents_;
     std::uint16_t paintPhases_ = 0;
+    RectI tileBounds_;
     RectI tileOrigins_;
     RectI paintOrigins_;
     Vec2I placementAir_;
@@ -954,7 +967,8 @@ public:
 
     [[nodiscard]] std::expected<DungeonBuildResult, StarException>
     build_dungeon(dungeon::Part const& anchor, Vec2I basePos,
-                  dungeon::DungeonGeneratorWriter& writer, bool forcePlacement);
+                  dungeon::DungeonGeneratorWriter& writer, bool forcePlacement,
+                  std::optional<dungeon::PlacementScope> const& scope = {});
     // The anchor borrows from this generator's definition.
     [[nodiscard]] std::expected<std::optional<std::reference_wrapper<dungeon::Part const>>,
                                 StarException>
@@ -1013,7 +1027,9 @@ using ::Star::dungeon::PartReader;
 using ::Star::dungeon::Phase;
 using ::Star::dungeon::phase_bit;
 using ::Star::dungeon::PlacementRequirement;
+using ::Star::dungeon::PlacementScope;
 using ::Star::dungeon::PlayerStartBrush;
+using ::Star::dungeon::PrepareFootprint;
 using ::Star::dungeon::pressurize_liquids;
 using ::Star::dungeon::RandomBrush;
 using ::Star::dungeon::Rule;

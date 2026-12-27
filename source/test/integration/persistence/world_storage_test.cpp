@@ -34,8 +34,11 @@ import star.tile_sector_array;
 import star.world_parameters;
 import star.celestial_parameters;
 import star.world_layout;
-import star.world_tiles;
-import star.item_descriptor;
+ import star.world_tiles;
+ import star.container_object;
+ import star.item;
+ import star.item_bag;
+ import star.item_descriptor;
 import star.tile_entity;
 import star.biome;
 import star.biome_placement;
@@ -1396,6 +1399,19 @@ const GameTestRegistration PARALLEL_BASE_TILES_PURE_PRECOMPUTE(
         tile.foreground = *dirt;
         tile.background = *dirt;
 
+        // Start with an ungenerated column, not air prepared by the blank
+        // world at spawn. A painted pool must interrupt the vertical rock run.
+        Vec2I const pool{43, 47};
+        for (int y = 32; y < 64; ++y) {
+            auto& blank = tileArray->modify_tile({pool.x(), y})->get();
+            blank.foreground = NULL_MATERIAL_ID;
+            blank.background = NULL_MATERIAL_ID;
+        }
+        auto& painted = tileArray->modify_tile(pool)->get();
+        painted.foreground = EMPTY_MATERIAL_ID;
+        painted.background = EMPTY_MATERIAL_ID;
+        painted.dungeonId = 47;
+        painted.liquid = LiquidStore::endless(1, 7.0f);
         auto failingLayout = WorldLayout::create(root, layoutStore(true));
         ASSERT_TRUE(failingLayout) << failingLayout.error().what();
         (*world)->world_template()->set_world_layout(std::move(*failingLayout));
@@ -1417,11 +1433,203 @@ const GameTestRegistration PARALLEL_BASE_TILES_PURE_PRECOMPUTE(
             generator.generate_sector_level(storage, sector, SectorGenerationLevel::BaseTiles);
         ASSERT_TRUE(prepared) << prepared.error().what();
         EXPECT_EQ(tileArray->tile(probe).blockBiomeIndex, 1);
+        EXPECT_EQ(tileArray->tile(pool).foreground, EMPTY_MATERIAL_ID);
+        EXPECT_EQ(tileArray->tile(pool).background, EMPTY_MATERIAL_ID);
+        EXPECT_TRUE(tileArray->tile(pool).liquid.source);
+        EXPECT_EQ(tileArray->tile(pool).liquid.pressure, 7.0f);
+        for (int dy : {-1, 1}) {
+            auto const& neighbor = tileArray->tile(pool + Vec2I{0, dy});
+            EXPECT_EQ(neighbor.foreground, *dirt);
+            EXPECT_EQ(neighbor.background, *dirt);
+            EXPECT_FALSE(neighbor.liquid.source);
+        }
         auto finalized =
             generator.generate_sector_level(storage, sector, SectorGenerationLevel::Finalize);
         ASSERT_TRUE(finalized) << finalized.error().what();
         EXPECT_EQ(tileArray->tile(probe).foreground, *dirt);
         EXPECT_EQ(tileArray->tile(probe).background, *dirt);
+    });
+
+const GameTestRegistration MICRO_DUNGEON_SECTOR_CROSSINGS(
+    "MicroDungeonPlacement", "WholeBuildingsAndLootSurviveEitherSectorOrderAndReload",
+    [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto overlay = File::relative_to(*directory, "assets");
+        ASSERT_TRUE(File::create_directory(overlay));
+        auto put = [&](String const& name, String const& text) {
+            return File::write_file(text, File::relative_to(overlay, name));
+        };
+        // Keep the spawn search away from the three cold sites, including x=0.
+        ASSERT_TRUE(put("worldserver.config.patch", R"({
+            "playerStartRegionMaximumTries":0, "playerStartInitialGenRadius":1
+        })"));
+        ASSERT_TRUE(put("crossing.dungeon", R"({
+            "metadata":{"name":"asterboundTestCrossing","species":"generic","anchor":["house"]},
+            "parts":[{"name":"house","rules":[],"def":["tmx","crossing.json"]}]
+        })"));
+        // A solid floor and air directly above it admit only the true surface.
+        // The chest is two columns right of the anchor, in the other sector.
+        ASSERT_TRUE(put("crossing.json", R"({
+            "width":9,"height":3,"tilewidth":8,"tileheight":8,
+            "tilesets":[{"source":"/crossing-tiles.json","firstgid":1}],
+            "layers":[{"type":"tilelayer","name":"front","width":9,"height":3,
+                       "data":[2,2,2,2,2,2,2,2,2,
+                               2,2,2,2,2,2,3,2,2,
+                               1,1,1,1,1,1,1,1,1]}]
+        })"));
+        ASSERT_TRUE(put("crossing-tiles.json", R"({
+            "tilecount":3,"tileproperties":{
+                "0":{"front":"cobblestone","back":"cobblestone","worldGenMustContainSolid":""},
+                "1":{"back":"cobblestone","worldGenMustContainAir":""},
+                "2":{"back":"cobblestone","worldGenMustContainAir":"","object":"woodenchest",
+                     "parameters":"{\"scripts\":[],\"initialItems\":[\"plantfibre\"]}"}
+            }
+        })"));
+
+        auto isolated = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
+        ASSERT_TRUE(isolated) << isolated.error().what();
+        auto& root = **isolated;
+        auto materials = root.content().get<MaterialDatabase>();
+        ASSERT_TRUE(materials) << materials.error().what();
+        auto dirt = (*materials)->material_id("dirt");
+        auto stone = (*materials)->material_id("cobblestone");
+        ASSERT_TRUE(dirt && stone);
+
+        constexpr int WIDTH = 768, HEIGHT = 1024, Y = 144;
+        auto distribution = BiomeItemDistribution::create(
+            root, JsonObject{{"type", "microdungeon"},
+                             {"microdungeons", JsonArray{"asterboundTestCrossing"}},
+                             {"distribution", JsonObject{{"type", "periodic"}, {"modulus", 256}}}},
+            42);
+        ASSERT_TRUE(distribution) << distribution.error().what();
+        auto assets = root.assets();
+        ASSERT_TRUE(assets) << assets.error().what();
+        auto periodic = distribution->to_json()
+                            .and_then([](Json const& json) { return json.set("modulusOffset", 1); })
+                            .and_then([&](Json const& json) {
+                                return BiomeItemDistribution::create(**assets, json);
+                            });
+        ASSERT_TRUE(periodic) << periodic.error().what();
+        Biome biome;
+        biome.mainBlock = *dirt;
+        biome.surfacePlaceables.itemDistributions.push_back(std::move(*periodic));
+        auto stored = biome.to_json();
+        ASSERT_TRUE(stored) << stored.error().what();
+        WorldRegion region;
+        region.terrainSelectorIndex = region.blockBiomeIndex = region.environmentBiomeIndex = 1;
+        region.regionLiquids = {};
+        JsonObject terrain{{"type", "flatSurface"},
+                           {"config", JsonObject{}},
+                           {"parameters", JsonObject{{"worldWidth", WIDTH},
+                                                     {"baseHeight", Y},
+                                                     {"seed", 42},
+                                                     {"commonality", 1}}}};
+        JsonObject layer{{"yStart", 0}, {"boundaries", JsonArray{}},
+                         {"cells", JsonArray{region.to_json()}}};
+        auto layout = WorldLayout::create(
+            root, JsonObject{{"worldSize", JsonArray{WIDTH, HEIGHT}},
+                             {"biomes", JsonArray{std::move(*stored)}},
+                             {"terrainSelectors", JsonArray{std::move(terrain)}},
+                             {"layers", JsonArray{std::move(layer)}},
+                             {"regionBlending", 1}, {"playerStartSearchRegions", JsonArray{}}});
+        ASSERT_TRUE(layout) << layout.error().what();
+
+        // The third candidate overlaps a player's background block at its far right.
+        // It still satisfies every foreground placement rule.
+        Vec2I const construction{258, Y + 1};
+        auto verify = [&](WorldServer& world, bool collectLoot) {
+            auto const& tiles = *WorldServerTestAccess::world_storage(world).tile_array();
+            for (int anchor : {255, 511, WIDTH - 1}) {
+                SCOPED_TRACE(anchor);
+                for (int dx = -4; dx <= 4; ++dx) {
+                    int x = (anchor + dx) % WIDTH;
+                    SCOPED_TRACE(x);
+                    EXPECT_EQ(tiles.tile({x, Y - 2}).foreground, *dirt);
+                    for (int y = Y - 1; y <= Y + 1; ++y) {
+                        SCOPED_TRACE(y);
+                        Vec2I pos{x, y};
+                        auto const& tile = tiles.tile(pos);
+                        if (anchor == 255) {
+                            EXPECT_EQ(tile.dungeonId, pos == construction ? CONSTRUCTION_DUNGEON_ID
+                                                                          : NO_DUNGEON_ID);
+                            EXPECT_EQ(tile.foreground, y < Y ? *dirt : EMPTY_MATERIAL_ID);
+                            EXPECT_NE(tile.background, *stone);
+                        } else {
+                            EXPECT_EQ(tile.dungeonId, BIOME_MICRO_DUNGEON_ID);
+                            EXPECT_EQ(tile.background, *stone);
+                            EXPECT_EQ(tile.foreground, y < Y ? *stone : EMPTY_MATERIAL_ID);
+                            if (y < Y)
+                                EXPECT_EQ(tile.get_collision(), CollisionKind::Block);
+                        }
+                    }
+                }
+            }
+            EXPECT_EQ(tiles.tile(construction).background, *dirt);
+            Set<Vec2I> expected{{513, Y}, {1, Y}};
+            for (auto id : world.entity_ids()) {
+                auto chest = as<ContainerObject>(world.entity(id));
+                if (!chest)
+                    continue;
+                ASSERT_EQ(chest->config()->name, String("woodenchest"));
+                ASSERT_EQ(expected.erase(chest->tile_position()), 1u);
+                auto const& slots = chest->item_bag()->items();
+                ASSERT_FALSE(slots.empty());
+                if (collectLoot) {
+                    ASSERT_TRUE(slots[0]);
+                    EXPECT_EQ(slots[0]->name(), String("plantfibre"));
+                    ASSERT_TRUE(chest->consume_items(0, 1));
+                }
+                EXPECT_FALSE(slots[0]) << "A looted chest must not be refilled or replaced";
+            }
+            EXPECT_TRUE(expected.empty());
+        };
+
+        for (bool neighborFirst : {false, true}) {
+            SCOPED_TRACE(neighborFirst);
+            auto planet = WorldTemplate::create(root, Vec2U{WIDTH, HEIGHT});
+            ASSERT_TRUE(planet) << planet.error().what();
+            (*planet)->set_world_layout(*layout);
+            auto file = File::ephemeral_file(root.random());
+            ASSERT_TRUE(file) << file.error().what();
+            auto created = WorldServer::create(root, *planet, std::move(*file));
+            ASSERT_TRUE(created) << created.error().what();
+            auto& world = **created;
+            auto close = make_scope_exit([&] { EXPECT_TRUE(world.close()); });
+            auto& storage = WorldServerTestAccess::world_storage(world);
+            auto side = [=](WorldStorage& store, int boundary, bool right) {
+                return store.tile_array()->sector_for({right ? boundary % WIDTH : boundary - 1, Y});
+            };
+            auto seam = side(storage, WIDTH, neighborFirst);
+            ASSERT_TRUE(storage.queue_sector_activation(seam));
+            ASSERT_TRUE(storage.generate_queue(1));
+            ASSERT_FALSE(storage.sector_active(seam));
+            for (int slice = 0; slice < 128 && !storage.sector_active(seam); ++slice) {
+                auto advanced = storage.generate_queue(1);
+                ASSERT_TRUE(advanced) << advanced.error().what();
+            }
+            ASSERT_TRUE(storage.sector_active(seam));
+            ASSERT_TRUE(storage.activate_sector(side(storage, 512, neighborFirst)));
+            ASSERT_TRUE(storage.load_sector(side(storage, 256, true)));
+            auto block = world.modify_server_tile(construction, false);
+            ASSERT_TRUE(block && *block);
+            (*block)->get().background = *dirt;
+            (*block)->get().dungeonId = CONSTRUCTION_DUNGEON_ID;
+            ASSERT_TRUE(storage.activate_sector(side(storage, 256, neighborFirst)));
+            // Do not explicitly activate the opposite halves until after saving.
+            ASSERT_NO_FATAL_FAILURE(verify(world, true));
+            auto snapshot = world.read_chunks();
+            ASSERT_TRUE(snapshot) << snapshot.error().what();
+            auto restored = WorldServer::create(root, *snapshot);
+            ASSERT_TRUE(restored) << restored.error().what();
+            auto closeRestored = make_scope_exit([&] { EXPECT_TRUE((*restored)->close()); });
+            auto& resumed = WorldServerTestAccess::world_storage(**restored);
+            for (int boundary : {256, 512, WIDTH}) {
+                ASSERT_TRUE(resumed.activate_sector(side(resumed, boundary, !neighborFirst)));
+                ASSERT_TRUE(resumed.activate_sector(side(resumed, boundary, neighborFirst)));
+            }
+            ASSERT_NO_FATAL_FAILURE(verify(**restored, false));
+        }
     });
 
 class MicroDungeonFlushObserver : public LogSink {

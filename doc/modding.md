@@ -139,6 +139,19 @@ safe result under smaller limits (512 pixels per axis, 256 KiB, 4,194,304
 samples and an eight-pixel border radius). These limits do not apply to
 loading an unmodified sprite sheet.
 
+## Planet terrain sampling
+
+New planets use adaptive sampling for smooth terrain density. Sharp displacement
+can still move the sampling point one tile at a time. Discrete terrain such as
+islands, worm caves and karst, dungeon terrain overrides, cave masks, ores and
+biome materials keep their individual tile rules. No `.terrain` changes are
+required. A smooth selector used for ore or caves is still evaluated per tile.
+
+The planet template records `terrainSamplingVersion` (1 for new worlds). Older
+templates without the field keep their original sampling rules, including in
+unexplored regions. Do not remove or change this field when editing a save:
+adjacent sectors could otherwise use different contours.
+
 ## Dungeon inhabitants
 
 On newly generated terrestrial planets, ordinary persistent dungeon NPCs and

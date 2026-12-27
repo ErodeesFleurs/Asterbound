@@ -181,6 +181,13 @@ WorldTemplate::create(Root& root, Json const& store) {
     auto initialized = result->initialize_();
     if (!initialized)
         return std::unexpected(std::move(initialized.error()));
+    // A legacy planet keeps its original surface even in unexplored sectors.
+    auto version = store.get("terrainSamplingVersion", Json(0));
+    if (!version)
+        return std::unexpected(std::move(version.error()));
+    if (!version->is_type(Json::Type::Int) || (*version != 0 && *version != 1))
+        return std::unexpected(StarException("Unknown terrain sampling version"));
+    result->terrainSamplingVersion_ = *version == 1 ? 1 : 0;
     auto celestial = store.get("celestialParameters", {});
     if (!celestial)
         return std::unexpected(std::move(celestial.error()));
@@ -264,6 +271,7 @@ std::expected<Json, StarException> WorldTemplate::store() const {
         regionData = std::move(*stored);
     }
     return JsonObject{{"celestialParameters", std::move(celestial)},
+                      {"terrainSamplingVersion", terrainSamplingVersion_},
                       {"worldParameters", std::move(*parameters)},
                       {"skyParameters", std::move(*sky)},
                       {"seed", seed_},
@@ -1299,6 +1307,14 @@ WorldTemplate::BlockReader::~BlockReader() {
     total.weightingHits += stats->weightingHits;
     total.verticalHits += stats->verticalHits;
     total.horizontalHits += stats->horizontalHits;
+    total.density8 += stats->density8;
+    total.density4 += stats->density4;
+    total.density2 += stats->density2;
+    total.density1 += stats->density1;
+    total.densityNodes += stats->densityNodes;
+    total.airTiles += stats->airTiles;
+    total.rockTiles += stats->rockTiles;
+    total.densityRechecks += stats->densityRechecks;
 }
 
 std::expected<WorldTemplate::BlockBatch, StarException>
@@ -1428,6 +1444,126 @@ WorldTemplate::BlockReader::read(std::uint32_t x, std::uint32_t y, PagePin& pin,
     return computed;
 }
 
+void WorldTemplate::DensityPatch::reset(TerrainSelectorIndex selector, int x, int y) {
+    index = selector;
+    left = x;
+    bottom = y;
+    ready = split = 0;
+    leaves.fill(0);
+}
+
+std::optional<float> WorldTemplate::DensityPatch::sample(TerrainSelector const& field, int x, int y,
+                                                         float attenuation, bool single,
+                                                         std::span<DensityCorner> corners,
+                                                         std::optional<SamplingStats>& stats) {
+    auto const dx = x - left, dy = y - bottom;
+    auto const tile = dx * 8 + dy;
+    auto node = [&](int u, int v) -> bool {
+        auto const slot = (u / 2) * 5 + v / 2;
+        auto const bit = 1u << slot;
+        if (ready & bit)
+            return true;
+        auto compute = [&] {
+            // A speculative corner may be outside the requested region. On
+            // failure let the original selector decide at the actual coordinate.
+            auto density = field.continuous(static_cast<float>(std::int64_t{left} + u),
+                                            static_cast<float>(std::int64_t{bottom} + v));
+            if (!density || !is_finite(*density))
+                return false;
+            nodes[slot] = *density;
+            if (stats)
+                ++stats->densityNodes;
+            return true;
+        };
+        if (!corners.empty() && (u | v) % 8 == 0) {
+            int col = left / 8 + u / 8, row = bottom / 8 + v / 8;
+            auto key = unsigned(col) * 11u + unsigned(row) + index * 7u;
+            auto& vertex = corners[key % corners.size()];
+            if (vertex.index == index && vertex.x == col && vertex.y == row) {
+                nodes[slot] = vertex.value;
+            } else {
+                if (!compute())
+                    return false;
+                vertex = {index, col, row, nodes[slot]};
+            }
+        } else if (!compute()) {
+            return false;
+        }
+        ready |= bit;
+        return true;
+    };
+    auto at = [&](int u, int v) { return nodes[(u / 2) * 5 + v / 2]; };
+
+    // A signed stride marks whole air/rock runs outside the attenuation band.
+    // Other leaves store just their stride. 1 is exact, 0 is unvisited.
+    constexpr int UNIFORM = 16;
+    if (!leaves[tile]) {
+        for (int step = 8; step >= 2; step /= 2) {
+            int u = dx & -step, v = dy & -step;
+            // One bit for the root and one for each 4x4 quadrant.
+            auto branch = step == 8 ? 1u : 2u << (u / 2 + v / 4);
+            if (step != 2 && (split & branch))
+                continue;
+            if (!node(u, v) || !node(u + step, v) || !node(u, v + step) ||
+                !node(u + step, v + step))
+                return {};
+            float a = at(u, v), b = at(u + step, v);
+            float c = at(u, v + step), d = at(u + step, v + step);
+            float low = std::min({a, b, c, d}), high = std::max({a, b, c, d});
+            // Compare the center to the bilinear prediction. A bend, a
+            // steep gradient or a possible zero crossing needs finer nodes.
+            float guard = (high - low) * 0.25f;
+            if (step > 2) {
+                if (!node(u + step / 2, v + step / 2))
+                    return {};
+                auto center = at(u + step / 2, v + step / 2);
+                auto error = std::abs(center - (a + b + c + d) * 0.25f);
+                guard = std::max(guard, error * 2);
+                if ((low <= guard && high >= -guard) || error > step * 0.25f ||
+                    high - low > step * 4) {
+                    split |= branch;
+                    continue;
+                }
+            }
+            int stride = low <= guard && high >= -guard ? 1 : step;
+            if (stride != 1) {
+                if (high < -2)
+                    stride = -(UNIFORM + step);
+                else if (low > attenuation + 2)
+                    stride = UNIFORM + step;
+            }
+            // Classify the entire square at once, not just the current tile.
+            for (int i = u; i < u + step; ++i)
+                std::fill_n(leaves.begin() + i * 8 + v, step, static_cast<std::int8_t>(stride));
+            break;
+        }
+    }
+    int stride = leaves[tile];
+    int step = std::abs(stride) % UNIFORM;
+    if (step == 1)
+        return {};
+    if (stats) {
+        if (step == 8)
+            ++stats->density8;
+        else if (step == 4)
+            ++stats->density4;
+        else
+            ++stats->density2;
+    }
+    int u = dx & -step, v = dy & -step;
+    float a = at(u, v);
+    // Outside a blend, only the sign and cave attenuation band are observable.
+    // Do not interpolate a material, cave mask, or even a density unnecessarily.
+    if (single && std::abs(stride) >= UNIFORM) {
+        if (stats)
+            ++(stride < 0 ? stats->airTiles : stats->rockTiles);
+        return a;
+    }
+    float b = at(u + step, v), c = at(u, v + step), d = at(u + step, v + step);
+    float fx = float(dx - u) / step, fy = float(dy - v) / step;
+    return lerp(fy, lerp(fx, a, b), lerp(fx, c, d));
+}
+
 std::expected<WorldTemplate::BlockInfo, StarException>
 WorldTemplate::sample_block_info_(WorldLayout const& layout, std::uint32_t x, std::uint32_t y,
                                   std::optional<std::reference_wrapper<SamplingScratch>> scratch,
@@ -1470,34 +1606,102 @@ WorldTemplate::sample_block_info_(WorldLayout const& layout, std::uint32_t x, st
     float foregroundCaveSelect = 0.0f;
     float backgroundCaveSelect = 0.0f;
 
-    // Preserve the exact order of weighted sums, including wrapped copies
-    // of the same region, whose selector x values can be different.
-    std::size_t column = 0;
-    for (auto const& weighting : flatWeighting) {
-        auto index = weighting.region.get().terrainSelectorIndex;
-        if (index != NULL_TERRAIN_SELECTOR_INDEX) {
-            auto selector = layout.get_terrain_selector(index);
-            if (!selector)
-                return std::unexpected(std::move(selector.error()));
-            auto value = [&] {
-                if (!scratch)
-                    return selector->get()->get(weighting.xValue, y);
-                auto& cached = scratch->get().columns[column++];
-                if (cached.index != index || cached.x != weighting.xValue)
-                    cached = {.index = index, .x = weighting.xValue, .values = {}};
-                return selector->get()->get_in_column(weighting.xValue, y, cached.values);
-            }();
-            if (!value)
-                return std::unexpected(std::move(value.error()));
-            float select = *value * weighting.weight;
-            terrainSelect += select;
-        }
-    }
-
-    // An exaggerated S curve hides artifacts when blending irregular terrain into flat space.
     auto customWeighting = custom_terrain_weighting_(x, y);
     if (!customWeighting)
         return std::unexpected(std::move(customWeighting.error()));
+    // Dungeon polygons and their blend skirts always use the exact terrain.
+    bool const adaptive = terrainSamplingVersion_ && customWeighting->second == 0;
+    bool const single = flatWeighting.size() == 1 && primaryFlatWeighting.weight == 1.0f;
+    float const attenuation = std::max(0.0f, surfaceCaveAttenuationDist_.value_or(0.0f));
+    bool interpolated = false;
+    bool hasCaves = false;
+    auto evaluate = [&](bool sparse) -> std::expected<float, StarException> {
+        float sum = 0;
+        std::size_t column = 0;
+        for (auto const& weighting : flatWeighting) {
+            auto const& region = weighting.region.get();
+            hasCaves |= region.foregroundCaveSelectorIndex != NULL_TERRAIN_SELECTOR_INDEX ||
+                        region.backgroundCaveSelectorIndex != NULL_TERRAIN_SELECTOR_INDEX;
+            auto index = region.terrainSelectorIndex;
+            if (index == NULL_TERRAIN_SELECTOR_INDEX)
+                continue;
+            auto selected = layout.get_terrain_selector(index);
+            if (!selected)
+                return std::unexpected(std::move(selected.error()));
+            auto const& selector = *selected->get();
+            int const sx = weighting.xValue, sy = static_cast<int>(y);
+            TerrainSelector::Column local;
+            auto& values = [&]() -> TerrainSelector::Column& {
+                if (!scratch)
+                    return local;
+                auto& cached = scratch->get().columns[column++];
+                if (cached.index != index || cached.x != sx)
+                    cached = {.index = index, .x = sx, .values = {}};
+                return cached.values;
+            }();
+            using Density = TerrainSelector::Density;
+            if (sparse &&
+                (selector.density == Density::Smooth || selector.density == Density::Warped)) {
+                TerrainSelector::DensityPoint point{std::cref(selector), sx, sy};
+                if (selector.density == Density::Warped) {
+                    auto mapped = selector.density_point(sx, sy, values);
+                    if (!mapped)
+                        return std::unexpected(std::move(mapped.error()));
+                    point = *mapped;
+                }
+                // Floor in unwrapped selector coordinates, including negative
+                // seam images. A region's index identifies the same inner field.
+                int left = point.x & -8, bottom = point.y & -8;
+                DensityPatch probe;
+                auto& patch = [&]() -> DensityPatch& {
+                    if (!scratch)
+                        return probe;
+                    auto& slots = scratch->get().density;
+                    auto key = (unsigned(left) >> 3) * 11u + (unsigned(bottom) >> 3) + index * 7u;
+                    return slots[key % slots.size()];
+                }();
+                if (patch.index != index || patch.left != left || patch.bottom != bottom)
+                    patch.reset(index, left, bottom);
+                std::span<DensityCorner> corners;
+                if (scratch)
+                    corners = scratch->get().corners;
+                auto density = patch.sample(point.field.get(), point.x, point.y, attenuation,
+                                            single, corners, stats);
+                if (density) {
+                    interpolated = true;
+                    sum += *density * weighting.weight;
+                    continue;
+                }
+                if (stats)
+                    ++stats->density1;
+                // Reuse the exact high-frequency outer displacement at a cut.
+                auto value = point.field.get().get(point.x, point.y);
+                if (!value)
+                    return std::unexpected(std::move(value.error()));
+                sum += *value * weighting.weight;
+                continue;
+            }
+            auto value = selector.get_in_column(sx, sy, values);
+            if (!value)
+                return std::unexpected(std::move(value.error()));
+            sum += *value * weighting.weight;
+        }
+        return sum;
+    };
+    auto density = evaluate(adaptive);
+    if (!density)
+        return std::unexpected(std::move(density.error()));
+    // Opposite-signed regions may cancel after interpolation. Keep the real
+    // contour and the entire surface cave attenuation band at tile resolution.
+    if (interpolated && *density >= -2 && *density <= (hasCaves ? attenuation : 0) + 2) {
+        if (stats)
+            ++stats->densityRechecks;
+        density = evaluate(false);
+        if (!density)
+            return std::unexpected(std::move(density.error()));
+    }
+    terrainSelect = *density;
+    // An exaggerated S curve hides artifacts when blending irregular terrain into flat space.
     terrainSelect = quintic2(customWeighting->second, terrainSelect, customWeighting->first);
     if (stats)
         lap(stats->terrain);

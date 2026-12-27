@@ -2,6 +2,7 @@ module;
 import std;
 import star.format;
 import star.json;
+import star.math_common;
 
 export module star.terrain_basic;
 import star.terrain_database;
@@ -22,6 +23,7 @@ public:
                      TerrainSelectorParameters const& parameters, float value);
 
     [[nodiscard]] std::expected<float, StarException> get(int x, int y) const override;
+    [[nodiscard]] std::expected<float, StarException> continuous(float x, float y) const override;
 
     float value;
 };
@@ -40,6 +42,7 @@ public:
                         TerrainSelectorParameters const& parameters, float adjustment, float flip);
 
     [[nodiscard]] std::expected<float, StarException> get(int x, int y) const override;
+    [[nodiscard]] std::expected<float, StarException> continuous(float x, float y) const override;
 
     float surfaceLevel;
     float adjustment;
@@ -63,9 +66,18 @@ ConstantSelector::create(Json const& config, TerrainSelectorParameters const& pa
 ConstantSelector::ConstantSelector(ConstructionKey, Json const& config,
                                    TerrainSelectorParameters const& parameters, float value)
     : TerrainSelector(NAME, config, parameters),
-      value(value) {}
+      value(value) {
+    if (is_finite(this->value) && std::abs(this->value) <= 0x1p24f) {
+        density = Density::Affine;
+        smoothMask = true;
+    }
+}
 
 std::expected<float, StarException> ConstantSelector::get(int, int) const {
+    return value;
+}
+
+std::expected<float, StarException> ConstantSelector::continuous(float, float) const {
     return value;
 }
 
@@ -89,9 +101,17 @@ FlatSurfaceSelector::FlatSurfaceSelector(ConstructionKey, Json const& config,
     : TerrainSelector(NAME, config, parameters),
       surfaceLevel(parameters.baseHeight),
       adjustment(adjustmentValue),
-      flip(flipValue) {}
+      flip(flipValue) {
+    if (is_finite(surfaceLevel) && is_finite(adjustment) && std::abs(surfaceLevel) <= 0x1p24f &&
+        std::abs(adjustment) <= 0x1p24f)
+        density = Density::Affine;
+}
 
 std::expected<float, StarException> FlatSurfaceSelector::get(int, int y) const {
+    return FlatSurfaceSelector::continuous(0, y);
+}
+
+std::expected<float, StarException> FlatSurfaceSelector::continuous(float, float y) const {
     return flip * (surfaceLevel - (y - adjustment));
 }
 

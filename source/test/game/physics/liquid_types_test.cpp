@@ -301,7 +301,7 @@ const GameTestRegistration CAVE_LIQUID_ERRORS(
                   4.0e-8f, std::numeric_limits<float>::min()}) {
                 ASSERT_TRUE(cave.set_layout(density, false));
                 auto rejected = cave.generate({1, 1});
-                ASSERT_FALSE(rejected);
+                ASSERT_FALSE(rejected) << "seed density: " << density;
                 EXPECT_NE(std::string_view{rejected.error().what()}.find("Cave liquid seed"),
                           std::string_view::npos);
             }
@@ -319,6 +319,72 @@ const GameTestRegistration CAVE_LIQUID_ERRORS(
             ASSERT_FALSE(badBiome);
             ASSERT_FALSE(rejected);
             EXPECT_EQ(rejected.error().what(), badBiome.error().what());
+        });
+    });
+
+const GameTestRegistration CAVE_LIQUID_OWNER_WINDOW(
+    "WorldStorageGeneration", "DryBordersSettleOnlyReachableBuildingOwners",
+    [](GameTest& fixture) {
+        with_cave_liquid(fixture, {224, 224}, [](CaveLiquidFixture& cave) {
+            using Level = SectorGenerationLevel;
+            ASSERT_TRUE(cave.set_layout(0.0f));
+            cave.clear_foreground({{96, 110}, {127, 110}});
+            auto active = cave.storage.activate_sector({3, 3});
+            ASSERT_TRUE(active) << active.error().what();
+            for (unsigned y = 0; y < 7; ++y)
+                for (unsigned x = 0; x < 7; ++x) {
+                    auto level = cave.storage.sector_generation_level({x, y});
+                    ASSERT_TRUE(level);
+                    if (x == 3 && y == 3)
+                        EXPECT_EQ(*level, Level::Complete);
+                    else if (x >= 2 && x <= 4 && y >= 2 && y <= 4)
+                        EXPECT_EQ(*level, Level::MicroDungeons);
+                    else
+                        EXPECT_EQ(*level, Level::None);
+                }
+            cave.expect_tile({96, 110}, 0, EMPTY_MATERIAL_ID);
+        });
+    });
+
+const GameTestRegistration CAVE_LIQUID_INCOMING(
+    "WorldStorageGeneration", "OnlyReachableSeedsFillBeforeActivationInEitherOrder",
+    [](GameTest& fixture) {
+        for (bool sourceFirst : {false, true}) {
+            with_cave_liquid(fixture, {224, 224}, [&](CaveLiquidFixture& cave) {
+                using Level = SectorGenerationLevel;
+                WorldStorage::Sector const target{3, 3}, source{3, 4};
+                ASSERT_TRUE(cave.set_layout(2.0f)); // Grid points at (100, 100) and (100, 150).
+                for (int y = 126; y < 150; ++y)
+                    cave.tile({100, y}).foreground = EMPTY_MATERIAL_ID;
+                if (sourceFirst)
+                    ASSERT_TRUE(cave.storage.activate_sector(source));
+                auto active = cave.storage.activate_sector(target);
+                ASSERT_TRUE(active) << active.error().what();
+                EXPECT_EQ(cave.storage.sector_generation_level(source),
+                          sourceFirst ? Level::Complete : Level::CaveLiquid);
+                EXPECT_EQ(cave.storage.sector_generation_level({3, 2}), Level::MicroDungeons);
+                EXPECT_EQ(cave.storage.sector_generation_level({3, 1}), Level::None);
+                cave.expect_tile({100, 126}, 24, cave.biomeBlock);
+                cave.expect_tile({100, 127}, 23, cave.biomeBlock);
+                cave.expect_tile({100, 128}, 22, cave.biomeBlock);
+                ASSERT_TRUE(cave.storage.activate_sector(source));
+                cave.expect_tile({100, 126}, 24, cave.biomeBlock);
+            });
+        }
+    });
+
+const GameTestRegistration CAVE_LIQUID_SEALED(
+    "WorldStorageGeneration", "LaterSourceCannotFloodAnExcavatedSealedWall",
+    [](GameTest& fixture) {
+        with_cave_liquid(fixture, {224, 224}, [](CaveLiquidFixture& cave) {
+            ASSERT_TRUE(cave.set_layout(2.0f));
+            ASSERT_TRUE(cave.storage.activate_sector({3, 3}));
+            EXPECT_EQ(cave.storage.sector_generation_level({3, 4}),
+                      SectorGenerationLevel::MicroDungeons);
+            for (int y = 126; y < 150; ++y)
+                cave.tile({100, y}).foreground = EMPTY_MATERIAL_ID;
+            ASSERT_TRUE(cave.storage.activate_sector({3, 4}));
+            cave.expect_tile({100, 127}, 0, EMPTY_MATERIAL_ID);
         });
     });
 
@@ -384,10 +450,10 @@ const GameTestRegistration FINITE_GENERATION_ORDER(
         for (auto const& sector : {left, far, seam})
             EXPECT_EQ(level(sector), Level::None);
 
-        // One level of work now goes to a prerequisite, not the head or next queue entry.
+        // Without a placement the head needs no neighboring base pass.
         ASSERT_TRUE((*storage)->generate_queue(1));
-        EXPECT_EQ(level({8, 1}), Level::BaseTiles);
-        EXPECT_EQ(level(right), Level::BaseTiles);
+        EXPECT_EQ(level({8, 1}), Level::None);
+        EXPECT_EQ(level(right), Level::MicroDungeons);
         for (auto const& sector : {left, far, seam})
             EXPECT_EQ(level(sector), Level::None);
 
@@ -395,7 +461,7 @@ const GameTestRegistration FINITE_GENERATION_ORDER(
             return Positions{{16.0f, 80.0f}, {200.0f, 80.0f}};
         }));
         EXPECT_EQ(level(left), Level::BaseTiles);
-        EXPECT_EQ(level(right), Level::BaseTiles);
+        EXPECT_EQ(level(right), Level::MicroDungeons);
         EXPECT_EQ(level(far), Level::None);
         EXPECT_EQ(level(seam), Level::None);
 

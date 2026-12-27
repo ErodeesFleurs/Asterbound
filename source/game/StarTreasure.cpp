@@ -18,6 +18,7 @@ import star.list;
 import star.map;
 import star.object;
 import star.object_database;
+import star.rect;
 import star.parametric_function;
 import star.random;
 import star.set;
@@ -420,9 +421,10 @@ TreasureDatabase::create_treasure_chest(World& world, String const& treasureChes
 }
 
 std::expected<std::shared_ptr<ContainerObject>, StarException>
-TreasureDatabase::create_treasure_chest(World& world, String const& treasureChestSet,
-                                        Vec2I const& position, Direction direction,
-                                        std::uint64_t seed) const {
+TreasureDatabase::create_treasure_chest(
+    World& world, String const& treasureChestSet, Vec2I const& position, Direction direction,
+    std::uint64_t seed,
+    std::function<std::expected<bool, StarException>(RectI const&)> const& prepareTerrain) const {
     auto binding = content_.pin();
     auto objectDatabase = binding.snapshot().get<ObjectDatabase>();
     if (!objectDatabase)
@@ -450,7 +452,8 @@ TreasureDatabase::create_treasure_chest(World& world, String const& treasureChes
         JsonObject{{"treasurePools", JsonArray{chest->get().treasurePool}}, {"treasureSeed", seed}};
     auto object =
         (*objectDatabase)
-            ->create_for_placement(world, containerName->get(), position, direction, parameters);
+            ->create_for_placement(world, containerName->get(), position, direction, parameters,
+                                   prepareTerrain);
     if (!object)
         return std::unexpected(std::move(object.error()));
     if (!*object)

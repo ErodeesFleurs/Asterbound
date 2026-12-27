@@ -29,9 +29,15 @@ public:
         : TerrainSelector(NAME, config, parameters),
           function(std::move(value)),
           xInfluence(x),
-          yInfluence(y) {}
+          yInfluence(y) {
+        auto band = noise_band(function, xInfluence, yInfluence);
+        if (band == NoiseBand::Smooth || band == NoiseBand::Gentle)
+            density = Density::Smooth;
+        smoothMask = band == NoiseBand::Gentle;
+    }
 
     [[nodiscard]] std::expected<float, StarException> get(int x, int y) const override;
+    [[nodiscard]] std::expected<float, StarException> continuous(float x, float y) const override;
 
     PerlinF function;
 
@@ -87,6 +93,10 @@ PerlinSelector::create(Json const& config, TerrainSelectorParameters const& para
 }
 
 std::expected<float, StarException> PerlinSelector::get(int x, int y) const {
+    return PerlinSelector::continuous(x, y);
+}
+
+std::expected<float, StarException> PerlinSelector::continuous(float x, float y) const {
     return function.get(x * xInfluence, y * yInfluence);
 }
 

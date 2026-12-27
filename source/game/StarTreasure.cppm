@@ -12,6 +12,7 @@ import star.data_stream;
 import star.bi_map;
 import star.item_descriptor;
 import star.vector;
+import star.rect;
 import star.game_types;
 
 namespace Star {
@@ -80,7 +81,9 @@ public:
     [[nodiscard]]
     std::expected<std::shared_ptr<ContainerObject>, StarException>
     create_treasure_chest(World& world, String const& treasureChestSet, Vec2I const& position,
-                          Direction direction, std::uint64_t seed) const;
+                          Direction direction, std::uint64_t seed,
+                          std::function<std::expected<bool, StarException>(RectI const&)> const&
+                              prepareTerrain = {}) const;
 private:
     [[nodiscard]]
     std::expected<List<std::shared_ptr<Item>>, StarException>

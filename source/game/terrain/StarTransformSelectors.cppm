@@ -58,6 +58,9 @@ public:
     [[nodiscard]] std::expected<float, StarException> get(int x, int y) const override;
     [[nodiscard]] std::expected<float, StarException>
     get_in_column(int x, int y, Column& column) const override;
+    [[nodiscard]] std::expected<float, StarException> continuous(float x, float y) const override;
+    [[nodiscard]] std::expected<DensityPoint, StarException>
+    density_point(int x, int y, Column& column) const override;
 
     PerlinF xDisplacementFunction;
     PerlinF yDisplacementFunction;
@@ -193,7 +196,42 @@ DisplacementSelector::create(Json const& config, TerrainSelectorParameters const
     if (!source)
         return std::unexpected(std::move(source.error()));
     result->source = std::move(*source);
+    if (!result->source->has_continuous_density())
+        return result;
+    if (result->yClamp) {
+        auto const& range = result->yClampRange;
+        auto const& smoothing = result->yClampSmoothing;
+        if (!is_finite(range[0]) || !is_finite(range[1]) || !is_finite(smoothing) ||
+            range[0] > range[1] || range[0] < -4096 || range[1] > 4096 ||
+            smoothing < 0 || smoothing > 4096)
+            return result;
+    }
+    auto xBand = noise_band(result->xDisplacementFunction, *xXInfluence, *xYInfluence);
+    auto yBand = noise_band(result->yDisplacementFunction, *yXInfluence, *yYInfluence);
+    if (xBand == NoiseBand::Unsafe || yBand == NoiseBand::Unsafe)
+        return result;
+    if (xBand == NoiseBand::Rough || yBand == NoiseBand::Rough) {
+        if (result->source->density == Density::Smooth)
+            result->density = Density::Warped;
+    } else {
+        result->density = Density::Smooth;
+    }
     return result;
+}
+
+std::expected<float, StarException> DisplacementSelector::continuous(float x, float y) const {
+    auto shift = [=](PerlinF const& noise, float ix, float iy) -> std::expected<float, StarException> {
+        if (noise.amplitude() == 0)
+            return noise.bias();
+        return noise.get(x * ix, y * iy);
+    };
+    auto dx = shift(xDisplacementFunction, xXInfluence, xYInfluence);
+    if (!dx)
+        return std::unexpected(std::move(dx.error()));
+    auto dy = shift(yDisplacementFunction, yXInfluence, yYInfluence);
+    if (!dy)
+        return std::unexpected(std::move(dy.error()));
+    return source->continuous(x + *dx, y + clamp_y(*dy));
 }
 
 std::expected<float, StarException> DisplacementSelector::get(int x, int y) const {
@@ -203,6 +241,14 @@ std::expected<float, StarException> DisplacementSelector::get(int x, int y) cons
 
 std::expected<float, StarException>
 DisplacementSelector::get_in_column(int x, int y, Column& column) const {
+    auto point = DisplacementSelector::density_point(x, y, column);
+    if (!point)
+        return std::unexpected(std::move(point.error()));
+    return point->field.get().get(point->x, point->y);
+}
+
+std::expected<TerrainSelector::DensityPoint, StarException>
+DisplacementSelector::density_point(int x, int y, Column& column) const {
     if (xYInfluence != 0 || !column.xShift) {
         auto shift = xDisplacementFunction.get(x * xXInfluence, y * xYInfluence);
         if (!shift)
@@ -215,7 +261,8 @@ DisplacementSelector::get_in_column(int x, int y, Column& column) const {
             return std::unexpected(std::move(shift.error()));
         column.yShift = clamp_y(*shift);
     }
-    return source->get(x + *column.xShift, y + *column.yShift);
+    return DensityPoint{std::cref(*source), static_cast<int>(x + *column.xShift),
+                        static_cast<int>(y + *column.yShift)};
 }
 
 float DisplacementSelector::clamp_y(float v) const {

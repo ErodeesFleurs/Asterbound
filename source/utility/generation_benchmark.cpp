@@ -9,6 +9,7 @@ import star.generation_profile;
 import star.io_device;
 import star.json;
 import star.logging;
+import star.material_types;
 import star.native_runtime;
 import star.numeric_option;
 import star.option_parser;
@@ -34,6 +35,77 @@ double ms(Clock::duration elapsed) {
     return std::chrono::duration<double, std::milli>(elapsed).count();
 }
 
+// Compare the same serialized planet on both sampling versions. Do this
+// instead of creating a server: it must not warm a timed generation run.
+std::expected<void, StarException> check_terrain(Root& root, WorldTemplate const& planet) {
+    auto store = planet.store();
+    if (!store)
+        return std::unexpected(std::move(store.error()));
+    auto previous = store->set("terrainSamplingVersion", 0);
+    if (!previous)
+        return std::unexpected(std::move(previous.error()));
+    auto legacy = WorldTemplate::create(root, *previous);
+    auto current = WorldTemplate::create(root, *store);
+    if (!legacy || !current)
+        return std::unexpected(!legacy ? std::move(legacy.error()) : std::move(current.error()));
+
+    (*current)->enable_sampling_profile();
+    auto size = planet.size();
+    int surface = static_cast<int>(planet.surface_level());
+    int low = std::max(0, surface - 128);
+    int high = std::min(static_cast<int>(size[1]), surface + 128);
+    unsigned width = std::min(32u, size[0] / 8);
+    if (!width || low >= high)
+        return std::unexpected(StarException("No terrain comparison window"));
+    std::size_t tiles = 0, changed = 0, biomeChanges = 0, materialChanges = 0;
+    std::size_t oldCaves = 0, newCaves = 0, oldOres = 0, newOres = 0;
+    std::size_t caveChanges = 0, oreChanges = 0;
+    int maxHeightDelta = 0;
+    auto ores = [](WorldTemplate::BlockInfo const& block) {
+        return int(block.foregroundMod != NO_MOD_ID) + int(block.backgroundMod != NO_MOD_ID);
+    };
+    for (int band = 0; band != 8; ++band) {
+        WorldTemplate::BlockSampler before(**legacy), after(**current);
+        int start = static_cast<int>(std::uint64_t(size[0]) * band / 8) - int(width / 2);
+        for (int x = start; x < start + int(width); ++x) {
+            int oldTop = low - 1, newTop = low - 1;
+            for (int y = low; y < high; ++y) {
+                auto a = before.block_info(x, y);
+                auto b = after.block_info(x, y);
+                if (!a || !b)
+                    return std::unexpected(!a ? std::move(a.error()) : std::move(b.error()));
+                ++tiles;
+                if (a->terrain)
+                    oldTop = y;
+                if (b->terrain)
+                    newTop = y;
+                changed += a->terrain != b->terrain;
+                biomeChanges += a->blockBiomeIndex != b->blockBiomeIndex ||
+                                a->environmentBiomeIndex != b->environmentBiomeIndex ||
+                                a->biomeTransition != b->biomeTransition;
+                materialChanges += a->foreground != b->foreground || a->background != b->background;
+                caveChanges += a->foregroundCave != b->foregroundCave ||
+                               a->backgroundCave != b->backgroundCave;
+                oreChanges += a->foregroundMod != b->foregroundMod ||
+                              a->backgroundMod != b->backgroundMod;
+                oldCaves += a->foregroundCave;
+                newCaves += b->foregroundCave;
+                oldOres += ores(*a);
+                newOres += ores(*b);
+            }
+            maxHeightDelta = std::max(maxHeightDelta, std::abs(newTop - oldTop));
+        }
+    }
+    auto stats = (*current)->take_sampling_stats();
+    return Star::print(
+        "terrain_check,tiles,{},terrain_changes,{},biome_changes,{},material_changes,{},"
+        "max_top_delta,{},old_caves,{},new_caves,{},old_ores,{},new_ores,{},"
+        "cave_changes,{},ore_changes,{},sparse_contributions,{},nodes,{}\n",
+        tiles, changed, biomeChanges, materialChanges, maxHeightDelta, oldCaves, newCaves,
+        oldOres, newOres, caveChanges, oreChanges, stats.density8 + stats.density4 + stats.density2,
+        stats.densityNodes);
+}
+
 std::expected<void, StarException> report(std::string_view phase, Clock::duration elapsed,
                                           WorldTemplate& world) {
     auto const& profile = *generation::gProfile;
@@ -43,6 +115,13 @@ std::expected<void, StarException> report(std::string_view phase, Clock::duratio
     if (auto written = Star::print("phase,{},total_ms,{},other_ms,{},attempts,{},placed,{}\n",
                                    phase, ms(elapsed), ms(elapsed - profile.accounted),
                                    profile.attempts, profile.placed);
+        !written)
+        return std::unexpected(std::move(written.error()));
+    if (auto written = Star::print(
+            "footprint,{},base_tiles,{},border_tiles,{},liquid_sources,{},liquid_skipped,{},"
+            "base_runs,{}\n",
+            phase, profile.baseTiles, profile.borderTiles, profile.liquidSources,
+            profile.liquidSkipped, profile.baseRuns);
         !written)
         return std::unexpected(std::move(written.error()));
     for (std::size_t i = 0; i < NAMES.size(); ++i) {
@@ -69,6 +148,13 @@ std::expected<void, StarException> report(std::string_view phase, Clock::duratio
                       phase, ms(terrain.weighting), ms(terrain.terrain), ms(terrain.caves),
                       ms(terrain.materials), terrain.weightingCalls, terrain.weightingHits,
                       terrain.verticalHits, terrain.horizontalHits);
+            !written)
+            return std::unexpected(std::move(written.error()));
+        if (auto written = Star::print(
+                "terrain_density,{},stride8,{},stride4,{},stride2,{},exact,{},nodes,{},"
+                "air,{},rock,{},rechecks,{}\n",
+                phase, terrain.density8, terrain.density4, terrain.density2, terrain.density1,
+                terrain.densityNodes, terrain.airTiles, terrain.rockTiles, terrain.densityRechecks);
             !written)
             return std::unexpected(std::move(written.error()));
         constexpr std::array DETAILS{"lookup",
@@ -186,6 +272,7 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
                              {"seed", "fixture seed (default 1234)"},
                              {"route", "surface or random (default surface)"},
                              {"detail", "terrain and dungeon breakdown: 0 (default) or 1"},
+                             {"terraincheck", "compare legacy and current surface bands instead: 0 or 1"},
                              {"regions", "number of requests (default 16, zero for creation only)"},
                              {"regionsize", "request width and height (default 32)"},
                              {"reportevery", "requests per progress report (default 20)"}}) {
@@ -208,6 +295,9 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
     auto detail = numeric_option(options, "detail", 0u, EmptyParameterList::Reject);
     if (!detail || *detail > 1)
         return std::unexpected(StarException("Expected -detail 0 or 1"));
+    auto terrainCheck = numeric_option(options, "terraincheck", 0u, EmptyParameterList::Reject);
+    if (!terrainCheck || *terrainCheck > 1)
+        return std::unexpected(StarException("Expected -terraincheck 0 or 1"));
     auto regions = numeric_option(options, "regions", 16u, EmptyParameterList::Reject);
     auto size = numeric_option(options, "regionsize", 32u, EmptyParameterList::Reject);
     auto interval = numeric_option(options, "reportevery", 20u, EmptyParameterList::Reject);
@@ -261,6 +351,8 @@ static std::expected<void, StarException> run(std::span<String const> argv) {
     auto world = WorldTemplate::create(*root, parameters, SkyParameters(), *seed);
     if (!world)
         return std::unexpected(std::move(world.error()));
+    if (*terrainCheck)
+        return check_terrain(*root, **world);
     generation::gProfile.emplace();
     if (*detail) {
         generation::gDetails.emplace();

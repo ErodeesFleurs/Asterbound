@@ -1067,14 +1067,38 @@ ObjectDatabase::can_place_object(World const& world, Vec2I const& position,
 }
 
 std::expected<std::shared_ptr<Object>, StarException>
-ObjectDatabase::create_for_placement(World const& world, String const& objectName,
-                                     Vec2I const& position, Direction direction,
-                                     Json const& parameters) const {
+ObjectDatabase::create_for_placement(
+    World const& world, String const& objectName, Vec2I const& position, Direction direction,
+    Json const& parameters,
+    std::function<std::expected<bool, StarException>(RectI const&)> const& prepareTerrain) const {
     auto config = get_config(objectName);
     if (!config)
         return std::unexpected(std::move(config.error()));
     auto wrapped = world.geometry().xwrap(position);
-    auto findOrientation = [&](std::span<std::shared_ptr<ObjectOrientation> const> orientations) {
+    auto findOrientation = [&](std::span<std::shared_ptr<ObjectOrientation> const> orientations)
+        -> std::expected<std::size_t, StarException> {
+        if (prepareTerrain) {
+            // Instance orientations can extend beyond the map brush, including
+            // their support tiles. Inspect the same parsed variants used below.
+            RectI offsets(Vec2I{}, Vec2I{});
+            for (auto const& orientation : orientations) {
+                for (auto space : orientation->spaces)
+                    offsets.combine(space);
+                for (auto const& material : orientation->materialSpaces)
+                    offsets.combine(material.space);
+                for (auto const& anchor : orientation->anchors)
+                    offsets.combine(anchor.position);
+            }
+            for (unsigned axis = 0; axis != 2; ++axis)
+                if (!std::in_range<int>(std::int64_t{wrapped[axis]} + offsets.min()[axis]) ||
+                    !std::in_range<int>(std::int64_t{wrapped[axis]} + offsets.max()[axis] + 1))
+                    return npos;
+            auto ready = prepareTerrain({wrapped + offsets.min(), wrapped + offsets.max() + Vec2I{1, 1}});
+            if (!ready)
+                return std::unexpected(std::move(ready.error()));
+            if (!*ready)
+                return npos;
+        }
         return ObjectConfig::find_valid_orientation(orientations, world, wrapped, direction);
     };
     auto custom = custom_orientation_overrides(parameters);

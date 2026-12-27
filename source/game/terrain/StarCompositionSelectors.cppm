@@ -28,6 +28,7 @@ public:
         : TerrainSelector(NAME, config, parameters) {}
 
     [[nodiscard]] std::expected<float, StarException> get(int x, int y) const override;
+    [[nodiscard]] std::expected<float, StarException> continuous(float x, float y) const override;
 
     List<std::shared_ptr<TerrainSelector const>> sources;
 };
@@ -66,6 +67,7 @@ public:
         : TerrainSelector(NAME, config, parameters) {}
 
     [[nodiscard]] std::expected<float, StarException> get(int x, int y) const override;
+    [[nodiscard]] std::expected<float, StarException> continuous(float x, float y) const override;
 
     std::shared_ptr<TerrainSelector const> mixSource;
     std::shared_ptr<TerrainSelector const> aSource;
@@ -114,18 +116,40 @@ MaxSelector::create(Json const& config, TerrainSelectorParameters const& paramet
     auto result = std::make_shared<MaxSelector>(ConstructionKey{}, config, parameters);
     if (auto built = build_sources(result->sources, config, parameters, database); !built)
         return std::unexpected(std::move(built.error()));
+    if (!result->sources.empty()) {
+        bool smoothMask = true;
+        for (auto const& source : result->sources) {
+            if (!source->has_continuous_density())
+                return result;
+            smoothMask &= source->smoothMask;
+        }
+        result->density = Density::Smooth;
+        result->smoothMask = smoothMask;
+    }
     return result;
 }
 
-std::expected<float, StarException> MaxSelector::get(int x, int y) const {
+namespace {
+
+std::expected<float, StarException> sample_max(MaxSelector const& selector, auto sample) {
     float value = std::numeric_limits<float>::lowest();
-    for (auto const& source : sources) {
-        auto sample = source->get(x, y);
-        if (!sample)
-            return std::unexpected(std::move(sample.error()));
-        value = std::max(value, *sample);
+    for (auto const& source : selector.sources) {
+        auto next = sample(*source);
+        if (!next)
+            return std::unexpected(std::move(next.error()));
+        value = std::max(value, *next);
     }
     return value;
+}
+
+}  // namespace
+
+std::expected<float, StarException> MaxSelector::get(int x, int y) const {
+    return sample_max(*this, [=](auto const& field) { return field.get(x, y); });
+}
+
+std::expected<float, StarException> MaxSelector::continuous(float x, float y) const {
+    return sample_max(*this, [=](auto const& field) { return field.continuous(x, y); });
 }
 
 std::string_view const MinMaxSelector::NAME = "minmax";
@@ -182,25 +206,40 @@ MixSelector::create(Json const& config, TerrainSelectorParameters const& paramet
     if (!bSource)
         return std::unexpected(std::move(bSource.error()));
     result->bSource = std::move(*bSource);
+    if (result->mixSource->smoothMask && result->aSource->has_continuous_density() &&
+        result->bSource->has_continuous_density())
+        result->density = Density::Smooth;
     return result;
 }
 
-std::expected<float, StarException> MixSelector::get(int x, int y) const {
-    auto mix = mixSource->get(x, y);
+namespace {
+
+std::expected<float, StarException> sample_mix(MixSelector const& selector, auto sample) {
+    auto mix = sample(*selector.mixSource);
     if (!mix)
         return std::unexpected(std::move(mix.error()));
     auto f = std::clamp(*mix, -1.0f, 1.0f);
     if (f == -1)
-        return aSource->get(x, y);
+        return sample(*selector.aSource);
     if (f == 1)
-        return bSource->get(x, y);
-    auto a = aSource->get(x, y);
+        return sample(*selector.bSource);
+    auto a = sample(*selector.aSource);
     if (!a)
         return std::unexpected(std::move(a.error()));
-    auto b = bSource->get(x, y);
+    auto b = sample(*selector.bSource);
     if (!b)
         return std::unexpected(std::move(b.error()));
     return lerp(f * 0.5f + 0.5f, *a, *b);
+}
+
+}  // namespace
+
+std::expected<float, StarException> MixSelector::get(int x, int y) const {
+    return sample_mix(*this, [=](auto const& field) { return field.get(x, y); });
+}
+
+std::expected<float, StarException> MixSelector::continuous(float x, float y) const {
+    return sample_mix(*this, [=](auto const& field) { return field.continuous(x, y); });
 }
 
 }  // namespace Star

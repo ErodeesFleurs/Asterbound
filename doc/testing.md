@@ -246,6 +246,7 @@ fresh process with a private boot configuration and identical assets:
 ```sh
 generation_benchmark -bootconfig "$BOOT" -planet garden -seed 1234 -regions 16
 generation_benchmark -bootconfig "$BOOT" -planet ocean -seed 1234 -route random -regions 8
+generation_benchmark -bootconfig "$BOOT" -planet forest -seed 1234 -terraincheck 1
 ```
 
 The small terrestrial fixture uses an ephemeral world. `-coordinate` replaces
@@ -259,6 +260,16 @@ compare stage counts as well as latencies. `stage` rows give phase, name, calls,
 inclusive ms and self ms. Only self times plus `other_ms` sum to phase time;
 nested sector generation also appears inside the spawn and dungeon timings.
 Exploration times include only synchronous generation calls, not progress output.
+`footprint` rows separate full-sector base tile evaluations from newly sampled
+border tiles for placement probes and floating dungeon surfaces. A border tile
+may later be evaluated by a full pass; these are work counts, not unique area.
+`base_runs` counts prepared vertical runs, including singletons, after resolving
+materials and ores. Compare it to `base_tiles`, excluding border probes.
+`liquid_sources` and `liquid_skipped` count neighboring source candidates with
+and without a seed after excluding sealed sectors and unreachable directions.
+Compare these counts alongside first-entry and exploration timings. Expect
+different layouts on newly explored terrain; check whole structures, supports,
+loot and liquid seams in both activation orders rather than matching old maps.
 
 Add `-detail 1` for a separate diagnostic run. `detail` rows give phase, parent
 stage, operation, calls, inclusive ms and self ms. Omitted operations have zero
@@ -286,6 +297,22 @@ liquids and ore). These times overlap across workers; do **not** add them to
 stage wall time. Weighting calls and hits cover batch windows only: a hit reuses
 both the row and every contributing column. Vertical and horizontal hits count
 axis noise evaluations avoided. Keep `-detail` off for latency comparisons.
+
+`terrain_density` reports eligible terrain contributions at spacings 8, 4, 2
+and 1 (`exact`), continuous node evaluations, homogeneous air and rock decisions,
+and exact rechecks near a blended surface or cave attenuation band. Counts are
+not unique tiles: several regions can contribute to one block, and an evicted
+sample can be recomputed. Exact-only selector graphs are outside these counters.
+
+`-terraincheck 1` runs a separate quality comparison instead of starting the
+server. It reloads the same layout with the legacy and current terrain versions
+and scans eight evenly spaced bands, including the horizontal seam, up to 32
+columns wide and 128 tiles on either side of nominal surface height. Compare
+terrain occupancy, biome/transition and material changes, maximum change in the
+highest terrain tile within each column, foreground cave flags and ore-bearing
+layers. `cave_changes` and `ore_changes` compare both layers at each coordinate;
+`sparse_contributions` and `nodes` distinguish adaptive work from a fully exact
+layout. These are sampled bands before structures, not a whole-planet census.
 
 `lua_detail` rows use the same columns as `detail`. Their self times plus
 `lua_other` (lifecycle and dispatch overhead) partition `detail,...,lua` **self**

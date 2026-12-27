@@ -135,6 +135,8 @@ public:
     struct SamplingStats {
         std::uint64_t requests{}, hits{}, lookups{}, allocations{}, contended{};
         std::uint64_t weightingCalls{}, weightingHits{}, verticalHits{}, horizontalHits{};
+        std::uint64_t density8{}, density4{}, density2{}, density1{}, densityNodes{};
+        std::uint64_t airTiles{}, rockTiles{}, densityRechecks{};
         std::chrono::steady_clock::duration wait{}, weighting{}, terrain{}, caves{}, materials{};
         std::size_t residentBytes{}, capacityBytes{};
     };
@@ -152,6 +154,26 @@ private:
         Vec2U origin;
         std::shared_ptr<BlockCell[]> cells;
     };
+    struct DensityCorner {
+        TerrainSelectorIndex index = NULL_TERRAIN_SELECTOR_INDEX;
+        int x, y;
+        float value;
+    };
+    // One unwrapped 8x8 selector-space patch. Shared corners and midpoints
+    // lie on the even lattice; a split at stride two returns to the real tile.
+    struct DensityPatch {
+        TerrainSelectorIndex index = NULL_TERRAIN_SELECTOR_INDEX;
+        int left, bottom;
+        std::uint32_t ready;
+        std::uint8_t split;
+        std::array<float, 25> nodes;
+        std::array<std::int8_t, 64> leaves;
+        void reset(TerrainSelectorIndex selector, int x, int y);
+        [[nodiscard]] std::optional<float> sample(TerrainSelector const& field, int x, int y,
+                                                  float attenuation, bool single,
+                                                  std::span<DensityCorner> corners,
+                                                  std::optional<SamplingStats>& stats);
+    };
     struct SamplingScratch {
         WorldLayout::SamplingWindow window;
         struct Column {
@@ -161,6 +183,10 @@ private:
         };
         // At most six contributors to the terrain at a given x.
         std::array<Column, 6> columns;
+        // Direct mapped and partition-local: eviction changes cost, never LOD.
+        std::array<DensityPatch, 32> density;
+        // The four adjoining patches may share a lattice vertex.
+        std::array<DensityCorner, 32> corners;
     };
     struct BlockReader {
         explicit BlockReader(WorldTemplate const& world);
@@ -400,6 +426,7 @@ private:
                        std::optional<SamplingStats>& stats) const;
 
     Json templateConfig_;
+    unsigned terrainSamplingVersion_ = 1;
     float customTerrainBlendSize_;
     float customTerrainBlendWeight_;
     // Decode once, but report malformed fields only when their sampling branches use them.

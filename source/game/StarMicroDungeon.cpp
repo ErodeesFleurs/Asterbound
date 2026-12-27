@@ -5,6 +5,7 @@ import star.algorithm;
 import star.dungeon_generator;
 import star.dungeon_placement;
 import star.world_generation;
+import star.world_geometry;
 import star.world_server;
 import star.format;
 import star.game_types;
@@ -25,21 +26,23 @@ std::expected<std::optional<DungeonBuildResult>, StarException>
 MicroDungeonFactory::generate(RectI const& bounds, String const& dungeonName, Vec2I const& position,
                               std::uint64_t seed, float threatLevel,
                               DungeonGeneratorWorldFacade& facade, bool forcePlacement) {
-    return generate_(bounds, dungeonName, position, seed, threatLevel, facade, forcePlacement, {});
+    return generate_(bounds, dungeonName, position, seed, threatLevel, facade, forcePlacement, {}, {});
 }
 
 std::expected<std::optional<DungeonBuildResult>, StarException>
 MicroDungeonFactory::generate(RectI const& bounds, String const& dungeonName, Vec2I const& position,
-                              std::uint64_t seed, float threatLevel, WorldServer& world) {
-    DungeonGeneratorWorld facade(world, false);
+                              std::uint64_t seed, float threatLevel, WorldServer& world,
+                              dungeon::PrepareFootprint const& prepare) {
+    DungeonGeneratorWorld facade(world, false, DungeonGeneratorWorld::Actors::Immediate, prepare);
     return generate_(bounds, dungeonName, position, seed, threatLevel, facade, false,
-                     std::cref(world));
+                     std::cref(world), prepare);
 }
 
 std::expected<std::optional<DungeonBuildResult>, StarException> MicroDungeonFactory::generate_(
     RectI const& bounds, String const& dungeonName, Vec2I const& position, std::uint64_t seed,
     float threatLevel, DungeonGeneratorWorldFacade& facade, bool forcePlacement,
-    std::optional<std::reference_wrapper<WorldServer const>> placementWorld) {
+    std::optional<std::reference_wrapper<WorldServer const>> placementWorld,
+    dungeon::PrepareFootprint const& prepare) {
     if (generating_)
         return std::unexpected(DungeonException("Not reentrant."));
     generating_ = true;
@@ -67,6 +70,9 @@ std::expected<std::optional<DungeonBuildResult>, StarException> MicroDungeonFact
         using WidePosition = Vector<std::int64_t, 2>;
         auto const anchorBase = WidePosition(position) - WidePosition(anchor.anchor_point());
         dungeon::DungeonGeneratorWriter writer(root_, facade, {}, {});
+        std::optional<dungeon::PlacementScope> scope;
+        if (prepare)
+            scope.emplace(bounds, facade.get_world_geometry().size(), prepare);
         std::optional<Vec2I> placement;
         if (forcePlacement) {
             if (!std::in_range<int>(anchorBase[0]) || !std::in_range<int>(anchorBase[1]))
@@ -74,21 +80,33 @@ std::expected<std::optional<DungeonBuildResult>, StarException> MicroDungeonFact
                     DungeonException("Dungeon anchor position is outside the coordinate range"));
             placement.emplace(anchorBase);
         } else {
-            auto search = [&](auto& reader) -> std::expected<void, StarException> {
-                static constexpr std::array PLACEMENT_SHIFTS{0, 1, 2, 3, -1, -2, -3};
-                Rect<std::int64_t> const wideBounds(bounds);
-                auto const anchorLastTile =
-                    anchorBase + WidePosition(anchor.size()) - WidePosition{1, 1};
-                auto lane = [](int dy) { return 1u << (dy + 3); };
-                std::uint32_t candidates = 0;
-                for (int dy : PLACEMENT_SHIFTS) {
-                    WidePosition const shift{0, dy};
-                    if (wideBounds.contains(anchorBase + shift) &&
-                        wideBounds.contains(anchorLastTile + shift))
-                        candidates |= lane(dy);
+            static constexpr std::array PLACEMENT_SHIFTS{0, 1, 2, 3, -1, -2, -3};
+            Rect<std::int64_t> const wideBounds(bounds);
+            auto const anchorLastTile = anchorBase + WidePosition(anchor.size()) - WidePosition{1, 1};
+            auto lane = [](int dy) { return 1u << (dy + 3); };
+            std::uint32_t candidates = 0;
+            // Loading a neighbor can change previously absent tiles. Complete all
+            // preparation before constructing or sampling the read-only bitmap.
+            for (int dy : PLACEMENT_SHIFTS) {
+                WidePosition const shift{0, dy};
+                auto const shifted = anchorBase + shift;
+                if (!wideBounds.contains(shifted) || !wideBounds.contains(anchorLastTile + shift))
+                    continue;
+                if (scope) {
+                    auto footprint = anchor.worldgen_footprint(Vec2I(shifted), *scope, RectI::null());
+                    if (!footprint)
+                        continue;
+                    auto ready = prepare(*footprint);
+                    if (!ready)
+                        return std::unexpected(std::move(ready.error()));
+                    if (!*ready)
+                        continue;
                 }
-                if (!candidates)
-                    return {};
+                candidates |= lane(dy);
+            }
+            if (!candidates)
+                return {};
+            auto search = [&](auto& reader) -> std::expected<void, StarException> {
                 if constexpr (std::same_as<decltype(reader), DungeonPlacementMap&>) {
                     auto const before = candidates;
                     auto const first = anchorBase - WidePosition{0, 3};
@@ -105,7 +123,9 @@ std::expected<std::optional<DungeonBuildResult>, StarException> MicroDungeonFact
                     auto const shifted = anchorBase + WidePosition{0, dy};
                     Vec2I const pos(shifted);
                     bool collision = false;
-                    for (auto offset : anchor.occupied_offsets()) {
+                    // Overdrawable brushes still modify the world even when the
+                    // part overrides terrain requirements and skips can_place.
+                    for (auto offset : scope ? anchor.modified_offsets() : anchor.occupied_offsets()) {
                         auto const occupied = shifted + WidePosition(offset);
                         if (!std::in_range<int>(occupied[0]) || !std::in_range<int>(occupied[1]))
                             return std::unexpected(DungeonException(
@@ -146,7 +166,7 @@ std::expected<std::optional<DungeonBuildResult>, StarException> MicroDungeonFact
         }
         if (!placement)
             return {};
-        auto built = generator->build_dungeon(anchor, *placement, writer, forcePlacement);
+        auto built = generator->build_dungeon(anchor, *placement, writer, forcePlacement, scope);
         if (!built)
             return std::unexpected(std::move(built.error()));
         return std::optional<DungeonBuildResult>(std::move(*built));

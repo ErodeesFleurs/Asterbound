@@ -132,8 +132,9 @@ class DungeonGeneratorWorld : public DungeonGeneratorWorldFacade {
 public:
     // Only initial terrestrial placement may leave actors for sector finalization.
     enum class Actors { Immediate, OnActivation };
+    using PrepareTerrain = dungeon::PrepareFootprint;
     DungeonGeneratorWorld(WorldServer& worldServer, bool markForActivation,
-                          Actors actors = Actors::Immediate);
+                          Actors actors = Actors::Immediate, PrepareTerrain const& prepare = {});
 
     [[nodiscard]] std::expected<void, StarException> mark_region(RectI const& region) override;
     [[nodiscard]] std::expected<void, StarException> mark_terrain(PolyF const& region) override;
@@ -198,6 +199,7 @@ private:
     WorldServer& worldServer_;
     bool markForActivation_;
     Actors actors_;
+    PrepareTerrain prepare_;
 };
 
 class SpawnerWorld : public SpawnerFacade {
@@ -233,6 +235,10 @@ private:
 class WorldGenerator : public WorldGeneratorFacade {
 public:
     WorldGenerator(WorldServer& server);
+
+    [[nodiscard]] std::expected<List<Sector>, StarException>
+    generation_dependencies(WorldStorage const& storage, Sector const& sector,
+                            SectorGenerationLevel level) const override;
 
     [[nodiscard]] std::expected<void, StarException>
     generate_sector_level(WorldStorage& worldStorage, Sector const& sector,
@@ -293,8 +299,8 @@ private:
     collect_micro_dungeon_trials_(WorldTemplate const& worldTemplate, RectI const& sectorTiles,
                                   MicroDungeonProgress& progress) const;
     [[nodiscard]] std::expected<void, StarException>
-    run_micro_dungeon_trials_(WorldTemplate const& worldTemplate, RectI const& bounds,
-                              MicroDungeonProgress& progress);
+    run_micro_dungeon_trials_(WorldStorage& storage, WorldTemplate const& worldTemplate,
+                              RectI const& sectorTiles, MicroDungeonProgress& progress);
     [[nodiscard]] std::expected<void, StarException>
     generate_cave_liquid_(ContentSnapshot const& content, WorldStorage& worldStorage,
                           Sector const& sector);
@@ -309,8 +315,6 @@ private:
                                                                     WorldStorage& worldStorage,
                                                                     Sector const& sector);
 
-    [[nodiscard]] static std::expected<Set<Vec2I>, StarException>
-    cave_liquid_seeds_(RectI const& sectorTiles, float const& seedDensity);
     Map<Vec2I, float> determine_liquid_level_(Set<Vec2I> openSet, Set<Vec2I> const& exposed);
     void level_cluster_(Set<Vec2I> const& cluster, Set<Vec2I> const& exposed,
                         Map<Vec2I, float>& results);

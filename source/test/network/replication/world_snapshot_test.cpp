@@ -1521,6 +1521,284 @@ const GameTestRegistration BLOCK_SELECTOR_BRANCHES(
         }
     });
 
+JsonObject rolling_surface() {
+    return {{"type", "displacement"},
+            {"xType", "perlin"},
+            {"xOctaves", 1},
+            {"xFreq", 0.004},
+            {"xAmp", 0},
+            {"yType", "perlin"},
+            {"yOctaves", 1},
+            {"yFreq", 0.006},
+            {"yAmp", 12},
+            {"yYInfluence", 0.25},
+            {"source", JsonObject{{"type", "flatSurface"}, {"adjustment", 0.5}}}};
+}
+
+const GameTestRegistration ADAPTIVE_TERRAIN_SAMPLING(
+    "WorldTemplate", "AdaptiveTerrainPreservesSamplingVersionAndSurface", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        // Neither extent ends on a density cell or sector boundary.
+        constexpr int WIDTH = 131, HEIGHT = 99;
+        constexpr auto AREA = WIDTH * HEIGHT;
+        Vec2U const size{WIDTH, HEIGHT};
+        WorldRegion region;
+        region.terrainSelectorIndex = 1;
+        auto layout = WorldLayout::create(
+            root, weighting_layout_store(size, 0, {weighting_layer(0, {region.to_json()})}, {},
+                                         {weighting_selector(size, "displacement",
+                                                             rolling_surface(), 51)}));
+        ASSERT_TRUE(layout) << layout.error().what();
+        auto field = (*layout)->get_terrain_selector(1);
+        ASSERT_TRUE(field) << field.error().what();
+        auto fresh = WorldTemplate::create(root, size);
+        ASSERT_TRUE(fresh) << fresh.error().what();
+        (*fresh)->set_world_layout(*layout);
+        auto saved = (*fresh)->store();
+        ASSERT_TRUE(saved) << saved.error().what();
+        EXPECT_EQ(saved->get<int>("terrainSamplingVersion"), 1);
+        for (auto version : {Json(2), Json(-1), Json(0.5)}) {
+            auto unsupported = saved->set("terrainSamplingVersion", version);
+            ASSERT_TRUE(unsupported);
+            EXPECT_FALSE(WorldTemplate::create(root, *unsupported));
+        }
+
+        auto missing = saved->erase("terrainSamplingVersion");
+        ASSERT_TRUE(missing);
+        auto legacy = WorldTemplate::create(root, *missing);
+        ASSERT_TRUE(legacy) << legacy.error().what();
+        auto resaved = (*legacy)->store();
+        ASSERT_TRUE(resaved) << resaved.error().what();
+        ASSERT_EQ(resaved->get<int>("terrainSamplingVersion"), 0);
+        auto oldReload = WorldTemplate::create(root, *resaved);
+        ASSERT_TRUE(oldReload) << oldReload.error().what();
+        auto reload = WorldTemplate::create(root, *saved);
+        ASSERT_TRUE(reload) << reload.error().what();
+
+        std::array<bool, AREA> cold;
+        int changes = 0;
+        for (int x = 0; x < WIDTH; ++x) {
+            bool reachedAir = false;
+            for (int y = 0; y < HEIGHT; ++y) {
+                auto raw = field->get()->get(x, y);
+                auto old = (*legacy)->block_info(x, y);
+                auto block = (*fresh)->block_info(x, y);
+                ASSERT_TRUE(raw && old && block) << x << "," << y;
+                ASSERT_EQ(old->terrain, *raw > 0) << x << "," << y;
+                cold[x * HEIGHT + y] = block->terrain;
+                // A continuous displacement need not round like the legacy integer transform.
+                // It must still produce one surface, with changes confined to its vicinity.
+                if (block->terrain != old->terrain) {
+                    ASSERT_LE(std::abs(*raw), 2.0f) << x << "," << y;
+                    ++changes;
+                }
+                ASSERT_FALSE(reachedAir && block->terrain) << x << "," << y;
+                reachedAir |= !block->terrain;
+            }
+        }
+        EXPECT_LE(changes, 2 * WIDTH);
+
+        (*reload)->enable_sampling_profile();
+        (*oldReload)->enable_sampling_profile();
+        {
+            auto batch = (*reload)->block_batch({WIDTH - 1, HEIGHT - 1});
+            ASSERT_TRUE(batch) << batch.error().what();
+            WorldTemplate::BlockSampler reader(*batch);
+            WorldTemplate::BlockSampler oldReader(**oldReload);
+            for (int x = WIDTH - 1; x >= 0; --x) {
+                for (int y = HEIGHT - 1; y >= 0; --y) {
+                    auto block = reader.block_info(x, y);
+                    auto old = oldReader.block_info(x, y);
+                    auto raw = field->get()->get(x, y);
+                    ASSERT_TRUE(block && old && raw) << x << "," << y;
+                    ASSERT_EQ(block->terrain, cold[x * HEIGHT + y]) << x << "," << y;
+                    ASSERT_EQ(old->terrain, *raw > 0) << x << "," << y;
+                }
+            }
+        }
+        auto stats = (*reload)->take_sampling_stats();
+        EXPECT_EQ(stats.requests, AREA);
+        EXPECT_EQ(stats.hits, 0u);
+        EXPECT_EQ(stats.density8 + stats.density4 + stats.density2 + stats.density1, AREA);
+        EXPECT_GT(stats.density8, 0u);
+        EXPECT_GT(stats.density4 + stats.density2 + stats.density1, 0u);
+        EXPECT_GT(stats.airTiles, 0u);
+        EXPECT_GT(stats.rockTiles, 0u);
+        EXPECT_GT(stats.densityNodes, 0u);
+        EXPECT_LT(stats.densityNodes, AREA / 2);
+        EXPECT_EQ((*oldReload)->take_sampling_stats().densityNodes, 0u);
+
+        // Concurrent partitions cut through the lattice. A worker must not
+        // inherit a different subdivision from the first reader of a page.
+        auto parallel = WorldTemplate::create(root, *saved);
+        ASSERT_TRUE(parallel) << parallel.error().what();
+        ExecutionRuntime runtime("adaptive terrain", 4);
+        SimulationBatches batches(runtime);
+        auto sampled = batches.run(AREA, 128, [&](std::size_t first, std::size_t last,
+                                                   std::size_t) -> std::expected<void, StarException> {
+            WorldTemplate::BlockSampler worker(**parallel);
+            for (auto i = first; i < last; ++i) {
+                int x = int(i % WIDTH), y = int(i / WIDTH);
+                auto info = worker.block_info(x, y);
+                if (!info)
+                    return std::unexpected(std::move(info.error()));
+                if (info->terrain != cold[x * HEIGHT + y])
+                    return std::unexpected(StarException::format("Terrain mismatch at {},{}", x, y));
+            }
+            return {};
+        });
+        ASSERT_TRUE(sampled) << sampled.error().what();
+    });
+
+const GameTestRegistration ADAPTIVE_TERRAIN_DETAILS(
+    "WorldTemplate", "AdaptiveTerrainBlendsWrappedBiomesButKeepsCavesAndOreExact",
+    [](GameTest& fixture) {
+        auto& root = fixture.root();
+        auto materials = root.content().get<MaterialDatabase>();
+        ASSERT_TRUE(materials) << materials.error().what();
+        auto dirt = (*materials)->material_id("dirt");
+        auto stone = (*materials)->material_id("cobblestone");
+        auto copper = (*materials)->mod_id("copper");
+        ASSERT_TRUE(dirt && stone && copper);
+        Biome biome;
+        biome.mainBlock = *dirt;
+        biome.ores = {{*copper, 1.0f}};
+        auto soil = biome.to_json();
+        biome.mainBlock = *stone;
+        auto rock = biome.to_json();
+        ASSERT_TRUE(soil && rock);
+
+        constexpr int WIDTH = 69;
+        Vec2U const size{WIDTH, 91};
+        WorldRegion region;
+        region.blockBiomeIndex = region.environmentBiomeIndex = 1;
+        region.terrainSelectorIndex = 1;
+        region.foregroundCaveSelectorIndex = 3;
+        region.foregroundOreSelectorIndexes = region.backgroundOreSelectorIndexes = {4};
+        auto left = region.to_json();
+        region.blockBiomeIndex = region.environmentBiomeIndex = 2;
+        region.terrainSelectorIndex = 2;
+        auto right = region.to_json();
+        auto rough = rolling_surface();
+        rough["yFreq"] = 0.21;
+        rough["yAmp"] = 6;
+        rough["yYInfluence"] = 0;
+        rough["source"] = rolling_surface();
+        // Reuse a smooth graph as a cave selector. Its integer transform must still be
+        // evaluated at each weighted image, whereas ore uses the canonical world x.
+        auto cave = rolling_surface();
+        cave["yAmp"] = 5;
+        auto store = weighting_layout_store(
+            size, 12, {weighting_layer(0, {left, right}, {33})}, {*soil, *rock},
+            {weighting_selector(size, "displacement", std::move(rough), 53),
+             weighting_selector(size, "displacement", rolling_surface(), 70),
+             weighting_selector(size, "displacement", std::move(cave), 10),
+             weighting_selector(size, "perlin", {{"function", "perlin"}, {"octaves", 1},
+                                                  {"freq", 0.31}, {"amp", 1}})});
+        auto layout = WorldLayout::create(root, store);
+        ASSERT_TRUE(layout) << layout.error().what();
+        auto world = WorldTemplate::create(root, size);
+        ASSERT_TRUE(world) << world.error().what();
+        (*world)->set_world_layout(*layout);
+        auto caves = (*layout)->get_terrain_selector(3);
+        auto ores = (*layout)->get_terrain_selector(4);
+        ASSERT_TRUE(caves && ores);
+        auto batch = (*world)->block_batch({-1, 0});
+        ASSERT_TRUE(batch) << batch.error().what();
+        WorldTemplate::BlockSampler reader(*batch);
+        int tunnels = 0, veins = 0, bare = 0;
+        for (int x = WIDTH - 1; x >= 0; --x) {
+            for (int y = 90; y >= 0; --y) {
+                auto weights = (*layout)->get_weighting(x, y);
+                ASSERT_FALSE(weights.empty());
+                float density = 0, hollow = 0;
+                for (auto const& weight : weights) {
+                    auto index = weight.region.get().terrainSelectorIndex;
+                    auto field = (*layout)->get_terrain_selector(index);
+                    ASSERT_TRUE(field) << field.error().what();
+                    auto raw = field->get()->get(weight.xValue, y);
+                    ASSERT_TRUE(raw) << raw.error().what();
+                    density += *raw * weight.weight;
+                    if (y < 20) {
+                        auto value = caves->get()->get(weight.xValue, y);
+                        ASSERT_TRUE(value) << value.error().what();
+                        hollow += *value * weight.weight;
+                    }
+                }
+                // First touch through both wrapped images, not a warm canonical cache hit.
+                auto block = reader.block_info(x < 33 ? x + WIDTH : x - WIDTH, y);
+                ASSERT_TRUE(block) << block.error().what();
+                auto primary = weights[0].region.get().blockBiomeIndex;
+                ASSERT_EQ(block->blockBiomeIndex, primary) << x << "," << y;
+                ASSERT_EQ(block->environmentBiomeIndex, primary) << x << "," << y;
+                if (block->terrain != (density > 0))
+                    ASSERT_LE(std::abs(density), 2.0f) << x << "," << y;
+                if (y >= 20)
+                    continue;
+
+                // This band is well below surface attenuation, even in the lower biome.
+                auto ore = ores->get()->get(x, y);
+                ASSERT_TRUE(ore) << ore.error().what();
+                auto mod = *ore > 0 ? *copper : NO_MOD_ID;
+                auto material = primary == 1 ? *dirt : *stone;
+                ASSERT_TRUE(block->terrain);
+                ASSERT_EQ(block->foregroundCave, hollow > 0) << x << "," << y;
+                ASSERT_FALSE(block->backgroundCave);
+                ASSERT_EQ(block->foreground, hollow > 0 ? EMPTY_MATERIAL_ID : material);
+                ASSERT_EQ(block->background, material);
+                ASSERT_EQ(block->foregroundMod, hollow > 0 ? NO_MOD_ID : mod);
+                ASSERT_EQ(block->backgroundMod, mod);
+                if (hollow > 0)
+                    ++tunnels;
+                else if (*ore > 0)
+                    ++veins;
+                else
+                    ++bare;
+            }
+        }
+        EXPECT_GT(tunnels, 0);
+        EXPECT_GT(veins, 0);
+        EXPECT_GT(bare, 0);
+    });
+
+const GameTestRegistration ADAPTIVE_TERRAIN_DISCRETE(
+    "WorldTemplate", "AdaptiveTerrainRetainsSingleTileGapsInDiscreteGraphs", [](GameTest& fixture) {
+        Vec2U const size{67, 32};
+        WorldRegion region;
+        region.terrainSelectorIndex = 1;
+        // Only y=13 can be open. A coarse lattice would miss the perforated row entirely.
+        JsonArray sources{JsonObject{{"type", "flatSurface"}},
+                          JsonObject{{"type", "flatSurface"}, {"flip", true}},
+                          JsonObject{{"type", "perlin"}, {"function", "perlin"}, {"octaves", 1},
+                                     {"freq", 0.37}, {"amp", 1}}};
+        auto graph = weighting_selector(size, "minmax", {{"sources", std::move(sources)}}, 13);
+        auto layout = WorldLayout::create(
+            fixture.root(), weighting_layout_store(size, 0, {weighting_layer(0, {region.to_json()})},
+                                                    {}, {std::move(graph)}));
+        ASSERT_TRUE(layout) << layout.error().what();
+        auto field = (*layout)->get_terrain_selector(1);
+        ASSERT_TRUE(field) << field.error().what();
+        auto world = WorldTemplate::create(fixture.root(), size);
+        ASSERT_TRUE(world) << world.error().what();
+        (*world)->set_world_layout(*layout);
+        WorldTemplate::BlockSampler reader(**world);
+        int gaps = 0;
+        for (int x = 0; x < 67; ++x) {
+            for (int y = 8; y <= 16; ++y) {
+                auto raw = field->get()->get(x, y);
+                auto block = reader.block_info(x, y);
+                ASSERT_TRUE(raw && block);
+                ASSERT_EQ(block->terrain, *raw > 0) << x << "," << y;
+                if (!block->terrain) {
+                    ASSERT_EQ(y, 13);
+                    ++gaps;
+                }
+            }
+        }
+        EXPECT_GT(gaps, 0);
+        EXPECT_LT(gaps, 67);
+    });
+
 const GameTestRegistration PARALLEL_CACHED_TERRAIN_SAMPLING(
     "WorldTemplate", "ParallelCachedSamplingMatchesSerial", [](GameTest& fixture) {
         auto& root = fixture.root();
@@ -2203,8 +2481,8 @@ const GameTestRegistration FIXED_COORDINATE_GENERATION_IS_DETERMINISTIC(
 
 const GameTestRegistration
     SHIP_WORLD_IS_DETERMINISTIC("WorldSnapshot", "ShipWorldIsDeterministic", [](GameTest& fixture) {
-        // The ship world does not depend on celestial parameters, so it has its own
-        // stable hash.
+        // The ship uses a blank layout. Check the actual hull and its surrounding
+        // air independently of the amount of speculative terrain preparation.
         auto assets = fixture.root().assets();
         ASSERT_TRUE(assets) << assets.error().what();
         auto speciesShips = (*assets)->json("/universe_server.config:speciesShips");
@@ -2247,9 +2525,19 @@ const GameTestRegistration
 
         // The ship structure is placed around the middle of the world.
         Vec2I center((int)worldSize[0] / 2, (int)worldSize[1] / 2);
+        auto sampleArea = RectI::with_size(center - Vec2I{160, 160}, {321, 321});
+        ASSERT_TRUE((*firstWorld)->generate_region(sampleArea));
+        ASSERT_TRUE((*secondWorld)->generate_region(sampleArea));
+        auto const& hull = (*firstWorld)->central_structure().foreground_blocks();
+        ASSERT_FALSE(hull.empty());
+        for (auto const& block : hull) {
+            auto tile = (*firstWorld)->get_server_tile(block.position);
+            ASSERT_TRUE(tile) << tile.error().what();
+            EXPECT_EQ(tile->get().foreground, block.materialId);
+        }
         std::uint64_t firstHash = 0;
         std::uint64_t secondHash = 0;
-        unsigned nonEmptyTiles = 0;
+        unsigned airTiles = 0;
         for (int x = -160; x <= 160; x += 16) {
             for (int y = -160; y <= 160; y += 16) {
                 Vec2I position = center + Vec2I(x, y);
@@ -2263,17 +2551,18 @@ const GameTestRegistration
                 auto secondSample = tile_hash(position, secondTile->get());
                 ASSERT_TRUE(secondSample) << secondSample.error().what();
                 secondHash ^= *secondSample;
-                if (firstTile->get().foreground != EMPTY_MATERIAL_ID)
-                    ++nonEmptyTiles;
+                EXPECT_NE(firstTile->get().foreground, NULL_MATERIAL_ID);
+                EXPECT_NE(firstTile->get().background, NULL_MATERIAL_ID);
+                if (firstTile->get().foreground == EMPTY_MATERIAL_ID)
+                    ++airTiles;
             }
         }
         auto reported =
             Star::print(*stderr, "WorldSnapshot: ship world hashes to 0x{:x}\n", firstHash);
         ASSERT_TRUE(reported) << reported.error().what();
 
-        EXPECT_GT(nonEmptyTiles, 0u) << "the sampled region does not contain any ship structure";
+        EXPECT_GT(airTiles, 0u);
         EXPECT_EQ(firstHash, secondHash);
-        EXPECT_EQ(firstHash, 0x96a3df5c62832b0bull) << "update the expected hash (printed above)";
     });
 
 const GameTestRegistration WORLD_WORKER_QUEUE(

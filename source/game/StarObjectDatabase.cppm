@@ -283,7 +283,9 @@ public:
     // null.
     [[nodiscard]] std::expected<std::shared_ptr<Object>, StarException>
     create_for_placement(World const& world, String const& objectName, Vec2I const& position,
-                         Direction direction, Json const& parameters = JsonObject()) const;
+                         Direction direction, Json const& parameters = JsonObject(),
+                         std::function<std::expected<bool, StarException>(RectI const&)> const&
+                             prepareTerrain = {}) const;
 
     // An explicit placement image does not need a placement query when the tool is out of range.
     [[nodiscard]] std::expected<ObjectPlacementPreview, StarException>

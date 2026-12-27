@@ -2449,9 +2449,8 @@ WorldStorage::generate_sector_to_level_(SectorResources& resources, Sector const
     if (!tileArray_->sector_valid(sector))
         return std::pair<bool, std::size_t>{false, 0};
 
-    // A dependency always targets the preceding level. Walk this bounded DAG
-    // depth first, retaining the original callback, RNG and budget order. The
-    // resident generation level is the completion record shared by all paths.
+    // Rebuild only the unfinished suffix after a finite budget or reload.
+    // The persisted level, not a speculative dependency, records ownership.
     using Level = SectorGenerationLevel;
     struct Step {
         Sector sector;
@@ -2494,21 +2493,38 @@ WorldStorage::generate_sector_to_level_(SectorResources& resources, Sector const
             step.pending = static_cast<Level>(std::to_underlying(level) + 1);
         }
 
-        if (step.pending != Level::BaseTiles) {
+        if (step.pending >= Level::CaveLiquid) {
             if (step.cursor == 0) {
-                auto neighbors = adjacent_sectors_(step.sector);
+                auto neighbors =
+                    generatorFacade_->generation_dependencies(*this, step.sector, step.pending);
                 if (!neighbors)
                     return std::unexpected(std::move(neighbors.error()));
                 step.dependencies = std::move(*neighbors);
             }
+            auto required = static_cast<Level>(std::to_underlying(step.pending) - 1);
+            while (step.cursor < step.dependencies.size()) {
+                auto neighbor = step.dependencies[step.cursor];
+                auto state = sectorMetadata_.find_ref(neighbor);
+                if (!state || state->get().loadLevel != SectorLoadLevel::Loaded ||
+                    state->get().generationLevel < required)
+                    break;
+                ++step.cursor;
+            }
             if (step.cursor < step.dependencies.size()) {
                 auto& child = stack[depth++];
                 child.sector = step.dependencies[step.cursor++];
-                child.target = static_cast<Level>(std::to_underlying(step.pending) - 1);
+                child.target = required;
                 child.pending = Level::None;
                 child.cursor = 0;
                 continue;
             }
+        }
+        // Loading a dependency can invoke an entity hook which activates
+        // this sector. Resume from its new level rather than painting twice.
+        if (sectorMetadata_[step.sector].generationLevel >= step.pending) {
+            step.pending = Level::None;
+            step.cursor = 0;
+            continue;
         }
         auto done = generatorFacade_->generate_sector_level(*this, step.sector, step.pending);
         if (!done)

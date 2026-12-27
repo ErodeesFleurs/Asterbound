@@ -4,6 +4,7 @@ import std;
 import star.string;
 import star.format;
 import star.json;
+import star.perlin;
 
 namespace Star {
 class Assets;
@@ -53,9 +54,31 @@ struct TerrainSelector {
         return get(x, y);
     }
 
+    // Only the terrain channel opts into this contract. Exact selectors may
+    // contain discrete features; Affine and Smooth accept floating coordinates.
+    // Warped maps each tile exactly before sampling a smooth child field.
+    enum class Density { Exact, Affine, Smooth, Warped };
+    struct DensityPoint {
+        std::reference_wrapper<TerrainSelector const> field;
+        int x;
+        int y;
+    };
+
+    bool has_continuous_density() const {
+        return density == Density::Affine || density == Density::Smooth;
+    }
+    [[nodiscard]] virtual std::expected<float, StarException> continuous(float x, float y) const;
+    [[nodiscard]] virtual std::expected<DensityPoint, StarException>
+    density_point(int x, int y, Column& column) const;
+
     String type;
     Json config;
     TerrainSelectorParameters parameters;
+    Density density = Density::Exact;
+    bool smoothMask = false;  // Also smooth after clamping to the mix interval [-1, 1].
+protected:
+    enum class NoiseBand { Unsafe, Rough, Smooth, Gentle };
+    static NoiseBand noise_band(PerlinF const& noise, float const& x, float const& y);
 };
 
 class TerrainDatabase {

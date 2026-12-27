@@ -52,6 +52,10 @@ import star.lua_root;
 import star.test_client_world;
 import star.test_universe;
 import star.universe_client;
+import star.universe_server;
+import star.client_context;
+import star.world_server;
+import star.world_generation;
 import star.player;
 import star.player_log;
 import star.player_inventory;
@@ -184,6 +188,20 @@ const GameTestRegistration CELESTIAL_COORDINATOR_MIGRATION(
         ASSERT_TRUE(testUniverse);
         ASSERT_TRUE((*testUniverse)->warp_player(*worldId));
         EXPECT_EQ((*testUniverse)->current_player_world(), *worldId);
+        // A ready camera no longer implies that distant village sectors
+        // have spawned. Exercise an actual scripted resident at the landing site.
+        auto connection = (*testUniverse)->client()->client_context()->connection_id();
+        auto populated = (*testUniverse)->server()->execute_for_client(
+            connection, [](WorldServer& world, std::shared_ptr<Player> player) {
+                DungeonGeneratorWorld dungeon(world, false,
+                                              DungeonGeneratorWorld::Actors::OnActivation);
+                return dungeon.spawn_npc(player->position(), JsonObject{{"kind", "npc"},
+                                                                        {"species", "human"},
+                                                                        {"typeName", "villager"},
+                                                                        {"seed", 1923}});
+            });
+        ASSERT_TRUE(populated) << populated.error().what();
+        ASSERT_TRUE(*populated);
         auto ready = validate_world(fixture.root(), **testUniverse);
         ASSERT_TRUE(ready) << ready.error().what();
         EXPECT_GT(ready->readyServerStep, ready->firstServerStep);
