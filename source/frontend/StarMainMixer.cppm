@@ -29,7 +29,8 @@ public:
     void set_speed(float speed);
     void set_volume(float volume, float rampTime = 0.0f);
     [[nodiscard]] std::expected<void, StarException>
-    read(std::span<std::int16_t> sampleData, std::size_t frameCount, Mixer::ExtraMixFunction = {});
+    read(std::span<std::int16_t> sampleData, std::size_t frameCount, Mixer::ExtraMixFunction = {},
+         bool muteOutput = false);
 private:
     struct VolumeSetting {
         std::optional<float> raw;
@@ -44,6 +45,8 @@ private:
     std::array<bool, 4> mutedGroups_{};
     std::array<std::optional<float>, 4> groupVolumes_{};
     std::array<VolumeSetting, 3> volumeSettings_{};
+    // Audio thread only. Gain in sample-rate units, so ramps span callbacks exactly.
+    std::optional<unsigned> outputGain_;
 };
 
 }  // namespace Star

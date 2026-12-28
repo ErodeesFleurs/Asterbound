@@ -40,6 +40,7 @@ If unsure, install a verified distribution in a fresh directory and import user 
 - Multithreaded lighting, extended colors, [material optics and water effects](doc/enhanced-lighting-shader.md).
 - Lua interfaces, status HUDs and **Options → Keybindings** for both game and mod actions.
 - Positional Opus voice chat, character swapping, multiple fonts and instrument volume control.
+- **Options → Mute When Unfocused** silences playback, including voice chat, when you switch windows. It does not mute your microphone.
 - Inventory recovery and tile prediction. Custom tile collision requires Asterbound or a compatible OpenStarbound server.
 - Mod repairs, entity snapshots and [scripted multi-character sessions](doc/lua/asterbound/client.md) over one connection.
 

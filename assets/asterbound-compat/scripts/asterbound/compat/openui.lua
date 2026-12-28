@@ -326,7 +326,7 @@ local function optionsMenu()
   if
     not original
     or not vanilla(target, 4854, "ca72b750ee033b9c")
-    or not bytes(base, target .. ".patch", 2447, "9ccd60e0a68514a0", true)
+    or not bytes(base, target .. ".patch", 3011, "aca8b1b5022b739c", true)
   then
     return
   end
@@ -344,6 +344,10 @@ local function optionsMenu()
       ops[#ops + 1] = op
     end
   end
+  -- The skin puts Network directly below the sliders. Use its spare Other row.
+  add(ops, "/paneLayout/muteWhenUnfocusedCheckbox/position", { 22, 48 })
+  add(ops, "/paneLayout/muteWhenUnfocusedLabel/position", { 34, 48 })
+  add(ops, "/paneLayout/muteWhenUnfocusedLabel/value", "Background Mute")
   -- One full-width Controls button now opens *both* game and mod bindings.
   if retired == 4 and widened == 2 then replaceMenu(target, "options", ops) end
 end

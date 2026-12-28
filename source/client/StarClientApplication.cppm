@@ -142,6 +142,7 @@ private:
     [[nodiscard]] std::expected<void, StarException>
     sync_render_effects_(ConfigurationSnapshot const& snapshot);
     [[nodiscard]] std::expected<void, StarException> apply_render_settings_(Json const& settings);
+    [[nodiscard]] std::expected<void, StarException> sync_playback_(Json const& settings);
 
     [[nodiscard]] std::expected<void, StarException> change_state_(MainAppState newState);
     [[nodiscard]] std::expected<void, StarException>
@@ -192,6 +193,9 @@ private:
     std::optional<Root::Loading> rootLoader_;
 
     MainAppState state_ = MainAppState::Startup;
+
+    enum class Playback { Starting, Always, FocusedOnly };
+    std::atomic<Playback> playback_ = Playback::Starting;
 
     // Valid after applicationInit is called
     std::unique_ptr<MainMixer> mainMixer_;

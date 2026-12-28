@@ -294,6 +294,7 @@ constexpr char ADDITIONAL_DEFAULT_CONFIGURATION[] = R"JSON(
       "sfxVol" : 100,
       "instrumentVol" : 100,
       "musicVol" : 70,
+      "muteWhenUnfocused" : false,
       "hardwareCursor" : true,
       "windowedResolution" : [1000, 600],
       "fullscreenResolution" : [1920, 1080],
@@ -639,7 +640,7 @@ std::expected<void, StarException> ClientApplication::application_init() {
     if (auto initialized = voice_->init(); !initialized)
         return initialized;
     voice_->set_local_speaker(0);
-    return {};
+    return sync_playback_(settings);
 }
 
 std::expected<void, StarException> ClientApplication::render_init() {
@@ -846,7 +847,10 @@ std::expected<void, StarException> ClientApplication::update() {
     auto configuration = root_->configuration();
     if (!configuration)
         return std::unexpected(std::move(configuration.error()));
-    if (auto applied = apply_render_settings_((*configuration)->current_configuration()); !applied)
+    auto settings = (*configuration)->current_configuration();
+    if (auto applied = sync_playback_(settings); !applied)
+        return applied;
+    if (auto applied = apply_render_settings_(settings); !applied)
         return applied;
     float dt = root_->timing().client_snapshot().scaled_time_step();
     auto& app = app_controller();
@@ -1262,17 +1266,34 @@ std::expected<void, StarException> ClientApplication::frame_presented() {
     return {};
 }
 
+std::expected<void, StarException> ClientApplication::sync_playback_(Json const& settings) {
+    static String const key = "muteWhenUnfocused";
+    auto mute = settings.get<bool>(key, false);
+    if (!mute)
+        return std::unexpected(std::move(mute.error()));
+    auto mode = *mute ? Playback::FocusedOnly : Playback::Always;
+    if (playback_.load(std::memory_order_relaxed) != mode)
+        playback_.store(mode, std::memory_order_release);
+    return {};
+}
+
 std::expected<void, StarException>
 ClientApplication::get_audio_data(std::span<std::int16_t> sampleData, std::size_t frameCount) {
-    if (!mainMixer_)
+    // enable_audio() can start callbacks before the mixer and voice service are ready.
+    auto mode = playback_.load(std::memory_order_acquire);
+    if (mode == Playback::Starting) {
+        std::ranges::fill(sampleData, 0);
         return {};
-    return mainMixer_->read(sampleData, frameCount,
-                            [&](std::span<std::int16_t> buffer, std::size_t frames,
-                                unsigned channels) -> std::expected<void, StarException> {
-                                if (voice_)
-                                    voice_->mix(buffer, frames, channels);
-                                return {};
-                            });
+    }
+    bool const muted = mode == Playback::FocusedOnly && !app_controller()->is_focused();
+    return mainMixer_->read(
+        sampleData, frameCount,
+        [this](std::span<std::int16_t> buffer, std::size_t frames,
+               unsigned channels) -> std::expected<void, StarException> {
+            voice_->mix(buffer, frames, channels);
+            return {};
+        },
+        muted);
 }
 
 constexpr char POST_PROCESS_GROUPS_ROOT[] = "postProcessGroups";

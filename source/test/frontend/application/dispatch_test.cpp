@@ -402,6 +402,81 @@ const GameTestRegistration CLIENT_COMMAND_ROUTING(
         ASSERT_TRUE((*universe)->close());
     });
 
+const GameTestRegistration MAIN_MIXER_FOCUS(
+    "MainMixerTest", "OutputFadeReversesAcrossBuffersAndKeepsStereoAligned",
+    [](GameTest& fixture) {
+        MainMixer mixer(fixture.root(), 1000, 2);
+        std::array<std::int16_t, 220> output;
+        auto read = [&](std::size_t frames, bool muted) {
+            output.fill(123);
+            return mixer.read(
+                output, frames,
+                [](std::span<std::int16_t> data, std::size_t frames,
+                   unsigned) -> std::expected<void, StarException> {
+                    for (std::size_t i = 0; i < frames; ++i) {
+                        data[2 * i] = 10000;
+                        data[2 * i + 1] = -10000;
+                    }
+                    return {};
+                },
+                muted);
+        };
+        ASSERT_TRUE(read(1, false));
+        EXPECT_EQ(output[0], 10000);
+        ASSERT_TRUE(read(20, true));
+        EXPECT_EQ(output[38], 6000);
+        EXPECT_EQ(output[39], -6000);
+        EXPECT_EQ(output[40], 123);
+        ASSERT_TRUE(read(10, false));
+        EXPECT_EQ(output[0], 6100);
+        EXPECT_EQ(output[19], -7000);
+        ASSERT_TRUE(read(40, true));
+        EXPECT_EQ(output[66], 200);
+        EXPECT_EQ(output[68], 0);
+        EXPECT_EQ(output[79], 0);
+        EXPECT_EQ(output[80], 123);
+        ASSERT_TRUE(read(110, false));
+        EXPECT_EQ(output[0], 100);
+        EXPECT_EQ(output[197], -9900);
+        EXPECT_EQ(output[199], -10000);
+        EXPECT_EQ(output.back(), -10000);
+    });
+
+const GameTestRegistration MAIN_MIXER_BACKGROUND(
+    "MainMixerTest", "BackgroundStartupConsumesVoiceAndSilencesEchoTail", [](GameTest& fixture) {
+        auto voice = Voice::create(fixture.root(), {});
+        ASSERT_TRUE(voice);
+        auto speaker = (*voice)->speaker(1);
+        ASSERT_TRUE(speaker);
+        // A mono 48 kHz Opus packet encoding two opposite impulses, no capture device.
+        static constexpr char packet[] = "\x01\x00\x13\x00\x00\x00"
+                                         "\x48\x82\x8a\xd9\xf7\xf3\x32\x56\x3c\x1f"
+                                         "\x2a\x4c\xf6\x76\xd5\xeb\x7e\x40\xa0";
+        for (int i = 0; i < 6; ++i)
+            ASSERT_EQ((*voice)->receive(*speaker, {packet, sizeof(packet) - 1}), true);
+        ASSERT_TRUE((*speaker)->playing);
+        MainMixer mixer(fixture.root(), 44100, 2);
+        auto engine = mixer.mixer();
+        ASSERT_TRUE(engine->add_effect("delay", engine->echo(0.2f, 1, 0.5f), 0));
+        std::array<std::int16_t, 8820> output;
+        bool heardVoice = false;
+        auto mixVoice = [&](std::span<std::int16_t> data, std::size_t frames,
+                            unsigned channels) -> std::expected<void, StarException> {
+            (*voice)->mix(data, frames, channels);
+            heardVoice |= std::ranges::any_of(data, [](auto sample) { return sample != 0; });
+            return {};
+        };
+        for (int i = 0; i < 4; ++i) {
+            ASSERT_TRUE(mixer.read(output, 4410, mixVoice, true));
+            EXPECT_TRUE(std::ranges::all_of(output, [](auto sample) { return sample == 0; }));
+        }
+        EXPECT_TRUE(heardVoice);
+        EXPECT_FALSE((*speaker)->playing);
+        // Only a delayed repeat remains. Muting did not freeze the effect's history.
+        ASSERT_TRUE(mixer.read(output, 4410, mixVoice, false));
+        EXPECT_TRUE(std::ranges::any_of(output, [](auto sample) { return sample != 0; }));
+    });
+
 const GameTestRegistration MAIN_MIXER_VOLUME(
     "MainMixerTest", "InitiallyMutedVolumeRestoresAndTracksLiveConfiguration",
     [](GameTest& fixture) {
@@ -478,6 +553,20 @@ const GameTestRegistration MAIN_MIXER_VOLUME(
         EXPECT_FALSE(mainMixer.update(0));
         ASSERT_TRUE((*configuration)->set("instrumentVol", Json(100)));
         EXPECT_TRUE(mainMixer.update(0));
+
+        for (auto group : {MixerGroup::Effects, MixerGroup::Music, MixerGroup::Cinematic,
+                           MixerGroup::Instruments}) {
+            MainMixer background(fixture.root(), 8, 1);
+            auto clip = AudioInstance::create(*audio);
+            ASSERT_TRUE(clip);
+            (*clip)->set_mixer_group(group);
+            ASSERT_TRUE(background.mixer()->play(*clip));
+            ASSERT_TRUE(background.read(output, output.size(), {}, true));
+            EXPECT_EQ(output, (std::array<std::int16_t, 8>{}));
+            EXPECT_TRUE((*clip)->finished());
+            ASSERT_TRUE(background.read(output, output.size()));
+            EXPECT_EQ(output, (std::array<std::int16_t, 8>{}));
+        }
     });
 
 }  // namespace

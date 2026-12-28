@@ -59,7 +59,7 @@ local function adaptOptions()
   local body = prefix .. "body_blank.png"
   if
     not known(prefix .. "optionsmenu.config", "base", 4854, 0xca72b750ee033b9c)
-    or not known(prefix .. "optionsmenu.config.patch", "asterbound_base", 2447, 0x9ccd60e0a68514a0)
+    or not known(prefix .. "optionsmenu.config.patch", "asterbound_base", 3011, 0xaca8b1b5022b739c)
     or not known(prefix .. "header.png", name, 4434, 0xe5ec59df2b9b38c8, "raw")
     or not known(prefix .. "footer.png", name, 3889, 0x4ac4eed662faa447, "raw")
     or not known(body, name, 17140, 0x82d57a96d81067f6, "raw")

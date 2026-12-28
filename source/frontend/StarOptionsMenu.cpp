@@ -229,7 +229,9 @@ std::expected<void, StarException> OptionsMenu::init_(std::shared_ptr<UniverseCl
         return {};
     });
     for (auto const& [callback, key, button] :
-         {std::tuple{std::string_view("tutorialMessagesCheckbox"),
+         {std::tuple{std::string_view("muteWhenUnfocusedCheckbox"),
+                     std::string_view("muteWhenUnfocused"), &OptionsMenu::muteWhenUnfocusedButton_},
+          std::tuple{std::string_view("tutorialMessagesCheckbox"),
                      std::string_view("tutorialMessages"), &OptionsMenu::tutorialMessagesButton_},
           std::tuple{std::string_view("clientIPJoinableCheckbox"),
                      std::string_view("clientIPJoinable"), &OptionsMenu::clientIpJoinableButton_},
@@ -271,6 +273,11 @@ std::expected<void, StarException> OptionsMenu::init_(std::shared_ptr<UniverseCl
             return std::unexpected(std::move(child.error()));
         this->*member = std::move(*child);
     }
+    // Older replacement layouts may not have the focus mute control.
+    auto focusMute = find_child<ButtonWidget>("muteWhenUnfocusedCheckbox");
+    if (!focusMute)
+        return std::unexpected(std::move(focusMute.error()));
+    muteWhenUnfocusedButton_ = std::move(*focusMute);
     for (auto const& [name, member] :
          {std::pair{std::string_view("tutorialMessagesCheckbox"),
                     &OptionsMenu::tutorialMessagesButton_},
@@ -360,7 +367,7 @@ std::expected<void, StarException> OptionsMenu::toggle_fullscreen() {
 StringList const OptionsMenu::CONFIG_KEYS = {"instrumentVol",      "sfxVol",
                                              "musicVol",           "tutorialMessages",
                                              "clientIPJoinable",   "clientP2PJoinable",
-                                             "allowAssetsMismatch"};
+                                             "allowAssetsMismatch", "muteWhenUnfocused"};
 
 std::expected<void, StarException> OptionsMenu::init_config_() {
     auto configuration = context().root().configuration();
@@ -437,6 +444,12 @@ std::expected<void, StarException> OptionsMenu::sync_gui_to_conf_() {
         if (!value)
             return std::unexpected(std::move(value.error()));
         button.get().set_checked(*value);
+    }
+    if (muteWhenUnfocusedButton_) {
+        auto setting = localChanges_.get("muteWhenUnfocused");
+        if (!setting)
+            return std::unexpected(std::move(setting.error()));
+        muteWhenUnfocusedButton_->set_checked(setting->get() == Json(true));
     }
     // Only explicit permission enables an incoming connection.
     for (auto const& [key, button] :

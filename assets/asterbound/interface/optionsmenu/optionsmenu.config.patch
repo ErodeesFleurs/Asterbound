@@ -49,6 +49,22 @@
     "instrumentLabel" : { "type" : "label", "position" : [32, 158], "value" : "Tunes" },
     "instrumentValueLabel" : { "type" : "label", "position" : [192, 158], "hAnchor" : "mid", "value" : "Replace Me" },
 
+    "muteWhenUnfocusedLabel" : {
+      "type" : "label",
+      "position" : [78, 112],
+      "value" : "Mute When Unfocused"
+    },
+    "muteWhenUnfocusedCheckbox" : {
+      "type" : "button",
+      "pressedOffset" : [0, 0],
+      "position" : [65, 112],
+      "base" : "/interface/optionsmenu/checkboxnocheck.png",
+      "hover" : "/interface/optionsmenu/checkboxnocheckhover.png",
+      "baseImageChecked" : "/interface/optionsmenu/checkboxcheck.png",
+      "hoverImageChecked" : "/interface/optionsmenu/checkboxcheckhover.png",
+      "checkable" : true
+    },
+
     "headRotationLabel" : {
       "type" : "label",
       "position" : [25, 51],

@@ -96,6 +96,7 @@ private:
     std::shared_ptr<SliderBarWidget> instrumentSlider_;
     std::shared_ptr<SliderBarWidget> sfxSlider_;
     std::shared_ptr<SliderBarWidget> musicSlider_;
+    std::shared_ptr<ButtonWidget> muteWhenUnfocusedButton_;
     std::shared_ptr<ButtonWidget> tutorialMessagesButton_;
     std::shared_ptr<ButtonWidget> interactiveHighlightButton_;
     std::shared_ptr<ButtonWidget> clientIpJoinableButton_;

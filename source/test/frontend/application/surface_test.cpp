@@ -748,6 +748,12 @@ void exercise_head_rotation_options(GameTest& fixture, Application const& applic
     ASSERT_TRUE(checkbox) << checkbox.error().what();
     ASSERT_TRUE((*menu)->show());
     EXPECT_TRUE((*checkbox)->is_checked());
+    auto focusMute = (*menu)->require_child<ButtonWidget>("muteWhenUnfocusedCheckbox");
+    ASSERT_TRUE(focusMute);
+    EXPECT_FALSE((*focusMute)->is_checked());
+    ASSERT_TRUE((*focusMute)->set_pressed(true));
+    ASSERT_TRUE((*focusMute)->set_pressed(false));
+    EXPECT_EQ((*config)->get("muteWhenUnfocused"), Json(true));
 
     ASSERT_TRUE((*checkbox)->set_pressed(true));
     ASSERT_TRUE((*checkbox)->set_pressed(false));
@@ -762,6 +768,10 @@ void exercise_head_rotation_options(GameTest& fixture, Application const& applic
     ASSERT_TRUE((*menu)->show());
     EXPECT_FALSE((*checkbox)->is_checked());
     EXPECT_EQ((*reloaded)->get(setting), Json(false));
+    EXPECT_TRUE((*focusMute)->is_checked());
+    ASSERT_TRUE((*reloaded)->set("muteWhenUnfocused", false));
+    ASSERT_TRUE((*menu)->show());
+    EXPECT_FALSE((*focusMute)->is_checked());
 
     ASSERT_TRUE((*reloaded)->set_path(setting, "not a boolean"));
     EXPECT_FALSE((*menu)->show());

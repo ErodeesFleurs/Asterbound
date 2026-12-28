@@ -233,7 +233,37 @@ void MainMixer::set_volume(float volume, float rampTime) {
 
 std::expected<void, StarException> MainMixer::read(std::span<std::int16_t> sampleData,
                                                    std::size_t frameCount,
-                                                   Mixer::ExtraMixFunction extraMixFunction) {
-    return mixer_->read(sampleData, frameCount, std::move(extraMixFunction));
+                                                   Mixer::ExtraMixFunction extraMixFunction,
+                                                   bool muteOutput) {
+    // Consume all sources, including voice and effect history, even during silence.
+    if (auto mixed = mixer_->read(sampleData, frameCount, std::move(extraMixFunction)); !mixed)
+        return mixed;
+    if (!frameCount)
+        return {};
+
+    unsigned const rate = mixer_->sample_rate();
+    unsigned const target = muteOutput ? 0 : rate;
+    if (!outputGain_)
+        outputGain_ = target;
+    auto& gain = *outputGain_;
+    if (gain == rate && !muteOutput)
+        return {};
+
+    unsigned const channels = mixer_->channels();
+    auto samples = sampleData.first(frameCount * channels);
+    // Full-scale fades take 50 ms out and 100 ms in. Reverse from the current gain.
+    while (gain != target && !samples.empty()) {
+        if (muteOutput)
+            gain -= std::min(gain, 20u);
+        else
+            gain += std::min(rate - gain, 10u);
+        float const scale = static_cast<float>(gain) / rate;
+        for (auto& sample : samples.first(channels))
+            sample = static_cast<std::int16_t>(sample * scale);
+        samples = samples.subspan(channels);
+    }
+    if (muteOutput)
+        std::ranges::fill(samples, 0);
+    return {};
 }
 }  // namespace Star
