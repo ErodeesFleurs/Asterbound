@@ -1,2 +1,6 @@
 [[rules]]
+patterns = ["source/extern/**", "source/application/discord/**"]
+lint = false
+
+[[rules]]
 compile_commands = ["build/clangd"]

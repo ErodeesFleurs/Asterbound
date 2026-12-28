@@ -26,6 +26,22 @@ build/source-quality/bin/pip install "clang-format==$(scripts/format-source.sh -
 CLANG_FORMAT=build/source-quality/bin/clang-format scripts/format-source.sh --all --check
 ```
 
+### Native diagnostics
+
+Generate the IDE database as above, then run
+`bash scripts/ide/lint.sh -j 8 --json > build/lint.json` from the root.
+Use clang-tidy 23.1.7 for configuration validation and clice `1.0.0+g125e55d`
+for module-aware analysis. The latter builds its own modules; do not feed
+it a different toolchain's PCMs. The database includes tests, tools and
+benchmarks, not inactive platform or SDK variants.
+
+A nonzero result may indicate findings. Check `completed`, `failedTus` and
+`compilerError` before interpreting the counts. Review explicit result
+discards separately. Floating-point classification warnings need the
+effective flags: `star_image_math` restores NaN and infinity handling,
+while generic stream templates may also accept types beyond float and double.
+Never apply ownership or numeric fixes in bulk.
+
 ### Brand artwork
 
 Edit `scripts/branding/icon.png` and run `python3 scripts/generate-branding.py`

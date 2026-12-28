@@ -15,5 +15,6 @@ cmake --fresh -S "$root/source" -B "$root/build/clangd" -G Ninja \
   -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
   -DBUILD_TESTING=ON \
   -DSTAR_BUILD_DEV_TOOLS=ON \
+  -DSTAR_BUILD_BENCHMARKS=ON \
   "-DCMAKE_C_FLAGS=$NIX_CFLAGS_COMPILE" \
   "-DCMAKE_CXX_FLAGS=$NIX_CFLAGS_COMPILE $cxx_stdlib_flags"
