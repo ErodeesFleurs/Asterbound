@@ -1073,17 +1073,18 @@ std::expected<void, StarException> UniverseServer::run_loop_(std::stop_token sto
                     String bind;
                     std::uint64_t port;
                 } listener;
-                static constexpr auto spec = json_read_schema(
-                    json_fields::read_required("gameServerBind", &Listener::bind),
-                    json_fields::read_required("gameServerPort", &Listener::port));
+                static constexpr auto spec =
+                    json_read_schema(json_fields::read_required("gameServerBind", &Listener::bind),
+                                     json_fields::read_required("gameServerPort", &Listener::port));
                 if (auto read = spec.read_into((*configuration)->current_configuration(), listener);
                     !read)
                     return read;
                 if (!std::in_range<std::uint16_t>(listener.port))
                     return std::unexpected(
                         NetworkException("gameServerPort must be a port between 0 and 65535"));
-                auto address = HostAddressWithPort::lookup(
-                    listener.bind, static_cast<std::uint16_t>(listener.port));
+                auto address =
+                    HostAddressWithPort::lookup(listener.bind,
+                                                static_cast<std::uint16_t>(listener.port));
                 if (!address)
                     return std::unexpected(std::move(address.error()));
                 auto assets = binding.snapshot().get<Assets>();
@@ -2085,7 +2086,8 @@ std::expected<void, StarException> UniverseServer::warp_players_() {
                 }
                 // A stranded client or mandatory evacuation has no live source
                 // to keep playing in. Preserve synchronous recovery in that case.
-                if (!source || unavailable_for_warp(*source) || Clock::now() >= preparation->deadline)
+                if (!source || unavailable_for_warp(*source) ||
+                    Clock::now() >= preparation->deadline)
                     mode = Mode::Immediate;
                 bool const space = std::holds_alternative<SpawnTargetX>(warpToWorld.target);
                 SpawnTarget drop;
@@ -2099,9 +2101,11 @@ std::expected<void, StarException> UniverseServer::warp_players_() {
                 warpEntry->get().preparation = preparation;
                 clientsLocker.unlock();
                 locker.unlock();
-                auto spawn = toWorld->prepare_spawn(
-                    std::holds_alternative<SpawnTargetPosition>(drop) ? drop : warpToWorld.target,
-                    mode);
+                auto spawn =
+                    toWorld->prepare_spawn(std::holds_alternative<SpawnTargetPosition>(drop)
+                                               ? drop
+                                               : warpToWorld.target,
+                                           mode);
                 if (!spawn && !recoverable_content_error(spawn.error()))
                     return std::unexpected(std::move(spawn.error()));
                 lock_with_diagnostics(locker);
@@ -2186,7 +2190,7 @@ std::expected<void, StarException> UniverseServer::warp_players_() {
                     // perfect, it can still become invalid in between, if we fail at
                     // adding the client we need to warp them back.
                     auto clientAdded = admit_warp_client(*toWorld, *clientContext,
-                                                          space ? drop : warpToWorld.target);
+                                                         space ? drop : warpToWorld.target);
 
                     lock_with_diagnostics(locker);
                     if (!clientAdded)
@@ -2669,15 +2673,18 @@ std::expected<bool, StarException> apply_chat_edit(Json const& edit, String& mes
         std::optional<JsonObject> data;
     } changes;
     using namespace json_fields;
-    static constexpr auto spec = json_read_schema(
-        read_optional("message", &ChatEdit::message,
-                      checked_value<String>([](String const& text) -> std::expected<void, StarException> {
-                          if (auto size = text.size(); !size)
-                              return std::unexpected(std::move(size.error()));
-                          return {};
-                      })),
-        read_optional("sendMode", &ChatEdit::mode, enum_codec<CHAT_SEND_MODE_NAMES>().decode),
-        read_optional("data", &ChatEdit::data));
+    static constexpr auto spec =
+        json_read_schema(read_optional("message", &ChatEdit::message,
+                                       checked_value<String>(
+                                           [](String const& text)
+                                               -> std::expected<void, StarException> {
+                                               if (auto size = text.size(); !size)
+                                                   return std::unexpected(std::move(size.error()));
+                                               return {};
+                                           })),
+                         read_optional("sendMode", &ChatEdit::mode,
+                                       enum_codec<CHAT_SEND_MODE_NAMES>().decode),
+                         read_optional("data", &ChatEdit::data));
     if (auto read = spec.read_into(edit, changes); !read)
         return std::unexpected(std::move(read.error()));
     if (changes.message)
@@ -3624,16 +3631,16 @@ UniverseServer::next_starter_world_() {
                     std::uint64_t tries;
                     std::uint64_t range;
                 } search;
-                static constexpr auto spec = json_read_schema(
-                    json_fields::read_required("tries", &Search::tries),
-                    json_fields::read_required("range", &Search::range));
-                auto config = assets->read_json(
-                    "/universe_server.config:findStarterWorldParameters",
-                    [&](Json const& value) -> std::expected<Json, StarException> {
-                        if (auto read = spec.read_into(value, search); !read)
-                            return std::unexpected(std::move(read.error()));
-                        return value;
-                    });
+                static constexpr auto spec =
+                    json_read_schema(json_fields::read_required("tries", &Search::tries),
+                                     json_fields::read_required("range", &Search::range));
+                auto config =
+                    assets->read_json("/universe_server.config:findStarterWorldParameters",
+                                      [&](Json const& value) -> std::expected<Json, StarException> {
+                                          if (auto read = spec.read_into(value, search); !read)
+                                              return std::unexpected(std::move(read.error()));
+                                          return value;
+                                      });
                 if (!config)
                     return std::unexpected(std::move(config.error()));
                 auto random =
@@ -4332,12 +4339,12 @@ UniverseServer::packets_received_(UniverseConnectionServer&, ConnectionId client
                         } else {
                             std::unique_lock messageLocker(messageLock_, std::defer_lock);
                             lock_with_diagnostics(messageLocker);
-                            universeMessageResponses_[universeMessage->uuid] =
-                                {universeMessage->connection, clientId};
+                            auto const target = universeMessage->connection;
+                            universeMessageResponses_[universeMessage->uuid] = {target, clientId};
                             messageLocker.unlock();
                             universeMessage->fromConnection = clientId;
                             if (auto sent =
-                                    connectionServer_->send_packets(universeMessage->connection,
+                                    connectionServer_->send_packets(target,
                                                                     {std::move(universeMessage)});
                                 !sent)
                                 return sent;
@@ -4640,14 +4647,17 @@ UniverseServer::accept_connection_(ContentSnapshot const& content, UniverseConne
                         bool admin;
                         String password;
                     } credentials;
-                    static constexpr auto spec = json_read_schema(
-                        json_fields::read_defaulted("admin", &Account::admin, false),
-                        json_fields::read_required("password", &Account::password));
+                    static constexpr auto spec =
+                        json_read_schema(json_fields::read_defaulted("admin", &Account::admin,
+                                                                     false),
+                                         json_fields::read_required("password",
+                                                                    &Account::password));
                     if (auto read = spec.read_into(*account, credentials); !read)
                         return read;
                     administrator = credentials.admin;
-                    success = HandshakeResponsePacket::password_digest(
-                                  credentials.password, connect->account, *salt) == handshake->passHash;
+                    success = HandshakeResponsePacket::password_digest(credentials.password,
+                                                                       connect->account, *salt) ==
+                              handshake->passHash;
                 }
                 if (!success)
                     return fail(Star::format("No such account '{}' or incorrect password",
@@ -5729,8 +5739,10 @@ UniverseServer::instance_world_promise_(InstanceWorldId const& id) {
         auto config = instances->get(id.instance);
         if (!config)
             return std::unexpected(std::move(config.error()));
-        auto worldTemplate = WorldTemplate::create_from_config(
-            mRoot, *config, WorldTemplate::InstanceConfig{id.level, unknown_instance_type});
+        auto worldTemplate =
+            WorldTemplate::create_from_config(mRoot, *config,
+                                              WorldTemplate::InstanceConfig{id.level,
+                                                                            unknown_instance_type});
         if (!worldTemplate)
             return std::unexpected(std::move(worldTemplate.error()));
         using json_fields::read_defaulted;
@@ -5740,11 +5752,12 @@ UniverseServer::instance_world_promise_(InstanceWorldId const& id) {
             bool persistent;
             bool useClock;
         } settings;
-        static constexpr auto spec = json_read_schema(
-            read_defaulted("worldProperties", &InstanceSettings::properties),
-            read_defaulted("spawningEnabled", &InstanceSettings::spawning, true),
-            read_defaulted("persistent", &InstanceSettings::persistent, false),
-            read_defaulted("useUniverseClock", &InstanceSettings::useClock, false));
+        static constexpr auto spec =
+            json_read_schema(read_defaulted("worldProperties", &InstanceSettings::properties),
+                             read_defaulted("spawningEnabled", &InstanceSettings::spawning, true),
+                             read_defaulted("persistent", &InstanceSettings::persistent, false),
+                             read_defaulted("useUniverseClock", &InstanceSettings::useClock,
+                                            false));
         if (auto read = spec.read_into(*config, settings); !read)
             return std::unexpected(std::move(read.error()));
 
@@ -6346,9 +6359,10 @@ UniverseServer::start_lua_scripts_(ContentSnapshot const& content) {
         float pause;
         float multiplier;
     } gc;
-    static constexpr auto spec = json_read_schema(
-        json_fields::read_required("luaGcPause", &GarbageCollection::pause),
-        json_fields::read_required("luaGcStepMultiplier", &GarbageCollection::multiplier));
+    static constexpr auto spec =
+        json_read_schema(json_fields::read_required("luaGcPause", &GarbageCollection::pause),
+                         json_fields::read_required("luaGcStepMultiplier",
+                                                    &GarbageCollection::multiplier));
     if (auto read = spec.read_into(*config, gc); !read)
         return read;
     luaRoot_->tune_auto_garbage_collection(gc.pause, gc.multiplier);

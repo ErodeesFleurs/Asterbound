@@ -53,10 +53,8 @@ public:
         return *this;
     }
 
-    // Reset the borrowed cache too; a moved source lazily obtains a fresh family.
-    BlockAllocator(BlockAllocator&& other) noexcept
-        : family_(std::move(other.family_)),
-          data_(std::exchange(other.data_, std::nullopt)) {}
+    // Allocator move construction must leave the source unchanged and equal.
+    BlockAllocator(BlockAllocator&& other) noexcept : BlockAllocator(other) {}
     BlockAllocator& operator=(BlockAllocator&& other) noexcept {
         if (this != &other) {
             family_ = std::move(other.family_);

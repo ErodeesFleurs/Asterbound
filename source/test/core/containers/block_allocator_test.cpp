@@ -175,12 +175,27 @@ TEST(BlockAllocatorTest, MoveAssignmentAndSwapPreserveAllocationOwnership) {
     EXPECT_EQ(std::vector<int>(source.begin(), source.end()), (std::vector<int>{61, 62}));
 }
 
-TEST(BlockAllocatorTest, CopiedMovedSourceSharesFreshFamilyBeforeAllocation) {
+TEST(BlockAllocatorTest, MoveConstructionPreservesFamilyAndOutstandingAllocations) {
+    using Alloc = BlockAllocator<int, 4>;
+    Alloc source;
+    auto original = source;
+    auto allocation = source.allocate(1);
+    Alloc destination(std::move(source));
+    ASSERT_EQ(source, original);
+    ASSERT_EQ(destination, original);
+    destination.deallocate(allocation, 1);
+    auto reused = source.allocate(1);
+    EXPECT_EQ(reused, allocation);
+    original.deallocate(reused, 1);
+}
+
+TEST(BlockAllocatorTest, CopiedMovedSourceSharesFamilyBeforeAllocation) {
     using allocator_type = BlockAllocator<int, 4>;
     using Traits = std::allocator_traits<allocator_type>;
     allocator_type source;
     {
         allocator_type destination(std::move(source));
+        ASSERT_EQ(source, destination);
         auto release = [&destination](int* allocation) {
             Traits::destroy(destination, allocation);
             Traits::deallocate(destination, allocation, 1);

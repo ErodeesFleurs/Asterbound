@@ -577,6 +577,57 @@ const GameTestRegistration RELOAD_PREFLIGHT(
         EXPECT_EQ(player->uuid(), originalId);
     });
 
+const GameTestRegistration UNIVERSE_MESSAGE_RELAY(
+    "UniverseMessages", "ClientRelayPreservesSenderAndReplyUuid", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        TestDirectory directory(root.random());
+        ASSERT_TRUE(directory);
+        auto server = UniverseServer::create(root, *directory);
+        ASSERT_TRUE(server) << server.error().what();
+        auto close = make_scope_exit([&] { EXPECT_TRUE((*server)->close()); });
+        auto sender = connect_local_peer(**server, Uuid(root.random()), "Sender");
+        ASSERT_TRUE(sender) << sender.error().what();
+        auto target = connect_local_peer(**server, Uuid(root.random()), "Target");
+        ASSERT_TRUE(target) << target.error().what();
+
+        auto receive = []<typename Message>(UniverseConnection& wire) -> std::shared_ptr<Message> {
+            using namespace std::chrono;
+            auto deadline = steady_clock::now() + seconds(5);
+            while (true) {
+                auto remaining = ceil<milliseconds>(deadline - steady_clock::now()).count();
+                if (remaining <= 0 || wire.receive_any(static_cast<unsigned>(remaining)) != true)
+                    return {};
+                auto packets = wire.pull();
+                if (!packets)
+                    return {};
+                for (auto const& packet : *packets)
+                    if (auto message = as<Message>(packet))
+                        return message;
+            }
+        };
+
+        Uuid const uuid(root.random());
+        ASSERT_TRUE(sender->connection.push_single(
+            std::make_shared<UniverseMessage>(target->id, "relay", JsonArray{42}, uuid)));
+        ASSERT_EQ(sender->connection.send_all(5000), true);
+        auto request = receive.operator()<UniverseMessage>(target->connection);
+        ASSERT_TRUE(request);
+        EXPECT_EQ(request->fromConnection, sender->id);
+        EXPECT_EQ(request->connection, target->id);
+        EXPECT_EQ(request->uuid, uuid);
+        EXPECT_EQ(request->message, "relay");
+        EXPECT_EQ(request->args, JsonArray{42});
+
+        ASSERT_TRUE(target->connection.push_single(
+            std::make_shared<UniverseMessageResponse>(Json("reply"), request->uuid)));
+        ASSERT_EQ(target->connection.send_all(5000), true);
+        auto reply = receive.operator()<UniverseMessageResponse>(sender->connection);
+        ASSERT_TRUE(reply);
+        EXPECT_EQ(reply->uuid, uuid);
+        ASSERT_TRUE(reply->response);
+        EXPECT_EQ(*reply->response, Json("reply"));
+    });
+
 const GameTestRegistration REMOTE_DEFERRED_REPLIES(
     "UniverseMessages", "RemoteDeferredRepliesPreserveNullAndFailure", [](GameTest& fixture) {
         TestDirectory directory(fixture.root().random());
@@ -1956,8 +2007,8 @@ const GameTestRegistration UNANIMATED_CHARACTER_WARP(
         auto close = make_scope_exit([&] { EXPECT_TRUE((*universe)->close()); });
         auto client = (*universe)->client();
         auto original = client->main_player();
-        auto until = [&](auto ready, std::chrono::seconds timeout = std::chrono::seconds(15))
-            -> std::expected<void, StarException> {
+        auto until = [&](auto ready, std::chrono::seconds timeout = std::chrono::seconds(
+                                         15)) -> std::expected<void, StarException> {
             auto const deadline = std::chrono::steady_clock::now() + timeout;
             while (!ready()) {
                 if (std::chrono::steady_clock::now() >= deadline)
