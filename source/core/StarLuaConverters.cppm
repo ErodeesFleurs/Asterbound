@@ -26,10 +26,13 @@ struct LuaConverter<std::pair<T1, T2>> {
         if (!created)
             return std::unexpected(std::move(created.error()));
         auto t = std::move(*created);
-        auto first = t.set(1, std::forward<Pair>(v).first);
+        // Reference members stay lvalues even when the pair is an rvalue.
+        using First = decltype((std::declval<Pair>().first));
+        using Second = decltype((std::declval<Pair>().second));
+        auto first = t.set(1, std::forward<First>(v.first));
         if (!first)
             return std::unexpected(std::move(first.error()));
-        auto second = t.set(2, std::forward<Pair>(v).second);
+        auto second = t.set(2, std::forward<Second>(v.second));
         if (!second)
             return std::unexpected(std::move(second.error()));
         return {};

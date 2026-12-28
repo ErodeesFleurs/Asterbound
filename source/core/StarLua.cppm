@@ -1716,12 +1716,13 @@ struct LuaReturn<LuaTupleReturn<Types...>> {
              }(std::index_sequence_for<Types...>{}))
     [[nodiscard]] static std::expected<int, StarException> push(LuaStack stack, Values&& values) {
         std::expected<void, StarException> status;
-        auto append = [&]<typename Value>(Value&& value) {
+        auto append = [&]<std::size_t index>() {
+            using Element = decltype(std::get<index>(std::declval<Values>()));
             if (status)
-                status = stack.push(std::forward<Value>(value));
+                status = stack.push(std::forward<Element>(std::get<index>(values)));
         };
         [&]<std::size_t... indices>(std::index_sequence<indices...>) {
-            (append(std::get<indices>(std::forward<Values>(values))), ...);
+            (append.template operator()<indices>(), ...);
         }(std::index_sequence_for<Types...>{});
         if (!status)
             return std::unexpected(std::move(status.error()));

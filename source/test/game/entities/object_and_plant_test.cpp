@@ -792,8 +792,8 @@ const GameTestRegistration OBJECT_EFFECTIVE_ORIENTATION(
         ASSERT_TRUE(hint->front().image_part().image.referrer);
         EXPECT_EQ(hint->front().image_part().image.referrer->path,
                   "/orientation-effective-open.object");
-        Json replacement = JsonObject{
-            {"customOrientations", JsonArray{JsonObject{{"image", "runtime.png"}}}}};
+        Json replacement =
+            JsonObject{{"customOrientations", JsonArray{JsonObject{{"image", "runtime.png"}}}}};
         auto custom = (*database)->create_object(open, replacement);
         ASSERT_TRUE(custom) << custom.error().what();
         auto customHint = (*custom)->cursor_hint_drawables();
@@ -875,7 +875,8 @@ const GameTestRegistration OBJECT_DUNGEON_WIRING(
             {"imageLayers":[],"direction":"left","spaces":[[0,0]]},
             {"imageLayers":[],"direction":"right","spaces":[[0,0],[1,0]]}
           ]
-        })"}}, true);
+        })"}},
+                                         true);
         ASSERT_TRUE(isolated) << isolated.error().what();
         auto& root = **isolated;
         auto storage = File::ephemeral_file(root.random());
@@ -916,8 +917,8 @@ const GameTestRegistration OBJECT_DUNGEON_WIRING(
         // General callers may hold a placement and change its facing before registration.
         auto objects = root.content().get<ObjectDatabase>();
         ASSERT_TRUE(objects);
-        auto staged = (*objects)->create_for_placement(world, "dungeon-relay", {4, 64},
-                                                       Direction::Right);
+        auto staged =
+            (*objects)->create_for_placement(world, "dungeon-relay", {4, 64}, Direction::Right);
         ASSERT_TRUE(staged && *staged);
         (*staged)->set_direction(Direction::Left);
         ASSERT_TRUE(world.add_entity(*staged));
@@ -1074,9 +1075,13 @@ const GameTestRegistration CONTAINER_SOUND_FAILURE(
         ASSERT_TRUE(objects);
         for (Json pool : {Json(false), Json(JsonArray{}), Json(JsonArray{false}),
                           Json(JsonArray{"/missing.wav"})}) {
-            auto object = (*objects)->create_object("woodenchest",
-                JsonObject{{"scripts", JsonArray{}}, {"openFrameIndex", 1}, {"frameCooldown", 0},
-                           {"openSounds", pool}, {"closeSounds", JsonArray{"/loop.wav"}}});
+            auto object =
+                (*objects)->create_object("woodenchest",
+                                          JsonObject{{"scripts", JsonArray{}},
+                                                     {"openFrameIndex", 1},
+                                                     {"frameCooldown", 0},
+                                                     {"openSounds", pool},
+                                                     {"closeSounds", JsonArray{"/loop.wav"}}});
             ASSERT_TRUE(object) << object.error().what();
             auto chest = as<ContainerObject>(*object);
             ASSERT_TRUE(chest);
@@ -1313,7 +1318,8 @@ const GameTestRegistration OBJECT_MEDIA_FAILURE(
             {"particle":{"type":"text","text":"invalid"},"offset":false},
             {"particle":{"type":"text","text":"last"},"count":2}
           ]
-        })"}}, true);
+        })"}},
+                                         true);
         ASSERT_TRUE(isolated) << isolated.error().what();
         auto& root = **isolated;
         auto storage = File::ephemeral_file(root.random());
@@ -1323,18 +1329,13 @@ const GameTestRegistration OBJECT_MEDIA_FAILURE(
         auto close = make_scope_exit([&] { EXPECT_TRUE((*world)->close()); });
         auto objects = root.content().get<ObjectDatabase>();
         ASSERT_TRUE(objects);
-        struct Sink final : EffectEventSink {
-            StringList labels;
-            std::expected<void, StarException> add_particle(Particle&& particle) override {
-                auto result = EffectEventSink::add_particle(std::move(particle));
-                if (result)
-                    labels.push_back(std::move(particle.string));
-                return result;
-            }
-        } sink;
+        EffectEventSink sink;
         {
-            auto object = (*objects)->create_object("event-smash",
-                JsonObject{{"customOrientations", JsonArray{JsonObject{{"spaces", JsonArray{}}}}}});
+            auto object =
+                (*objects)->create_object("event-smash",
+                                          JsonObject{
+                                              {"customOrientations",
+                                               JsonArray{JsonObject{{"spaces", JsonArray{}}}}}});
             ASSERT_TRUE(object) << object.error().what();
             ASSERT_TRUE((*object)->set_tile_position({32, 32}));
             ASSERT_TRUE((*object)->init(**world, 1, EntityMode::Master));

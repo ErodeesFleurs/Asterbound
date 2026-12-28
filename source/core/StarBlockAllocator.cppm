@@ -20,8 +20,8 @@ struct PoolBase {
     virtual ~PoolBase() = default;
 };
 
-// Node guards copy and move allocators on each insertion. Family lifetime,
-// like pool access, is serialized by the caller, including across rebinds.
+// A thread handoff must serialize the whole family, including destruction of
+// moved-from containers. Copies and rebinds also touch the non-atomic count.
 struct Family final : RefCounter {
     std::unordered_map<TypeKey, std::unique_ptr<PoolBase>, TypeKey::Hash> pools;
 };

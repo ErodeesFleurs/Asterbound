@@ -510,10 +510,7 @@ prepare_snapshot_fixture(Root& root, unsigned clientCount, SnapshotScenario scen
     if (!world)
         return std::unexpected(std::move(world.error()));
     fixture.world = std::move(*world);
-    auto cleanup = make_scope_exit([&] {
-        if (fixture.world)
-            (void)fixture.world->close();
-    });
+    auto cleanup = make_scope_exit([&] { (void)fixture.world->close(); });
     auto seededLiquid = WorldServerTestAccess::seed_snapshot_liquid_engine(root, *fixture.world,
                                                                            0x4e45544c49515549ull);
     if (!seededLiquid)
@@ -633,10 +630,9 @@ prepare_snapshot_fixture(Root& root, unsigned clientCount, SnapshotScenario scen
         if (!consumed)
             return std::unexpected(std::move(consumed.error()));
     }
-    // Explicitly transfer the live world's checked-close responsibility.
-    auto result = std::move(fixture);
-    fixture.world.reset();
-    return result;
+    // The caller now owns the live world's checked close.
+    cleanup.release();
+    return fixture;
 }
 
 void snapshot_visibility(benchmark::State& state, PerformanceBenchmarkSession& session,

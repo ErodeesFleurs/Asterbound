@@ -242,6 +242,9 @@
         {
           default = shellFor packages.tests;
           full = shellFor packages.full-tests;
+          lint = (shellFor packages.tests).overrideAttrs (prev: {
+            nativeBuildInputs = prev.nativeBuildInputs ++ [ pkgs.clice ];
+          });
         }
       );
 

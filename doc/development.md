@@ -42,6 +42,12 @@ effective flags: `star_image_math` restores NaN and infinity handling,
 while generic stream templates may also accept types beyond float and double.
 Never apply ownership or numeric fixes in bulk.
 
+For the move regression gate, run `nix develop .#lint -c bash scripts/ide/check-moves.sh`
+after generating the IDE database. The gate checks the full report against
+`scripts/ide/moves.baseline`, matching both source and use independently of line
+numbers. Review additions in `build/lint.json`; only after review, refresh with
+`python3 scripts/ide/check-moves.py --update`. Remove resolved entries too.
+
 ### Brand artwork
 
 Edit `scripts/branding/icon.png` and run `python3 scripts/generate-branding.py`

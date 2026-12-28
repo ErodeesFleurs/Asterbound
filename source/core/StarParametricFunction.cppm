@@ -179,9 +179,8 @@ public:
         std::ranges::sort(points, parametric_detail::PointLess{});
         ParametricTable table;
         table.reserve_(points.size());
-        for (auto& point : points) {
-            auto appended =
-                table.append_checked_(std::get<0>(std::move(point)), std::get<1>(std::move(point)));
+        for (auto& [key, value] : points) {
+            auto appended = table.append_checked_(std::move(key), std::move(value));
             if (!appended)
                 return std::unexpected(std::move(appended.error()));
         }

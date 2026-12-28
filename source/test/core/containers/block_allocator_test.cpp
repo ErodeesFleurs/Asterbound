@@ -189,6 +189,26 @@ TEST(BlockAllocatorTest, MoveConstructionPreservesFamilyAndOutstandingAllocation
     original.deallocate(reused, 1);
 }
 
+TEST(BlockAllocatorTest, ColdReboundMoveReleasesNodesAfterOriginalOwnersExpire) {
+    using Alloc = BlockAllocator<int, 4>;
+    std::optional<Alloc> survivor;
+    auto allocation = [&] {
+        Alloc original;
+        auto node = original.allocate(1);
+        std::construct_at(node, 42);
+        BlockAllocator<std::byte, 4> rebound(original);
+        Alloc cold(rebound);
+        survivor.emplace(std::move(cold));
+        return node;
+    }();
+    EXPECT_EQ(*allocation, 42);
+    std::destroy_at(allocation);
+    survivor->deallocate(allocation, 1);
+    auto reused = survivor->allocate(1);
+    EXPECT_EQ(reused, allocation);
+    survivor->deallocate(reused, 1);
+}
+
 TEST(BlockAllocatorTest, CopiedMovedSourceSharesFamilyBeforeAllocation) {
     using allocator_type = BlockAllocator<int, 4>;
     using Traits = std::allocator_traits<allocator_type>;

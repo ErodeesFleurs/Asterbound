@@ -778,15 +778,7 @@ const GameTestRegistration OBJECT_EVENT_RETRY(
             auto updated = (*object)->update(0, 0);
             ASSERT_TRUE(updated) << updated.error().what();
 
-            struct ObjectEventSink : EffectEventSink {
-                StringList labels;
-                std::expected<void, StarException> add_particle(Particle&& particle) override {
-                    auto submitted = EffectEventSink::add_particle(std::move(particle));
-                    if (submitted)
-                        labels.push_back(std::move(particle.string));
-                    return submitted;
-                }
-            } sink;
+            EffectEventSink sink;
             if (failure) {
                 sink.failAt = failure;
                 ASSERT_FALSE((*object)->collect_render_events(sink));

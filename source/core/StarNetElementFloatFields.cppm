@@ -96,7 +96,7 @@ using NetElementDouble = NetElementFloating<double>;
 
 template <std::floating_point T, typename Storage>
 NetElementFloating<T, Storage>::NetElementFloating(NetElementFloating&& other)
-    : NetElement(std::move(other)),
+    : NetElement(static_cast<NetElement&&>(other)),
       fixedPointBase_(std::move(other.fixedPointBase_)),
       netVersion_(other.netVersion_),
       latestUpdateVersion_(other.latestUpdateVersion_),
@@ -114,7 +114,7 @@ NetElementFloating<T, Storage>&
 NetElementFloating<T, Storage>::operator=(NetElementFloating&& other) {
     if (this == &other)
         return *this;
-    NetElement::operator=(std::move(other));
+    NetElement::operator=(static_cast<NetElement&&>(other));
     fixedPointBase_ = std::move(other.fixedPointBase_);
     other.fixedPointBase_.reset();
     netVersion_ = other.netVersion_;

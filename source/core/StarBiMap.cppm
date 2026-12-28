@@ -109,11 +109,8 @@ public:
     BiMap(It first, End last) {
         if constexpr (std::sized_sentinel_for<End, It>)
             reserve(static_cast<std::size_t>(last - first));
-        for (; first != last; ++first) {
-            auto&& pair = *first;
-            insert(std::forward<decltype(pair)>(pair).first,
-                   std::forward<decltype(pair)>(pair).second);
-        }
+        for (; first != last; ++first)
+            insert_entry_(first);
     }
 
     template <bimap_pair_range<Left, Right> Collection>
@@ -121,9 +118,10 @@ public:
         BiMap result;
         if constexpr (std::ranges::sized_range<Collection const>)
             result.reserve(std::ranges::size(values));
-        for (auto&& pair : values)
-            result.insert(std::forward<decltype(pair)>(pair).first,
-                          std::forward<decltype(pair)>(pair).second);
+        auto it = std::ranges::begin(values);
+        auto last = std::ranges::end(values);
+        for (; it != last; ++it)
+            result.insert_entry_(it);
         return result;
     }
 
@@ -344,6 +342,14 @@ private:
             return std::forward<T>(value);
         else
             return Key(std::forward<T>(value));
+    }
+
+    // Project once, preserving reference members even for a prvalue proxy.
+    template <typename It>
+    void insert_entry_(It& it) {
+        auto&& pair = *it;
+        insert(std::forward<decltype(((*it).first))>(pair.first),
+               std::forward<decltype(((*it).second))>(pair.second));
     }
 
     enum class InsertUse { Flag, Position, Checked };
@@ -726,9 +732,13 @@ public:
         EnumMap result;
         if constexpr (std::ranges::sized_range<Collection const>)
             result.storage_.reserve(std::ranges::size(values));
-        for (auto&& value : values) {
-            auto inserted = result.insert(std::forward<decltype(value)>(value).first,
-                                          Right(std::forward<decltype(value)>(value).second));
+        auto it = std::ranges::begin(values);
+        auto last = std::ranges::end(values);
+        for (; it != last; ++it) {
+            auto&& value = *it;
+            auto inserted =
+                result.insert(std::forward<decltype(((*it).first))>(value.first),
+                              Right(std::forward<decltype(((*it).second))>(value.second)));
             if (!inserted)
                 return std::unexpected(std::move(inserted.error()));
         }

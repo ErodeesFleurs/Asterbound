@@ -16,4 +16,4 @@ if [[ ! -s build/clangd/compile_commands.json ]]; then
   echo 'Run nix develop -c bash scripts/ide/configure-clangd.sh first.' >&2
   exit 2
 fi
-exec clice lint --workspace "$PWD" "$@"
+exec clice lint --workspace "${LINT_WORKSPACE:-$PWD}" "$@"

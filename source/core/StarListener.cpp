@@ -150,6 +150,7 @@ void ListenerGroup::clear() {
     std::lock_guard dispatchLock(dispatchMutex_);
     Snapshot transient;
     std::shared_ptr<Snapshot const> cached;
+    std::span<Snapshot::value_type const> registrations;
     {
         std::lock_guard registryLock(mutex_);
         if (snapshot_ && std::ranges::none_of(*snapshot_, [](auto const& registration) {
@@ -171,10 +172,15 @@ void ListenerGroup::clear() {
             // unchanged dispatch, subsequent triggers share an immutable snapshot.
             if (cacheNextSnapshot_ && !transient.empty())
                 cached = snapshot_ = std::make_shared<Snapshot const>(std::move(transient));
-            cacheNextSnapshot_ = cached || !transient.empty();
+            else {
+                cacheNextSnapshot_ = !transient.empty();
+                registrations = transient;
+            }
         }
+        if (cached)
+            registrations = *cached;
     }
-    for (auto const& registration : cached ? *cached : transient) {
+    for (auto const& registration : registrations) {
         if (auto result = registration->invoke(); !result)
             return result;
     }

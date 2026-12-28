@@ -223,6 +223,7 @@ struct EffectEventSink : NullRenderCallback {
     std::string accepted;
     std::optional<std::size_t> failAt;
     List<Vec2F> particles;
+    StringList labels;
     List<std::shared_ptr<AudioInstance>> sounds;
     std::optional<Vec2F> rejectedParticle;
     std::shared_ptr<AudioInstance> rejectedAudio;
@@ -235,6 +236,7 @@ struct EffectEventSink : NullRenderCallback {
         }
         accepted += 'p';
         particles.push_back(particle.position);
+        labels.push_back(std::move(particle.string));
         return {};
     }
     std::expected<void, StarException> add_audio(std::shared_ptr<AudioInstance> audio) override {

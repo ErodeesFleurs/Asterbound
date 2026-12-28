@@ -482,7 +482,7 @@ apply_path(String& buffer, JsonLike const& value, Parser& parser, String const& 
                 return std::unexpected(
                     TraversalException::format("No such key '{}' in pathApply(\"{}\")", buffer,
                                                path));
-            String key = std::move(buffer);
+            String key = std::exchange(buffer, String{});
             auto changed =
                 apply_path(buffer, (**child).get(), parser, path, cursor, operation, rebuild);
             if (!changed)
@@ -499,7 +499,7 @@ apply_path(String& buffer, JsonLike const& value, Parser& parser, String const& 
             auto child = value.get(buffer);
             if (!child)
                 return std::unexpected(std::move(child.error()));
-            String key = std::move(buffer);
+            String key = std::exchange(buffer, String{});
             auto changed = apply_path(buffer, *child, parser, path, cursor, operation, rebuild);
             if (!changed)
                 return std::unexpected(std::move(changed.error()));

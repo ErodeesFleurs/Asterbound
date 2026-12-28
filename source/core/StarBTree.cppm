@@ -1075,9 +1075,7 @@ template <btree_storage Storage>
         storage_.index_update_pointer(indexNode, i, (*storedLeaf));
         storage_.index_insert_after(indexNode, i, info.newKey, info.newPointer);
         selfUpdated = true;
-    }
-
-    if (info.state == IndexSplit) {
+    } else if (info.state == IndexSplit) {
 
         auto storedIndex = storage_.store_index(std::move(lowerIndex));
         if (!storedIndex)
@@ -1085,9 +1083,7 @@ template <btree_storage Storage>
         storage_.index_update_pointer(indexNode, i, (*storedIndex));
         storage_.index_insert_after(indexNode, i, info.newKey, info.newPointer);
         selfUpdated = true;
-    }
-
-    if (info.state == LeafNeedsUpdate) {
+    } else if (info.state == LeafNeedsUpdate) {
 
         auto storedLeaf = storage_.store_leaf(std::move(lowerLeaf));
         if (!storedLeaf)
@@ -1098,9 +1094,7 @@ template <btree_storage Storage>
             storage_.index_update_pointer(indexNode, i, lowerLeafPointer);
             selfUpdated = true;
         }
-    }
-
-    if (info.state == IndexNeedsUpdate) {
+    } else if (info.state == IndexNeedsUpdate) {
 
         auto storedIndex = storage_.store_index(std::move(lowerIndex));
         if (!storedIndex)
@@ -1182,15 +1176,11 @@ template <btree_storage Storage>
             auto rootChanged = storage_.set_new_root(pointer, level == 0);
             if (!rootChanged)
                 return std::unexpected(std::move(rootChanged.error()));
-
-        } else {
-
-            // Else just update.
-            info.state = IndexNeedsUpdate;
+            return info.found;
         }
-    }
 
-    if (info.state == LeafNeedsJoin) {
+        info.state = IndexNeedsUpdate;
+    } else if (info.state == LeafNeedsJoin) {
 
         // Ignore NeedsJoin on LeafNode root, just update.
         info.state = LeafNeedsUpdate;
@@ -1222,9 +1212,7 @@ template <btree_storage Storage>
         auto rootChanged = storage_.set_new_root((*storedRoot), false);
         if (!rootChanged)
             return std::unexpected(std::move(rootChanged.error()));
-    }
-
-    if (info.state == IndexNeedsUpdate) {
+    } else if (info.state == IndexNeedsUpdate) {
 
         auto storedIndex = storage_.store_index(std::move(lowerIndex));
         if (!storedIndex)
@@ -1235,9 +1223,7 @@ template <btree_storage Storage>
             if (!rootChanged)
                 return std::unexpected(std::move(rootChanged.error()));
         }
-    }
-
-    if (info.state == LeafNeedsUpdate) {
+    } else if (info.state == LeafNeedsUpdate) {
 
         auto storedLeaf = storage_.store_leaf(std::move(lowerLeaf));
         if (!storedLeaf)
