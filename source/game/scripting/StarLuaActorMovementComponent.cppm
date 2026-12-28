@@ -42,7 +42,8 @@ public:
     [[nodiscard]] std::expected<void, StarException> remove_actor_movement_callbacks();
     bool auto_clear_controls() const;
     void set_auto_clear_controls(bool enabled);
-    void context_shutdown() {
+    void shutdown_with_messages(LuaScriptMessages& messages) {
+        messages.context_shutdown();
         intent_.clear();
         autoClearControls_ = true;
     }
@@ -50,6 +51,13 @@ public:
         if (movementController_)
             return intent_.apply(movementController_->get());
         return {};
+    }
+    template <typename ResultType, typename... ArgTypes>
+    [[nodiscard]] std::expected<std::optional<ResultType>, StarException>
+    dispatch(LuaScriptUpdate& clock, ArgTypes&&... args) {
+        return update(clock.update_ready(), [&] {
+            return clock.update<ResultType>(std::forward<ArgTypes>(args)...);
+        });
     }
     // Sample readiness before dispatch. Thread messages can change the
     // current period; they must still drain on a non-decision frame.
@@ -456,9 +464,7 @@ public:
     requires lua_movement_update_call<ResultType, ArgTypes...>
     [[nodiscard]] std::expected<std::optional<ResultType>, StarException>
     update(ArgTypes&&... args) {
-        return movement_.update(update_.update_ready(), [&] {
-            return update_.template update<ResultType>(std::forward<ArgTypes>(args)...);
-        });
+        return movement_.dispatch<ResultType>(update_, std::forward<ArgTypes>(args)...);
     }
     template <std::invocable MakeArg>
     requires lua_movement_update_call<LuaValue, std::invoke_result_t<MakeArg>>
@@ -482,19 +488,6 @@ public:
                                                        JsonArray const& args = {}) {
         return messages_.handle_message(message, localMessage, args);
     }
-    [[nodiscard]] std::expected<void, StarException>
-    add_actor_movement_callbacks(ActorMovementController& controller) {
-        return movement_.add_actor_movement_callbacks(controller);
-    }
-    [[nodiscard]] std::expected<void, StarException> remove_actor_movement_callbacks() {
-        return movement_.remove_actor_movement_callbacks();
-    }
-    bool auto_clear_controls() const {
-        return movement_.auto_clear_controls();
-    }
-    void set_auto_clear_controls(bool enabled) {
-        movement_.set_auto_clear_controls(enabled);
-    }
 protected:
     using LuaBaseComponent::set_lua_root;
     [[nodiscard]] std::expected<void, StarException> context_setup() override {
@@ -505,8 +498,7 @@ protected:
         return messages_.context_setup();
     }
     [[nodiscard]] std::expected<void, StarException> context_shutdown() override {
-        messages_.context_shutdown();
-        movement_.context_shutdown();
+        movement_.shutdown_with_messages(messages_);
         return update_.shutdown_with_snapshot(storage_);
     }
     [[nodiscard]] std::expected<LuaCallbacks, StarException> make_threads_callbacks() override {
@@ -547,9 +539,7 @@ public:
     requires lua_movement_update_call<ResultType, ArgTypes...>
     [[nodiscard]] std::expected<std::optional<ResultType>, StarException>
     update(ArgTypes&&... args) {
-        return movement_.update(update_.update_ready(), [&] {
-            return update_.template update<ResultType>(std::forward<ArgTypes>(args)...);
-        });
+        return movement_.dispatch<ResultType>(update_, std::forward<ArgTypes>(args)...);
     }
     RpcPromise<Json> thread_pass_message(String const& thread, String const& message,
                                          JsonArray const& args) override {
@@ -565,19 +555,6 @@ public:
                                                        JsonArray const& args = {}) {
         return messages_.handle_message(message, localMessage, args);
     }
-    [[nodiscard]] std::expected<void, StarException>
-    add_actor_movement_callbacks(ActorMovementController& controller) {
-        return movement_.add_actor_movement_callbacks(controller);
-    }
-    [[nodiscard]] std::expected<void, StarException> remove_actor_movement_callbacks() {
-        return movement_.remove_actor_movement_callbacks();
-    }
-    bool auto_clear_controls() const {
-        return movement_.auto_clear_controls();
-    }
-    void set_auto_clear_controls(bool enabled) {
-        movement_.set_auto_clear_controls(enabled);
-    }
 protected:
     using LuaBaseComponent::set_lua_root;
     [[nodiscard]] std::expected<void, StarException> context_setup() override {
@@ -590,8 +567,7 @@ protected:
         return messages_.context_setup();
     }
     [[nodiscard]] std::expected<void, StarException> context_shutdown() override {
-        messages_.context_shutdown();
-        movement_.context_shutdown();
+        movement_.shutdown_with_messages(messages_);
         auto stopped = update_.context_shutdown();
         auto storage = storage_.read_storage();
         auto shutdown =
@@ -632,9 +608,7 @@ public:
     requires lua_movement_update_call<ResultType, ArgTypes...>
     [[nodiscard]] std::expected<std::optional<ResultType>, StarException>
     update(ArgTypes&&... args) {
-        return movement_.update(update_.update_ready(), [&] {
-            return update_.template update<ResultType>(std::forward<ArgTypes>(args)...);
-        });
+        return movement_.dispatch<ResultType>(update_, std::forward<ArgTypes>(args)...);
     }
     RpcPromise<Json> thread_pass_message(String const& thread, String const& message,
                                          JsonArray const& args) override {
@@ -644,19 +618,6 @@ public:
                                                        JsonArray const& args = {}) {
         return messages_.handle_message(message, localMessage, args);
     }
-    [[nodiscard]] std::expected<void, StarException>
-    add_actor_movement_callbacks(ActorMovementController& controller) {
-        return movement_.add_actor_movement_callbacks(controller);
-    }
-    [[nodiscard]] std::expected<void, StarException> remove_actor_movement_callbacks() {
-        return movement_.remove_actor_movement_callbacks();
-    }
-    bool auto_clear_controls() const {
-        return movement_.auto_clear_controls();
-    }
-    void set_auto_clear_controls(bool enabled) {
-        movement_.set_auto_clear_controls(enabled);
-    }
 protected:
     using LuaBaseComponent::set_lua_root;
     [[nodiscard]] std::expected<void, StarException> context_setup() override {
@@ -665,8 +626,7 @@ protected:
         return messages_.context_setup();
     }
     [[nodiscard]] std::expected<void, StarException> context_shutdown() override {
-        messages_.context_shutdown();
-        movement_.context_shutdown();
+        movement_.shutdown_with_messages(messages_);
         return update_.shutdown_context();
     }
     [[nodiscard]] std::expected<LuaCallbacks, StarException> make_threads_callbacks() override {

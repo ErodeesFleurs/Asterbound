@@ -473,6 +473,12 @@ inline void LuaScriptAnimation::context_shutdown() {
     pendingAudios_.clear();
     drawables_.clear();
     lightSources_.clear();
+    if (motion_) {
+        auto& motion = motion_->get();
+        auto owner = motion.owner;
+        motion = {};
+        motion.owner = owner;
+    }
 }
 
 // Animation-only contexts do not carry message handlers or persistent storage.
@@ -499,12 +505,6 @@ public:
     RpcPromise<Json> thread_pass_message(String const& thread, String const& message,
                                          JsonArray const& args) override {
         return update_.thread_pass_message(thread, message, args);
-    }
-    List<std::pair<Drawable, std::optional<EntityRenderLayer>>> const& drawables() {
-        return animation_.drawables();
-    }
-    List<LightSource> const& light_sources() {
-        return animation_.light_sources();
     }
     List<Particle> pull_new_particles() {
         return animation_.pull_new_particles();
@@ -585,12 +585,6 @@ public:
     Vec2F drawable_offset(std::size_t index, float alpha) const {
         return motion_.offset(index, alpha);
     }
-    List<std::pair<Drawable, std::optional<EntityRenderLayer>>> const& drawables() {
-        return animation_.drawables();
-    }
-    List<LightSource> const& light_sources() {
-        return animation_.light_sources();
-    }
     [[nodiscard]] std::expected<void, StarException>
     collect_render_events(RenderCallback& renderCallback, Vec2F const& position);
 protected:
@@ -610,9 +604,6 @@ protected:
         else
             dispatch_ = Dispatch::Retired;
         animation_.context_shutdown();
-        auto owner = motion_.owner;
-        motion_ = {};
-        motion_.owner = owner;
         messages_.context_shutdown();
         return update_.shutdown_with_snapshot(storage_);
     }
@@ -620,6 +611,12 @@ protected:
         return update_.make_threads_callbacks();
     }
 private:
+    friend class LuaBaseComponent;
+    using LuaBaseComponent::update_delta;
+    using LuaBaseComponent::update_dt;
+    using LuaBaseComponent::update_ready;
+
+    enum class Dispatch { Idle, Collecting, Retired };
     struct RenderEvents {
         List<Particle> particles;
         List<std::shared_ptr<AudioInstance>> audios;
@@ -628,6 +625,28 @@ private:
 
         bool empty() const {
             return particles.empty() && audios.empty();
+        }
+
+        [[nodiscard]] std::expected<void, StarException>
+        submit(RenderCallback& sink, Vec2F const& position, Dispatch const& state) {
+            // Rejected particles remain intact; audio can already be playing on failure.
+            for (; nextParticle < particles.size(); ++nextParticle) {
+                auto result = sink.add_particle(std::move(particles[nextParticle]));
+                if (!result || state == Dispatch::Retired)
+                    return result;
+            }
+            particles.clear();
+            nextParticle = 0;
+            while (nextAudio < audios.size()) {
+                auto& audio = audios[nextAudio++];
+                audio->set_position(position);
+                auto result = sink.add_audio(std::move(audio));
+                if (!result || state == Dispatch::Retired)
+                    return result;
+            }
+            audios.clear();
+            nextAudio = 0;
+            return {};
         }
     };
 
@@ -638,7 +657,6 @@ private:
     DeploymentDrawableMotion motion_;
     LuaScriptAnimation animation_;
     RenderEvents renderEvents_;
-    enum class Dispatch { Idle, Collecting, Retired };
     Dispatch dispatch_ = Dispatch::Idle;
 };
 
@@ -665,33 +683,10 @@ LuaDeploymentScript::collect_render_events(RenderCallback& renderCallback, Vec2F
         dispatch_ = Dispatch::Idle;
     });
 
-    auto submit = [&]() -> std::expected<void, StarException> {
-        for (; batch.nextParticle < batch.particles.size(); ++batch.nextParticle) {
-            // The sink leaves a rejected particle intact for the next attempt.
-            auto result =
-                renderCallback.add_particle(std::move(batch.particles[batch.nextParticle]));
-            if (!result || dispatch_ == Dispatch::Retired)
-                return result;
-        }
-        batch.particles.clear();
-        batch.nextParticle = 0;
-
-        while (batch.nextAudio < batch.audios.size()) {
-            // Audio is passed by value and may already be playing on failure.
-            auto& audio = batch.audios[batch.nextAudio++];
-            audio->set_position(position);
-            auto result = renderCallback.add_audio(std::move(audio));
-            if (!result || dispatch_ == Dispatch::Retired)
-                return result;
-        }
-        batch.audios.clear();
-        batch.nextAudio = 0;
-        return {};
-    };
-
     // A failed batch precedes all newer work, even across event types.
     if (!batch.empty()) {
-        if (auto result = submit(); !result || dispatch_ == Dispatch::Retired)
+        if (auto result = batch.submit(renderCallback, position, dispatch_);
+            !result || dispatch_ == Dispatch::Retired)
             return result;
     }
 
@@ -710,7 +705,7 @@ LuaDeploymentScript::collect_render_events(RenderCallback& renderCallback, Vec2F
     };
     takeAtEntry(batch.particles, animation_.pendingParticles_, particleCount);
     takeAtEntry(batch.audios, animation_.pendingAudios_, audioCount);
-    return submit();
+    return batch.submit(renderCallback, position, dispatch_);
 }
 
 }  // namespace Star

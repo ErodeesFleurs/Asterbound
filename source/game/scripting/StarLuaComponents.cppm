@@ -51,6 +51,7 @@ recover_lua_script_error(std::expected<T, StarException> result) {
 class Entity;
 class Root;
 class ScriptableThread;
+class ActorMovementController;
 class LuaScriptWorld;
 
 // Sole owner of a script session, including lifecycle, execution and reloads.
@@ -103,6 +104,33 @@ public:
     }
     bool update_ready(this auto const& self) requires requires { self.update_; } {
         return self.update_.update_ready();
+    }
+
+    [[nodiscard]] std::expected<void, StarException>
+    add_actor_movement_callbacks(this auto& self, ActorMovementController& controller)
+        requires requires { self.movement_.add_actor_movement_callbacks(controller); }
+    {
+        return self.movement_.add_actor_movement_callbacks(controller);
+    }
+    [[nodiscard]] std::expected<void, StarException> remove_actor_movement_callbacks(this auto& self)
+        requires requires { self.movement_.remove_actor_movement_callbacks(); }
+    {
+        return self.movement_.remove_actor_movement_callbacks();
+    }
+    bool auto_clear_controls(this auto const& self) requires requires { self.movement_; } {
+        return self.movement_.auto_clear_controls();
+    }
+    void set_auto_clear_controls(this auto& self, bool enabled)
+        requires requires { self.movement_.set_auto_clear_controls(enabled); }
+    {
+        self.movement_.set_auto_clear_controls(enabled);
+    }
+
+    auto const& drawables(this auto& self) requires requires { self.animation_.drawables(); } {
+        return self.animation_.drawables();
+    }
+    auto const& light_sources(this auto& self) requires requires { self.animation_.light_sources(); } {
+        return self.animation_.light_sources();
     }
 
     bool auto_reinit() const;
