@@ -136,6 +136,23 @@ private:
     bool pointable_;
 };
 
+struct HarvestToolAnimation {
+    [[nodiscard]] std::expected<void, StarException>
+    initialize(Root& root, Item const& item, String const& directory);
+    [[nodiscard]] std::expected<List<Drawable>, StarException>
+    drawables(Root& root, Vec2F hand) const;
+    void update(float dt, bool swinging);
+
+    Vec2F handPosition;
+    StringList strikeSounds;
+    float volume;
+private:
+    List<String> frames_;
+    String idle_;
+    float cycle_;
+    float elapsed_ = 0;
+};
+
 class HarvestingTool : public Item, public SwingableItem {
 public:
     void query_type(TypeQuery& query) const noexcept override {
@@ -167,18 +184,7 @@ public:
     std::expected<float, StarException> get_angle(float aimAngle) override;
 private:
     explicit HarvestingTool(Root& root) : Item(root) {}
-    String image_;
-    int frames_;
-    float frameCycle_;
-    float frameTiming_;
-    List<String> animationFrame_;
-    String idleFrame_;
-
-    Vec2F handPosition_;
-
-    String idleSound_;
-    StringList strikeSounds_;
-    float toolVolume_;
+    HarvestToolAnimation animation_;
     float harvestPower_;
 };
 
@@ -356,6 +362,7 @@ using ::Star::World;
 using ::Star::WireConnector;
 using ::Star::ToolUserEntity;
 using ::Star::MiningTool;
+using ::Star::HarvestToolAnimation;
 using ::Star::HarvestingTool;
 using ::Star::WireTool;
 using ::Star::BeamMiningTool;

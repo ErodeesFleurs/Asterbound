@@ -2003,41 +2003,10 @@ std::expected<LuaCallbacks, StarException> Object::make_object_callbacks_() {
                                         [this](Vec2F const& p) { return p + position(); });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks
-                .register_callback("say",
-                                   [this](String line, std::optional<StringMap<String>> const& tags,
-                                          Json const& config)
-                                       -> std::expected<bool, StarException> {
-                                       if (tags)
-                                           line = line.replace_tags(*tags, false);
-                                       if (!line.empty()) {
-                                           if (auto added = add_chat_message_(line, config); !added)
-                                               return std::unexpected(std::move(added.error()));
-                                           return true;
-                                       }
-                                       return false;
-                                   });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("sayPortrait",
-                                        [this](String line, String portrait,
-                                               std::optional<StringMap<String>> const& tags,
-                                               Json const& config)
-                                            -> std::expected<bool, StarException> {
-                                            if (tags)
-                                                line = line.replace_tags(*tags, false);
-                                            if (!line.empty()) {
-                                                if (auto added =
-                                                        add_chat_message_(line, config, portrait);
-                                                    !added)
-                                                    return std::unexpected(
-                                                        std::move(added.error()));
-                                                return true;
-                                            }
-                                            return false;
-                                        });
+    if (auto registered = register_speech_callbacks(
+            callbacks, [this](String const& line, Json const& config, String const& portrait) {
+                return add_chat_message_(line, config, portrait);
+            });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =

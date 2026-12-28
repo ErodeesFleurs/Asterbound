@@ -1788,60 +1788,37 @@ WorldClient::initialize_world_(ContentSnapshot const& content,
         // changes position.
         center_client_window_on_player();
     }
-    // script contexts for both kinds of worlds
-    {
-        auto scriptContexts = clientConfig_.get<JsonObject>("worldScriptContexts");
-        if (!scriptContexts)
-            return std::unexpected(std::move(scriptContexts.error()));
-        for (auto&& p : (std::move(*scriptContexts))) {
-            auto scriptComponent = std::make_shared<ScriptComponent>(this->root());
-            auto scriptArray = p.second.as<JsonArray>();
-            if (!scriptArray)
-                return std::unexpected(std::move(scriptArray.error()));
-            auto scriptPaths = json_decode<StringList>((std::move(*scriptArray)));
-            if (!scriptPaths)
-                return std::unexpected(std::move(scriptPaths.error()));
-            if (auto configured = scriptComponent->set_scripts((std::move(*scriptPaths)));
-                !configured)
-                return configured;
-
-            scripts_.contexts.set(p.first, scriptComponent);
-            if (auto invoked = recover_lua_script_error(scriptComponent->init(*this)); !invoked)
-                return invoked;
-        }
-    }
-    {
-        auto subWorldContexts =
-            clientConfig_.get<JsonObject>(headless_ ? std::string_view("subWorldScriptContexts")
-                                                    : std::string_view("mainWorldScriptContexts"));
-        if (!subWorldContexts)
-            return std::unexpected(std::move(subWorldContexts.error()));
-        for (auto&& p : (std::move(*subWorldContexts))) {
-            if (scripts_.contexts.contains(p.first)) {
-                if (auto logged =
-                        services().logger.error("World script context {} is already defined!",
-                                                p.first);
+    auto install = [&](std::string_view key, bool checkDuplicates)
+        -> std::expected<void, StarException> {
+        auto contexts = clientConfig_.get<JsonObject>(key);
+        if (!contexts)
+            return std::unexpected(std::move(contexts.error()));
+        for (auto const& [name, scripts] : *contexts) {
+            if (checkDuplicates && scripts_.contexts.contains(name)) {
+                if (auto logged = services().logger.error("World script context {} is already defined!",
+                                                          name);
                     !logged)
                     return logged;
                 continue;
             }
-            auto scriptComponent = std::make_shared<ScriptComponent>(this->root());
-            auto scriptArray = p.second.as<JsonArray>();
-            if (!scriptArray)
-                return std::unexpected(std::move(scriptArray.error()));
-            auto scriptPaths = json_decode<StringList>((std::move(*scriptArray)));
-            if (!scriptPaths)
-                return std::unexpected(std::move(scriptPaths.error()));
-            if (auto configured = scriptComponent->set_scripts((std::move(*scriptPaths)));
-                !configured)
+            auto component = std::make_shared<ScriptComponent>(root());
+            auto array = scripts.as<JsonArray>();
+            if (!array)
+                return std::unexpected(std::move(array.error()));
+            auto paths = json_decode<StringList>(std::move(*array));
+            if (!paths)
+                return std::unexpected(std::move(paths.error()));
+            if (auto configured = component->set_scripts(std::move(*paths)); !configured)
                 return configured;
-
-            scripts_.contexts.set(p.first, scriptComponent);
-            if (auto invoked = recover_lua_script_error(scriptComponent->init(*this)); !invoked)
+            scripts_.contexts.set(name, component);
+            if (auto invoked = recover_lua_script_error(component->init(*this)); !invoked)
                 return invoked;
         }
-    }
-    return {};
+        return {};
+    };
+    if (auto common = install("worldScriptContexts", false); !common)
+        return common;
+    return install(headless_ ? "subWorldScriptContexts" : "mainWorldScriptContexts", true);
 }
 
 std::expected<void, StarException> WorldClient::init_world_(ContentSnapshot const& content,
