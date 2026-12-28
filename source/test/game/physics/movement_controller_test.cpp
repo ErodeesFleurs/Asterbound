@@ -129,6 +129,8 @@ const GameTestRegistration SHARED_ACTOR_MOTOR(
             ASSERT_TRUE(actor.reset_base_parameters(params));
             actor.set_timestep(DT);
             actor.set_position({1024, 1024});
+            actor.set_velocity({0, -20});
+            EXPECT_EQ(actor.velocity(), Vec2F(0, -16));
             actor.set_velocity({});
             actor.control_acceleration({160, 0});
             actor.control_force({-32, 0});

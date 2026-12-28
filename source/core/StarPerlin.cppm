@@ -335,6 +335,38 @@ std::expected<Float, StarException> Perlin<Float>::get(Float const& x, Float con
     return sample_(std::array{x, y, z});
 }
 
+namespace perlin_detail {
+// FMA targets retain their original scalar terrain kernel for all lanes.
+#if defined(__ARM_FEATURE_FMA) || defined(__FMA__)
+inline constexpr bool PACKED_2D = false;
+#else
+inline constexpr bool PACKED_2D = simd::NATIVE_128;
+#endif
+
+// Match the legacy scalar float kernel: subtract the left dot before adding
+// the right y product, and subtract the lower row before adding the upper step.
+// Letting fast-math regroup either difference makes terrain depend on batching.
+template <typename T>
+struct Row {
+    T base, step;
+};
+
+template <typename T>
+Row<T> gradient_row(T sx, T nearX, T farX, T dy, std::array<T, 2> const& g,
+                    std::array<T, 2> const& h) {
+#pragma clang fp reassociate(off) contract(off)
+    T base = nearX * g[0] + dy * g[1];
+    return {base, sx * ((farX * h[0] - base) + dy * h[1])};
+}
+
+template <typename T>
+T blend_rows(T sy, Row<T> lower, Row<T> upper) {
+#pragma clang fp reassociate(off) contract(off)
+    T value = lower.base + lower.step;
+    return value + sy * ((upper.base - value) + upper.step);
+}
+}  // namespace perlin_detail
+
 template <finite_classifiable Float>
 std::expected<std::array<float, 4>, StarException>
 Perlin<Float>::get4(std::array<float, 4> const& xs, std::array<float, 4> const& ys) const
@@ -350,14 +382,7 @@ requires std::same_as<Float, float>
         }
         return result;
     };
-    // FMA targets can contract packed and scalar gradient products differently.
-    // Keep the existing scalar terrain values independent of batch boundaries.
-#if defined(__ARM_FEATURE_FMA) || defined(__FMA__)
-    constexpr bool exactPacked = false;
-#else
-    constexpr bool exactPacked = simd::NATIVE_128;
-#endif
-    if (!exactPacked || parameters_.type_ != PerlinType::Perlin)
+    if (!perlin_detail::PACKED_2D || parameters_.type_ != PerlinType::Perlin)
         return scalar();
 
     using Four = simd::RawFloat4;
@@ -367,6 +392,7 @@ requires std::same_as<Float, float>
         Four nearOffset, farOffset;
     };
     auto lattice = [](Four point) {
+#pragma float_control(precise, on)
         Int4 cell = __builtin_convertvector(point, Int4);
         // A true lane is -1: correct truncation to floor for negative fractions.
         cell += point < __builtin_convertvector(cell, Four);
@@ -401,23 +427,22 @@ requires std::same_as<Float, float>
         auto permute = [&](Int4 index) {
             return Int4{t.p[index[0]], t.p[index[1]], t.p[index[2]], t.p[index[3]]};
         };
-        auto dot = [&](Int4 index, Four dx, Four dy) {
+        auto gradient = [&](Int4 index) {
             Int4 g = permute(index);
             auto const& a = t.g2[g[0]];
             auto const& b = t.g2[g[1]];
             auto const& c = t.g2[g[2]];
             auto const& d = t.g2[g[3]];
-            return dx * Four{a[0], b[0], c[0], d[0]} + dy * Four{a[1], b[1], c[1], d[1]};
+            return std::array{Four{a[0], b[0], c[0], d[0]}, Four{a[1], b[1], c[1], d[1]}};
         };
         Int4 i = permute(x.lo), j = permute(x.hi);
         Four sx = curve(x.nearOffset);
         auto row = [&](Int4 by, Four ry) {
-            Four u = dot(i + by, x.nearOffset, ry);
-            Four v = dot(j + by, x.farOffset, ry);
-            return lerp(sx, u, v);
+            return perlin_detail::gradient_row(sx, x.nearOffset, x.farOffset, ry,
+                                               gradient(i + by), gradient(j + by));
         };
-        Four lower = row(y.lo, y.nearOffset), upper = row(y.hi, y.farOffset);
-        Four value = lerp(curve(y.nearOffset), lower, upper);
+        auto lower = row(y.lo, y.nearOffset), upper = row(y.hi, y.farOffset);
+        Four value = perlin_detail::blend_rows(curve(y.nearOffset), lower, upper);
         {
             // Packed division must not turn into a reciprocal estimate.
 #pragma float_control(precise, on)
@@ -478,15 +503,22 @@ Float Perlin<Float>::noise_(std::array<LatticeAxis, 2> const& axes) const {
     auto const& t = *tables_;
     int i = t.p[x.lo], j = t.p[x.hi];
     Float sx = s_curve_(x.nearOffset);
+    constexpr bool packed = std::same_as<Float, float> && perlin_detail::PACKED_2D;
     auto row = [&](int by, Float ry) {
         auto const& g = t.g2[t.p[i + by]];
         auto const& h = t.g2[t.p[j + by]];
-        Float u = x.nearOffset * g[0] + ry * g[1];
-        Float v = x.farOffset * h[0] + ry * h[1];
-        return lerp(sx, u, v);
+        if constexpr (packed) {
+            return perlin_detail::gradient_row(sx, x.nearOffset, x.farOffset, ry, g, h);
+        } else {
+            Float u = x.nearOffset * g[0] + ry * g[1];
+            Float v = x.farOffset * h[0] + ry * h[1];
+            return lerp(sx, u, v);
+        }
     };
-    Float lower = row(y.lo, y.nearOffset), upper = row(y.hi, y.farOffset);
-    if constexpr (std::same_as<Float, double>) {
+    auto lower = row(y.lo, y.nearOffset), upper = row(y.hi, y.farOffset);
+    if constexpr (packed) {
+        return perlin_detail::blend_rows(s_curve_(y.nearOffset), lower, upper);
+    } else if constexpr (std::same_as<Float, double>) {
         // Preserve the legacy double kernel's grouping of the final cubic blend.
         Float delta = upper - lower;
         {

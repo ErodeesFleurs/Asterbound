@@ -1069,6 +1069,7 @@ const GameTestRegistration FORCE_NARROW_PHASE(
     "collapsed":{"type":"GradientForceRegion","rectRegion":[-4,-4,4,4],"gradient":[[0,0],[0,0.000001]],"baseTargetVelocity":8,"baseControlForce":8,"categoryWhitelist":["collapsed"]},
     "half":{"type":"DirectionalForceRegion","rectRegion":[-4,-4,2,4],"controlForce":8,"xTargetVelocity":10,"categoryWhitelist":["half"]},
     "a_gradient":{"type":"GradientForceRegion","rectRegion":[-4,-4,4,4],"gradient":[[0,0],[4,0]],"baseTargetVelocity":4,"baseControlForce":4,"categoryWhitelist":["gradient","ordered"]},
+    "diagonal":{"type":"GradientForceRegion","rectRegion":[-4,-4,4,4],"gradient":[[0,0],[2,2]],"baseTargetVelocity":4,"baseControlForce":4,"categoryWhitelist":["diagonal"]},
     "b_direct":{"type":"DirectionalForceRegion","rectRegion":[-4,-4,4,4],"controlForce":1,"xTargetVelocity":-2,"categoryWhitelist":["ordered"]},
     "brake":{"type":"DirectionalForceRegion","rectRegion":[-4,-4,4,4],"controlForce":2,"xTargetVelocity":0,"categoryWhitelist":["brake"]},
     "inactive":{"type":"DirectionalForceRegion","rectRegion":[-4,-4,4,4],"controlForce":0,"xTargetVelocity":8,"categoryWhitelist":["inactive"]},
@@ -1116,6 +1117,10 @@ const GameTestRegistration FORCE_NARROW_PHASE(
         sample("collapsed", {2, 0}, 0, 0,
                false);  // A valid local gradient collapses after world translation.
         sample("gradient", {4, 0}, 0, 0, false);  // Nonzero overlap but the gradient has faded.
+        sample("gradient", {3.75f, 0}, 0, 0.25f, true);
+        sample("diagonal", {2, 2}, 0, 0, false);
+        sample("diagonal", {3, 1}, 0, 0, false);  // Same end plane, off the gradient line.
+        sample("diagonal", {3, 2}, 0, 0, false);
         sample("gradient", {-2, 0}, 0, 6, true);
         sample("ordered", {2, 0}, 0, 1,
                true);  // Gradient brings x to 2 before the later opposing force.

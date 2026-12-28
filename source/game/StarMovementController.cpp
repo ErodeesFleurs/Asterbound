@@ -546,12 +546,20 @@ void MovementController::set_velocity(Vec2F vel) {
     publish_velocity_(velocity(), vel);
 }
 
+namespace {
+// A packed reciprocal estimate can turn even an axial unit direction into
+// slightly less than one. Both speed limits and force cutoffs depend on it.
+Vec2F unit_direction(Vec2F const& delta, float length) {
+#pragma float_control(precise, on)
+    return {delta[0] / length, delta[1] / length};
+}
+}  // namespace
+
 void MovementController::publish_velocity_(Vec2F current, Vec2F vel) {
     auto limit = motion_.scalar_(MotionScalar::SpeedLimit);
-    if (vel.magnitude() > limit) {
-        vel.normalize();
-        vel *= limit;
-    }
+    float speed = vel.magnitude();
+    if (speed > limit && speed != 0)
+        vel = unit_direction(vel, speed) * limit;
 
     // Coasting projectiles still need the current speed limit, but neither
     // network field changes if the clamped velocity is already installed.
@@ -1152,12 +1160,21 @@ MovementController::for_each_moving_collision(RectF const& region,
 }
 
 namespace {
-// Keep normalization and projection as two rounded operations. Inlining across
-// the zero-length guard lets fast-math cancel both lengths into a squared length.
-[[clang::noinline]] float gradient_falloff(Line2F const& gradient, Vec2F const& offset) {
-    auto normal = gradient.direction();
+float gradient_falloff(Line2F const& gradient, Vec2F const& offset) {
+#pragma float_control(precise, on)
+#pragma clang fp contract(off)
+    auto delta = gradient.diff();
+    float squared = delta[0] * delta[0] + delta[1] * delta[1];
+    // Test the end plane before rounding the unit normal. Translation can
+    // also collapse both endpoints onto the same world coordinate.
+    if (!(squared > 0) || offset[0] * delta[0] + offset[1] * delta[1] >= squared)
+        return 0;
+
+    // Preserve the two rounded divisions inside the field.
+    float length = std::sqrt(squared);
+    auto normal = unit_direction(delta, length);
     float projected = offset[0] * normal[0] + offset[1] * normal[1];
-    return 1.0 - std::clamp(projected / gradient.length(), -1.0f, 1.0f);
+    return 1.0f - std::clamp(projected / length, -1.0f, 1.0f);
 }
 }  // namespace
 
@@ -1234,8 +1251,6 @@ MovementController::apply_force_regions_(World& worldRef, Vec2F const& pos, Rect
                 if (region.yTargetVelocity)
                     approach_y_velocity(*region.yTargetVelocity, control);
             } else {
-                if (!(region.gradient.length() > 0))
-                    return false;
                 float falloff =
                     gradient_falloff(region.gradient, geometry.diff(pos, region.gradient.min()));
                 float effect = (*overlap * falloff) / bodyArea;
