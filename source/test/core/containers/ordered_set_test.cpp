@@ -155,6 +155,16 @@ static_assert(!std::is_copy_constructible_v<OrderedSet<MoveOnlyKey>>);
 template <typename Set>
 void check_allocator_moves() {
     using Allocator = typename Set::allocator_type;
+    static_assert(std::is_nothrow_move_constructible_v<Set> ==
+                  (std::is_nothrow_move_constructible_v<typename Set::OrderType> &&
+                   std::is_nothrow_move_constructible_v<typename Set::MapType>));
+    auto reuse = [](Set& source) {
+        EXPECT_TRUE(source.empty());
+        EXPECT_FALSE(source.contains(OrderedKey(3)));
+        ASSERT_TRUE(source.emplace(3, 42).second);
+        EXPECT_EQ(source.index_of(OrderedKey(3)), 0u);
+        EXPECT_EQ(source.begin()->payload, 42);
+    };
     int wrongOwner = OrderedAllocations::gWrongOwner;
     auto allocations = OrderedAllocations::gOwners.size();
     {
@@ -165,14 +175,14 @@ void check_allocator_moves() {
         auto address = std::addressof(*original.begin());
         OrderedKey::gCopies = OrderedKey::gMoves = 0;
         Set moved(std::move(original));
-        EXPECT_TRUE(original.empty());
+        reuse(original);
         EXPECT_EQ(std::addressof(*moved.begin()), address);
         EXPECT_EQ(OrderedKey::gCopies, 0);
         EXPECT_EQ(OrderedKey::gMoves, 0);
         EXPECT_TRUE(moved.contains(OrderedKey(1)));
 
         Set equal(std::move(moved), Allocator(1));
-        EXPECT_TRUE(moved.empty());
+        reuse(moved);
         EXPECT_EQ(std::addressof(*equal.begin()), address);
         EXPECT_EQ(OrderedKey::gCopies, 0);
         EXPECT_EQ(OrderedKey::gMoves, 0);
@@ -180,13 +190,13 @@ void check_allocator_moves() {
         Set destination(Allocator(1));
         destination.emplace(9);
         destination = std::move(equal);
-        EXPECT_TRUE(equal.empty());
+        reuse(equal);
         EXPECT_EQ(std::addressof(*destination.begin()), address);
         EXPECT_EQ(OrderedKey::gCopies, 0);
         EXPECT_EQ(OrderedKey::gMoves, 0);
 
         Set unequal(std::move(destination), Allocator(2));
-        EXPECT_TRUE(destination.empty());
+        reuse(destination);
         EXPECT_EQ(unequal.get_allocator().owner, 2);
         EXPECT_EQ(OrderedKey::gCopies, 0);
         EXPECT_EQ(OrderedKey::gMoves, 3);
@@ -198,7 +208,7 @@ void check_allocator_moves() {
         assigned.emplace(8);
         OrderedKey::gCopies = OrderedKey::gMoves = 0;
         assigned = std::move(unequal);
-        EXPECT_TRUE(unequal.empty());
+        reuse(unequal);
         EXPECT_EQ(assigned.get_allocator().owner, 3);
         EXPECT_EQ(OrderedKey::gCopies, 0);
         EXPECT_EQ(OrderedKey::gMoves, 2);
@@ -523,6 +533,8 @@ TEST(OrderedSet, PropagatingMoveRetainsNodes) {
         OrderedKey::gCopies = OrderedKey::gMoves = 0;
         destination = std::move(source);
         EXPECT_TRUE(source.empty());
+        EXPECT_FALSE(source.contains(OrderedKey(1)));
+        EXPECT_TRUE(source.emplace(1).second);
         EXPECT_EQ(destination.get_allocator().owner, 1);
         EXPECT_EQ(std::addressof(*destination.begin()), address);
         EXPECT_EQ(OrderedKey::gCopies, 0);
@@ -531,6 +543,34 @@ TEST(OrderedSet, PropagatingMoveRetainsNodes) {
     }
     EXPECT_EQ(OrderedAllocations::gWrongOwner, wrongOwner);
     EXPECT_EQ(OrderedAllocations::gOwners.size(), allocations);
+}
+
+TEST(OrderedSet, MovedSourceReusesOwningComparatorWithoutMovingKeys) {
+    struct Key {
+        explicit Key(int value) : value(value) {}
+        Key(Key const&) = delete;
+        Key(Key&&) = delete;
+        int value;
+    };
+    struct Compare {
+        std::shared_ptr<int const> modulus;
+        bool operator()(Key const& left, Key const& right) const {
+            return modulus && left.value % *modulus < right.value % *modulus;
+        }
+    };
+    using Set = OrderedSet<Key, Compare>;
+    Set source(Compare{std::make_shared<int const>(10)});
+    auto node = source.emplace(1).first;
+    Set moved(std::move(source));
+    EXPECT_TRUE(source.emplace(1).second);
+    EXPECT_TRUE(source.emplace(2).second);
+    EXPECT_FALSE(source.emplace(11).second);
+    Set destination(std::move(moved), std::allocator<Key>{});
+    EXPECT_TRUE(moved.emplace(1).second);
+    EXPECT_TRUE(moved.emplace(2).second);
+    EXPECT_FALSE(moved.emplace(11).second);
+    EXPECT_EQ(destination.begin(), node);
+    EXPECT_TRUE(destination.contains(Key(11)));
 }
 
 TEST(OrderedSet, MoveOnlyKeysAndCollisionExtraction) {

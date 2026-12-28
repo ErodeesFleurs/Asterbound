@@ -100,22 +100,35 @@ bool is(std::shared_ptr<Source> const& owner) noexcept {
         return owner && as_ref<Target>(*owner.get()).has_value();
 }
 
+// Checked transfers must preserve the owner on failure, including null aliases.
+// An arbitrary ADL as() can consume on failure, so only opt in known transfers.
+template <typename Owner>
+struct OwnerCast;
+
+template <typename Source>
+struct OwnerCast<std::shared_ptr<Source>> {
+    template <cast_target Target, typename Ptr>
+    static auto try_cast(Ptr& value) noexcept
+        -> decltype(Star::as<Target>(std::forward<Ptr>(value))) {
+        return Star::as<Target>(std::forward<Ptr>(value));
+    }
+};
+
 template <typename Target, typename Ptr>
-concept cast_input = cast_target<Target> && requires(Ptr&& value) {
-    as<Target>(std::forward<Ptr>(value));
-    { static_cast<bool>(value) } -> std::same_as<bool>;
-    typename std::pointer_traits<std::remove_cvref_t<Ptr>>::element_type;
+concept cast_input = cast_target<Target> && requires(Ptr& value) {
+    OwnerCast<std::remove_cvref_t<Ptr>>::template try_cast<Target, Ptr>(value);
 };
 
 template <cast_target Target, typename Ptr>
 requires cast_input<Target, Ptr>
-[[nodiscard]] auto convert(Ptr&& value)
-    -> std::expected<decltype(as<Target>(std::forward<Ptr>(value))), StarException> {
+[[nodiscard]] auto convert(Ptr&& value) -> std::expected<
+    decltype(OwnerCast<std::remove_cvref_t<Ptr>>::template try_cast<Target, Ptr>(value)),
+    StarException> {
     if (!value)
         return std::unexpected(
             PointerConvertException::format("Could not convert from nullptr to {}",
                                             type_name<Target>()));
-    if (auto result = as<Target>(std::forward<Ptr>(value)))
+    if (auto result = OwnerCast<std::remove_cvref_t<Ptr>>::template try_cast<Target, Ptr>(value))
         return result;
     if constexpr (requires { value->dynamic_type_name(); }) {
         return std::unexpected(PointerConvertException::format("Could not convert from {} to {}",
@@ -174,6 +187,7 @@ using ::Star::cast_target;
 using ::Star::convert;
 using ::Star::convert_ref;
 using ::Star::is;
+using ::Star::OwnerCast;
 using ::Star::PointerConvertException;
 using ::Star::PointerConvertExceptionTag;
 using ::Star::reference_castable;

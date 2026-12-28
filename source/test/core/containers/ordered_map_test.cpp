@@ -289,11 +289,15 @@ TEST(OrderedMap, TryEmplaceDoesNotConsumeDuplicateArguments) {
 TEST(OrderedMap, MovesTransferNodesAndLeaveReusableSources) {
     auto check = []<typename Map>() {
         static_assert(!std::is_copy_constructible_v<Map>);
+        static_assert(std::is_nothrow_move_constructible_v<Map> ==
+                      (std::is_nothrow_move_constructible_v<typename Map::OrderType> &&
+                       std::is_nothrow_move_constructible_v<typename Map::MapType>));
         Map source;
         auto node = source.try_emplace(8, std::make_unique<int>(80)).first;
         source.try_emplace(2, std::make_unique<int>(20));
         Map moved(std::move(source));
         EXPECT_TRUE(source.empty());
+        EXPECT_EQ(source.begin(), source.end());
         ASSERT_TRUE(source.try_emplace(8, std::make_unique<int>(81)).second);
         EXPECT_EQ(moved.find(8), node);
         Map assigned;
@@ -322,11 +326,14 @@ TEST(OrderedMap, NonpropagatingMovesSpliceOrRebuildWithDestinationAllocator) {
         source.try_emplace(2, std::make_unique<int>(20));
         Map compatible(std::move(source), Alloc(&left));
         EXPECT_TRUE(source.empty());
+        EXPECT_EQ(source.begin(), source.end());
+        ASSERT_TRUE(source.try_emplace(4, std::make_unique<int>(41)).second);
         EXPECT_EQ(compatible.find(4), node);
         Map same{Alloc(&left)};
         same = std::move(compatible);
         EXPECT_EQ(same.find(4), node);
         EXPECT_TRUE(compatible.empty());
+        ASSERT_TRUE(compatible.try_emplace(2, std::make_unique<int>(21)).second);
 
         Map rebuilt(std::move(same), Alloc(&right));
         EXPECT_TRUE(same.empty());
@@ -376,6 +383,24 @@ TEST(OrderedMap, PropagatingMoveReplacesAllocatorAndRetainsNodes) {
     operator()<OrderedHashMap<int, Value, std::hash<int>, std::equal_to<int>, Alloc>>();
 }
 
+TEST(OrderedMap, MovedSourceCanLookUpReinsertedKeysWithOwningEquality) {
+    struct Equal {
+        std::shared_ptr<std::equal_to<int>> compare = std::make_shared<std::equal_to<int>>();
+        bool operator()(int left, int right) const {
+            return compare && (*compare)(left, right);
+        }
+    };
+    using Map = OrderedHashMap<int, int, std::hash<int>, Equal>;
+    Map source{{1, 10}};
+    Map moved(std::move(source));
+    ASSERT_TRUE(source.try_emplace(1, 11).second);
+    EXPECT_EQ(source.maybe(1), 11);
+    Map destination(std::move(moved), Map::allocator_type{});
+    ASSERT_TRUE(moved.try_emplace(1, 12).second);
+    EXPECT_EQ(moved.maybe(1), 12);
+    EXPECT_EQ(destination.maybe(1), 10);
+}
+
 TEST(OrderedMap, OptionalValueExtractionDoesNotCopyKey) {
     OrderedMap<std::unique_ptr<int>, int> map;
     auto node = map.try_emplace(std::make_unique<int>(7), 70).first;
@@ -399,6 +424,9 @@ TEST(OrderedMap, TryEmplaceConstructsImmovableMappedValuesInPlace) {
         auto duplicate = map.try_emplace(3, 300);
         EXPECT_FALSE(duplicate.second);
         EXPECT_EQ(duplicate.first->second.value, 30);
+        Map moved(std::move(map));
+        EXPECT_EQ(moved.find(3), inserted.first);
+        EXPECT_TRUE(map.try_emplace(3, 31).second);
     };
     check.template operator()<OrderedMap<int, Immovable>>();
     check.template operator()<OrderedHashMap<int, Immovable>>();

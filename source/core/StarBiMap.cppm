@@ -235,40 +235,25 @@ public:
                                                     key));
     }
 
+    // The position overload preserves both keys on conflict. Two-argument
+    // insert and add try the right key first: a left-only conflict rolls back
+    // the right node, not a move into it. Conversions can also consume inputs.
     std::pair<iterator, bool> insert(value_type const& pair) & {
-        return insert_position_(pair.first, pair.second);
+        return insert_impl_<InsertUse::Position>(pair.first, pair.second);
     }
     std::pair<iterator, bool> insert(value_type&& pair) & {
-        return insert_position_(std::move(pair.first), std::move(pair.second));
+        return insert_impl_<InsertUse::Position>(std::move(pair.first), std::move(pair.second));
     }
     template <typename L = Left, typename R = Right>
     requires std::constructible_from<Left, L&&> && std::constructible_from<Right, R&&>
     bool insert(L&& left, R&& right) {
-        return insert_impl_<InsertUse::Flag>(as_key_<Left>(std::forward<L>(left)),
-                                             as_key_<Right>(std::forward<R>(right)))
-                   .status == InsertStatus::Inserted;
+        return insert_inputs_<InsertUse::Flag>(std::forward<L>(left), std::forward<R>(right));
     }
 
     template <typename L = Left, typename R = Right>
     requires std::constructible_from<Left, L&&> && std::constructible_from<Right, R&&>
     [[nodiscard]] std::expected<void, StarException> add(L&& left, R&& right) {
-        auto&& leftKey = as_key_<Left>(std::forward<L>(left));
-        auto&& rightKey = as_key_<Right>(std::forward<R>(right));
-        auto result = insert_impl_<InsertUse::Checked>(std::forward<decltype(leftKey)>(leftKey),
-                                                       std::forward<decltype(rightKey)>(rightKey));
-        if (result.status == InsertStatus::LeftConflict)
-            return std::unexpected(
-                map_diagnostic_error("BiMap already contains left side value '{}'",
-                                     "BiMap::add: left side value already present while rendering "
-                                     "its diagnostic",
-                                     leftKey));
-        if (result.status == InsertStatus::RightConflict)
-            return std::unexpected(
-                map_diagnostic_error("BiMap already contains right side value '{}'",
-                                     "BiMap::add: right side value already present while rendering "
-                                     "its diagnostic",
-                                     rightKey));
-        return {};
+        return insert_inputs_<InsertUse::Checked>(std::forward<L>(left), std::forward<R>(right));
     }
     [[nodiscard]] auto add(value_type const& pair) {
         return add(pair.first, pair.second);
@@ -361,49 +346,101 @@ private:
             return Key(std::forward<T>(value));
     }
 
-    enum class InsertStatus { Inserted, LeftConflict, RightConflict };
     enum class InsertUse { Flag, Position, Checked };
-    struct InsertResult {
-        typename LeftMap::iterator position;
-        InsertStatus status;
-    };
+    template <InsertUse use>
+    using InsertResult = std::conditional_t<
+        use == InsertUse::Checked, std::expected<void, StarException>,
+        std::conditional_t<use == InsertUse::Position, std::pair<iterator, bool>, bool>>;
+
+    static auto left_conflict_(Left const& key) {
+        return std::unexpected(map_diagnostic_error("BiMap already contains left side value '{}'",
+                                                    "BiMap::add: left side value already present "
+                                                    "while rendering its diagnostic",
+                                                    key));
+    }
+    static auto right_conflict_(Right const& key) {
+        return std::unexpected(map_diagnostic_error("BiMap already contains right side value '{}'",
+                                                    "BiMap::add: right side value already present "
+                                                    "while rendering its diagnostic",
+                                                    key));
+    }
+
+    template <InsertUse use, typename L, typename R>
+    InsertResult<use> insert_inputs_(L&& left, R&& right) {
+        using Source = std::remove_cvref_t<L>;
+        // An exact left key is consumed last. A conversion, however, may
+        // consume its source before either index is probed.
+        constexpr bool MOVES_RIGHT = std::same_as<R, Source>;
+        constexpr bool CONVERTS_LEFT = std::same_as<L, Source> && !std::same_as<Left, Source>;
+        if constexpr (std::same_as<Source, std::remove_cvref_t<R>> &&
+                      (MOVES_RIGHT || CONVERTS_LEFT)) {
+            if (std::addressof(left) == std::addressof(right)) {
+                if constexpr (std::same_as<Left, Source> &&
+                              std::constructible_from<Right, Source const&>) {
+                    // Copy directly into the right node, then move at most once.
+                    return insert_impl_<use>(std::forward<R>(right),
+                                             as_key_<Right>(std::as_const(left)));
+                } else if constexpr (std::constructible_from<Left, Source const&>) {
+                    Left key(std::as_const(left));
+                    return insert_impl_<use>(std::move(key),
+                                             as_key_<Right>(std::forward<R>(right)));
+                } else if constexpr (std::constructible_from<Right, Source const&>) {
+                    Right key(std::as_const(right));
+                    return insert_impl_<use>(as_key_<Left>(std::forward<L>(left)), std::move(key));
+                } else if constexpr (use == InsertUse::Checked) {
+                    if constexpr (std::same_as<Left, Source> && std::same_as<Right, Source>) {
+                        if (indices_.left.find(left) != indices_.left.end())
+                            return left_conflict_(left);
+                        if (indices_.right.find(right) != indices_.right.end())
+                            return right_conflict_(right);
+                    }
+                    return std::unexpected(
+                        MapException("BiMap::add: cannot consume the same input twice"));
+                } else {
+                    return false;
+                }
+            }
+        }
+        return insert_impl_<use>(as_key_<Left>(std::forward<L>(left)),
+                                 as_key_<Right>(std::forward<R>(right)));
+    }
+
     template <InsertUse use, typename L, typename R>
     requires std::same_as<std::remove_cvref_t<L>, Left> &&
              std::same_as<std::remove_cvref_t<R>, Right>
-    InsertResult insert_impl_(L&& left, R&& right) {
-        // The iterator overload must return the existing left node on a conflict.
-        // Probe it before allocating a tentative right node that would be discarded.
+    InsertResult<use> insert_impl_(L&& left, R&& right) {
         if constexpr (use == InsertUse::Position) {
             auto existing = indices_.left.find(left);
             if (existing != indices_.left.end())
-                return {existing, InsertStatus::LeftConflict};
+                return {iterator{existing}, false};
         }
+        // A failed try_emplace leaves its input intact for the diagnostic.
         auto [r, newRight] = indices_.right.try_emplace(std::forward<R>(right));
         if (!newRight) {
             if constexpr (use == InsertUse::Checked) {
-                auto l = indices_.left.find(left);
-                if (l != indices_.left.end())
-                    return {l, InsertStatus::LeftConflict};
+                if (indices_.left.find(left) != indices_.left.end())
+                    return left_conflict_(left);
+                return right_conflict_(right);
+            } else if constexpr (use == InsertUse::Position) {
+                return {iterator{indices_.left.find(r->second->get())}, false};
+            } else {
+                return false;
             }
-            if constexpr (use == InsertUse::Position)
-                return {indices_.left.find(r->second->get()), InsertStatus::RightConflict};
-            return {indices_.left.end(), InsertStatus::RightConflict};
         }
-        auto rollback = make_scope_exit([&] { indices_.right.erase(r); });
         auto [l, newLeft] = indices_.left.try_emplace(std::forward<L>(left), std::cref(r->first));
-        if (!newLeft)
-            return {l, InsertStatus::LeftConflict};
-        r->second = std::cref(l->first);
-        rollback.release();
-        return {l, InsertStatus::Inserted};
-    }
-    template <typename L, typename R>
-    requires std::same_as<std::remove_cvref_t<L>, Left> &&
-             std::same_as<std::remove_cvref_t<R>, Right>
-    std::pair<iterator, bool> insert_position_(L&& left, R&& right) {
-        auto result =
-            insert_impl_<InsertUse::Position>(std::forward<L>(left), std::forward<R>(right));
-        return {iterator{result.position}, result.status == InsertStatus::Inserted};
+        if (newLeft) {
+            r->second = std::cref(l->first);
+        } else {
+            indices_.right.erase(r);
+            if constexpr (use == InsertUse::Checked)
+                return left_conflict_(left);
+        }
+        if constexpr (use == InsertUse::Position)
+            return {iterator{l}, newLeft};
+        else if constexpr (use == InsertUse::Flag)
+            return newLeft;
+        else
+            return {};
     }
 
     template <typename Index, bimap_query<Index> Key>

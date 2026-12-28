@@ -62,20 +62,31 @@ public:
             emplace(value);
     }
 
-    OrderedSetWrapper(OrderedSetWrapper&&) = default;
+    // Moves between distinct wrappers leave the source empty and reusable.
+    OrderedSetWrapper(OrderedSetWrapper&& set) noexcept(
+        std::is_nothrow_move_constructible_v<OrderType> &&
+        std::is_nothrow_move_constructible_v<MapType>)
+        : order_(std::move(set.order_)),
+          map_(std::move(set.map_)) {
+        reset_moved_index_(set);
+        set.order_.clear();
+    }
 
     OrderedSetWrapper(OrderedSetWrapper&& set, allocator_type const& alloc)
         : order_(make_order_(alloc)),
           map_(move_map_(set, alloc)) {
-        if (alloc == set.get_allocator()) {
-            order_.splice(order_.end(), set.order_);
-        } else {
-            // The old index must stop observing keys before any key is moved.
-            set.map_.clear();
-            for (auto& value : set.order_)
-                add(transfer_reference_(value));
-            set.order_.clear();
+        if constexpr (!std::allocator_traits<Allocator>::is_always_equal::value) {
+            if (alloc != set.get_allocator()) {
+                // The old index must stop observing keys before any key is moved.
+                set.map_.clear();
+                for (auto& value : set.order_)
+                    add(transfer_reference_(value));
+                set.order_.clear();
+                return;
+            }
         }
+        order_.splice(order_.end(), set.order_);
+        reset_moved_index_(set);
     }
 
     template <std::input_iterator Iterator, std::sentinel_for<Iterator> Sentinel = Iterator>
@@ -539,9 +550,24 @@ private:
     }
 
     static MapType move_map_(OrderedSetWrapper& set, allocator_type const& alloc) {
-        if (alloc == set.get_allocator())
-            return MapType(std::move(set.map_), typename MapType::allocator_type(alloc));
-        return empty_map_(set.map_, alloc);
+        if constexpr (!std::allocator_traits<Allocator>::is_always_equal::value) {
+            if (alloc != set.get_allocator())
+                return empty_map_(set.map_, alloc);
+        }
+        return MapType(std::move(set.map_), typename MapType::allocator_type(alloc));
+    }
+
+    void reset_moved_index_(OrderedSetWrapper& source) const {
+        // Moving a stateful policy can leave it uncallable. Restore it from the
+        // transferred index without requiring policy or allocator assignment.
+        if constexpr ((std::is_copy_constructible_v<Args> && ...) &&
+                      !(std::is_trivially_move_constructible_v<Args> && ...)) {
+            auto index = empty_map_(map_, source.get_allocator());
+            std::destroy_at(std::addressof(source.map_));
+            std::construct_at(std::addressof(source.map_), std::move(index));
+        } else {
+            source.map_.clear();
+        }
     }
 
     OrderedSetWrapper empty_like_() const {

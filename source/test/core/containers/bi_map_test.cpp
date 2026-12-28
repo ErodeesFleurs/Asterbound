@@ -193,7 +193,7 @@ struct BiMapKey {
     BiMapKey(BiMapKey const& other) : value(other.value) {
         ++gCopies;
     }
-    BiMapKey(BiMapKey&& other) noexcept : value(other.value) {
+    BiMapKey(BiMapKey&& other) noexcept : value(std::exchange(other.value, -1)) {
         ++gMoves;
     }
     BiMapKey& operator=(BiMapKey const& other) {
@@ -202,7 +202,7 @@ struct BiMapKey {
         return *this;
     }
     BiMapKey& operator=(BiMapKey&& other) noexcept {
-        value = other.value;
+        value = std::exchange(other.value, -1);
         ++gMoves;
         return *this;
     }
@@ -287,6 +287,128 @@ void check_bimap_move(counted_key_bimap auto& source) {
 }
 
 }  // namespace
+
+TEST(BiMapTest, SharedInputIsCopiedBeforeItsOnlyMove) {
+    auto check = []<typename MapType>() {
+        MapType map;
+        BiMapKey first(1), second(2), third(3);
+        BiMapKey::gCopies = BiMapKey::gMoves = 0;
+        ASSERT_TRUE(map.insert(first, std::move(first)));
+        ASSERT_TRUE(map.add(std::move(second), std::move(second)));
+        ASSERT_TRUE(map.insert(std::move(third), third));
+        EXPECT_EQ(BiMapKey::gCopies, 3);
+        EXPECT_EQ(BiMapKey::gMoves, 3);
+        for (int i = 1; i <= 3; ++i) {
+            EXPECT_EQ(map.maybe_left(BiMapKey(i)), BiMapKey(i));
+            EXPECT_EQ(map.maybe_right(BiMapKey(i)), BiMapKey(i));
+        }
+        EXPECT_FALSE(map.contains_left(BiMapKey(-1)));
+        EXPECT_FALSE(map.contains_right(BiMapKey(-1)));
+    };
+    check.template operator()<BiMap<BiMapKey, BiMapKey>>();
+    check.template operator()<BiHashMap<BiMapKey, BiMapKey, BiMapKeyHash, BiMapKeyHash>>();
+}
+
+TEST(BiMapTest, SharedInputIsReadBeforeDestructiveKeyConversion) {
+    struct Source {
+        int value;
+        auto operator<=>(Source const&) const = default;
+        explicit operator int() const& {
+            return value;
+        }
+        explicit operator int() && {
+            return std::exchange(value, -1);
+        }
+    };
+    BiMap<Source, int> map;
+    Source key{42};
+    ASSERT_TRUE(map.add(key, std::move(key)));
+    EXPECT_EQ(map.maybe_left(42), Source{42});
+
+    BiMap<int, int> numbers;
+    Source source{9};
+    ASSERT_TRUE(numbers.insert(std::move(source), std::move(source)));
+    EXPECT_EQ(numbers.maybe_left(9), 9);
+    EXPECT_EQ(numbers.maybe_right(9), 9);
+}
+
+TEST(BiMapTest, AliasedConflictsReportTheOriginalSideAndPreserveTheSource) {
+    auto check = []<typename MapType>() {
+        MapType map;
+        ASSERT_TRUE(map.add("left", "right"));
+        std::string left = "left", right = "right";
+        auto duplicateLeft = map.add(left, std::move(left));
+        ASSERT_FALSE(duplicateLeft);
+        EXPECT_NE(std::string_view(duplicateLeft.error().what()).find("left side value 'left'"),
+                  std::string_view::npos);
+        EXPECT_EQ(left, "left");
+        EXPECT_FALSE(map.insert(std::move(left), std::move(left)));
+        auto duplicateRight = map.add(std::move(right), std::move(right));
+        ASSERT_FALSE(duplicateRight);
+        EXPECT_NE(std::string_view(duplicateRight.error().what()).find("right side value 'right'"),
+                  std::string_view::npos);
+        EXPECT_EQ(right, "right");
+        EXPECT_EQ(map.size(), 1u);
+        EXPECT_FALSE(map.contains_right("left"));
+        EXPECT_FALSE(map.contains_left("right"));
+        EXPECT_EQ(map.maybe_right("left"), "right");
+        EXPECT_EQ(map.maybe_left("right"), "left");
+    };
+    check.template operator()<BiMap<std::string, std::string>>();
+    using Hash = std::hash<std::string>;
+    check.template operator()<BiHashMap<std::string, std::string, Hash, Hash>>();
+}
+
+TEST(BiMapTest, SharedMoveOnlyInputIsRejectedWithoutConsumption) {
+    using Key = std::unique_ptr<int>;
+    BiMap<Key, Key> map;
+    auto key = std::make_unique<int>(7);
+    EXPECT_FALSE(map.insert(std::move(key), std::move(key)));
+    ASSERT_TRUE(key);
+    auto rejected = map.add(std::move(key), std::move(key));
+    ASSERT_FALSE(rejected);
+    EXPECT_NE(std::string_view(rejected.error().what()).find("same input twice"),
+              std::string_view::npos);
+    ASSERT_TRUE(key);
+    EXPECT_EQ(*key, 7);
+    EXPECT_TRUE(map.empty());
+    ASSERT_TRUE(map.add(std::move(key), std::make_unique<int>(8)));
+    auto [left, right] = *map.begin();
+    ASSERT_TRUE(left);
+    ASSERT_TRUE(right);
+    EXPECT_EQ(*left, 7);
+    EXPECT_EQ(*right, 8);
+}
+
+TEST(BiMapTest, RollbackRemovesOnlyTheTentativeNodeNotTheMoveIntoIt) {
+    auto check = []<typename MapType>() {
+        MapType map;
+        ASSERT_TRUE(map.add(BiMapKey(1), BiMapKey(11)));
+        BiMapKey left(1), newRight(22);
+        EXPECT_FALSE(map.add(std::move(left), std::move(newRight)));
+        EXPECT_EQ(left.value, 1);
+        EXPECT_EQ(newRight.value, -1);
+        EXPECT_FALSE(map.contains_right(BiMapKey(22)));
+
+        BiMapKey newLeft(2), right(11);
+        EXPECT_FALSE(map.insert(std::move(newLeft), std::move(right)));
+        EXPECT_EQ(newLeft.value, 2);
+        EXPECT_EQ(right.value, 11);
+        EXPECT_FALSE(map.contains_left(BiMapKey(2)));
+
+        typename MapType::value_type pair{BiMapKey(1), BiMapKey(22)};
+        auto [position, inserted] = map.insert(std::move(pair));
+        EXPECT_FALSE(inserted);
+        EXPECT_EQ(pair.first.value, 1);
+        EXPECT_EQ(pair.second.value, 22);
+        EXPECT_EQ((*position).second.value, 11);
+        EXPECT_EQ(map.maybe_left(BiMapKey(11)), BiMapKey(1));
+        EXPECT_EQ(map.maybe_right(BiMapKey(1)), BiMapKey(11));
+        EXPECT_TRUE(map.insert(BiMapKey(2), BiMapKey(22)));
+    };
+    check.template operator()<BiMap<BiMapKey, BiMapKey>>();
+    check.template operator()<BiHashMap<BiMapKey, BiMapKey, BiMapKeyHash, BiMapKeyHash>>();
+}
 
 TEST(BiMapTest, MovesTransferNodesEvenWithUnequalNonPropagatingAllocators) {
     using Link = BiMapLink<BiMapKey>;

@@ -43,6 +43,70 @@ struct CopyFallback {
     CopyFallback& operator=(CopyFallback const&) = delete;
 };
 
+struct PoolRow {
+    double weight;
+    std::unique_ptr<int> owner;
+    unsigned reads = 0;
+    unsigned projections = 0;
+};
+
+struct PoolProxy {
+    PoolRow& row;
+
+    template <std::size_t index>
+    friend decltype(auto) get(PoolProxy const& proxy) {
+        if constexpr (index == 0)
+            return proxy.row.weight;
+        else {
+            ++proxy.row.projections;
+            return (proxy.row.owner);
+        }
+    }
+
+    template <std::size_t index>
+    requires(index == 0)
+    friend double get(PoolProxy&&) = delete;
+};
+
+struct MovedPoolProxy : PoolProxy {
+    std::unique_ptr<int> owner;
+
+    template <std::size_t index>
+    requires(index == 1)
+    friend auto&& get(MovedPoolProxy&& proxy) {
+        return std::move(proxy.owner);
+    }
+};
+
+struct PoolCursor {
+    using value_type = PoolProxy;
+    using difference_type = std::ptrdiff_t;
+    std::span<PoolRow> rows;
+
+    PoolProxy operator*() const {
+        ++rows.front().reads;
+        return {rows.front()};
+    }
+    friend MovedPoolProxy iter_move(PoolCursor const& position) {
+        auto proxy = *position;
+        return {proxy, std::move(proxy.row.owner)};
+    }
+    PoolCursor& operator++() {
+        rows = rows.subspan(1);
+        return *this;
+    }
+    void operator++(int) {
+        ++*this;
+    }
+    bool operator==(std::default_sentinel_t) const {
+        return rows.empty();
+    }
+};
+
+using ProxyInput = std::ranges::subrange<PoolCursor, std::default_sentinel_t>;
+static_assert(!weighted_pool_source<ProxyInput&, std::unique_ptr<int>>);
+static_assert(weighted_pool_source<ProxyInput, std::unique_ptr<int>>);
+
 static_assert(!temporary_item_borrow<WeightedPool<int>>);
 static_assert(!temporary_item_borrow<WeightedPool<int> const>);
 static_assert(!temporary_entry_borrow<WeightedPool<int>>);
@@ -241,6 +305,49 @@ TEST(WeightedPoolTest, RangeConstructionSupportsSinglePassAndStopsAtFirstError) 
     EXPECT_EQ(next, 3);
 }
 
+TEST(WeightedPoolTest, SinglePassProxyTransfersOnlyAfterWeightValidation) {
+    PoolRow rows[]{{0.0, std::make_unique<int>(11)},
+                   {2.0, std::make_unique<int>(23)},
+                   {-1.0, std::make_unique<int>(37)}};
+    auto pool = WeightedPool<std::unique_ptr<int>>::from_range(
+        ProxyInput(PoolCursor{rows}, std::default_sentinel));
+    ASSERT_TRUE(pool);
+    ASSERT_EQ(pool->size(), 1u);
+    ASSERT_TRUE(pool->items()[0].second);
+    EXPECT_EQ(*pool->items()[0].second, 23);
+    EXPECT_FALSE(rows[1].owner);
+    for (auto const& row : rows) {
+        EXPECT_EQ(row.reads, 1u);
+        EXPECT_EQ(row.projections, row.weight > 0 ? 1u : 0u);
+    }
+    ASSERT_TRUE(rows[0].owner);
+    ASSERT_TRUE(rows[2].owner);
+    EXPECT_EQ(*rows[0].owner, 11);
+    EXPECT_EQ(*rows[2].owner, 37);
+}
+
+TEST(WeightedPoolTest, ProxyRejectionPreservesFailingAndUnreadOwners) {
+    volatile std::uint64_t infinity = 0x7ff0000000000000ull;
+    double maximum = std::numeric_limits<double>::max();
+    for (double bad : {maximum, std::bit_cast<double>(static_cast<std::uint64_t>(infinity))}) {
+        PoolRow rows[]{{maximum, std::make_unique<int>(11)},
+                       {bad, std::make_unique<int>(23)},
+                       {1.0, std::make_unique<int>(37)}};
+        auto rejected = WeightedPool<std::unique_ptr<int>>::from_range(
+            ProxyInput(PoolCursor{rows}, std::default_sentinel));
+        ASSERT_FALSE(rejected);
+        EXPECT_TRUE(rejected.error().is<WeightedPoolException>());
+        EXPECT_FALSE(rows[0].owner);
+        EXPECT_EQ(rows[1].reads, 1u);
+        EXPECT_EQ(rows[1].projections, 0u);
+        EXPECT_EQ(rows[2].reads, 0u);
+        ASSERT_TRUE(rows[1].owner);
+        ASSERT_TRUE(rows[2].owner);
+        EXPECT_EQ(*rows[1].owner, 23);
+        EXPECT_EQ(*rows[2].owner, 37);
+    }
+}
+
 TEST(WeightedPoolTest, RangeTransferAndExplicitCopyConstructionRetainCapabilities) {
     std::vector<std::pair<double, std::unique_ptr<int>>> values;
     values.emplace_back(1.0, std::make_unique<int>(17));
@@ -257,6 +364,12 @@ TEST(WeightedPoolTest, RangeTransferAndExplicitCopyConstructionRetainCapabilitie
     ASSERT_TRUE(second);
     EXPECT_EQ(*first->get(), 17);
     EXPECT_EQ(*second->get(), 23);
+    std::array shared{std::pair{1.0, std::make_shared<int>(42)}};
+    auto retained = WeightedPool<std::shared_ptr<int>>::from_range(shared);
+    ASSERT_TRUE(retained);
+    ASSERT_EQ(retained->size(), 1u);
+    ASSERT_TRUE(shared[0].second);
+    EXPECT_EQ(retained->items()[0].second, shared[0].second);
     WeightedPool<CopyOnly> copied;
     CopyOnly source(31);
     ASSERT_TRUE(copied.insert(1.0, source));

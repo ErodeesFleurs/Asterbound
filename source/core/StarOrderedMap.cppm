@@ -47,7 +47,15 @@ public:
     requires std::is_copy_constructible_v<value_type>;
     OrderedMapWrapper(OrderedMapWrapper const& map, allocator_type const& alloc)
     requires std::is_copy_constructible_v<value_type>;
-    OrderedMapWrapper(OrderedMapWrapper&&) = default;
+    // Moves between distinct wrappers leave the source empty and reusable.
+    OrderedMapWrapper(OrderedMapWrapper&& map) noexcept(
+        std::is_nothrow_move_constructible_v<OrderType> &&
+        std::is_nothrow_move_constructible_v<MapType>)
+        : order_(std::move(map.order_)),
+          map_(std::move(map.map_)) {
+        reset_moved_index_(map);
+        map.order_.clear();
+    }
     OrderedMapWrapper(OrderedMapWrapper&& map, allocator_type const& alloc);
 
     allocator_type get_allocator() const {
@@ -217,6 +225,19 @@ private:
         return MapType(std::move(source.map_), typename MapType::allocator_type(alloc));
     }
 
+    void reset_moved_index_(OrderedMapWrapper& source) const {
+        // Moving a stateful policy can leave it uncallable. Restore it from the
+        // transferred index without requiring policy or allocator assignment.
+        if constexpr ((std::is_copy_constructible_v<MapArgs> && ...) &&
+                      !(std::is_trivially_move_constructible_v<MapArgs> && ...)) {
+            auto index = empty_index_(map_, source.get_allocator());
+            std::destroy_at(std::addressof(source.map_));
+            std::construct_at(std::addressof(source.map_), std::move(index));
+        } else {
+            source.map_.clear();
+        }
+    }
+
     void adopt_(OrderedMapWrapper&& replacement) {
         // The index borrows list nodes; retire it before releasing their storage.
         std::destroy_at(std::addressof(map_));
@@ -359,6 +380,7 @@ OrderedMapWrapper<Map, Key, Value, Allocator, MapArgs...>::OrderedMapWrapper(
         }
     }
     order_.splice(end(), map.order_);
+    reset_moved_index_(map);
 }
 
 template <template <typename...> class Map, typename Key, typename Value, typename Allocator,

@@ -43,6 +43,23 @@ decltype(auto) entry_get(Entry&& entry) {
     return get<index>(std::forward<Entry>(entry));
 }
 
+// Use iter_move's type, not its value: calling it can consume the entire entry
+// or dereference the iterator again. Zip-like proxies can store T& even when
+// their move projection yields T&&; move just that field in this case.
+template <typename Source, typename Reference>
+requires requires(Reference& entry) { entry_get<1>(std::forward_like<Source>(entry)); }
+decltype(auto) entry_payload(Reference& entry) {
+    using Field = decltype(entry_get<1>(std::forward_like<Source>(entry)));
+    if constexpr (std::is_lvalue_reference_v<Field> && requires {
+                      {
+                          entry_get<1>(std::declval<Source>())
+                      } -> std::same_as<std::remove_reference_t<Field>&&>;
+                  })
+        return std::move(entry_get<1>(std::forward_like<Source>(entry)));
+    else
+        return entry_get<1>(std::forward_like<Source>(entry));
+}
+
 // Keep the exponential race in log space: fast-math must not turn this
 // difference into a ratio that can overflow for a tiny positive weight.
 #pragma float_control(precise, on, push)
@@ -59,16 +76,17 @@ using WeightedPoolSourceReference = std::conditional_t<std::is_rvalue_reference_
                                                        std::ranges::range_rvalue_reference_t<Range>,
                                                        std::ranges::range_reference_t<Range>>;
 
-template <typename Entry, typename Item>
-concept weighted_pool_entry_source = requires(Entry&& entry) {
-    static_cast<double>(weighted_pool_detail::entry_get<0>(std::forward<Entry>(entry)));
-    requires weighted_pool_item_source<Item, decltype(weighted_pool_detail::entry_get<1>(
-                                                 std::forward<Entry>(entry)))>;
+template <typename Entry, typename Item, typename Reference = Entry>
+concept weighted_pool_entry_source = requires(Reference& entry) {
+    static_cast<double>(weighted_pool_detail::entry_get<0>(entry));
+    requires weighted_pool_item_source<Item,
+                                       decltype(weighted_pool_detail::entry_payload<Entry>(entry))>;
 };
 
 template <typename Range, typename Item>
 concept weighted_pool_source = std::ranges::input_range<Range> &&
-                               weighted_pool_entry_source<WeightedPoolSourceReference<Range>, Item>;
+                               weighted_pool_entry_source<WeightedPoolSourceReference<Range>, Item,
+                                                          std::ranges::range_reference_t<Range>>;
 
 template <typename Item>
 class WeightedPool {
@@ -108,33 +126,26 @@ public:
         return *this;
     }
 
-    // Rvalue ranges transfer their entries; lvalue ranges retain their payloads.
-    // Only sized ranges are reserved, so input ranges are traversed exactly once.
+    // Dereference and lvalue get<0> must expose the weight without consuming
+    // the payload. Only accepted entries use the range's payload category.
     template <typename Range>
     requires weighted_pool_source<Range, Item>
     [[nodiscard]] static std::expected<WeightedPool, StarException> from_range(Range&& range) {
         WeightedPool pool;
         if constexpr (std::ranges::sized_range<Range>)
             pool.items_.reserve(std::ranges::size(range));
+        using Source = WeightedPoolSourceReference<Range>;
         auto position = std::ranges::begin(range);
         auto end = std::ranges::end(range);
         for (; position != end; ++position) {
-            auto&& entry = [&]() -> decltype(auto) {
-                if constexpr (std::is_rvalue_reference_v<Range&&>)
-                    return std::ranges::iter_move(position);
-                else
-                    return *position;
-            }();
-            double weight = static_cast<double>(
-                weighted_pool_detail::entry_get<0>(std::forward<decltype(entry)>(entry)));
+            auto&& entry = *position;
+            double weight = static_cast<double>(weighted_pool_detail::entry_get<0>(entry));
             auto total = pool.checked_total_(weight);
             if (!total)
                 return std::unexpected(std::move(total.error()));
             if (weight <= 0.0)
                 continue;
-            // Validate before even projecting the payload: a proxy get may itself move.
-            pool.items_.emplace_back(weight, weighted_pool_detail::entry_get<1>(
-                                                 std::forward<decltype(entry)>(entry)));
+            pool.items_.emplace_back(weight, weighted_pool_detail::entry_payload<Source>(entry));
             pool.totalWeight_ = *total;
         }
         return pool;

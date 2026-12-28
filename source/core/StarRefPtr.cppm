@@ -221,6 +221,15 @@ RefPtr<CastResultT<Target, Source>> as(RefPtr<Source>&& owner) noexcept {
     return {};
 }
 
+template <intrusive_value Source>
+struct OwnerCast<RefPtr<Source>> {
+    template <cast_target Target, typename Ptr>
+    static auto try_cast(Ptr& value) noexcept
+        -> decltype(Star::as<Target>(std::forward<Ptr>(value))) {
+        return Star::as<Target>(std::forward<Ptr>(value));
+    }
+};
+
 template <intrusive_value T, typename... Args>
 requires intrusive_constructible<T, Args...>
 RefPtr<T> make_ref(Args&&... args) {
@@ -278,8 +287,10 @@ export module star.ref_ptr;
 
 export namespace Star {
 template <intrusive_value T>
+struct OwnerCast<RefPtr<T>>;
+template <intrusive_value T>
 struct ValueHash<RefPtr<T>>;
-}
+}  // namespace Star
 
 export namespace Star {
 using ::Star::DetachedRef;

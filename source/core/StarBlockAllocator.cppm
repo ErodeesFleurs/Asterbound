@@ -2,6 +2,7 @@ module;
 
 import std;
 import star.format;
+import star.ref_ptr;
 import star.type_identity;
 
 namespace Star {
@@ -17,6 +18,12 @@ concept allocator_block_size = size > 0;
 namespace block_allocator_detail {
 struct PoolBase {
     virtual ~PoolBase() = default;
+};
+
+// Node guards copy and move allocators on each insertion. Family lifetime,
+// like pool access, is serialized by the caller, including across rebinds.
+struct Family final : RefCounter {
+    std::unordered_map<TypeKey, std::unique_ptr<PoolBase>, TypeKey::Hash> pools;
 };
 }  // namespace block_allocator_detail
 
@@ -196,9 +203,7 @@ private:
         std::vector<std::unique_ptr<Block>> blocks;
         std::vector<std::reference_wrapper<Block>> available;
     };
-    using FamilyType =
-        std::unordered_map<TypeKey, std::unique_ptr<block_allocator_detail::PoolBase>,
-                           TypeKey::Hash>;
+    using Family = block_allocator_detail::Family;
 
     [[gnu::noinline]] void add_block_(PoolData& data) {
         // Any owned block may become available during deallocation, which must not allocate.
@@ -224,28 +229,28 @@ private:
         return data_->get();
     }
     [[gnu::noinline]] void initialize_data_() {
-        auto& owner = (*get_family_())[type_key<PoolData>()];
+        auto& owner = get_family_()->pools[type_key<PoolData>()];
         if (!owner)
             owner = std::make_unique<PoolData>();
         // The family owns this type-erased state; the cached handle only borrows.
         data_ = std::ref(static_cast<PoolData&>(*owner));
     }
 
-    std::shared_ptr<FamilyType> const& get_family_() const noexcept {
+    RefPtr<Family> const& get_family_() const noexcept {
         if (!family_)
             initialize_family_();
         return family_;
     }
     [[gnu::noinline]] void initialize_family_() const noexcept {
-        family_ = std::make_shared<FamilyType>();
+        family_ = make_ref<Family>();
     }
     [[gnu::noinline]] void inherit_data_(BlockAllocator const& other) noexcept {
-        auto found = family_->find(type_key<PoolData>());
-        if (found != family_->end())
+        auto found = family_->pools.find(type_key<PoolData>());
+        if (found != family_->pools.end())
             data_ = other.data_ = std::ref(static_cast<PoolData&>(*found->second));
     }
 
-    mutable std::shared_ptr<FamilyType> family_;
+    mutable RefPtr<Family> family_;
     mutable std::optional<std::reference_wrapper<PoolData>> data_;
 };
 

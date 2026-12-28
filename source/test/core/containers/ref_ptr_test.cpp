@@ -289,6 +289,15 @@ struct Repeated : Left, Right {
 static_assert(!std::is_convertible_v<Repeated*, Root*>);
 struct Missing : Root {};
 
+// A pointee's namespace can supply a better ADL match than Star::as.
+struct DestructiveSource : Root {
+    template <typename Target>
+    friend std::shared_ptr<Target> as(std::shared_ptr<DestructiveSource>&& owner) {
+        owner.reset();
+        return {};
+    }
+};
+
 struct Tracked : RefCounter {
     explicit Tracked(int& destructions) : destructions(destructions) {}
     ~Tracked() override {
@@ -497,6 +506,20 @@ TEST(Casting, SharedRvalueFailurePreservesNonNullSource) {
     EXPECT_TRUE(failure.error().is<PointerConvertException>());
     ASSERT_TRUE(source);
     EXPECT_EQ(count, source.use_count());
+}
+
+TEST(Casting, CheckedTransferIgnoresDestructivePointeeOverload) {
+    using namespace casting_regression;
+    auto source = std::make_shared<DestructiveSource>();
+    auto failure = convert<Missing>(std::move(source));
+    ASSERT_FALSE(failure);
+    EXPECT_TRUE(failure.error().is<PointerConvertException>());
+    ASSERT_TRUE(source);
+    EXPECT_EQ(source->value, 11);
+    auto transferred = convert<Root>(std::move(source));
+    ASSERT_TRUE(transferred);
+    EXPECT_FALSE(source);
+    EXPECT_EQ((*transferred)->value, 11);
 }
 
 TEST(Casting, SharedConvertCopiesLvaluesAndTransfersRvalues) {

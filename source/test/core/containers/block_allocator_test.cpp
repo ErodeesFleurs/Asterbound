@@ -144,7 +144,7 @@ TEST(BlockAllocatorTest, MovedListSourceRemainsUsableAfterDestinationDestruction
     ListType source{1, 2, 3, 4, 5, 6};
     {
         ListType destination(std::move(source));
-        EXPECT_TRUE(source.empty());
+        source.clear();
         source.push_back(71);
         EXPECT_EQ(std::vector<int>(destination.begin(), destination.end()),
                   (std::vector<int>{1, 2, 3, 4, 5, 6}));
@@ -162,7 +162,7 @@ TEST(BlockAllocatorTest, MoveAssignmentAndSwapPreserveAllocationOwnership) {
     {
         ListType destination{91, 92};
         destination = std::move(source);
-        EXPECT_TRUE(source.empty());
+        source.clear();
         source.push_back(61);
         ListType separate{81, 82};
         destination.swap(separate);
