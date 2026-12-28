@@ -25,6 +25,7 @@ import star.root;
 import star.test_universe;
 import star.string;
 import star.team_client;
+import star.team_client_lua_bindings;
 import star.team_manager;
 import star.uuid;
 
@@ -246,10 +247,27 @@ const GameTestRegistration TEAM_POLL_CADENCE(
         ASSERT_TRUE(reply_to(*rpc, next->front(),
                              JsonObject{{"inviterUuid", inviter.hex()},
                                         {"inviterName", "^directives=?scale=2;小"
-                                                        "\x1b" "backdirectives=?scale=2;星"}}));
+                                                        "\x1b"
+                                                        "backdirectives=?scale=2;星"}}));
         ASSERT_TRUE(team.update());
         ASSERT_TRUE(team.has_invitation_pending());
-        EXPECT_EQ(team.pull_invitation(), std::make_pair(inviter, String("小星")));
+        auto engine = LuaEngine::create();
+        ASSERT_TRUE(engine);
+        auto script = (*engine)->create_context();
+        auto callbacks = lua_bindings::make_team_client_callbacks(team);
+        ASSERT_TRUE(script && callbacks && script->set_callbacks("team", *callbacks));
+        ASSERT_TRUE(script->set("inviter", inviter.hex()));
+        auto pulled = script->eval<void>(R"LUA(
+            assert(team.currentTeam() == nil and not team.isMemberOfTeam())
+            assert(not team.isTeamLeader() and not team.isTeamLeader(inviter))
+            assert(not pcall(team.acceptInvitation, "invalid"))
+            assert(not pcall(team.memberPortrait, "invalid", 1))
+            assert(team.hasInvitationPending())
+            local invite = team.pullInvitation()
+            assert(invite.uuid == inviter and invite.name == "小星")
+            assert(not team.hasInvitationPending() and team.pullInvitation() == nil)
+        )LUA");
+        ASSERT_TRUE(pulled) << pulled.error().what();
         EXPECT_FALSE(team.has_invitation_pending());
     });
 
@@ -621,8 +639,8 @@ const GameTestRegistration TEAM_INVITATION_DISPLAY(
         EXPECT_TRUE((*manager)->get_team(sender.uuid));
         EXPECT_EQ((*manager)->get_team(sender.uuid), (*manager)->get_team(recipient.uuid));
 
-        for (String const& name : {String("^red; \n"), String("^fo^red;nt=x;Name"),
-                                   String(std::string(257, 'a'))}) {
+        for (String const& name :
+             {String("^red; \n"), String("^fo^red;nt=x;Name"), String(std::string(257, 'a'))}) {
             sender.name = name;
             connect_team_players(**manager, {sender, recipient});
             send_team_invitation(sender, recipient);

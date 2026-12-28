@@ -185,6 +185,104 @@ const GameTestRegistration ITEM_SHARED_BUILDER_SEEDS(
                         "caching an explicit result does not stop later unseeded generation");
     });
 
+const GameTestRegistration ANIMATOR_LUA_GROUPS(
+    "AnimatorTest", "SharedLuaQueriesRespectTableOrderAndTransformDefaults", [](GameTest& fixture) {
+        auto config = Json::parse(R"({
+          "transformationGroups":{"group":{}},
+          "sounds":{"ping":[]},
+          "animatedParts":{
+            "stateTypes":{"pose":{"default":"idle","states":{
+              "idle":{"frames":2,"cycle":1,"mode":"loop"}
+            }}},
+            "parts":{"body":{"properties":{"transformationGroups":["group"]}}}
+          }
+        })");
+        ASSERT_TRUE(config);
+        auto animator = NetworkedAnimator::create(fixture.root(), *config);
+        ASSERT_TRUE(animator) << animator.error().what();
+        auto& target = **animator;
+        using Order = lua_bindings::detail::AnimatorStateCallbackOrder;
+        for (auto order : {Order::Networked, Order::Scripted}) {
+            bool networked = order == Order::Networked;
+            SCOPED_TRACE(networked ? "networked" : "scripted");
+            for (bool early : {true, false}) {
+                LuaCallbacks partial;
+                if (early) {
+                    ASSERT_TRUE(
+                        partial
+                            .register_all(bind_method<&NetworkedAnimator::state>("animationState",
+                                                                                 target),
+                                          bind_method<&NetworkedAnimator::
+                                                          state_property>("animationStateProperty",
+                                                                          target)));
+                } else {
+                    ASSERT_TRUE(
+                        partial
+                            .register_all(bind_method<&NetworkedAnimator::has_state>("hasState",
+                                                                                     target),
+                                          bind_method<&NetworkedAnimator::state_cycle>("stateCycle",
+                                                                                       target)));
+                }
+                auto result =
+                    lua_bindings::detail::register_animator_state_callbacks(partial, target, order);
+                ASSERT_FALSE(result);
+                auto first = early ? (networked ? "'animationState'" : "'animationStateProperty'")
+                                   : (networked ? "'hasState'" : "'stateCycle'");
+                EXPECT_TRUE(std::string_view(result.error().what()).contains(first));
+                EXPECT_TRUE(partial.remove_callback("setLocalAnimationState"));
+                EXPECT_FALSE(partial.remove_callback(early ? String("animationStateNextProperty")
+                                                           : String("stateFrames")));
+            }
+        }
+
+        auto networked = lua_bindings::make_networked_animator_callbacks(target);
+        auto scripted =
+            lua_bindings::make_scripted_animator_callbacks(target,
+                                                           [](String const& name,
+                                                              Json const& fallback)
+                                                               -> std::expected<Json,
+                                                                                StarException> {
+                                                               return name == "pose" ? Json("idle")
+                                                                                     : fallback;
+                                                           });
+        ASSERT_TRUE(networked && scripted);
+        auto engine = LuaEngine::create();
+        ASSERT_TRUE(engine);
+        auto context = (*engine)->create_context();
+        ASSERT_TRUE(context);
+        ASSERT_TRUE(context->set_callbacks("net", *networked));
+        ASSERT_TRUE(context->set_callbacks("localAnim", *scripted));
+        auto checked = context->load(R"LUA(
+            assert(localAnim.animationParameter("pose") == "idle")
+            assert(localAnim.animationParameter("missing", 42) == 42)
+            assert(localAnim.setAnimationState == nil and net.animationParameter == nil)
+            for _, a in ipairs({net, localAnim}) do
+                assert(a.hasState("pose") and a.animationState("pose") == "idle")
+                assert(a.stateFrames("pose") == 2 and a.stateCycle("pose", "idle") == 1)
+                assert(a.hasTransformationGroup("group"))
+                assert(not pcall(a.resetLocalTransformationGroup, "missing"))
+                a.scaleLocalTransformationGroup("group", 2)
+                a.scaleLocalTransformationGroup("group", {3, 4}, {1, 1})
+                assert(not pcall(a.scaleLocalTransformationGroup, "group", "bad"))
+                local p = a.transformPoint({1, 1}, "body")
+                assert(p[1] == 4 and p[2] == 5)
+                a.resetLocalTransformationGroup("group")
+            end
+            net.scaleTransformationGroup("group", {2, 3})
+            net.scaleTransformationGroup("group", 2, nil)
+            net.rotateDegreesTransformationGroup("group", 90)
+            local p = localAnim.transformPoint({1, 1}, "body")
+            assert(math.abs(p[1] + 6) < 0.0001 and math.abs(p[2] - 4) < 0.0001)
+            net.setFlipped(true)
+            assert(localAnim.flipped() and localAnim.flippedRelativeCenterLine() == 0)
+            net.setSoundVolume("ping", 0.5)
+            net.setSoundPitch("ping", 1, nil)
+            net.playSound("ping")
+            net.stopAllSounds("ping")
+        )LUA");
+        ASSERT_TRUE(checked) << checked.error().what();
+    });
+
 const GameTestRegistration
     ANIMATOR_PART_DRAWABLE_FIRST_ADD("AnimatorTest", "PartDrawableFirstAdd", [](GameTest& fixture) {
         auto config =
@@ -275,7 +373,8 @@ const GameTestRegistration ANIMATOR_SCRIPT_IMAGE_SOURCE(
         ASSERT_TRUE(settings);
         settings->assetsSettings.missingImage = {};
         ASSERT_TRUE(write_test_assets(File::relative_to(*directory, "assets"),
-                                      {{"animator-tags.lua", R"LUA(local bad = "?replace;010=373737;110=1c1d1c.2"
+                                      {{"animator-tags.lua",
+                                        R"LUA(local bad = "?replace;010=373737;110=1c1d1c.2"
 function init() animator.setGlobalTag("suffix", bad)
                 animator.setPartTag("body", "tint", bad) end
 function override() animator.setPartTag("body", "suffix", bad) end
@@ -329,8 +428,9 @@ function remove() animator.setPartTag("body", "suffix", nil) end
                 EXPECT_EQ(call->source, "/animator-tags.lua");
                 EXPECT_FALSE(call->provider.empty());
                 EXPECT_EQ(call->line, line);
-                EXPECT_EQ(call->api, line == 2 ? "setGlobalTag"
-                                               : line == 6 ? "setLocalTag" : "setPartTag");
+                EXPECT_EQ(call->api, line == 2   ? "setGlobalTag"
+                                     : line == 6 ? "setLocalTag"
+                                                 : "setPartTag");
             };
             expect(0, bodyLine);
             expect(1, trimLine);

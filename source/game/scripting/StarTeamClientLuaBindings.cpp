@@ -15,113 +15,69 @@ import star.team_client;
 namespace Star {
 
 std::expected<LuaCallbacks, StarException>
-lua_bindings::make_team_client_callbacks(TeamClient& teamClient) {
+lua_bindings::make_team_client_callbacks(TeamClient& team) {
     LuaCallbacks callbacks;
-
-    if (auto result =
-            callbacks.register_callback("isMemberOfTeam",
-                                        [&teamClient] { return teamClient.is_member_of_team(); });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = callbacks.register_callback("invitePlayer",
-                                                  [&teamClient](String const& name) {
-                                                      return teamClient.invite_player(name);
-                                                  });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback("acceptInvitation",
-                                        [&teamClient](String const& inviterUuid)
-                                            -> std::expected<void, StarException> {
-                                            auto uuid = Uuid::from_hex((inviterUuid).utf8());
-                                            if (!uuid)
-                                                return std::unexpected(std::move(uuid.error()));
-                                            return teamClient.accept_invitation(*uuid);
-                                        });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = callbacks.register_callback("hasInvitationPending",
-                                                  [&teamClient] {
-                                                      return teamClient.has_invitation_pending();
-                                                  });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback("pullInvitation",
-                                        [&teamClient]() -> std::optional<Json> {
-                                            if (!teamClient.has_invitation_pending())
+    auto result =
+        callbacks
+            .register_all(bind_method<&TeamClient::is_member_of_team>("isMemberOfTeam", team),
+                          bind_method<&TeamClient::invite_player>("invitePlayer", team),
+                          bind_callback("acceptInvitation",
+                                        [&team](String const& inviter) {
+                                            return Uuid::from_hex(inviter.utf8())
+                                                .and_then([&team](Uuid const& uuid) {
+                                                    return team.accept_invitation(uuid);
+                                                });
+                                        }),
+                          bind_method<&TeamClient::has_invitation_pending>("hasInvitationPending",
+                                                                           team),
+                          bind_callback("pullInvitation",
+                                        [&team]() -> std::optional<Json> {
+                                            if (!team.has_invitation_pending())
                                                 return {};
-                                            auto invitation = teamClient.pull_invitation();
-                                            return JsonObject{{"uuid", invitation.first.hex()},
-                                                              {"name",
-                                                               std::move(invitation.second)}};
-                                        });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback("members",
-                                        [&teamClient] { return teamClient.member_status(); });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback("memberPortrait",
-                                        [&teamClient](String const& playerUuid,
-                                                      std::optional<std::uint64_t> knownRevision)
-                                            -> std::expected<std::optional<Json>, StarException> {
-                                            auto uuid = Uuid::from_hex((playerUuid).utf8());
-                                            if (!uuid)
-                                                return std::unexpected(std::move(uuid.error()));
-                                            return teamClient.member_portrait(*uuid, knownRevision);
-                                        });
-        !result)
-        return std::unexpected(std::move(result.error()));
-
-    if (auto result =
-            callbacks.register_callback("isTeamLeader",
-                                        [&teamClient](std::optional<String> const& playerUuid)
+                                            auto [uuid, name] = team.pull_invitation();
+                                            return JsonObject{{"uuid", uuid.hex()},
+                                                              {"name", std::move(name)}};
+                                        }),
+                          bind_method<&TeamClient::member_status>("members", team),
+                          bind_callback("memberPortrait",
+                                        [&team](String const& player,
+                                                std::optional<std::uint64_t> knownRevision) {
+                                            return Uuid::from_hex(player.utf8())
+                                                .and_then([&](Uuid const& uuid) {
+                                                    return team.member_portrait(uuid,
+                                                                                knownRevision);
+                                                });
+                                        }),
+                          bind_callback("isTeamLeader",
+                                        [&team](std::optional<String> const& player)
                                             -> std::expected<bool, StarException> {
-                                            if (playerUuid) {
-                                                auto uuid = Uuid::from_hex((*playerUuid).utf8());
-                                                if (!uuid)
-                                                    return std::unexpected(std::move(uuid.error()));
-                                                return teamClient.is_team_leader(*uuid);
-                                            }
-                                            return teamClient.is_team_leader();
-                                        });
-        !result)
+                                            if (!player)
+                                                return team.is_team_leader();
+                                            return Uuid::from_hex(player->utf8())
+                                                .transform([&team](Uuid const& uuid) {
+                                                    return team.is_team_leader(uuid);
+                                                });
+                                        }),
+                          bind_callback("currentTeam",
+                                        [&team] {
+                                            return team.current_team().transform(
+                                                [](Uuid const& uuid) { return uuid.hex(); });
+                                        }),
+                          bind_callback("makeLeader",
+                                        [&team](String const& player) {
+                                            return Uuid::from_hex(player.utf8())
+                                                .and_then([&team](Uuid const& uuid) {
+                                                    return team.make_leader(uuid);
+                                                });
+                                        }),
+                          bind_callback("removeFromTeam", [&team](String const& player) {
+                              return Uuid::from_hex(player.utf8())
+                                  .and_then([&team](Uuid const& uuid) {
+                                      return team.remove_from_team(uuid);
+                                  });
+                          }));
+    if (!result)
         return std::unexpected(std::move(result.error()));
-    if (auto result = callbacks.register_callback("currentTeam",
-                                                  [&teamClient]() -> std::optional<String> {
-                                                      auto teamUuid = teamClient.current_team();
-                                                      if (teamUuid)
-                                                          return teamUuid->hex();
-                                                      return {};
-                                                  });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback("makeLeader",
-                                        [&teamClient](String const& playerUuid)
-                                            -> std::expected<void, StarException> {
-                                            auto uuid = Uuid::from_hex((playerUuid).utf8());
-                                            if (!uuid)
-                                                return std::unexpected(std::move(uuid.error()));
-                                            return teamClient.make_leader(*uuid);
-                                        });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback("removeFromTeam",
-                                        [&teamClient](String const& playerUuid)
-                                            -> std::expected<void, StarException> {
-                                            auto uuid = Uuid::from_hex((playerUuid).utf8());
-                                            if (!uuid)
-                                                return std::unexpected(std::move(uuid.error()));
-                                            return teamClient.remove_from_team(*uuid);
-                                        });
-        !result)
-        return std::unexpected(std::move(result.error()));
-
     return callbacks;
 }
 

@@ -80,6 +80,10 @@ import star.sky;
 import star.sky_parameters;
 import star.sky_types;
 import star.world_render_data;
+import star.world_lua_bindings;
+import star.movement_controller_lua_bindings;
+import star.actor_movement_controller;
+import star.movement_controller;
 import star.entity_rendering_types;
 import star.warping;
 import star.data_stream_devices;
@@ -184,8 +188,8 @@ const GameTestRegistration REPLICA_BASELINES(
                                                         baseline->first, 71);
         auto victim = create(75, baseline->first);
         auto healthy = create(76, baseline->first);
-        ASSERT_TRUE(world.handle_incoming_packets(
-            {bad, create(72, truncated), create(73, {}), create(74, delta->first), victim, healthy}));
+        ASSERT_TRUE(world.handle_incoming_packets({bad, create(72, truncated), create(73, {}),
+                                                   create(74, delta->first), victim, healthy}));
         for (EntityId id = 71; id <= 74; ++id)
             EXPECT_FALSE(world.entity(id));
         auto broken = world.entity(75);
@@ -238,6 +242,36 @@ const GameTestRegistration REPLICA_BASELINES(
         EXPECT_EQ(failed.error().diagnostic_summary()->entity->id, 76);
     });
 
+const GameTestRegistration LUA_MOVEMENT_PRESENTATION(
+    "WorldClientTest", "LuaPositionSamplesOnlyTheScopedPlayerFrame", [](GameTest& fixture) {
+        TestClientWorld scene(fixture.root());
+        ASSERT_TRUE(scene.start());
+        auto const& world = scene.world();
+        auto player = as<Player>(world->entity(scene.player().entity_id()));
+        ASSERT_TRUE(player);
+        auto& controller = player->movement_controller();
+        auto callbacks = lua_bindings::make_movement_controller_callbacks(controller);
+        ASSERT_TRUE(callbacks);
+        auto engine = LuaEngine::create();
+        ASSERT_TRUE(engine);
+        auto context = (*engine)->create_context();
+        ASSERT_TRUE(context);
+        ASSERT_TRUE(context->set_callbacks("mcontroller", *callbacks));
+        ASSERT_TRUE(world->update(1.f / 60));
+        ASSERT_TRUE(world->update(1.f / 60));
+        controller.translate({1, 0});
+        WorldFrameView view{.presentation = PresentationContext(.5f)};
+        auto offset = world->sample_entity(*player, view.presentation).offset;
+        ASSERT_NE(offset[0], 0);
+        auto logical = controller.x_position();
+        {
+            lua_bindings::RenderFrameScope frame(view, world, player);
+            EXPECT_EQ(context->eval<float>("mcontroller.position()[1]"), logical + offset[0]);
+            EXPECT_EQ(context->eval<float>("mcontroller.xPosition()"), logical);
+        }
+        EXPECT_EQ(context->eval<float>("mcontroller.position()[1]"), logical);
+    });
+
 const GameTestRegistration MASTER_PACKET_AUTHORITY(
     "WorldClientTest", "ReplicaPacketsCannotReplaceUpdateOrRetireLocalMaster",
     [](GameTest& fixture) {
@@ -254,8 +288,8 @@ const GameTestRegistration MASTER_PACKET_AUTHORITY(
         ASSERT_TRUE(store && state);
         auto create = std::make_shared<EntityCreatePacket>(EntityType::Stagehand, std::move(*store),
                                                            std::move(state->first), id);
-        auto unsupported = std::make_shared<EntityCreatePacket>(
-            static_cast<EntityType>(255), ByteArray{}, ByteArray{}, 77);
+        auto unsupported = std::make_shared<EntityCreatePacket>(static_cast<EntityType>(255),
+                                                                ByteArray{}, ByteArray{}, 77);
         EXPECT_FALSE(world.handle_incoming_packets({unsupported}));
         EXPECT_FALSE(world.entity(77));
         auto update = std::make_shared<EntityUpdateSetPacket>(MIN_CLIENT_CONNECTION_ID);
@@ -303,7 +337,8 @@ const GameTestRegistration REPLICA_WARNING_FAILURE(
         auto failed = world.handle_incoming_packets({updates});
         ASSERT_FALSE(failed);
         EXPECT_TRUE(failed.error().has_related_error());
-        EXPECT_TRUE(std::string_view(failed.error().what()).contains("replica warning sink failed"));
+        EXPECT_TRUE(
+            std::string_view(failed.error().what()).contains("replica warning sink failed"));
         EXPECT_FALSE(world.entity(1378));
         EXPECT_FALSE(replica->in_world());
     });

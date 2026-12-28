@@ -59,10 +59,9 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_scripted_animator_
         !result)
         return std::unexpected(std::move(result.error()));
 
-    if (auto result = callbacks.register_callback_with_signature<
-                      bool, String>("hasTransformationGroup",
-                                    std::bind_front(&NetworkedAnimator::has_transformation_group,
-                                                    std::ref(networkedAnimator)));
+    if (auto result = callbacks.register_all(
+            bind_method<&NetworkedAnimator::has_transformation_group>("hasTransformationGroup",
+                                                                      networkedAnimator));
         !result)
         return std::unexpected(std::move(result.error()));
 

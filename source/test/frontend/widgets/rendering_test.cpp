@@ -1285,6 +1285,62 @@ const GameTestRegistration INTERFACE_TEXT_WRAP(
     [](GameTest& fixture) { run_surface_scenario(fixture, exercise_fractional_wrap_width); });
 #endif
 
+const GameTestRegistration DRAWABLE_BATCH_SOURCE(
+    "LuaDrawable", "BatchScopesIncludeArgumentConversionAndStopOnDuplicate", [](GameTest& fixture) {
+        struct Submissions {
+            std::vector<Drawable> images;
+
+            void submit(Drawable image) {
+                images.push_back(std::move(image));
+            }
+        } submissions;
+        LuaCallbacks callbacks;
+        auto result =
+            callbacks.register_all(bind_image_method<&Submissions::submit>("submit", submissions),
+                                   bind_image_callback("paint",
+                                                       [&](Drawable image) {
+                                                           submissions.submit(std::move(image));
+                                                       }),
+                                   bind_method<&Submissions::submit>("plain", submissions),
+                                   bind_image_method<&Submissions::submit>("plain", submissions),
+                                   bind_callback("later", [] { return true; }));
+        ASSERT_FALSE(result);
+        EXPECT_TRUE(std::string_view(result.error().what())
+                        .contains("Lua callback 'plain' was registered twice"));
+
+        auto root = LuaRoot::create(fixture.root());
+        ASSERT_TRUE(root) << root.error().what();
+        auto context = (*root)->create_context(StringList{});
+        ASSERT_TRUE(context) << context.error().what();
+        ASSERT_TRUE(context->set_callbacks("draw", callbacks));
+        auto loaded = context->load(
+            R"LUA(local image = {image="/humanoid/human/malehead.png?flipx", centered=false}
+draw.submit(image)
+draw.paint(image)
+assert(not pcall(draw.paint, {}))
+draw.plain(image)
+assert(draw.later == nil))LUA",
+            "/draw.lua");
+        ASSERT_TRUE(loaded) << loaded.error().what();
+        EXPECT_FALSE(ImageScriptScope::current());
+        ASSERT_EQ(submissions.images.size(), 3u);
+        for (size_t i = 0; i < submissions.images.size(); ++i) {
+            auto const& image = submissions.images[i];
+            ASSERT_TRUE(image.is_image());
+            auto const& directives = image.image_part().image.directives.list();
+            ASSERT_EQ(directives.size(), 1u);
+            auto source = directives[0].script_source();
+            if (i == 2) {
+                EXPECT_FALSE(source);
+            } else {
+                ASSERT_TRUE(source);
+                EXPECT_EQ(source->source, "/draw.lua");
+                EXPECT_EQ(source->line, static_cast<int>(i) + 2);
+                EXPECT_EQ(source->api, i == 0 ? "submit" : "paint");
+            }
+        }
+    });
+
 const GameTestRegistration DRAWABLE_GEOMETRY(
     "LuaDrawable", "SerializedImagesPreserveGeometryWithoutDoubleCentering", [](GameTest& fixture) {
         auto luaRoot = LuaRoot::create(fixture.root());

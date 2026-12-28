@@ -26,63 +26,17 @@ std::expected<LuaCallbacks, StarException>
 lua_bindings::make_songbook_callbacks(Songbook& songbook) {
     LuaCallbacks callbacks;
 
-    if (auto registration =
-            callbacks.register_callback_with_signature<
-                void, Json, String>("play",
-                                    [&songbook](Json const& song, String const& timeSource) {
-                                        return songbook.play(song, timeSource);
-                                    });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration =
-            callbacks.register_callback_with_signature<
-                void, String, Vec2F>("keepAlive",
-                                     [&songbook](String const& instrument, Vec2F const& position) {
-                                         return songbook.keep_alive(instrument, position);
-                                     });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration =
-            callbacks.register_callback_with_signature<void>("stop",
-                                                             [&songbook]() {
-                                                                 return songbook.stop();
-                                                             });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration =
-            callbacks.register_callback_with_signature<bool>("active",
-                                                             [&songbook]() {
-                                                                 return songbook.active();
-                                                             });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration =
-            callbacks.register_callback_with_signature<
-                std::optional<String>>("band", [&songbook]() { return songbook.time_source(); });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration =
-            callbacks.register_callback_with_signature<std::optional<String>>("instrument",
-                                                                              [&songbook]() {
-                                                                                  return songbook
-                                                                                      .instrument();
-                                                                              });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration =
-            callbacks.register_callback_with_signature<bool>("instrumentPlaying",
-                                                             [&songbook]() {
-                                                                 return songbook
-                                                                     .instrument_playing();
-                                                             });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration =
-            callbacks.register_callback_with_signature<Json>("song",
-                                                             [&songbook]() {
-                                                                 return songbook.song();
-                                                             });
-        !registration)
+    auto registration =
+        callbacks.register_all(bind_method<&Songbook::play>("play", songbook),
+                               bind_method<&Songbook::keep_alive>("keepAlive", songbook),
+                               bind_method<&Songbook::stop>("stop", songbook),
+                               bind_method<&Songbook::active>("active", songbook),
+                               bind_method<&Songbook::time_source>("band", songbook),
+                               bind_method<&Songbook::instrument>("instrument", songbook),
+                               bind_method<&Songbook::instrument_playing>("instrumentPlaying",
+                                                                          songbook),
+                               bind_method<&Songbook::song>("song", songbook));
+    if (!registration)
         return std::unexpected(std::move(registration.error()));
 
     return callbacks;

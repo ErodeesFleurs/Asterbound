@@ -7,8 +7,10 @@ import star.configuration;
 import star.game_test;
 import star.input;
 import star.input_event;
+import star.input_lua_bindings;
 import star.json;
 import star.list;
+import star.lua;
 import star.map;
 import star.root;
 import star.root_base;
@@ -74,6 +76,37 @@ const GameTestRegistration
                          EXPECT_FALSE(input.key_held(Key::K));
                          EXPECT_EQ(input.key_up(Key::K), 1u);
                      });
+
+const GameTestRegistration INPUT_LUA_SNAPSHOTS(
+    "InputBindings", "LuaDistinguishesOmittedModifiersAndRetainsMouseSnapshots",
+    [](GameTest& fixture) {
+        auto input = Input::create(fixture.root());
+        auto engine = LuaEngine::create();
+        ASSERT_TRUE(input && engine);
+        auto callbacks = lua_bindings::make_input_callbacks(**input);
+        auto script = (*engine)->create_context();
+        ASSERT_TRUE(callbacks && script && script->set_callbacks("input", *callbacks));
+        (*input)->handle_input(KeyDownEvent{Key::K, KeyMod::LCtrl});
+        (*input)->handle_input(MouseButtonDownEvent{MouseButton::Right, Vec2F(1, 2)});
+        auto first = script->eval<void>(R"LUA(
+            assert(input.keyDown("K") == 1 and input.keyDown("K", {}) == nil)
+            assert(input.keyDown("K", {"LCtrl"}) == 1 and input.key("K") and input.keyHeld("K"))
+            assert(not pcall(input.keyDown, "K", {"invalid"}))
+            assert(input.mouse("MouseRight") and input.mouseHeld("MouseRight"))
+            down = input.mouseDown("MouseRight")
+            assert(#down == 1 and input.mouseUp("MouseRight") == nil)
+            assert(input.events()[2].data.mousePosition[2] == 2)
+        )LUA");
+        ASSERT_TRUE(first) << first.error().what();
+        (*input)->finish_tick();
+        (*input)->handle_input(MouseButtonUpEvent{MouseButton::Right, Vec2F(3, 4)});
+        auto next = script->eval<void>(R"LUA(
+            assert(input.mouseDown("MouseRight") == nil and down[1][1] == 1)
+            assert(input.mouseUp("MouseRight")[1][2] == 4 and not input.mouse("MouseRight"))
+            assert(input.keyDown("K") == nil and input.key("K"))
+        )LUA");
+        ASSERT_TRUE(next) << next.error().what();
+    });
 
 const GameTestRegistration INPUT_SOURCE_ATTRIBUTION(
     "InputBindings", "PressAttributionSurvivesRepeatsTiesAndOtherDevices", [](GameTest& fixture) {

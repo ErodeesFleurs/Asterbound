@@ -57,6 +57,7 @@ import star.casting;
 import star.codex_item;
 import star.blueprint_item;
 import star.fireable_item;
+import star.fireable_item_lua_bindings;
 import star.game_types;
 import star.uuid;
 import star.vector;
@@ -374,6 +375,36 @@ const GameTestRegistration THROW_TRANSACTION(
         auto descriptor = ItemDescriptor::create("throwprobe", 1);
         ASSERT_TRUE(descriptor);
         EXPECT_EQ(inventory->has_count_of_item(*descriptor), 1u);
+    });
+
+const GameTestRegistration
+    FIREABLE_ITEM_LUA("ItemTest", "LuaFireModeDefaultsAndCooldownGate", [](GameTest&) {
+        FireableItem item;
+        item.set_cooldown_time(2);
+        auto engine = LuaEngine::create();
+        ASSERT_TRUE(engine);
+        auto script = (*engine)->create_context();
+        auto callbacks = lua_bindings::make_fireable_item_callbacks(item);
+        ASSERT_TRUE(script && callbacks && script->set_callbacks("fireableItem", *callbacks));
+        auto result = script->eval<void>(R"LUA(
+            local item = fireableItem
+            assert(item.fireMode() == "None" and not pcall(item.ownerEnergy))
+            assert(item.fire() == nil and item.fireMode() == "Primary")
+            assert(not item.ready() and not pcall(item.fire, "secondary"))
+            item.fire("Alt")
+            assert(item.fireMode() == "Primary")
+            item.endCooldown()
+            assert(item.ready() and not item.coolingDown())
+            item.fire("aLt")
+            assert(item.fireMode() == "Alt")
+            item.setCooldown(3)
+            assert(item.coolingDown() and item.windingUp() and item.cooldownTime() == 2)
+            item.triggerCooldown()
+            assert(not item.windingUp() and not item.ready())
+            item.setCooldown(0)
+            assert(item.ready() and not item.coolingDown())
+        )LUA");
+        ASSERT_TRUE(result) << result.error().what();
     });
 
 const GameTestRegistration OBJECT_PLACEMENT_TRANSACTION(

@@ -455,6 +455,63 @@ public:
 
 inline const LuaValue LUA_NIL = LuaValue();
 
+namespace lua_detail {
+template <typename Function, bool Image>
+struct CallbackBinding {
+    String name;
+    Function function;
+};
+
+template <typename Function>
+concept callback_function =
+    signature_deducible<Function> && std::is_copy_constructible_v<std::decay_t<Function>> &&
+    !std::is_member_pointer_v<std::decay_t<Function>>;
+
+template <auto Method, typename Object>
+concept callback_method =
+    std::is_member_function_pointer_v<decltype(Method)> && (Method != nullptr) &&
+    std::derived_from<Object,
+                      std::remove_cvref_t<typename FunctionTraits<decltype(Method)>::OwnerType>> &&
+    std::convertible_to<Object&, typename FunctionTraits<decltype(Method)>::OwnerType>;
+
+// Borrow the receiver for the lifetime of the installed callbacks. The wrapper
+// owns converted arguments; collapse references here rather than copying them.
+template <auto Method, typename Object>
+auto bound_method(Object& object) {
+    return [&]<typename... Args>(std::type_identity<std::tuple<Args...>>) {
+        return [&object](Args&&... args) -> decltype(auto) {
+            return std::invoke(Method, object, std::forward<Args>(args)...);
+        };
+    }(std::type_identity<typename FunctionTraits<decltype(Method)>::ArgumentTypes>{});
+}
+}  // namespace lua_detail
+
+template <lua_detail::callback_function Function>
+[[nodiscard]] auto bind_callback(String name, Function&& function) {
+    return lua_detail::CallbackBinding<std::decay_t<Function>, false>{std::move(name),
+                                                                      std::forward<Function>(
+                                                                          function)};
+}
+
+template <lua_detail::callback_function Function>
+[[nodiscard]] auto bind_image_callback(String name, Function&& function) {
+    return lua_detail::CallbackBinding<std::decay_t<Function>, true>{std::move(name),
+                                                                     std::forward<Function>(
+                                                                         function)};
+}
+
+template <auto Method, typename Object>
+requires lua_detail::callback_method<Method, Object>
+[[nodiscard]] auto bind_method(String name, Object& object) {
+    return bind_callback(std::move(name), lua_detail::bound_method<Method>(object));
+}
+
+template <auto Method, typename Object>
+requires lua_detail::callback_method<Method, Object>
+[[nodiscard]] auto bind_image_method(String name, Object& object) {
+    return bind_image_callback(std::move(name), lua_detail::bound_method<Method>(object));
+}
+
 class LuaCallbacks {
 public:
     void reserve(std::size_t count) {
@@ -466,6 +523,24 @@ public:
     template <lua_detail::signature_deducible Function>
     [[nodiscard]] std::expected<void, StarException> register_callback(String name,
                                                                        Function&& func);
+
+    // Register in declaration order. A failure leaves the successful prefix
+    // installed and does not consume any later descriptions.
+    template <typename... Functions, bool... Images>
+    [[nodiscard]] std::expected<void, StarException>
+    register_all(lua_detail::CallbackBinding<Functions, Images>&&... bindings) {
+        std::expected<void, StarException> result;
+        auto add = [&]<typename F, bool Image>(lua_detail::CallbackBinding<F, Image>& binding) {
+            if constexpr (Image)
+                result =
+                    register_image_callback(std::move(binding.name), std::move(binding.function));
+            else
+                result = register_callback(std::move(binding.name), std::move(binding.function));
+            return result.has_value();
+        };
+        static_cast<void>((add(bindings) && ...));
+        return result;
+    }
 
     // Enter the image call scope before argument conversion (including Drawable).
     template <lua_detail::signature_deducible Function>
@@ -3129,6 +3204,10 @@ LuaEngine::push_arguments_(lua_State& state, Args const&... args) {
 export module star.lua;
 
 export namespace Star {
+using ::Star::bind_callback;
+using ::Star::bind_image_callback;
+using ::Star::bind_image_method;
+using ::Star::bind_method;
 using ::Star::LuaExecutionHost;
 template <>
 struct LuaConverter<bool>;

@@ -95,10 +95,22 @@ const GameTestRegistration LUA_FRAME_SAMPLE(
             ASSERT_TRUE(result) << result.error().what();
             EXPECT_EQ(*result, Json(expected));
         };
+        auto config = fixture.root().configuration();
+        ASSERT_TRUE(config);
+        auto zoom = (*config)->get("zoomLevel");
+        ASSERT_TRUE(zoom);
+        auto restore = make_scope_exit([&] { EXPECT_TRUE((*config)->set("zoomLevel", *zoom)); });
         WorldFrameView outer{camera.render_transform(), PresentationContext(.25f), 4, .125};
         {
             lua_bindings::RenderFrameScope frame(outer, {}, {});
-            camera.set_pixel_ratio(2);
+            auto changed = script->eval<void>(R"LUA(
+                camera.setPixelRatio(2)
+                assert(not pcall(camera.setPixelRatio, 0.24))
+                assert(not pcall(camera.setPixelRatio, 1000001, true))
+                assert(camera.pixelRatio() == 1)
+            )LUA");
+            ASSERT_TRUE(changed) << changed.error().what();
+            EXPECT_EQ((*config)->get("zoomLevel"), Json(2.f));
             camera.set_center_world_position({101, 100});
             check({4, .125, .25, 100, 408, 100, 1});
             WorldFrameView inner{camera.render_transform(), PresentationContext(.5f), 5, .25};
@@ -729,6 +741,33 @@ const GameTestRegistration SONGBOOK_PRESENTATION(
         EXPECT_EQ((*domain)->song(), (Json(JsonObject{{"resource", resource}, {"abc", abc}})));
         ASSERT_TRUE(panes.dismiss_all_panes());
     });
+
+const GameTestRegistration
+    SONGBOOK_PLAYBACK("LuaSongbook", "PlaybackAndInstrumentStateThroughBindings",
+                      [](GameTest& fixture) {
+                          auto domain = Songbook::create(fixture.root(), "human");
+                          ASSERT_TRUE(domain) << domain.error().what();
+                          auto callbacks = lua_bindings::make_songbook_callbacks(**domain);
+                          ASSERT_TRUE(callbacks) << callbacks.error().what();
+                          auto engine = LuaEngine::create();
+                          ASSERT_TRUE(engine) << engine.error().what();
+                          auto context = (*engine)->create_context();
+                          ASSERT_TRUE(context) << context.error().what();
+                          ASSERT_TRUE(context->set_callbacks("songbook", *callbacks));
+                          auto played = context->load(R"LUA(
+            assert(not songbook.active())
+            assert(select('#', songbook.play({resource="/songs/test.abc"}, "group")) == 1)
+            assert(songbook.active() and songbook.band() == "group")
+            assert(songbook.song().resource == "/songs/test.abc")
+            assert(songbook.keepAlive("piano", {3, 4}) == nil)
+            assert(not pcall(songbook.keepAlive, "flute", false))
+            assert(songbook.instrument() == "piano")
+            assert(not songbook.instrumentPlaying())
+            assert(songbook.stop() == nil)
+            assert(not songbook.active() and songbook.song() == nil)
+        )LUA");
+                          ASSERT_TRUE(played) << played.error().what();
+                      });
 
 const GameTestRegistration SONGBOOK_CALLBACK_SCOPE(
     "LuaSongbook", "EscapedNativeDomainAndLiveCallbacksRetireWithoutRevivingOnRebind",

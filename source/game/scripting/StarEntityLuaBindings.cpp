@@ -100,7 +100,6 @@ module star.entity_lua_bindings;
 import star.world_lua_bindings;
 
 namespace Star::lua_bindings::entity_callbacks {
-EntityId id(Entity const& entity);
 [[nodiscard]] std::expected<LuaTable, StarException> damage_team(Entity const& entity,
                                                                  LuaEngine& engine);
 [[nodiscard]] std::expected<bool, StarException> is_valid_target(Entity const& entity,
@@ -116,79 +115,45 @@ namespace Star {
 std::expected<LuaCallbacks, StarException>
 lua_bindings::make_entity_callbacks(Entity const& entity) {
     LuaCallbacks callbacks;
-
-    if (auto registration =
-            callbacks.register_callback_with_signature<EntityId>("id",
-                                                                 [&entity]() {
-                                                                     return entity_callbacks::id(
-                                                                         entity);
-                                                                 });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration = callbacks.register_callback_with_signature<
-                            LuaTable, LuaEngine&>("damageTeam",
-                                                  [&entity](LuaEngine& engine) {
-                                                      return entity_callbacks::damage_team(entity,
-                                                                                           engine);
-                                                  });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration = callbacks.register_callback_with_signature<
-                            bool, EntityId>("isValidTarget",
-                                            [&entity](EntityId entityId) {
-                                                return entity_callbacks::is_valid_target(entity,
-                                                                                         entityId);
-                                            });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration =
-            callbacks.register_callback_with_signature<
-                Vec2F, EntityId>("distanceToEntity",
-                                 [&entity](EntityId entityId) {
-                                     return entity_callbacks::distance_to_entity(entity, entityId);
-                                 });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration = callbacks.register_callback("entityInSight", [&entity](EntityId id) {
-            return entity_callbacks::target_sight(entity, id, {}).transform(
-                [](std::optional<bool> visible) { return visible.value_or(false); });
-        });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration =
-            callbacks.register_callback("targetSight", [&entity](EntityId id, double range) {
-                return entity_callbacks::target_sight(entity, id, range);
-            });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-
-    if (auto registration =
-            callbacks.register_callback("position", [&entity]() {
-                return lua_bindings::RenderFrameScope::position(entity);
-            });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration = callbacks.register_callback("entityType",
-                                                        [&entity]() {
-                                                            return enum_name<ENTITY_TYPE_NAMES>(
-                                                                entity.entity_type());
-                                                        });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration =
-            callbacks.register_callback("uniqueId", [&entity]() { return entity.unique_id(); });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration =
-            callbacks.register_callback("persistent", [&entity]() { return entity.persistent(); });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-
+    auto result =
+        callbacks
+            .register_all(bind_method<&Entity::entity_id>("id", entity),
+                          bind_callback("damageTeam",
+                                        [&entity](LuaEngine& engine) {
+                                            return entity_callbacks::damage_team(entity, engine);
+                                        }),
+                          bind_callback("isValidTarget",
+                                        [&entity](EntityId id) {
+                                            return entity_callbacks::is_valid_target(entity, id);
+                                        }),
+                          bind_callback("distanceToEntity",
+                                        [&entity](EntityId id) {
+                                            return entity_callbacks::distance_to_entity(entity, id);
+                                        }),
+                          bind_callback("entityInSight",
+                                        [&entity](EntityId id) {
+                                            return entity_callbacks::target_sight(entity, id, {})
+                                                .transform([](std::optional<bool> visible) {
+                                                    return visible.value_or(false);
+                                                });
+                                        }),
+                          bind_callback("targetSight",
+                                        [&entity](EntityId id, double range) {
+                                            return entity_callbacks::target_sight(entity, id,
+                                                                                  range);
+                                        }),
+                          bind_callback("position",
+                                        [&entity] { return RenderFrameScope::position(entity); }),
+                          bind_callback("entityType",
+                                        [&entity] {
+                                            return enum_name<ENTITY_TYPE_NAMES>(
+                                                entity.entity_type());
+                                        }),
+                          bind_method<&Entity::unique_id>("uniqueId", entity),
+                          bind_method<&Entity::persistent>("persistent", entity));
+    if (!result)
+        return std::unexpected(std::move(result.error()));
     return callbacks;
-}
-
-EntityId lua_bindings::entity_callbacks::id(Entity const& entity) {
-    return entity.entity_id();
 }
 
 std::expected<LuaTable, StarException>
@@ -243,7 +208,7 @@ lua_bindings::entity_callbacks::distance_to_entity(Entity const& entity, EntityI
 
 std::expected<std::optional<bool>, StarException>
 lua_bindings::entity_callbacks::target_sight(Entity const& entity, EntityId entityId,
-                                              std::optional<double> range) {
+                                             std::optional<double> range) {
     performance::Span timing(performance::Metric::TargetValidation);
     auto world = entity.world();
     if (!world)

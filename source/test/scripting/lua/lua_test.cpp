@@ -2558,6 +2558,75 @@ TEST(LuaTest, Errors) {
     EXPECT_EQ(errorText->contains("lua caught the error"), true);
 }
 
+namespace {
+struct CallbackAccount {
+    std::optional<String> name;
+
+    std::optional<String> const& label() const& noexcept {
+        return name;
+    }
+
+    std::expected<void, StarException> rename(std::optional<String> value) & {
+        if (value && value->empty())
+            return std::unexpected(StarException("empty label"));
+        name = std::move(value);
+        return {};
+    }
+
+    void retire() && {}
+};
+
+template <auto Method, typename Object>
+concept can_bind_method =
+    requires(Object&& object) { bind_method<Method>("method", std::forward<Object>(object)); };
+
+static_assert(can_bind_method<&CallbackAccount::label, CallbackAccount const&>);
+static_assert(!can_bind_method<&CallbackAccount::label, CallbackAccount>);
+static_assert(!can_bind_method<&CallbackAccount::label, int&>);
+static_assert(!can_bind_method<&CallbackAccount::rename, CallbackAccount const&>);
+static_assert(!can_bind_method<&CallbackAccount::retire, CallbackAccount&>);
+static_assert(!can_bind_method<&CallbackAccount::name, CallbackAccount&>);
+}  // namespace
+
+TEST(LuaTest, CallbackBatchBorrowsReceiverAndStopsAtFirstDuplicate) {
+    CallbackAccount account;
+    LuaCallbacks callbacks;
+    ASSERT_TRUE(callbacks.register_all());
+    auto later = bind_callback("later", [offset = 4](int n) { return n + offset; });
+    auto result =
+        callbacks.register_all(bind_method<&CallbackAccount::label>("label",
+                                                                    std::as_const(account)),
+                               bind_method<&CallbackAccount::rename>("rename", account),
+                               bind_callback("label", [] { return false; }), std::move(later),
+                               bind_callback("rename", [] {}));
+    ASSERT_FALSE(result);
+    EXPECT_NE(std::string_view(result.error().what())
+                  .find("Lua callback 'label' was registered twice"),
+              std::string_view::npos);
+
+    auto engine = LuaEngine::create();
+    ASSERT_TRUE(engine);
+    auto context = (*engine)->create_context();
+    ASSERT_TRUE(context);
+    ASSERT_TRUE(context->set_callbacks("account", callbacks));
+    auto checked = context->load(R"(
+        assert(account.later == nil and account.label() == nil)
+        assert(select('#', account.rename('first')) == 1)
+        assert(account.label() == 'first')
+        local ok, err = pcall(account.rename, '')
+        assert(not ok and tostring(err):find('empty label', 1, true))
+        assert(not pcall(account.rename, false) and account.label() == 'first')
+        account.rename(nil)
+        assert(account.label() == nil)
+        account.rename('final')
+    )");
+    ASSERT_TRUE(checked) << checked.error().what();
+    EXPECT_EQ(account.name, std::optional<String>("final"));
+    ASSERT_TRUE(callbacks.register_all(std::move(later)));
+    ASSERT_TRUE(context->set_callbacks("updated", callbacks));
+    EXPECT_EQ(context->eval<int>("updated.later(5)"), 9);
+}
+
 TEST(LuaTest, QualifiedCallbacksPreserveStateAndCheckedVoidFailures) {
     struct DepositTotal {
         int total = 0;

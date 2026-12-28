@@ -43,358 +43,104 @@ import star.rect;
 namespace Star {
 
 std::expected<LuaCallbacks, StarException>
-lua_bindings::make_movement_controller_callbacks(MovementController& movementController) {
+lua_bindings::make_movement_controller_callbacks(MovementController& controller) {
     LuaCallbacks callbacks;
+    auto queries =
+        callbacks
+            .register_all(bind_callback("parameters",
+                                        [&controller] {
+                                            return controller.parameters().to_json();
+                                        }),
+                          bind_callback("applyParameters",
+                                        [&controller](Json const& config) {
+                                            return MovementParameters::create(config).and_then(
+                                                [&](MovementParameters const& parameters) {
+                                                    return controller.apply_parameters(parameters);
+                                                });
+                                        }),
+                          bind_callback("resetParameters",
+                                        [&controller](Json const& config) {
+                                            return MovementParameters::create(config).and_then(
+                                                [&](MovementParameters const& parameters) {
+                                                    return controller.reset_parameters(parameters);
+                                                });
+                                        }),
+                          bind_method<&MovementController::mass>("mass", controller),
+                          bind_method<&MovementController::collision_poly>("collisionPoly",
+                                                                           controller),
+                          bind_callback("boundBox",
+                                        [&controller] {
+                                            return controller.collision_poly().bounding_box();
+                                        }),
+                          bind_callback("collisionArea",
+                                        [&controller] {
+                                            return controller.collision_poly().signed_area();
+                                        }),
+                          bind_callback("position",
+                                        [&controller] {
+                                            return RenderFrameScope::position(controller);
+                                        }),
+                          bind_method<&MovementController::x_position>("xPosition", controller),
+                          bind_method<&MovementController::y_position>("yPosition", controller),
+                          bind_method<&MovementController::velocity>("velocity", controller),
+                          bind_method<&MovementController::x_velocity>("xVelocity", controller),
+                          bind_method<&MovementController::y_velocity>("yVelocity", controller),
+                          bind_method<&MovementController::rotation>("rotation", controller),
+                          bind_method<&MovementController::collision_body>("collisionBody",
+                                                                           controller),
+                          bind_method<&MovementController::collision_bound_box>("collisionBoundBox",
+                                                                                controller),
+                          bind_method<&MovementController::local_bound_box>("localBoundBox",
+                                                                            controller),
+                          bind_method<&MovementController::is_colliding>("isColliding", controller),
+                          bind_method<&MovementController::is_null_colliding>("isNullColliding",
+                                                                              controller),
+                          bind_method<&MovementController::is_collision_stuck>("isCollisionStuck",
+                                                                               controller),
+                          bind_method<&MovementController::sticking_direction>("stickingDirection",
+                                                                               controller),
+                          bind_method<&MovementController::liquid_percentage>("liquidPercentage",
+                                                                              controller),
+                          bind_method<&MovementController::liquid_id>("liquidId", controller),
+                          bind_method<&MovementController::on_ground>("onGround", controller),
+                          bind_method<&MovementController::zero_g>("zeroG", controller),
+                          bind_method<&MovementController::at_world_limit>("atWorldLimit",
+                                                                           controller));
+    if (!queries)
+        return std::unexpected(std::move(queries.error()));
 
-    if (auto registration =
-            callbacks.register_callback("parameters",
-                                        [&movementController]() {
-                                            return movementController.parameters().to_json();
-                                        });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration =
-            callbacks.register_callback("applyParameters",
-                                        [&movementController](Json const& config)
-                                            -> std::expected<void, StarException> {
-                                            auto parameters = MovementParameters::create(config);
-                                            if (!parameters)
-                                                return std::unexpected(
-                                                    std::move(parameters.error()));
-                                            return movementController.apply_parameters(*parameters);
-                                        });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration =
-            callbacks.register_callback("resetParameters",
-                                        [&movementController](Json const& config)
-                                            -> std::expected<void, StarException> {
-                                            auto parameters = MovementParameters::create(config);
-                                            if (!parameters)
-                                                return std::unexpected(
-                                                    std::move(parameters.error()));
-                                            return movementController.reset_parameters(*parameters);
-                                        });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration =
-            callbacks.register_callback_with_signature<float>("mass",
-                                                              [&movementController]()
-                                                                  -> decltype(auto) {
-                                                                  return movementController.mass();
-                                                              });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration = callbacks.register_callback_with_signature<
-                            PolyF>("collisionPoly",
-                                   [&movementController]() -> decltype(auto) {
-                                       return movementController.collision_poly();
-                                   });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration = callbacks.register_callback("boundBox",
-                                                        [&movementController]() -> RectF {
-                                                            return movementController
-                                                                .collision_poly()
-                                                                .bounding_box();
-                                                        });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration = callbacks.register_callback("collisionArea",
-                                                        [&movementController]() -> float {
-                                                            return movementController
-                                                                .collision_poly()
-                                                                .signed_area();
-                                                        });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-
-    if (auto registration = callbacks.register_callback_with_signature<Vec2F>(
-            "position", [&movementController]() {
-                return lua_bindings::RenderFrameScope::position(movementController);
-            });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration =
-            callbacks
-                .register_callback_with_signature<float>("xPosition",
-                                                         [&movementController]() -> decltype(auto) {
-                                                             return movementController.x_position();
-                                                         });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration =
-            callbacks
-                .register_callback_with_signature<float>("yPosition",
-                                                         [&movementController]() -> decltype(auto) {
-                                                             return movementController.y_position();
-                                                         });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration =
-            callbacks
-                .register_callback_with_signature<Vec2F>("velocity",
-                                                         [&movementController]() -> decltype(auto) {
-                                                             return movementController.velocity();
-                                                         });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration =
-            callbacks
-                .register_callback_with_signature<float>("xVelocity",
-                                                         [&movementController]() -> decltype(auto) {
-                                                             return movementController.x_velocity();
-                                                         });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration =
-            callbacks
-                .register_callback_with_signature<float>("yVelocity",
-                                                         [&movementController]() -> decltype(auto) {
-                                                             return movementController.y_velocity();
-                                                         });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration =
-            callbacks
-                .register_callback_with_signature<float>("rotation",
-                                                         [&movementController]() -> decltype(auto) {
-                                                             return movementController.rotation();
-                                                         });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration = callbacks.register_callback_with_signature<
-                            PolyF>("collisionBody",
-                                   [&movementController]() -> decltype(auto) {
-                                       return movementController.collision_body();
-                                   });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration = callbacks.register_callback_with_signature<
-                            RectF>("collisionBoundBox",
-                                   [&movementController]() -> decltype(auto) {
-                                       return movementController.collision_bound_box();
-                                   });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration = callbacks.register_callback_with_signature<
-                            RectF>("localBoundBox",
-                                   [&movementController]() -> decltype(auto) {
-                                       return movementController.local_bound_box();
-                                   });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration = callbacks.register_callback_with_signature<
-                            bool>("isColliding",
-                                  [&movementController]() -> decltype(auto) {
-                                      return movementController.is_colliding();
-                                  });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration = callbacks.register_callback_with_signature<
-                            bool>("isNullColliding",
-                                  [&movementController]() -> decltype(auto) {
-                                      return movementController.is_null_colliding();
-                                  });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration = callbacks.register_callback_with_signature<
-                            bool>("isCollisionStuck",
-                                  [&movementController]() -> decltype(auto) {
-                                      return movementController.is_collision_stuck();
-                                  });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration =
-            callbacks.register_callback_with_signature<
-                std::optional<float>>("stickingDirection",
-                                      [&movementController]() -> decltype(auto) {
-                                          return movementController.sticking_direction();
-                                      });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration = callbacks.register_callback_with_signature<
-                            float>("liquidPercentage",
-                                   [&movementController]() -> decltype(auto) {
-                                       return movementController.liquid_percentage();
-                                   });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration = callbacks.register_callback_with_signature<
-                            LiquidId>("liquidId",
-                                      [&movementController]() -> decltype(auto) {
-                                          return movementController.liquid_id();
-                                      });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration =
-            callbacks
-                .register_callback_with_signature<bool>("onGround",
-                                                        [&movementController]() -> decltype(auto) {
-                                                            return movementController.on_ground();
-                                                        });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration =
-            callbacks.register_callback_with_signature<bool>("zeroG",
-                                                             [&movementController]()
-                                                                 -> decltype(auto) {
-                                                                 return movementController.zero_g();
-                                                             });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration = callbacks.register_callback_with_signature<
-                            bool, bool>("atWorldLimit",
-                                        [&movementController](bool bottomOnly) {
-                                            return movementController.at_world_limit(bottomOnly);
-                                        });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration =
-            callbacks.register_callback_with_signature<void>("resetPresentation",
-                                                             [&movementController]() {
-                                                                 return movementController
-                                                                     .reset_presentation();
-                                                             });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration =
-            callbacks.register_callback_with_signature<void, Vec2F>("setPosition",
-                                                                    [&movementController](
-                                                                        Vec2F position) {
-                                                                        return movementController
-                                                                            .set_position(position);
-                                                                    });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration = callbacks.register_callback_with_signature<
-                            void, float>("setXPosition",
-                                         [&movementController](float position) {
-                                             return movementController.set_x_position(position);
-                                         });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration = callbacks.register_callback_with_signature<
-                            void, float>("setYPosition",
-                                         [&movementController](float position) {
-                                             return movementController.set_y_position(position);
-                                         });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration =
-            callbacks.register_callback_with_signature<void, Vec2F>("translate",
-                                                                    [&movementController](
-                                                                        Vec2F offset) {
-                                                                        return movementController
-                                                                            .translate(offset);
-                                                                    });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration =
-            callbacks.register_callback_with_signature<void, Vec2F>("setVelocity",
-                                                                    [&movementController](
-                                                                        Vec2F velocity) {
-                                                                        return movementController
-                                                                            .set_velocity(velocity);
-                                                                    });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration = callbacks.register_callback_with_signature<
-                            void, float>("setXVelocity",
-                                         [&movementController](float velocity) {
-                                             return movementController.set_x_velocity(velocity);
-                                         });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration = callbacks.register_callback_with_signature<
-                            void, float>("setYVelocity",
-                                         [&movementController](float velocity) {
-                                             return movementController.set_y_velocity(velocity);
-                                         });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration =
-            callbacks.register_callback_with_signature<void, Vec2F>("addMomentum",
-                                                                    [&movementController](
-                                                                        Vec2F momentum) {
-                                                                        return movementController
-                                                                            .add_momentum(momentum);
-                                                                    });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration =
-            callbacks.register_callback_with_signature<void, float>("setRotation",
-                                                                    [&movementController](
-                                                                        float rotation) {
-                                                                        return movementController
-                                                                            .set_rotation(rotation);
-                                                                    });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration =
-            callbacks.register_callback_with_signature<void, float>("rotate",
-                                                                    [&movementController](
-                                                                        float rotation) {
-                                                                        return movementController
-                                                                            .rotate(rotation);
-                                                                    });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration = callbacks.register_callback_with_signature<
-                            void, Vec2F>("accelerate",
-                                         [&movementController](Vec2F acceleration) {
-                                             return movementController.accelerate(acceleration);
-                                         });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration =
-            callbacks
-                .register_callback_with_signature<void, Vec2F>("force",
-                                                               [&movementController](Vec2F force) {
-                                                                   return movementController.force(
-                                                                       force);
-                                                               });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration =
-            callbacks.register_callback_with_signature<
-                void, Vec2F, float>("approachVelocity",
-                                    [&movementController](Vec2F velocity, float force) {
-                                        return movementController.approach_velocity(velocity,
-                                                                                    force);
-                                    });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration =
-            callbacks.register_callback_with_signature<
-                void, float, float, float,
-                bool>("approachVelocityAlongAngle",
-                      [&movementController](float angle, float velocity, float force,
-                                            bool positiveOnly) {
-                          return movementController.approach_velocity_along_angle(angle, velocity,
-                                                                                  force,
-                                                                                  positiveOnly);
-                      });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration =
-            callbacks.register_callback_with_signature<
-                void, float, float>("approachXVelocity",
-                                    [&movementController](float velocity, float force) {
-                                        return movementController.approach_x_velocity(velocity,
-                                                                                      force);
-                                    });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration =
-            callbacks.register_callback_with_signature<
-                void, float, float>("approachYVelocity",
-                                    [&movementController](float velocity, float force) {
-                                        return movementController.approach_y_velocity(velocity,
-                                                                                      force);
-                                    });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
+    auto actions =
+        callbacks
+            .register_all(bind_method<&MovementController::reset_presentation>("resetPresentation",
+                                                                               controller),
+                          bind_method<&MovementController::set_position>("setPosition", controller),
+                          bind_method<&MovementController::set_x_position>("setXPosition",
+                                                                           controller),
+                          bind_method<&MovementController::set_y_position>("setYPosition",
+                                                                           controller),
+                          bind_method<&MovementController::translate>("translate", controller),
+                          bind_method<&MovementController::set_velocity>("setVelocity", controller),
+                          bind_method<&MovementController::set_x_velocity>("setXVelocity",
+                                                                           controller),
+                          bind_method<&MovementController::set_y_velocity>("setYVelocity",
+                                                                           controller),
+                          bind_method<&MovementController::add_momentum>("addMomentum", controller),
+                          bind_method<&MovementController::set_rotation>("setRotation", controller),
+                          bind_method<&MovementController::rotate>("rotate", controller),
+                          bind_method<&MovementController::accelerate>("accelerate", controller),
+                          bind_method<&MovementController::force>("force", controller),
+                          bind_method<&MovementController::approach_velocity>("approachVelocity",
+                                                                              controller),
+                          bind_method<
+                              &MovementController::
+                                  approach_velocity_along_angle>("approachVelocityAlongAngle",
+                                                                 controller),
+                          bind_method<&MovementController::approach_x_velocity>("approachXVelocity",
+                                                                                controller),
+                          bind_method<&MovementController::approach_y_velocity>("approachYVelocity",
+                                                                                controller));
+    if (!actions)
+        return std::unexpected(std::move(actions.error()));
 
     return callbacks;
 }
