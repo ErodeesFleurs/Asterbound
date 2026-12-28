@@ -229,6 +229,12 @@ lua_bindings::make_clipboard_callbacks(Input& input, RootBase& root, Logger& log
                               return {};
                           return appController->get_clipboard_image_bytes();
                       }),
+        bind_callback("getAudio",
+                      [=]() -> std::optional<std::string> {
+                          if (!available())
+                              return {};
+                          return appController->get_clipboard_audio_bytes();
+                      }),
         bind_callback("imageToPng",
                       [&logger](LuaEngine& engine,
                                 LuaString const& bytes) -> std::expected<LuaValue, StarException> {

@@ -4,7 +4,7 @@
 ---@class clipboard
 clipboard = {}
 
---- Returns `true` if clipboard access is currently allowed. Clipboard operations require the game window to be focused and, unless overridden, for the player to have enabled clipboard integration. ---
+--- Reports clipboard read access. Ctrl+V in a focused text box grants access during the pane's native onInput key-down callback.
 ---@return boolean
 function clipboard.available() end
 
@@ -19,6 +19,10 @@ function clipboard.getText() end
 --- Reads raw GIF, WebP, PNG, JPEG or BMP bytes while focused and authorized; nil if unavailable or over 8 MiB.
 ---@return string?
 function clipboard.getImage() end
+
+--- Reads raw WAV or Ogg bytes while focused and authorized; nil if unavailable or over 8 MiB. Does not verify the format or open files.
+---@return string?
+function clipboard.getAudio() end
 
 --- Converts JPEG, static WebP or uncompressed BMP bytes (at most 2 MiB, 4096 per side, 4,194,304 pixels) to PNG fitted within 128×128. Returns nil for animated WebP or other unsupported/invalid input. Does not access the clipboard or filesystem.
 ---@param bytes string

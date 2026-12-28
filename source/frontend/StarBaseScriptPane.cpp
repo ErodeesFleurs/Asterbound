@@ -10,6 +10,7 @@ import star.game_types;
 import star.vector;
 import star.casting;
 import star.input_event;
+import star.input;
 import star.color;
 import star.font;
 import star.list;
@@ -270,6 +271,24 @@ std::expected<bool, StarException> BaseScriptPane::send_event(InputEvent const& 
         auto data = input_json(event);
         if (!data)
             return std::unexpected(std::move(data.error()));
+        // Only the native paste chord in a focused editor authorizes this hook.
+        // Script calls to onInput and the widget fallback are outside the grant.
+        std::optional<Input::ClipboardUnlock> paste;
+        if (auto down = std::get_if<KeyDownEvent>(&event);
+            down && down->key == Key::V &&
+            (down->mods & (KeyMod::LCtrl | KeyMod::RCtrl)) != KeyMod::NoMod &&
+            (down->mods & (KeyMod::LShift | KeyMod::RShift | KeyMod::LAlt | KeyMod::RAlt |
+                           KeyMod::LGui | KeyMod::RGui | KeyMod::AltGr)) == KeyMod::NoMod) {
+            auto capture = keyboard_capturer();
+            if (!capture)
+                return std::unexpected(std::move(capture.error()));
+            if (capture->mode == KeyboardCaptureMode::TextInput) {
+                auto input = context().input();
+                if (!input)
+                    return std::unexpected(std::move(input.error()));
+                paste.emplace(input->get().unlock_clipboard());
+            }
+        }
         auto consumed = recover_lua_script_error(script.invoke<bool>("onInput", *data));
         if (!consumed)
             return std::unexpected(std::move(consumed.error()));

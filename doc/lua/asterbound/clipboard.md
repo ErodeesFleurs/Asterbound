@@ -9,8 +9,10 @@ system clipboard while the game window is focused.
 
 #### `bool` clipboard.available()
 
-Returns `true` if clipboard access is currently allowed. Clipboard operations require the game window to be focused and, unless
-overridden, for the player to have enabled clipboard integration.
+Returns `true` if the script currently has clipboard read access. A focused game window and
+read authorization are normally required. Pressing Ctrl+V in a focused text box grants the
+pane read access during its `onInput` key-down callback. Return `true` to handle the paste
+or `false` to let the text box paste normally. Calling `onInput` from Lua does not grant access.
 
 ---
 
@@ -31,6 +33,15 @@ Returns the clipboard text when access is available, or `nil` otherwise.
 Reads raw GIF, WebP, PNG, JPEG or BMP bytes, in that order, preferring original animation to a static
 preview. Requires focus and clipboard read authorization. Returns `nil` if none is available within 8 MiB. Detect the format from bytes,
 not MIME: some applications publish JPEG under `image/png`. Does not open file references.
+
+---
+
+#### `Maybe<String>` clipboard.getAudio()
+
+Reads raw bytes advertised as WAV (`audio/wav`, `audio/x-wav`, `audio/wave`, `audio/vnd.wave`)
+or Ogg (`audio/ogg`, `audio/x-ogg`, `audio/x-vorbis+ogg`, `application/ogg`), in that order.
+Uses the same focus and read authorization as `getImage`. Returns `nil` if no nonempty payload
+is available within 8 MiB. Does not open files, decode audio or verify the format or codec.
 
 ---
 

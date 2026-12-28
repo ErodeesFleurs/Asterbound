@@ -103,6 +103,7 @@ public:
     set_clipboard_file(String const& path) = 0;
     virtual std::optional<String> get_clipboard() = 0;
     virtual std::optional<std::string> get_clipboard_image_bytes() = 0;
+    virtual std::optional<std::string> get_clipboard_audio_bytes() = 0;
     virtual std::optional<std::string> get_clipboard_file_reference() = 0;
 
     virtual bool is_focused() const = 0;

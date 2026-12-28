@@ -6,6 +6,7 @@ import star.warping;
 import star.format;
 import star.game_test;
 import star.input_event;
+import star.input;
 import star.json;
 import star.json_codec;
 import star.key_bindings;
@@ -55,7 +56,6 @@ import star.interaction_types;
 import star.world_painter;
 import star.application;
 import star.application_controller;
-import star.input;
 import star.player_storage;
 import star.gui_types;
 #endif
@@ -1421,6 +1421,48 @@ const GameTestRegistration SCRIPT_TRANSPARENT_INPUT(
         EXPECT_TRUE(*committed);
         EXPECT_EQ((*backEditor)->get_text(), String("B界"));
         ASSERT_TRUE(manager.dismiss_all_panes());
+    });
+
+const GameTestRegistration SCRIPT_PASTE_GRANT(
+    "ScriptPane", "NativePasteGrantsClipboardOnlyDuringFocusedTextInput", [](GameTest& fixture) {
+        auto input = Input::create(fixture.root());
+        ASSERT_TRUE(input) << input.error().what();
+        auto setup = script_pane_context(fixture);
+        ASSERT_TRUE(setup) << setup.error().what();
+        setup->context->bind_input(**input);
+        auto& pane = *setup->pane;
+        LuaCallbacks probe;
+        ASSERT_TRUE(probe.register_callback("allowed", [&] { return (*input)->clipboard_allowed(); }));
+        ASSERT_TRUE(pane.add_callbacks("probe", std::move(probe)));
+        ASSERT_TRUE(pane.displayed());
+        auto editor = pane_input_editor(*setup, false);
+        ASSERT_TRUE(editor) << editor.error().what();
+        ASSERT_TRUE(pane.evaluate(R"LUA(
+            function onInput(event)
+              storage.allowed = probe.allowed()
+              return true
+            end
+            onInput({type = "keyDown", key = "V", mods = 64})
+            assert(not storage.allowed)
+        )LUA"));
+        auto check = [&](InputEvent const& event, bool allowed) {
+            auto consumed = pane.send_event(event);
+            ASSERT_TRUE(consumed) << consumed.error().what();
+            ASSERT_TRUE(*consumed);
+            EXPECT_FALSE((*input)->clipboard_allowed());
+            auto observed = pane.evaluate("return storage.allowed");
+            ASSERT_TRUE(observed && *observed);
+            EXPECT_EQ(**observed, Json(allowed));
+        };
+        check(KeyDownEvent{Key::V, KeyMod::LCtrl}, true);
+        check(KeyUpEvent{Key::V}, false);
+        check(KeyDownEvent{Key::V, KeyMod::RCtrl | KeyMod::Num}, true);
+        check(KeyDownEvent{Key::V, KeyMod::LCtrl | KeyMod::LAlt}, false);
+        check(KeyDownEvent{Key::V, KeyMod::NoMod}, false);
+        check(KeyDownEvent{Key::C, KeyMod::LCtrl}, false);
+        ASSERT_TRUE((*editor)->blur());
+        check(KeyDownEvent{Key::V, KeyMod::LCtrl}, false);
+        ASSERT_TRUE(pane.dismissed());
     });
 
 const GameTestRegistration SCRIPT_INPUT_EDITOR(
