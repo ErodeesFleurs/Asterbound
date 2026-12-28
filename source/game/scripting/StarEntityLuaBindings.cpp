@@ -99,134 +99,98 @@ import star.world;
 module star.entity_lua_bindings;
 import star.world_lua_bindings;
 
-namespace Star::lua_bindings::entity_callbacks {
-[[nodiscard]] std::expected<LuaTable, StarException> damage_team(Entity const& entity,
-                                                                 LuaEngine& engine);
-[[nodiscard]] std::expected<bool, StarException> is_valid_target(Entity const& entity,
-                                                                 EntityId entityId);
-[[nodiscard]] std::expected<Vec2F, StarException> distance_to_entity(Entity const& entity,
-                                                                     EntityId entityId);
-[[nodiscard]] std::expected<std::optional<bool>, StarException>
-target_sight(Entity const& entity, EntityId entityId, std::optional<double> range);
-}  // namespace Star::lua_bindings::entity_callbacks
-
 namespace Star {
-
 std::expected<LuaCallbacks, StarException>
 lua_bindings::make_entity_callbacks(Entity const& entity) {
+    auto damageTeam = [&entity](LuaEngine& engine) -> std::expected<LuaTable, StarException> {
+        auto table = engine.create_table();
+        if (!table)
+            return table;
+        auto team = entity.get_team();
+        auto type = enum_name<TEAM_TYPE_NAMES>(team.type);
+        if (!type)
+            return std::unexpected(std::move(type.error()));
+        if (auto result = table->set("type", *type); !result)
+            return std::unexpected(std::move(result.error()));
+        if (auto result = table->set("team", team.team); !result)
+            return std::unexpected(std::move(result.error()));
+        return table;
+    };
+
+    auto isValidTarget = [&entity](EntityId entityId) -> std::expected<bool, StarException> {
+        performance::Span timing(performance::Metric::TargetValidation);
+        auto world = entity.world();
+        if (!world)
+            return std::unexpected(std::move(world.error()));
+        auto target = world->get().entity(entityId);
+
+        if (!target || !entity.get_team().can_damage(target->get_team(), false))
+            return false;
+
+        if (auto monster = as_ref<Monster>(*target))
+            return monster->get().aggressive();
+
+        if (auto npc = as_ref<Npc>(*target)) {
+            if (auto attackerNpc = as_ref<Npc>(entity))
+                return npc->get().aggressive() || attackerNpc->get().aggressive();
+            return true;
+        }
+
+        return is<Player>(target);
+    };
+
+    auto distanceToEntity = [&entity](EntityId entityId) -> std::expected<Vec2F, StarException> {
+        auto world = entity.world();
+        if (!world)
+            return std::unexpected(std::move(world.error()));
+        Vec2F dist;
+        if (auto target = world->get().entity(entityId))
+            dist = world->get().geometry().diff(target->position(), entity.position());
+        return dist;
+    };
+
+    auto targetSight = [&entity](EntityId entityId, std::optional<double> range)
+        -> std::expected<std::optional<bool>, StarException> {
+        performance::Span timing(performance::Metric::TargetValidation);
+        auto world = entity.world();
+        if (!world)
+            return std::unexpected(std::move(world.error()));
+        auto target = world->get().entity(entityId);
+        if (!target)
+            return {};
+
+        auto origin = entity.position();
+        auto position = target->position();
+        // Match world.magnitude(origin, position) compared to a Lua number. The
+        // visibility ray runs in the opposite direction, including at the seam.
+        if (range && world->get().geometry().diff(origin, position).magnitude() > *range)
+            return {};
+        auto collision = world->get().line_tile_collision(position, origin);
+        if (!collision)
+            return std::unexpected(std::move(collision.error()));
+        return !*collision;
+    };
+
     LuaCallbacks callbacks;
-    auto result =
-        callbacks
-            .register_all(bind_method<&Entity::entity_id>("id", entity),
-                          bind_callback("damageTeam",
-                                        [&entity](LuaEngine& engine) {
-                                            return entity_callbacks::damage_team(entity, engine);
-                                        }),
-                          bind_callback("isValidTarget",
-                                        [&entity](EntityId id) {
-                                            return entity_callbacks::is_valid_target(entity, id);
-                                        }),
-                          bind_callback("distanceToEntity",
-                                        [&entity](EntityId id) {
-                                            return entity_callbacks::distance_to_entity(entity, id);
-                                        }),
-                          bind_callback("entityInSight",
-                                        [&entity](EntityId id) {
-                                            return entity_callbacks::target_sight(entity, id, {})
-                                                .transform([](std::optional<bool> visible) {
-                                                    return visible.value_or(false);
-                                                });
-                                        }),
-                          bind_callback("targetSight",
-                                        [&entity](EntityId id, double range) {
-                                            return entity_callbacks::target_sight(entity, id,
-                                                                                  range);
-                                        }),
-                          bind_callback("position",
-                                        [&entity] { return RenderFrameScope::position(entity); }),
-                          bind_callback("entityType",
-                                        [&entity] {
-                                            return enum_name<ENTITY_TYPE_NAMES>(
-                                                entity.entity_type());
-                                        }),
-                          bind_method<&Entity::unique_id>("uniqueId", entity),
-                          bind_method<&Entity::persistent>("persistent", entity));
+    auto result = callbacks.register_all(
+
+        bind_method<&Entity::entity_id>("id", entity), bind_callback("damageTeam", damageTeam),
+        bind_callback("isValidTarget", isValidTarget),
+        bind_callback("distanceToEntity", distanceToEntity),
+        bind_callback("entityInSight",
+                      [targetSight](EntityId id) {
+                          return targetSight(id, {}).transform(
+                              [](std::optional<bool> visible) { return visible.value_or(false); });
+                      }),
+        bind_callback("targetSight",
+                      [targetSight](EntityId id, double range) { return targetSight(id, range); }),
+        bind_callback("position", [&entity] { return RenderFrameScope::position(entity); }),
+        bind_callback("entityType",
+                      [&entity] { return enum_name<ENTITY_TYPE_NAMES>(entity.entity_type()); }),
+        bind_method<&Entity::unique_id>("uniqueId", entity),
+        bind_method<&Entity::persistent>("persistent", entity));
     if (!result)
         return std::unexpected(std::move(result.error()));
     return callbacks;
 }
-
-std::expected<LuaTable, StarException>
-lua_bindings::entity_callbacks::damage_team(Entity const& entity, LuaEngine& engine) {
-    auto table = engine.create_table();
-    if (!table)
-        return table;
-    auto team = entity.get_team();
-    auto type = enum_name<TEAM_TYPE_NAMES>(team.type);
-    if (!type)
-        return std::unexpected(std::move(type.error()));
-    if (auto result = table->set("type", *type); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = table->set("team", team.team); !result)
-        return std::unexpected(std::move(result.error()));
-    return table;
-}
-
-std::expected<bool, StarException>
-lua_bindings::entity_callbacks::is_valid_target(Entity const& entity, EntityId entityId) {
-    performance::Span timing(performance::Metric::TargetValidation);
-    auto world = entity.world();
-    if (!world)
-        return std::unexpected(std::move(world.error()));
-    auto target = world->get().entity(entityId);
-
-    if (!target || !entity.get_team().can_damage(target->get_team(), false))
-        return false;
-
-    if (auto monster = as_ref<Monster>(*target))
-        return monster->get().aggressive();
-
-    if (auto npc = as_ref<Npc>(*target)) {
-        if (auto attackerNpc = as_ref<Npc>(entity))
-            return npc->get().aggressive() || attackerNpc->get().aggressive();
-        return true;
-    }
-
-    return is<Player>(target);
-}
-
-std::expected<Vec2F, StarException>
-lua_bindings::entity_callbacks::distance_to_entity(Entity const& entity, EntityId entityId) {
-    auto world = entity.world();
-    if (!world)
-        return std::unexpected(std::move(world.error()));
-    Vec2F dist;
-    if (auto target = world->get().entity(entityId))
-        dist = world->get().geometry().diff(target->position(), entity.position());
-    return dist;
-}
-
-std::expected<std::optional<bool>, StarException>
-lua_bindings::entity_callbacks::target_sight(Entity const& entity, EntityId entityId,
-                                             std::optional<double> range) {
-    performance::Span timing(performance::Metric::TargetValidation);
-    auto world = entity.world();
-    if (!world)
-        return std::unexpected(std::move(world.error()));
-    auto target = world->get().entity(entityId);
-    if (!target)
-        return {};
-
-    auto origin = entity.position();
-    auto position = target->position();
-    // Match world.magnitude(origin, position) compared to a Lua number. The
-    // visibility ray runs in the opposite direction, including at the seam.
-    if (range && world->get().geometry().diff(origin, position).magnitude() > *range)
-        return {};
-    auto collision = world->get().line_tile_collision(position, origin);
-    if (!collision)
-        return std::unexpected(std::move(collision.error()));
-    return !*collision;
-}
-
 }  // namespace Star

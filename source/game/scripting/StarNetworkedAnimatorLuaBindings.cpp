@@ -79,62 +79,39 @@ std::expected<Vec2F, StarException> animator_scale(LuaEngine& engine, LuaValue c
 
 std::expected<void, StarException> lua_bindings::detail::register_animator_state_callbacks(
     LuaCallbacks& callbacks, NetworkedAnimator& animator, AnimatorStateCallbackOrder order) {
-    // These two queries historically sit on opposite sides of their groups.
+    // Animation state and hasState sit on opposite sides of their groups in scripted animators.
+    auto local =
+        bind_method<&NetworkedAnimator::set_local_state>("setLocalAnimationState", animator);
     auto state = bind_method<&NetworkedAnimator::state>("animationState", animator);
+    auto property =
+        bind_method<&NetworkedAnimator::state_property>("animationStateProperty", animator);
+    auto next = bind_method<&NetworkedAnimator::state_next_property>("animationStateNextProperty",
+                                                                     animator);
+    bool const scripted = order == AnimatorStateCallbackOrder::Scripted;
+    auto properties = scripted ? callbacks.register_all(std::move(local), std::move(property),
+                                                        std::move(next), std::move(state))
+                               : callbacks.register_all(std::move(local), std::move(state),
+                                                        std::move(property), std::move(next));
+    if (!properties)
+        return properties;
+
+    auto frames = callbacks.register_all(
+
+        bind_method<&NetworkedAnimator::state_frame>("animationStateFrame", animator),
+        bind_method<&NetworkedAnimator::state_next_frame>("animationStateNextFrame", animator),
+        bind_method<&NetworkedAnimator::state_frame_progress>("animationStateFrameProgress",
+                                                              animator),
+        bind_method<&NetworkedAnimator::state_timer>("animationStateTimer", animator),
+        bind_method<&NetworkedAnimator::state_reverse>("animationStateReverse", animator));
+    if (!frames)
+        return frames;
+
     auto hasState = bind_method<&NetworkedAnimator::has_state>("hasState", animator);
-    if (auto result = callbacks.register_all(
-            bind_method<&NetworkedAnimator::set_local_state>("setLocalAnimationState", animator));
-        !result)
-        return result;
-    if (order == AnimatorStateCallbackOrder::Networked) {
-        if (auto result = callbacks.register_all(std::move(state)); !result)
-            return result;
-    }
-    if (auto result =
-            callbacks
-                .register_all(bind_method<
-                                  &NetworkedAnimator::state_property>("animationStateProperty",
-                                                                      animator),
-                              bind_method<&NetworkedAnimator::
-                                              state_next_property>("animationStateNextProperty",
-                                                                   animator));
-        !result)
-        return result;
-    if (order == AnimatorStateCallbackOrder::Scripted) {
-        if (auto result = callbacks.register_all(std::move(state)); !result)
-            return result;
-    }
-    if (auto result =
-            callbacks
-                .register_all(bind_method<&NetworkedAnimator::state_frame>("animationStateFrame",
-                                                                           animator),
-                              bind_method<
-                                  &NetworkedAnimator::state_next_frame>("animationStateNextFrame",
-                                                                        animator),
-                              bind_method<&NetworkedAnimator::
-                                              state_frame_progress>("animationStateFrameProgress",
-                                                                    animator),
-                              bind_method<&NetworkedAnimator::state_timer>("animationStateTimer",
-                                                                           animator),
-                              bind_method<
-                                  &NetworkedAnimator::state_reverse>("animationStateReverse",
-                                                                     animator));
-        !result)
-        return result;
-    if (order == AnimatorStateCallbackOrder::Networked) {
-        if (auto result = callbacks.register_all(std::move(hasState)); !result)
-            return result;
-    }
-    if (auto result =
-            callbacks.register_all(bind_method<&NetworkedAnimator::state_cycle>("stateCycle",
-                                                                                animator),
-                                   bind_method<&NetworkedAnimator::state_frames>("stateFrames",
-                                                                                 animator));
-        !result)
-        return result;
-    if (order == AnimatorStateCallbackOrder::Scripted)
-        return callbacks.register_all(std::move(hasState));
-    return {};
+    auto cycle = bind_method<&NetworkedAnimator::state_cycle>("stateCycle", animator);
+    auto count = bind_method<&NetworkedAnimator::state_frames>("stateFrames", animator);
+    if (scripted)
+        return callbacks.register_all(std::move(cycle), std::move(count), std::move(hasState));
+    return callbacks.register_all(std::move(hasState), std::move(cycle), std::move(count));
 }
 
 std::expected<void, StarException>

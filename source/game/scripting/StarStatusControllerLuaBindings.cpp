@@ -53,23 +53,6 @@ LuaTupleReturn<List<Json>, std::uint64_t> history_tuple(StatusController::Damage
     return lua_tuple_return(std::move(history.first), history.second);
 }
 
-template <typename EffectType>
-requires(std::same_as<EffectType, PersistentStatusEffect> ||
-         std::same_as<EffectType, EphemeralStatusEffect>)
-std::expected<List<EffectType>, StarException>
-decode_status_effects(JsonArray const& input,
-                      std::expected<EffectType, StarException> (&decode)(Json const&)) {
-    List<EffectType> effects;
-    effects.reserve(input.size());
-    for (auto const& json : input) {
-        auto effect = decode(json);
-        if (!effect)
-            return std::unexpected(std::move(effect.error()));
-        effects.push_back(std::move(*effect));
-    }
-    return effects;
-}
-
 }  // namespace
 
 std::expected<LuaCallbacks, StarException>
@@ -124,14 +107,14 @@ lua_bindings::make_status_controller_callbacks(StatusController& status) {
                       }),
         bind_callback("addPersistentEffects",
                       [&status](String const& group, JsonArray const& input) {
-                          return decode_status_effects(input, json_to_persistent_status_effect)
+                          return input.transformed(json_to_persistent_status_effect)
                               .and_then([&](auto const& decoded) {
                                   return status.add_persistent_effects(group, decoded);
                               });
                       }),
         bind_callback("setPersistentEffects",
                       [&status](String const& group, JsonArray const& input) {
-                          return decode_status_effects(input, json_to_persistent_status_effect)
+                          return input.transformed(json_to_persistent_status_effect)
                               .and_then([&](auto const& decoded) {
                                   return status.set_persistent_effects(group, decoded);
                               });
@@ -150,7 +133,7 @@ lua_bindings::make_status_controller_callbacks(StatusController& status) {
                       }),
         bind_callback("addEphemeralEffects",
                       [&status](JsonArray const& input, std::optional<EntityId> source) {
-                          return decode_status_effects(input, json_to_ephemeral_status_effect)
+                          return input.transformed(json_to_ephemeral_status_effect)
                               .and_then([&](auto const& decoded) {
                                   return status.add_ephemeral_effects(decoded, source);
                               });

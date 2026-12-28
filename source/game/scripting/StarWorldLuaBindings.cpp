@@ -55,7 +55,6 @@ import star.byte_array;
 import star.entity_factory;
 import star.plant_drop;
 
-import std;
 import star.sector_array_2d;
 import star.net_compatibility;
 import star.btree;
@@ -169,7 +168,6 @@ import star.sky_render_data;
 import star.parallax;
 import star.world_render_data;
 import star.world_camera;
-import star.entity_rendering_types;
 import star.world_client_state;
 import star.interpolation_tracker;
 import star.spawner;

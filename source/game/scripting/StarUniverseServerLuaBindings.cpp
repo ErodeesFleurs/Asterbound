@@ -15,7 +15,6 @@ import star.io_device;
 import star.byte_array;
 import star.data_stream_devices;
 
-import std;
 using ZstdCCtx = struct ZSTD_CCtx_s;
 using ZstdDCtx = struct ZSTD_DCtx_s;
 using ZstdDStream = ZstdDCtx;

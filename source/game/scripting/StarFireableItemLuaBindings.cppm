@@ -66,43 +66,35 @@ make_fireable_item_callbacks(FireableItem& fireableItem);
 }
 
 namespace Star::lua_bindings {
-namespace fireable_item_callbacks {
-
-std::expected<void, StarException> fire(FireableItem& item, std::optional<String> const& mode) {
-    auto fireMode = FireMode::Primary;
-    if (mode) {
-        auto alt = mode->equals_ignore_case("Alt");
-        if (!alt)
-            return std::unexpected(std::move(alt.error()));
-        if (*alt) {
-            fireMode = FireMode::Alt;
-        } else {
-            auto primary = mode->equals_ignore_case("Primary");
-            if (!primary)
-                return std::unexpected(std::move(primary.error()));
-            if (!*primary)
-                return std::unexpected(
-                    StarException("Invalid fire mode specified! Must be 'Primary' or 'Alt'"));
-        }
-    }
-    if (item.ready())
-        return item.fire(fireMode, false, true);
-    return {};
-}
-
-}  // namespace fireable_item_callbacks
-
 std::expected<LuaCallbacks, StarException> make_fireable_item_callbacks(FireableItem& item) {
+    auto fire = [&item](std::optional<String> const& mode) -> std::expected<void, StarException> {
+        auto fireMode = FireMode::Primary;
+        if (mode) {
+            auto alt = mode->equals_ignore_case("Alt");
+            if (!alt)
+                return std::unexpected(std::move(alt.error()));
+            if (*alt) {
+                fireMode = FireMode::Alt;
+            } else {
+                auto primary = mode->equals_ignore_case("Primary");
+                if (!primary)
+                    return std::unexpected(std::move(primary.error()));
+                if (!*primary)
+                    return std::unexpected(
+                        StarException("Invalid fire mode specified! Must be 'Primary' or 'Alt'"));
+            }
+        }
+        if (item.ready())
+            return item.fire(fireMode, false, true);
+        return {};
+    };
     auto setCooldown = [&item](float time) {
         item.set_cooling_down(time > 0);
         item.set_fire_timer(time);
     };
     LuaCallbacks callbacks;
     auto result =
-        callbacks.register_all(bind_callback("fire",
-                                             [&item](std::optional<String> const& mode) {
-                                                 return fireable_item_callbacks::fire(item, mode);
-                                             }),
+        callbacks.register_all(bind_callback("fire", fire),
                                bind_method<&FireableItem::trigger_cooldown>("triggerCooldown",
                                                                             item),
                                bind_callback("setCooldown", setCooldown),

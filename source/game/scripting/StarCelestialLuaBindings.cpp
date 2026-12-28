@@ -20,7 +20,6 @@ using ZstdDStream = ZstdDCtx;
 using ZstdCStream = ZstdCCtx;
 import star.zstd_compression;
 import star.net_compatibility;
-import std;
 import star.id_map;
 import star.list;
 import star.ordered_map;
