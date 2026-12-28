@@ -315,6 +315,14 @@ An ambiguous or incomplete match is skipped. Layout migrations, binary artwork
 and destructive operations still require verified content. No Workshop packages
 or saves are rewritten.
 
+Some Workshop mods check for `genericScriptContexts.OpenStarbound` before
+enabling their features. The compatibility pack redirects those checks to
+`Asterbound` for Save Inventory Position, inventory scrambler, Persona Roleplay
+Suite, Animis Avatar Suite, Show Item Names!, Lagless Pixel Printer!, Quick
+Commands!, Dynamic Proximity Chat, Infinite Inventory and Spawnable Item Pack.
+It does not register a second player script or advertise OpenStarbound to
+other mods. For new mods, check for the API you need instead of an engine name.
+
 Examples, not a guarantee for an entire mod or collection:
 
 | Mod and known versions                                                                                          | Repair                                                  | Boundary                                                                                                                        |
