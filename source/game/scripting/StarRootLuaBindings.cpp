@@ -419,305 +419,139 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_root_callbacks(
         };
     };
 
-    if (auto r = callbacks.register_callback("recentFaults",
-                                             [&root](std::optional<std::int64_t> limit) {
-                                                 auto records = root.logger().recent_faults(
-                                                     std::max<std::int64_t>(0, limit.value_or(10)));
-                                                 JsonArray rows;
-                                                 rows.reserve(records.size());
-                                                 for (auto const& record : records)
-                                                     rows.emplace_back(fault_snapshot(record));
-                                                 return rows;
-                                             });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r =
-            callbacks.register_callback("getModStorage",
-                                        mod_storage_callback<StorageAccess::Read, &ModStorage::get,
-                                                             String const&>(root));
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r =
-            callbacks.register_callback("setModStorage",
-                                        mod_storage_callback<StorageAccess::Write, &ModStorage::set,
-                                                             String const&, Json const&>(root));
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_callback("modStorageKeys",
-                                             mod_storage_callback<StorageAccess::Read,
-                                                                  &ModStorage::keys>(root));
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_callback("clearModStorage",
-                                             mod_storage_callback<StorageAccess::Write,
-                                                                  &ModStorage::clear>(root));
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r =
-            callbacks.register_callback("flushModStorage",
-                                        [&root]() -> std::expected<void, StarException> {
-                                            if (root.content().validating())
-                                                return std::unexpected(
-                                                    LuaException("Cannot flush mod storage during "
-                                                                 "content validation"));
-                                            return root.mod_storage().and_then(
-                                                [](std::reference_wrapper<ModStorage> storage) {
-                                                    return storage.get().flush();
-                                                });
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
+    auto storageBindings = callbacks.register_all(
 
-    if (auto r = callbacks.register_callback_with_signature<
-                 std::expected<String, StarException>, String,
-                 std::optional<bool>>("assetData", catalogCallback(root_callbacks::asset_data));
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_image_callback_with_signature<
-                 std::expected<Image, StarException>, String>("assetImage",
-                                                              catalogCallback(
-                                                                  root_callbacks::asset_image));
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_image_callback_with_signature<
-                 std::expected<Json, StarException>, String>("assetFrames",
-                                                             catalogCallback(
-                                                                 root_callbacks::asset_frames));
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r =
-            callbacks.register_callback_with_signature<std::expected<Json, StarException>,
-                                                       String>("assetJson",
-                                                               catalogCallback(
-                                                                   root_callbacks::asset_json));
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_callback_with_signature<
-                 std::expected<Json, StarException>, String,
-                 Json>("makeCurrentVersionedJson",
-                       catalogCallback(root_callbacks::make_current_versioned_json));
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_callback_with_signature<
-                 std::expected<Json, StarException>, Json,
-                 String>("loadVersionedJson",
-                         [&root, itemCatalog](Json const& versionedJson, String const& identifier) {
-                             return root_callbacks::load_versioned_json(root, itemCatalog,
-                                                                        versionedJson, identifier);
-                         });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r =
-            callbacks.register_callback_with_signature<std::expected<double, StarException>, String,
-                                                       double>("evalFunction",
-                                                               catalogCallback(
-                                                                   root_callbacks::eval_function));
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_callback_with_signature<
-                 std::expected<double, StarException>, String, double,
-                 double>("evalFunction2", catalogCallback(root_callbacks::eval_function_2d));
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_image_callback_with_signature<
-                 std::expected<Vec2U, StarException>, String>("imageSize",
-                                                              catalogCallback(
-                                                                  root_callbacks::image_size));
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_image_callback_with_signature<
-                 std::expected<List<Vec2I>, StarException>, String, Vec2F, float,
-                 bool>("imageSpaces", catalogCallback(root_callbacks::image_spaces));
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r =
-            callbacks.register_image_callback_with_signature<
-                std::expected<RectU, StarException>, String>("nonEmptyRegion",
-                                                             catalogCallback(
-                                                                 root_callbacks::non_empty_region));
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r =
-            callbacks.register_callback_with_signature<std::expected<Json, StarException>,
-                                                       String>("npcConfig",
-                                                               catalogCallback(
-                                                                   root_callbacks::npc_config));
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_callback_with_signature<
-                 std::expected<float, StarException>,
-                 String>("projectileGravityMultiplier",
-                         catalogCallback(root_callbacks::projectile_gravity_multiplier));
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r =
-            callbacks.register_callback_with_signature<
-                std::expected<Json, StarException>, String>("projectileConfig",
-                                                            catalogCallback(
-                                                                root_callbacks::projectile_config));
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_callback_with_signature<
-                 std::expected<JsonArray, StarException>,
-                 String>("recipesForItem", itemCallback(root_callbacks::recipes_for_item));
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_callback_with_signature<
-                 std::expected<JsonArray, StarException>,
-                 std::optional<StringSet>>("allRecipes", itemCallback(root_callbacks::all_recipes));
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_callback_with_signature<std::expected<String, StarException>,
-                                                            String>("itemType",
-                                                                    itemCallback(
-                                                                        root_callbacks::item_type));
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_callback_with_signature<std::expected<Json, StarException>,
-                                                            String>("itemTags",
-                                                                    itemCallback(
-                                                                        root_callbacks::item_tags));
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r =
-            callbacks.register_callback_with_signature<std::expected<bool, StarException>, String,
-                                                       String>("itemHasTag",
-                                                               itemCallback(
-                                                                   root_callbacks::item_has_tag));
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_callback_with_signature<
-                 std::expected<Json, StarException>, Json, std::optional<float>,
-                 std::optional<std::uint64_t>>("itemConfig",
-                                               itemCallback(root_callbacks::item_config));
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_callback_with_signature<
-                 std::expected<Json, StarException>, Json, std::optional<float>,
-                 std::optional<std::uint64_t>>("createItem",
-                                               itemCallback(root_callbacks::create_item));
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r =
-            callbacks.register_callback_with_signature<std::expected<Json, StarException>,
-                                                       String>("tenantConfig",
-                                                               catalogCallback(
-                                                                   root_callbacks::tenant_config));
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_callback_with_signature<
-                 std::expected<JsonArray, StarException>,
-                 StringMap<unsigned>>("getMatchingTenants",
-                                      catalogCallback(root_callbacks::get_matching_tenants));
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_callback_with_signature<
-                 std::expected<Json, StarException>,
-                 LiquidId>("liquidStatusEffects",
-                           catalogCallback(root_callbacks::liquid_status_effects));
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_callback_with_signature<
-                 std::expected<String, StarException>, String,
-                 std::optional<std::uint64_t>>("generateName",
-                                               catalogCallback(root_callbacks::generate_name));
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r =
-            callbacks.register_callback_with_signature<std::expected<Json, StarException>,
-                                                       String>("questConfig",
-                                                               catalogCallback(
-                                                                   root_callbacks::quest_config));
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_callback_with_signature<
-                 std::expected<JsonArray, StarException>, String, String, String, float,
-                 std::optional<std::uint64_t>,
-                 std::optional<JsonObject>>("npcPortrait",
-                                            [&root,
-                                             itemCatalog](String const& mode, String const& species,
-                                                          String const& typeName, float level,
-                                                          std::optional<std::uint64_t> seed,
-                                                          std::optional<JsonObject> const
-                                                              & parameters) {
-                                                return root_callbacks::npc_portrait(root,
-                                                                                    itemCatalog,
-                                                                                    mode, species,
-                                                                                    typeName, level,
-                                                                                    seed,
-                                                                                    parameters);
-                                            });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r =
-            callbacks.register_callback_with_signature<
-                std::expected<Json, StarException>, String, String, float,
-                std::optional<std::uint64_t>,
-                std::optional<JsonObject>>("npcVariant",
-                                           [&root, itemCatalog](String const& species,
-                                                                String const& typeName, float level,
-                                                                std::optional<std::uint64_t> seed,
-                                                                std::optional<JsonObject> const
-                                                                    & parameters) {
-                                               return root_callbacks::npc_variant(root, itemCatalog,
-                                                                                  species, typeName,
-                                                                                  level, seed,
-                                                                                  parameters);
-                                           });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_callback_with_signature<
-                 std::expected<JsonArray, StarException>, String,
-                 std::optional<JsonObject>>("monsterPortrait",
-                                            [&root](String const& typeName,
-                                                    std::optional<JsonObject> const& parameters) {
-                                                return root_callbacks::monster_portrait(root,
-                                                                                        typeName,
-                                                                                        parameters);
-                                            });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_callback_with_signature<
-                 std::expected<bool, StarException>, String>("isTreasurePool",
-                                                             catalogCallback(
-                                                                 root_callbacks::is_treasure_pool));
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_callback_with_signature<
-                 std::expected<JsonArray, StarException>, String, float,
-                 std::optional<std::uint64_t>>("createTreasure",
-                                               [&root,
-                                                itemCatalog](String const& pool, float level,
+        bind_callback("recentFaults",
+                      [&root](std::optional<std::int64_t> limit) {
+                          auto records = root.logger().recent_faults(
+                              std::max<std::int64_t>(0, limit.value_or(10)));
+                          JsonArray rows;
+                          rows.reserve(records.size());
+                          for (auto const& record : records)
+                              rows.emplace_back(fault_snapshot(record));
+                          return rows;
+                      }),
+        bind_callback("getModStorage",
+                      mod_storage_callback<StorageAccess::Read, &ModStorage::get, String const&>(
+                          root)),
+        bind_callback("setModStorage", mod_storage_callback<StorageAccess::Write, &ModStorage::set,
+                                                            String const&, Json const&>(root)),
+        bind_callback("modStorageKeys",
+                      mod_storage_callback<StorageAccess::Read, &ModStorage::keys>(root)),
+        bind_callback("clearModStorage",
+                      mod_storage_callback<StorageAccess::Write, &ModStorage::clear>(root)),
+        bind_callback("flushModStorage", [&root]() -> std::expected<void, StarException> {
+            if (root.content().validating())
+                return std::unexpected(LuaException("Cannot flush mod storage during "
+                                                    "content validation"));
+            return root.mod_storage().and_then(
+                [](std::reference_wrapper<ModStorage> storage) { return storage.get().flush(); });
+        }));
+    if (!storageBindings)
+        return std::unexpected(std::move(storageBindings.error()));
+
+    auto assetsBindings = callbacks.register_all(
+
+        bind_callback("assetData", catalogCallback(root_callbacks::asset_data)),
+        bind_image_callback("assetImage", catalogCallback(root_callbacks::asset_image)),
+        bind_image_callback("assetFrames", catalogCallback(root_callbacks::asset_frames)),
+        bind_callback("assetJson", catalogCallback(root_callbacks::asset_json)),
+        bind_callback("makeCurrentVersionedJson",
+                      catalogCallback(root_callbacks::make_current_versioned_json)),
+        bind_callback("loadVersionedJson",
+                      [&root, itemCatalog](Json const& versionedJson, String const& identifier) {
+                          return root_callbacks::load_versioned_json(root, itemCatalog,
+                                                                     versionedJson, identifier);
+                      }));
+    if (!assetsBindings)
+        return std::unexpected(std::move(assetsBindings.error()));
+
+    auto metadataBindings = callbacks.register_all(
+
+        bind_callback("evalFunction", catalogCallback(root_callbacks::eval_function)),
+        bind_callback("evalFunction2", catalogCallback(root_callbacks::eval_function_2d)),
+        bind_image_callback("imageSize", catalogCallback(root_callbacks::image_size)),
+        bind_image_callback("imageSpaces", catalogCallback(root_callbacks::image_spaces)),
+        bind_image_callback("nonEmptyRegion", catalogCallback(root_callbacks::non_empty_region)));
+    if (!metadataBindings)
+        return std::unexpected(std::move(metadataBindings.error()));
+
+    auto projectilesBindings = callbacks.register_all(
+
+        bind_callback("npcConfig", catalogCallback(root_callbacks::npc_config)),
+        bind_callback("projectileGravityMultiplier",
+                      catalogCallback(root_callbacks::projectile_gravity_multiplier)),
+        bind_callback("projectileConfig", catalogCallback(root_callbacks::projectile_config)));
+    if (!projectilesBindings)
+        return std::unexpected(std::move(projectilesBindings.error()));
+
+    auto itemsBindings = callbacks.register_all(
+
+        bind_callback("recipesForItem", itemCallback(root_callbacks::recipes_for_item)),
+        bind_callback("allRecipes", itemCallback(root_callbacks::all_recipes)),
+        bind_callback("itemType", itemCallback(root_callbacks::item_type)),
+        bind_callback("itemTags", itemCallback(root_callbacks::item_tags)),
+        bind_callback("itemHasTag", itemCallback(root_callbacks::item_has_tag)),
+        bind_callback("itemConfig", itemCallback(root_callbacks::item_config)),
+        bind_callback("createItem", itemCallback(root_callbacks::create_item)));
+    if (!itemsBindings)
+        return std::unexpected(std::move(itemsBindings.error()));
+
+    auto catalogsBindings = callbacks.register_all(
+
+        bind_callback("tenantConfig", catalogCallback(root_callbacks::tenant_config)),
+        bind_callback("getMatchingTenants", catalogCallback(root_callbacks::get_matching_tenants)),
+        bind_callback("liquidStatusEffects",
+                      catalogCallback(root_callbacks::liquid_status_effects)),
+        bind_callback("generateName", catalogCallback(root_callbacks::generate_name)),
+        bind_callback("questConfig", catalogCallback(root_callbacks::quest_config)));
+    if (!catalogsBindings)
+        return std::unexpected(std::move(catalogsBindings.error()));
+
+    auto generationBindings = callbacks.register_all(
+
+        bind_callback("npcPortrait",
+                      [&root, itemCatalog](String const& mode, String const& species,
+                                           String const& typeName, float level,
+                                           std::optional<std::uint64_t> seed,
+                                           std::optional<JsonObject> const& parameters) {
+                          return root_callbacks::npc_portrait(root, itemCatalog, mode, species,
+                                                              typeName, level, seed, parameters);
+                      }),
+        bind_callback("npcVariant",
+                      [&root, itemCatalog](String const& species, String const& typeName,
+                                           float level, std::optional<std::uint64_t> seed,
+                                           std::optional<JsonObject> const& parameters) {
+                          return root_callbacks::npc_variant(root, itemCatalog, species, typeName,
+                                                             level, seed, parameters);
+                      }),
+        bind_callback("monsterPortrait",
+                      [&root](String const& typeName, std::optional<JsonObject> const& parameters) {
+                          return root_callbacks::monster_portrait(root, typeName, parameters);
+                      }),
+        bind_callback("isTreasurePool", catalogCallback(root_callbacks::is_treasure_pool)),
+        bind_callback("createTreasure", [&root, itemCatalog](String const& pool, float level,
                                                              std::optional<std::uint64_t> seed) {
-                                                   return root_callbacks::
-                                                       create_treasure(root, itemCatalog, pool,
-                                                                       level, seed);
-                                               });
-        !r)
-        return std::unexpected(std::move(r.error()));
+            return root_callbacks::create_treasure(root, itemCatalog, pool, level, seed);
+        }));
+    if (!generationBindings)
+        return std::unexpected(std::move(generationBindings.error()));
 
-    if (auto r = callbacks.register_callback_with_signature<
-                 std::expected<std::optional<String>, StarException>, String,
-                 std::optional<
-                     String>>("materialMiningSound",
-                              [&root](String const& material, std::optional<String> const& mod) {
-                                  return root_callbacks::
-                                      material_sound(root, material, mod,
-                                                     root_callbacks::MaterialSound::Mining);
-                              });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_callback_with_signature<
-                 std::expected<std::optional<String>, StarException>, String,
-                 std::optional<
-                     String>>("materialFootstepSound",
-                              [&root](String const& material, std::optional<String> const& mod) {
-                                  return root_callbacks::
-                                      material_sound(root, material, mod,
-                                                     root_callbacks::MaterialSound::Footstep);
-                              });
-        !r)
-        return std::unexpected(std::move(r.error()));
+    auto soundsBindings = callbacks.register_all(
+
+        bind_callback("materialMiningSound",
+                      [&root](String const& material, std::optional<String> const& mod) {
+                          return root_callbacks::
+                              material_sound(root, material, mod,
+                                             root_callbacks::MaterialSound::Mining);
+                      }),
+        bind_callback("materialFootstepSound", [&root](String const& material,
+                                                       std::optional<String> const& mod) {
+            return root_callbacks::material_sound(root, material, mod,
+                                                  root_callbacks::MaterialSound::Footstep);
+        }));
+    if (!soundsBindings)
+        return std::unexpected(std::move(soundsBindings.error()));
 
     auto getVariant = [](unsigned x, unsigned y, bool isMatMod, VariantTerrainLayer layer,
                          unsigned variants) -> unsigned {
@@ -732,196 +566,147 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_root_callbacks(
         return state.digest() % variants;
     };
 
-    if (auto r = callbacks.register_callback("materialVariant",
-                                             [getVariant](Vec2U const& tilePosition,
-                                                          String const& layer, unsigned variants)
-                                                 -> std::expected<unsigned, StarException> {
-                                                 auto terrainLayer =
-                                                     enum_value<VARIANT_TERRAIN_LAYER_NAMES>(layer);
-                                                 if (!terrainLayer)
-                                                     return std::unexpected(
-                                                         std::move(terrainLayer.error()));
-                                                 return getVariant(tilePosition.x(),
-                                                                   tilePosition.y(), false,
-                                                                   *terrainLayer, variants);
-                                             });
-        !r)
-        return std::unexpected(std::move(r.error()));
+    auto variantsBindings = callbacks.register_all(
 
-    if (auto r = callbacks.register_callback("modVariant",
-                                             [getVariant](Vec2U const& tilePosition,
-                                                          String const& layer, unsigned variants)
-                                                 -> std::expected<unsigned, StarException> {
-                                                 auto terrainLayer =
-                                                     enum_value<VARIANT_TERRAIN_LAYER_NAMES>(layer);
-                                                 if (!terrainLayer)
-                                                     return std::unexpected(
-                                                         std::move(terrainLayer.error()));
-                                                 return getVariant(tilePosition.x(),
-                                                                   tilePosition.y(), true,
-                                                                   *terrainLayer, variants);
-                                             });
-        !r)
-        return std::unexpected(std::move(r.error()));
+        bind_callback("materialVariant",
+                      [getVariant](Vec2U const& tilePosition, String const& layer,
+                                   unsigned variants) -> std::expected<unsigned, StarException> {
+                          auto terrainLayer = enum_value<VARIANT_TERRAIN_LAYER_NAMES>(layer);
+                          if (!terrainLayer)
+                              return std::unexpected(std::move(terrainLayer.error()));
+                          return getVariant(tilePosition.x(), tilePosition.y(), false,
+                                            *terrainLayer, variants);
+                      }),
+        bind_callback("modVariant",
+                      [getVariant](Vec2U const& tilePosition, String const& layer,
+                                   unsigned variants) -> std::expected<unsigned, StarException> {
+                          auto terrainLayer = enum_value<VARIANT_TERRAIN_LAYER_NAMES>(layer);
+                          if (!terrainLayer)
+                              return std::unexpected(std::move(terrainLayer.error()));
+                          return getVariant(tilePosition.x(), tilePosition.y(), true, *terrainLayer,
+                                            variants);
+                      }));
+    if (!variantsBindings)
+        return std::unexpected(std::move(variantsBindings.error()));
 
-    if (auto r =
-            callbacks.register_callback("assetsByExtension",
-                                        [&root](String const& extension)
-                                            -> std::expected<StringList, StarException> {
-                                            auto assets = root.assets();
-                                            if (!assets)
-                                                return std::unexpected(std::move(assets.error()));
-                                            auto paths = (*assets)->scan_extension(extension);
-                                            if (!paths)
-                                                return std::unexpected(std::move(paths.error()));
-                                            StringList result;
-                                            result.reserve(paths->get().size());
-                                            for (auto const& path : paths->get())
-                                                result.push_back(path.string());
-                                            return result;
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
+    auto sourcesBindings = callbacks.register_all(
 
-    if (auto r =
-            callbacks.register_callback("assetsScan",
-                                        [&root](std::optional<String> const& a,
-                                                std::optional<String> const& b)
-                                            -> std::expected<StringList, StarException> {
-                                            auto assets = root.assets();
-                                            if (!assets)
-                                                return std::unexpected(std::move(assets.error()));
-                                            return b ? (*assets)->scan(a.value_or(String{}), *b)
-                                                     : (*assets)->scan(a.value_or(String{}));
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
-
-    if (auto r =
-            callbacks.register_callback("assetOrigin",
-                                        [&root](String const& path)
-                                            -> std::expected<std::optional<String>, StarException> {
-                                            auto assets = root.assets();
-                                            if (!assets)
-                                                return std::unexpected(std::move(assets.error()));
-                                            auto descriptor = (*assets)->asset_descriptor(path);
-                                            if (!descriptor)
-                                                return std::unexpected(
-                                                    std::move(descriptor.error()));
-                                            if (*descriptor)
-                                                return (*assets)->asset_source_path(
-                                                    (*descriptor)->source);
-                                            return std::nullopt;
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
-
-    if (auto r =
-            callbacks
-                .register_callback("assetPatches",
-                                   [&root](LuaEngine& engine, String const& path)
-                                       -> std::expected<std::optional<LuaTable>, StarException> {
-                                       auto assets = root.assets();
-                                       if (!assets)
-                                           return std::unexpected(std::move(assets.error()));
-                                       auto descriptor = (*assets)->asset_descriptor(path);
-                                       if (!descriptor)
-                                           return std::unexpected(std::move(descriptor.error()));
-                                       if (*descriptor) {
-                                           auto& patches = (*descriptor)->patchSources;
-                                           auto table = engine.create_table(patches.size(), 0);
-                                           if (!table)
-                                               return std::unexpected(std::move(table.error()));
-                                           for (std::size_t i = 0; i != patches.size(); ++i) {
-                                               auto& patch = patches[i];
-                                               auto patchTable = engine.create_table(2, 0);
-                                               if (!patchTable)
-                                                   return std::unexpected(
-                                                       std::move(patchTable.error()));
-                                               if (auto sourcePath =
-                                                       (*assets)->asset_source_path(patch.second)) {
-                                                   if (auto set = patchTable->set(1, *sourcePath);
-                                                       !set)
-                                                       return std::unexpected(
-                                                           std::move(set.error()));
-                                               }
-                                               if (auto setPath = patchTable->set(2, patch.first);
-                                                   !setPath)
-                                                   return std::unexpected(
-                                                       std::move(setPath.error()));
-                                               if (auto setPatch = table->set(i + 1, *patchTable);
-                                                   !setPatch)
-                                                   return std::unexpected(
-                                                       std::move(setPatch.error()));
-                                           }
-                                           return std::move(*table);
-                                       }
-                                       return std::nullopt;
-                                   });
-        !r)
-        return std::unexpected(std::move(r.error()));
-
-    if (auto r =
-            callbacks
-                .register_callback("assetSourcePaths",
-                                   [&root](LuaEngine& engine, std::optional<bool> withMetadata)
-                                       -> std::expected<LuaTable, StarException> {
-                                       auto assets = root.assets();
-                                       if (!assets)
-                                           return std::unexpected(std::move(assets.error()));
-                                       auto assetSources = (*assets)->asset_sources();
-                                       auto table = engine.create_table(assetSources.size(), 0);
-                                       if (!table)
-                                           return table;
-                                       if (withMetadata.value_or(false)) {
-                                           for (auto& assetSource : assetSources) {
-                                               auto metadata =
-                                                   (*assets)->asset_source_metadata(assetSource);
-                                               if (!metadata)
-                                                   return std::unexpected(
-                                                       std::move(metadata.error()));
-                                               if (auto set = table->set(assetSource, *metadata);
-                                                   !set)
-                                                   return std::unexpected(std::move(set.error()));
-                                           }
-                                       } else {
-                                           std::size_t i = 0;
-                                           for (auto& assetSource : assetSources) {
-                                               if (auto set = table->set(++i, assetSource); !set)
-                                                   return std::unexpected(std::move(set.error()));
-                                           }
-                                       }
-                                       return table;
-                                   });
-        !r)
-        return std::unexpected(std::move(r.error()));
-
-    if (auto r =
-            callbacks.register_callback("assetSourceMetadata",
-                                        [&root](String const& assetSourcePath)
-                                            -> std::expected<JsonObject, StarException> {
-                                            auto assets = root.assets();
-                                            if (!assets)
-                                                return std::unexpected(std::move(assets.error()));
-                                            return (*assets)->asset_source_metadata(
-                                                assetSourcePath);
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
-
-    if (auto r =
-            callbacks.register_callback("itemFile",
-                                        [&root, itemCatalog](String const& itemName)
-                                            -> std::expected<std::optional<String>, StarException> {
-                                            if (itemCatalog)
-                                                return itemCatalog->get().item_file(itemName);
-                                            auto database = root.content().get<ItemDatabase>();
-                                            if (!database)
-                                                return std::unexpected(std::move(database.error()));
-                                            return (*database)->item_file(itemName);
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
+        bind_callback("assetsByExtension",
+                      [&root](String const& extension) -> std::expected<StringList, StarException> {
+                          auto assets = root.assets();
+                          if (!assets)
+                              return std::unexpected(std::move(assets.error()));
+                          auto paths = (*assets)->scan_extension(extension);
+                          if (!paths)
+                              return std::unexpected(std::move(paths.error()));
+                          StringList result;
+                          result.reserve(paths->get().size());
+                          for (auto const& path : paths->get())
+                              result.push_back(path.string());
+                          return result;
+                      }),
+        bind_callback("assetsScan",
+                      [&root](std::optional<String> const& a, std::optional<String> const& b)
+                          -> std::expected<StringList, StarException> {
+                          auto assets = root.assets();
+                          if (!assets)
+                              return std::unexpected(std::move(assets.error()));
+                          return b ? (*assets)->scan(a.value_or(String{}), *b)
+                                   : (*assets)->scan(a.value_or(String{}));
+                      }),
+        bind_callback("assetOrigin",
+                      [&root](String const& path)
+                          -> std::expected<std::optional<String>, StarException> {
+                          auto assets = root.assets();
+                          if (!assets)
+                              return std::unexpected(std::move(assets.error()));
+                          auto descriptor = (*assets)->asset_descriptor(path);
+                          if (!descriptor)
+                              return std::unexpected(std::move(descriptor.error()));
+                          if (*descriptor)
+                              return (*assets)->asset_source_path((*descriptor)->source);
+                          return std::nullopt;
+                      }),
+        bind_callback("assetPatches",
+                      [&root](LuaEngine& engine, String const& path)
+                          -> std::expected<std::optional<LuaTable>, StarException> {
+                          auto assets = root.assets();
+                          if (!assets)
+                              return std::unexpected(std::move(assets.error()));
+                          auto descriptor = (*assets)->asset_descriptor(path);
+                          if (!descriptor)
+                              return std::unexpected(std::move(descriptor.error()));
+                          if (*descriptor) {
+                              auto& patches = (*descriptor)->patchSources;
+                              auto table = engine.create_table(patches.size(), 0);
+                              if (!table)
+                                  return std::unexpected(std::move(table.error()));
+                              for (std::size_t i = 0; i != patches.size(); ++i) {
+                                  auto& patch = patches[i];
+                                  auto patchTable = engine.create_table(2, 0);
+                                  if (!patchTable)
+                                      return std::unexpected(std::move(patchTable.error()));
+                                  if (auto sourcePath =
+                                          (*assets)->asset_source_path(patch.second)) {
+                                      if (auto set = patchTable->set(1, *sourcePath); !set)
+                                          return std::unexpected(std::move(set.error()));
+                                  }
+                                  if (auto setPath = patchTable->set(2, patch.first); !setPath)
+                                      return std::unexpected(std::move(setPath.error()));
+                                  if (auto setPatch = table->set(i + 1, *patchTable); !setPatch)
+                                      return std::unexpected(std::move(setPatch.error()));
+                              }
+                              return std::move(*table);
+                          }
+                          return std::nullopt;
+                      }),
+        bind_callback("assetSourcePaths",
+                      [&root](LuaEngine& engine, std::optional<bool> withMetadata)
+                          -> std::expected<LuaTable, StarException> {
+                          auto assets = root.assets();
+                          if (!assets)
+                              return std::unexpected(std::move(assets.error()));
+                          auto assetSources = (*assets)->asset_sources();
+                          auto table = engine.create_table(assetSources.size(), 0);
+                          if (!table)
+                              return table;
+                          if (withMetadata.value_or(false)) {
+                              for (auto& assetSource : assetSources) {
+                                  auto metadata = (*assets)->asset_source_metadata(assetSource);
+                                  if (!metadata)
+                                      return std::unexpected(std::move(metadata.error()));
+                                  if (auto set = table->set(assetSource, *metadata); !set)
+                                      return std::unexpected(std::move(set.error()));
+                              }
+                          } else {
+                              std::size_t i = 0;
+                              for (auto& assetSource : assetSources) {
+                                  if (auto set = table->set(++i, assetSource); !set)
+                                      return std::unexpected(std::move(set.error()));
+                              }
+                          }
+                          return table;
+                      }),
+        bind_callback("assetSourceMetadata",
+                      [&root](String const& assetSourcePath)
+                          -> std::expected<JsonObject, StarException> {
+                          auto assets = root.assets();
+                          if (!assets)
+                              return std::unexpected(std::move(assets.error()));
+                          return (*assets)->asset_source_metadata(assetSourcePath);
+                      }),
+        bind_callback("itemFile",
+                      [&root, itemCatalog](String const& itemName)
+                          -> std::expected<std::optional<String>, StarException> {
+                          if (itemCatalog)
+                              return itemCatalog->get().item_file(itemName);
+                          auto database = root.content().get<ItemDatabase>();
+                          if (!database)
+                              return std::unexpected(std::move(database.error()));
+                          return (*database)->item_file(itemName);
+                      }));
+    if (!sourcesBindings)
+        return std::unexpected(std::move(sourcesBindings.error()));
 
     auto assetConfig = [&root](std::variant<MaterialId, String> const& nameOrId,
                                bool isMod) -> std::expected<Json, StarException> {
@@ -946,594 +731,438 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_root_callbacks(
         auto const& entry = (*asset)->get();
         return JsonObject{{"path", entry.path}, {"config", entry.config}};
     };
-    if (auto r = callbacks.register_callback("materialConfig",
-                                             [assetConfig](
-                                                 std::variant<MaterialId, String> const& nameOrId) {
-                                                 return assetConfig(nameOrId, false);
-                                             });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r =
-            callbacks.register_callback("modConfig",
-                                        [assetConfig](std::variant<ModId, String> const& nameOrId) {
-                                            return assetConfig(nameOrId, true);
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
+    auto materialsBindings = callbacks.register_all(
 
-    if (auto r =
-            callbacks.register_callback("liquidConfig",
-                                        [&root](LuaEngine& engine, LuaValue nameOrId)
-                                            -> std::expected<Json, StarException> {
-                                            auto database = root.content().get<LiquidsDatabase>();
-                                            if (!database)
-                                                return std::unexpected(std::move(database.error()));
-                                            LiquidId liquidId;
-                                            auto id = engine.lua_maybe_to<LiquidId>(nameOrId);
-                                            if (!id)
-                                                return std::unexpected(std::move(id.error()));
-                                            if (*id) {
-                                                liquidId = **id;
-                                            } else {
-                                                auto name = engine.lua_maybe_to<String>(nameOrId);
-                                                if (!name)
-                                                    return std::unexpected(std::move(name.error()));
-                                                if (!*name)
-                                                    return Json();
-                                                auto namedId = (*database)->liquid_id(**name);
-                                                if (!namedId)
-                                                    return std::unexpected(
-                                                        std::move(namedId.error()));
-                                                liquidId = *namedId;
-                                            }
-                                            auto settings = (*database)->liquid_settings(liquidId);
-                                            if (!settings)
-                                                return Json();
-                                            auto const& liquid = settings->get();
-                                            return JsonObject{{"path", liquid.path},
-                                                              {"config", liquid.config}};
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
+        bind_callback("materialConfig",
+                      [assetConfig](std::variant<MaterialId, String> const& nameOrId) {
+                          return assetConfig(nameOrId, false);
+                      }),
+        bind_callback("modConfig",
+                      [assetConfig](std::variant<ModId, String> const& nameOrId) {
+                          return assetConfig(nameOrId, true);
+                      }),
+        bind_callback("liquidConfig",
+                      [&root](LuaEngine& engine,
+                              LuaValue nameOrId) -> std::expected<Json, StarException> {
+                          auto database = root.content().get<LiquidsDatabase>();
+                          if (!database)
+                              return std::unexpected(std::move(database.error()));
+                          LiquidId liquidId;
+                          auto id = engine.lua_maybe_to<LiquidId>(nameOrId);
+                          if (!id)
+                              return std::unexpected(std::move(id.error()));
+                          if (*id) {
+                              liquidId = **id;
+                          } else {
+                              auto name = engine.lua_maybe_to<String>(nameOrId);
+                              if (!name)
+                                  return std::unexpected(std::move(name.error()));
+                              if (!*name)
+                                  return Json();
+                              auto namedId = (*database)->liquid_id(**name);
+                              if (!namedId)
+                                  return std::unexpected(std::move(namedId.error()));
+                              liquidId = *namedId;
+                          }
+                          auto settings = (*database)->liquid_settings(liquidId);
+                          if (!settings)
+                              return Json();
+                          auto const& liquid = settings->get();
+                          return JsonObject{{"path", liquid.path}, {"config", liquid.config}};
+                      }),
+        bind_callback("liquidName",
+                      [&root](LiquidId liquidId) -> std::expected<String, StarException> {
+                          auto database = root.content().get<LiquidsDatabase>();
+                          if (!database)
+                              return std::unexpected(std::move(database.error()));
+                          return (*database)->liquid_name(liquidId);
+                      }),
+        bind_callback("liquidId",
+                      [&root](String const& liquidName) -> std::expected<LiquidId, StarException> {
+                          auto database = root.content().get<LiquidsDatabase>();
+                          if (!database)
+                              return std::unexpected(std::move(database.error()));
+                          return (*database)->liquid_id(liquidName);
+                      }));
+    if (!materialsBindings)
+        return std::unexpected(std::move(materialsBindings.error()));
 
-    if (auto r =
-            callbacks.register_callback("liquidName",
-                                        [&root](LiquidId liquidId)
-                                            -> std::expected<String, StarException> {
-                                            auto database = root.content().get<LiquidsDatabase>();
-                                            if (!database)
-                                                return std::unexpected(std::move(database.error()));
-                                            return (*database)->liquid_name(liquidId);
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
+    auto monstersBindings = callbacks.register_all(
 
-    if (auto r =
-            callbacks.register_callback("liquidId",
-                                        [&root](String const& liquidName)
-                                            -> std::expected<LiquidId, StarException> {
-                                            auto database = root.content().get<LiquidsDatabase>();
-                                            if (!database)
-                                                return std::unexpected(std::move(database.error()));
-                                            return (*database)->liquid_id(liquidName);
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
+        bind_callback("monsterSkillParameter",
+                      [&root](String const& skillName, String const& configParameterName)
+                          -> std::expected<Json, StarException> {
+                          auto database = root.content().get<MonsterDatabase>();
+                          if (!database)
+                              return std::unexpected(std::move(database.error()));
+                          return (*database)->skill_config_parameter(skillName,
+                                                                     configParameterName);
+                      }),
+        bind_callback("monsterParameters",
+                      [&root](String const& monsterType, std::optional<std::uint64_t> seed)
+                          -> std::expected<Json, StarException> {
+                          auto database = root.content().get<MonsterDatabase>();
+                          if (!database)
+                              return std::unexpected(std::move(database.error()));
+                          auto variant =
+                              (*database)->monster_variant(monsterType, seed.value_or(0));
+                          if (!variant)
+                              return std::unexpected(std::move(variant.error()));
+                          return std::move(variant->parameters);
+                      }),
+        bind_callback("monsterMovementSettings",
+                      [&root](String const& monsterType, std::optional<std::uint64_t> seed)
+                          -> std::expected<ActorMovementParameters, StarException> {
+                          auto database = root.content().get<MonsterDatabase>();
+                          if (!database)
+                              return std::unexpected(std::move(database.error()));
+                          auto variant =
+                              (*database)->monster_variant(monsterType, seed.value_or(0));
+                          if (!variant)
+                              return std::unexpected(std::move(variant.error()));
+                          return std::move(variant->movementSettings);
+                      }),
+        bind_callback("createBiome",
+                      [&root](String const& biomeName, std::uint64_t seed, float verticalMidPoint,
+                              float threatLevel) -> std::expected<Json, StarException> {
+                          auto database = root.content().get<BiomeDatabase>();
+                          if (!database) {
+                              if (database.error().is<BiomeException>())
+                                  return Json();
+                              return std::unexpected(std::move(database.error()));
+                          }
+                          auto biome = (*database)->create_biome(biomeName, seed, verticalMidPoint,
+                                                                 threatLevel);
+                          if (!biome) {
+                              if (biome.error().is<BiomeException>())
+                                  return Json();
+                              return std::unexpected(std::move(biome.error()));
+                          }
+                          auto json = (*biome)->to_json();
+                          if (!json && json.error().is<BiomeException>())
+                              return Json();
+                          return json;
+                      }),
+        bind_callback("materialHealth",
+                      [&root](String const& materialName) -> std::expected<float, StarException> {
+                          auto database = root.content().get<MaterialDatabase>();
+                          if (!database)
+                              return std::unexpected(std::move(database.error()));
+                          auto id = (*database)->material_id(materialName);
+                          if (!id)
+                              return std::unexpected(std::move(id.error()));
+                          auto parameters = (*database)->material_damage_parameters(*id);
+                          if (!parameters)
+                              return std::unexpected(std::move(parameters.error()));
+                          return parameters->get().total_health();
+                      }));
+    if (!monstersBindings)
+        return std::unexpected(std::move(monstersBindings.error()));
 
-    if (auto r =
-            callbacks.register_callback("monsterSkillParameter",
-                                        [&root](String const& skillName,
-                                                String const& configParameterName)
-                                            -> std::expected<Json, StarException> {
-                                            auto database = root.content().get<MonsterDatabase>();
-                                            if (!database)
-                                                return std::unexpected(std::move(database.error()));
-                                            return (*database)
-                                                ->skill_config_parameter(skillName,
-                                                                         configParameterName);
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
+    auto techBindings = callbacks.register_all(
 
-    if (auto r =
-            callbacks.register_callback("monsterParameters",
-                                        [&root](String const& monsterType,
-                                                std::optional<std::uint64_t> seed)
-                                            -> std::expected<Json, StarException> {
-                                            auto database = root.content().get<MonsterDatabase>();
-                                            if (!database)
-                                                return std::unexpected(std::move(database.error()));
-                                            auto variant =
-                                                (*database)->monster_variant(monsterType,
-                                                                             seed.value_or(0));
-                                            if (!variant)
-                                                return std::unexpected(std::move(variant.error()));
-                                            return std::move(variant->parameters);
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
+        bind_callback("techType",
+                      [&root](String const& techName) -> std::expected<String, StarException> {
+                          auto database = root.content().get<TechDatabase>();
+                          if (!database)
+                              return std::unexpected(std::move(database.error()));
+                          auto tech = (*database)->require_tech(techName);
+                          if (!tech)
+                              return std::unexpected(std::move(tech.error()));
+                          auto name = enum_name<TECH_TYPE_NAMES>(tech->get().type);
+                          if (!name)
+                              return std::unexpected(std::move(name.error()));
+                          return String(*name);
+                      }),
+        bind_callback("hasTech",
+                      [&root](String const& tech) -> std::expected<bool, StarException> {
+                          auto database = root.content().get<TechDatabase>();
+                          if (!database)
+                              return std::unexpected(std::move(database.error()));
+                          return (*database)->find_tech(tech).has_value();
+                      }),
+        bind_callback("techConfig",
+                      [&root](String const& techName) -> std::expected<Json, StarException> {
+                          auto database = root.content().get<TechDatabase>();
+                          if (!database)
+                              return std::unexpected(std::move(database.error()));
+                          auto tech = (*database)->require_tech(techName);
+                          if (!tech)
+                              return std::unexpected(std::move(tech.error()));
+                          return tech->get().parameters;
+                      }),
+        bind_callback("treeStemDirectory",
+                      [&root](String const& stemName)
+                          -> std::expected<std::optional<String>, StarException> {
+                          auto database = root.content().get<PlantDatabase>();
+                          if (!database)
+                              return std::unexpected(std::move(database.error()));
+                          return (*database)->tree_stem_directory(stemName);
+                      }),
+        bind_callback("treeFoliageDirectory",
+                      [&root](String const& foliageName)
+                          -> std::expected<std::optional<String>, StarException> {
+                          auto database = root.content().get<PlantDatabase>();
+                          if (!database)
+                              return std::unexpected(std::move(database.error()));
+                          return (*database)->tree_foliage_directory(foliageName);
+                      }));
+    if (!techBindings)
+        return std::unexpected(std::move(techBindings.error()));
 
-    if (auto r =
-            callbacks
-                .register_callback("monsterMovementSettings",
-                                   [&root](String const& monsterType,
-                                           std::optional<std::uint64_t> seed)
-                                       -> std::expected<ActorMovementParameters, StarException> {
-                                       auto database = root.content().get<MonsterDatabase>();
-                                       if (!database)
-                                           return std::unexpected(std::move(database.error()));
-                                       auto variant =
-                                           (*database)->monster_variant(monsterType,
-                                                                        seed.value_or(0));
-                                       if (!variant)
-                                           return std::unexpected(std::move(variant.error()));
-                                       return std::move(variant->movementSettings);
-                                   });
-        !r)
-        return std::unexpected(std::move(r.error()));
+    auto collectionsBindings = callbacks.register_all(
 
-    if (auto r =
-            callbacks.register_callback("createBiome",
-                                        [&root](String const& biomeName, std::uint64_t seed,
-                                                float verticalMidPoint, float threatLevel)
-                                            -> std::expected<Json, StarException> {
-                                            auto database = root.content().get<BiomeDatabase>();
-                                            if (!database) {
-                                                if (database.error().is<BiomeException>())
-                                                    return Json();
-                                                return std::unexpected(std::move(database.error()));
-                                            }
-                                            auto biome = (*database)->create_biome(biomeName, seed,
-                                                                                   verticalMidPoint,
-                                                                                   threatLevel);
-                                            if (!biome) {
-                                                if (biome.error().is<BiomeException>())
-                                                    return Json();
-                                                return std::unexpected(std::move(biome.error()));
-                                            }
-                                            auto json = (*biome)->to_json();
-                                            if (!json && json.error().is<BiomeException>())
-                                                return Json();
-                                            return json;
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
+        bind_callback("collection",
+                      [&root](String const& collectionName)
+                          -> std::expected<Collection, StarException> {
+                          auto database = root.content().get<CollectionDatabase>();
+                          if (!database)
+                              return std::unexpected(std::move(database.error()));
+                          return (*database)->collection(collectionName);
+                      }),
+        bind_callback("collectables",
+                      [&root, itemCatalog](String const& collectionName)
+                          -> std::expected<List<Collectable>, StarException> {
+                          auto database = root.content().get<CollectionDatabase>();
+                          if (!database)
+                              return std::unexpected(std::move(database.error()));
+                          return (*database)->collectables(collectionName, itemCatalog);
+                      }),
+        bind_callback("elementalResistance",
+                      [&root](
+                          String const& damageKindName) -> std::expected<String, StarException> {
+                          auto database = root.content().get<DamageDatabase>();
+                          if (!database)
+                              return std::unexpected(std::move(database.error()));
+                          auto kind = (*database)->damage_kind(damageKindName);
+                          if (!kind)
+                              return std::unexpected(std::move(kind.error()));
+                          return kind->get().elementalType.get().resistanceStat;
+                      }),
+        bind_callback("elementalType",
+                      [&root](
+                          String const& damageKindName) -> std::expected<String, StarException> {
+                          auto database = root.content().get<DamageDatabase>();
+                          if (!database)
+                              return std::unexpected(std::move(database.error()));
+                          auto kind = (*database)->damage_kind(damageKindName);
+                          if (!kind)
+                              return std::unexpected(std::move(kind.error()));
+                          return kind->get().elementalType.get().name;
+                      }),
+        bind_callback("dungeonMetadata",
+                      [&root](String const& name) -> std::expected<JsonObject, StarException> {
+                          auto database = root.content().get<DungeonDefinitions>();
+                          if (!database)
+                              return std::unexpected(std::move(database.error()));
+                          return (*database)->get_metadata(name);
+                      }),
+        bind_callback("systemObjectTypeConfig",
+                      [&root](String const& name) -> std::expected<Json, StarException> {
+                          return SystemWorld::system_object_type_config(root, name);
+                      }));
+    if (!collectionsBindings)
+        return std::unexpected(std::move(collectionsBindings.error()));
 
-    if (auto r =
-            callbacks.register_callback("materialHealth",
-                                        [&root](String const& materialName)
-                                            -> std::expected<float, StarException> {
-                                            auto database = root.content().get<MaterialDatabase>();
-                                            if (!database)
-                                                return std::unexpected(std::move(database.error()));
-                                            auto id = (*database)->material_id(materialName);
-                                            if (!id)
-                                                return std::unexpected(std::move(id.error()));
-                                            auto parameters =
-                                                (*database)->material_damage_parameters(*id);
-                                            if (!parameters)
-                                                return std::unexpected(
-                                                    std::move(parameters.error()));
-                                            return parameters->get().total_health();
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
+    auto configurationBindings = callbacks.register_all(
 
-    if (auto r =
-            callbacks.register_callback("techType",
-                                        [&root](String const& techName)
-                                            -> std::expected<String, StarException> {
-                                            auto database = root.content().get<TechDatabase>();
-                                            if (!database)
-                                                return std::unexpected(std::move(database.error()));
-                                            auto tech = (*database)->require_tech(techName);
-                                            if (!tech)
-                                                return std::unexpected(std::move(tech.error()));
-                                            auto name =
-                                                enum_name<TECH_TYPE_NAMES>(tech->get().type);
-                                            if (!name)
-                                                return std::unexpected(std::move(name.error()));
-                                            return String(*name);
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
+        bind_callback("itemDescriptorsMatch",
+                      [](Json const& descriptor1, Json const& descriptor2,
+                         std::optional<bool> exactMatch) -> std::expected<bool, StarException> {
+                          auto first = ItemDescriptor::create(descriptor1);
+                          if (!first)
+                              return std::unexpected(std::move(first.error()));
+                          auto second = ItemDescriptor::create(descriptor2);
+                          if (!second)
+                              return std::unexpected(std::move(second.error()));
+                          return first->matches(*second, exactMatch.value_or(false));
+                      }),
+        bind_callback("getConfiguration",
+                      [&root](String const& key) -> std::expected<Json, StarException> {
+                          if (key == "title")
+                              return std::unexpected(
+                                  StarException(Star::format("Cannot get {}", key)));
+                          auto configuration = root.configuration();
+                          if (!configuration)
+                              return std::unexpected(std::move(configuration.error()));
+                          return (*configuration)->get(key);
+                      }),
+        bind_callback("setConfiguration",
+                      [&root](String const& key,
+                              Json const& value) -> std::expected<void, StarException> {
+                          if (root.content().validating())
+                              return std::unexpected(LuaException("Cannot write configuration "
+                                                                  "during content validation"));
+                          if (key == "safeScripts" || key == "safe")
+                              return std::unexpected(
+                                  StarException(Star::format("Cannot set {}", key)));
+                          auto configuration = root.configuration();
+                          if (!configuration)
+                              return std::unexpected(std::move(configuration.error()));
+                          return (*configuration)->set(key, value);
+                      }),
+        bind_callback("getConfigurationPath",
+                      [&root](String const& path) -> std::expected<Json, StarException> {
+                          if (path.empty())
+                              return std::unexpected(
+                                  ConfigurationException(Star::format("cannot get {}", path)));
+                          auto title = path.starts_with("title");
+                          if (!title)
+                              return std::unexpected(std::move(title.error()));
+                          if (*title)
+                              return std::unexpected(
+                                  ConfigurationException(Star::format("cannot get {}", path)));
+                          auto configuration = root.configuration();
+                          if (!configuration)
+                              return std::unexpected(std::move(configuration.error()));
+                          return (*configuration)->get_path(path);
+                      }),
+        bind_callback("setConfigurationPath",
+                      [&root](String const& path,
+                              Json const& value) -> std::expected<void, StarException> {
+                          if (root.content().validating())
+                              return std::unexpected(LuaException("Cannot write configuration "
+                                                                  "during content validation"));
+                          if (path.empty())
+                              return std::unexpected(
+                                  ConfigurationException(Star::format("cannot set {}", path)));
+                          auto safeScripts = path.starts_with("safeScripts");
+                          if (!safeScripts)
+                              return std::unexpected(std::move(safeScripts.error()));
+                          if (*safeScripts)
+                              return std::unexpected(
+                                  ConfigurationException(Star::format("cannot set {}", path)));
+                          auto parts = path.split_any("[].");
+                          if (!parts)
+                              return std::unexpected(std::move(parts.error()));
+                          if (!parts->empty() && (*parts)[0] == "safe")
+                              return std::unexpected(
+                                  ConfigurationException(Star::format("cannot set {}", path)));
+                          auto configuration = root.configuration();
+                          if (!configuration)
+                              return std::unexpected(std::move(configuration.error()));
+                          return (*configuration)->set_path(path, value);
+                      }));
+    if (!configurationBindings)
+        return std::unexpected(std::move(configurationBindings.error()));
 
-    if (auto r =
-            callbacks.register_callback("hasTech",
-                                        [&root](String const& tech)
-                                            -> std::expected<bool, StarException> {
-                                            auto database = root.content().get<TechDatabase>();
-                                            if (!database)
-                                                return std::unexpected(std::move(database.error()));
-                                            return (*database)->find_tech(tech).has_value();
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
+    auto speciesBindings = callbacks.register_all(
 
-    if (auto r =
-            callbacks.register_callback("techConfig",
-                                        [&root](String const& techName)
-                                            -> std::expected<Json, StarException> {
-                                            auto database = root.content().get<TechDatabase>();
-                                            if (!database)
-                                                return std::unexpected(std::move(database.error()));
-                                            auto tech = (*database)->require_tech(techName);
-                                            if (!tech)
-                                                return std::unexpected(std::move(tech.error()));
-                                            return tech->get().parameters;
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
-
-    if (auto r =
-            callbacks.register_callback("treeStemDirectory",
-                                        [&root](String const& stemName)
-                                            -> std::expected<std::optional<String>, StarException> {
-                                            auto database = root.content().get<PlantDatabase>();
-                                            if (!database)
-                                                return std::unexpected(std::move(database.error()));
-                                            return (*database)->tree_stem_directory(stemName);
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
-
-    if (auto r =
-            callbacks.register_callback("treeFoliageDirectory",
-                                        [&root](String const& foliageName)
-                                            -> std::expected<std::optional<String>, StarException> {
-                                            auto database = root.content().get<PlantDatabase>();
-                                            if (!database)
-                                                return std::unexpected(std::move(database.error()));
-                                            return (*database)->tree_foliage_directory(foliageName);
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
-
-    if (auto r =
-            callbacks.register_callback("collection",
-                                        [&root](String const& collectionName)
-                                            -> std::expected<Collection, StarException> {
-                                            auto database =
-                                                root.content().get<CollectionDatabase>();
-                                            if (!database)
-                                                return std::unexpected(std::move(database.error()));
-                                            return (*database)->collection(collectionName);
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
-
-    if (auto r =
-            callbacks.register_callback("collectables",
-                                        [&root,
-                                         itemCatalog = itemCatalog](String const& collectionName)
-                                            -> std::expected<List<Collectable>, StarException> {
-                                            auto database =
-                                                root.content().get<CollectionDatabase>();
-                                            if (!database)
-                                                return std::unexpected(std::move(database.error()));
-                                            return (*database)->collectables(collectionName,
-                                                                             itemCatalog);
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
-
-    if (auto r =
-            callbacks.register_callback("elementalResistance",
-                                        [&root](String const& damageKindName)
-                                            -> std::expected<String, StarException> {
-                                            auto database = root.content().get<DamageDatabase>();
-                                            if (!database)
-                                                return std::unexpected(std::move(database.error()));
-                                            auto kind = (*database)->damage_kind(damageKindName);
-                                            if (!kind)
-                                                return std::unexpected(std::move(kind.error()));
-                                            return kind->get().elementalType.get().resistanceStat;
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
-
-    if (auto r =
-            callbacks.register_callback("elementalType",
-                                        [&root](String const& damageKindName)
-                                            -> std::expected<String, StarException> {
-                                            auto database = root.content().get<DamageDatabase>();
-                                            if (!database)
-                                                return std::unexpected(std::move(database.error()));
-                                            auto kind = (*database)->damage_kind(damageKindName);
-                                            if (!kind)
-                                                return std::unexpected(std::move(kind.error()));
-                                            return kind->get().elementalType.get().name;
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
-
-    if (auto r =
-            callbacks.register_callback("dungeonMetadata",
-                                        [&root](String const& name)
-                                            -> std::expected<JsonObject, StarException> {
-                                            auto database =
-                                                root.content().get<DungeonDefinitions>();
-                                            if (!database)
-                                                return std::unexpected(std::move(database.error()));
-                                            return (*database)->get_metadata(name);
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
-
-    if (auto r =
-            callbacks.register_callback("systemObjectTypeConfig",
-                                        [&root](String const& name)
-                                            -> std::expected<Json, StarException> {
-                                            return SystemWorld::system_object_type_config(root,
-                                                                                          name);
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
-
-    if (auto r =
-            callbacks.register_callback("itemDescriptorsMatch",
-                                        [](Json const& descriptor1, Json const& descriptor2,
-                                           std::optional<bool> exactMatch)
-                                            -> std::expected<bool, StarException> {
-                                            auto first = ItemDescriptor::create(descriptor1);
-                                            if (!first)
-                                                return std::unexpected(std::move(first.error()));
-                                            auto second = ItemDescriptor::create(descriptor2);
-                                            if (!second)
-                                                return std::unexpected(std::move(second.error()));
-                                            return first->matches(*second,
-                                                                  exactMatch.value_or(false));
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
-
-    if (auto r = callbacks.register_callback("getConfiguration",
-                                             [&root](String const& key)
-                                                 -> std::expected<Json, StarException> {
-                                                 if (key == "title")
-                                                     return std::unexpected(StarException(
-                                                         Star::format("Cannot get {}", key)));
-                                                 auto configuration = root.configuration();
-                                                 if (!configuration)
-                                                     return std::unexpected(
-                                                         std::move(configuration.error()));
-                                                 return (*configuration)->get(key);
-                                             });
-        !r)
-        return std::unexpected(std::move(r.error()));
-
-    if (auto r = callbacks.register_callback("setConfiguration",
-                                             [&root](String const& key, Json const& value)
-                                                 -> std::expected<void, StarException> {
-                                                 if (root.content().validating())
-                                                     return std::unexpected(
-                                                         LuaException("Cannot write configuration "
-                                                                      "during content validation"));
-                                                 if (key == "safeScripts" || key == "safe")
-                                                     return std::unexpected(StarException(
-                                                         Star::format("Cannot set {}", key)));
-                                                 auto configuration = root.configuration();
-                                                 if (!configuration)
-                                                     return std::unexpected(
-                                                         std::move(configuration.error()));
-                                                 return (*configuration)->set(key, value);
-                                             });
-        !r)
-        return std::unexpected(std::move(r.error()));
-
-    if (auto r =
-            callbacks.register_callback("getConfigurationPath",
-                                        [&root](String const& path)
-                                            -> std::expected<Json, StarException> {
-                                            if (path.empty())
-                                                return std::unexpected(ConfigurationException(
-                                                    Star::format("cannot get {}", path)));
-                                            auto title = path.starts_with("title");
-                                            if (!title)
-                                                return std::unexpected(std::move(title.error()));
-                                            if (*title)
-                                                return std::unexpected(ConfigurationException(
-                                                    Star::format("cannot get {}", path)));
-                                            auto configuration = root.configuration();
-                                            if (!configuration)
-                                                return std::unexpected(
-                                                    std::move(configuration.error()));
-                                            return (*configuration)->get_path(path);
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
-
-    if (auto r =
-            callbacks.register_callback("setConfigurationPath",
-                                        [&root](String const& path, Json const& value)
-                                            -> std::expected<void, StarException> {
-                                            if (root.content().validating())
-                                                return std::unexpected(
-                                                    LuaException("Cannot write configuration "
-                                                                 "during content validation"));
-                                            if (path.empty())
-                                                return std::unexpected(ConfigurationException(
-                                                    Star::format("cannot set {}", path)));
-                                            auto safeScripts = path.starts_with("safeScripts");
-                                            if (!safeScripts)
-                                                return std::unexpected(
-                                                    std::move(safeScripts.error()));
-                                            if (*safeScripts)
-                                                return std::unexpected(ConfigurationException(
-                                                    Star::format("cannot set {}", path)));
-                                            auto parts = path.split_any("[].");
-                                            if (!parts)
-                                                return std::unexpected(std::move(parts.error()));
-                                            if (!parts->empty() && (*parts)[0] == "safe")
-                                                return std::unexpected(ConfigurationException(
-                                                    Star::format("cannot set {}", path)));
-                                            auto configuration = root.configuration();
-                                            if (!configuration)
-                                                return std::unexpected(
-                                                    std::move(configuration.error()));
-                                            return (*configuration)->set_path(path, value);
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
-
-    if (auto r =
-            callbacks.register_callback("speciesConfig",
-                                        [&root](String const& species)
-                                            -> std::expected<Json, StarException> {
-                                            auto database = root.content().get<SpeciesDatabase>();
-                                            if (!database)
-                                                return std::unexpected(std::move(database.error()));
-                                            auto definition = (*database)->species(species);
-                                            if (!definition)
-                                                return std::unexpected(
-                                                    std::move(definition.error()));
-                                            return (*definition)->config();
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
-
-    if (auto r =
-            callbacks
-                .register_callback("generateHumanoidIdentity",
-                                   [&root, itemCatalog](String const& species,
-                                                        std::optional<std::uint64_t> seed,
-                                                        std::optional<String> gender)
-                                       -> std::expected<
-                                           LuaTupleReturn<Json, JsonObject, JsonObject>,
+        bind_callback("speciesConfig",
+                      [&root](String const& species) -> std::expected<Json, StarException> {
+                          auto database = root.content().get<SpeciesDatabase>();
+                          if (!database)
+                              return std::unexpected(std::move(database.error()));
+                          auto definition = (*database)->species(species);
+                          if (!definition)
+                              return std::unexpected(std::move(definition.error()));
+                          return (*definition)->config();
+                      }),
+        bind_callback("generateHumanoidIdentity",
+                      [&root, itemCatalog](String const& species, std::optional<std::uint64_t> seed,
+                                           std::optional<String> gender)
+                          -> std::expected<LuaTupleReturn<Json, JsonObject, JsonObject>,
                                            StarException> {
-                                       auto database = root.content().get<SpeciesDatabase>();
-                                       if (!database)
-                                           return std::unexpected(std::move(database.error()));
-                                       std::optional<Gender> parsedGender;
-                                       if (gender) {
-                                           auto parsed = enum_value<GENDER_NAMES>(*gender);
-                                           if (!parsed)
-                                               return std::unexpected(std::move(parsed.error()));
-                                           parsedGender = *parsed;
-                                       }
-                                       auto result =
-                                           (*database)
-                                               ->generate_humanoid(species,
-                                                                   seed ? *seed
-                                                                        : root.random().next_u64(),
-                                                                   parsedGender, itemCatalog);
-                                       if (!result)
-                                           return std::unexpected(std::move(result.error()));
-                                       auto identity = result->identity.to_json();
-                                       if (!identity)
-                                           return std::unexpected(std::move(identity.error()));
-                                       return LuaTupleReturn<
-                                           Json, JsonObject,
-                                           JsonObject>{std::move(*identity),
-                                                       std::move(result->humanoidParameters),
-                                                       std::move(result->armor)};
-                                   });
-        !r)
-        return std::unexpected(std::move(r.error()));
+                          auto database = root.content().get<SpeciesDatabase>();
+                          if (!database)
+                              return std::unexpected(std::move(database.error()));
+                          std::optional<Gender> parsedGender;
+                          if (gender) {
+                              auto parsed = enum_value<GENDER_NAMES>(*gender);
+                              if (!parsed)
+                                  return std::unexpected(std::move(parsed.error()));
+                              parsedGender = *parsed;
+                          }
+                          auto result =
+                              (*database)->generate_humanoid(species,
+                                                             seed ? *seed
+                                                                  : root.random().next_u64(),
+                                                             parsedGender, itemCatalog);
+                          if (!result)
+                              return std::unexpected(std::move(result.error()));
+                          auto identity = result->identity.to_json();
+                          if (!identity)
+                              return std::unexpected(std::move(identity.error()));
+                          return LuaTupleReturn<Json, JsonObject,
+                                                JsonObject>{std::move(*identity),
+                                                            std::move(result->humanoidParameters),
+                                                            std::move(result->armor)};
+                      }));
+    if (!speciesBindings)
+        return std::unexpected(std::move(speciesBindings.error()));
     if (auto r = callbacks.copy_callback("generateHumanoidIdentity", "generateHumanoid"); !r)
         return std::unexpected(std::move(r.error()));
-    if (auto r =
-            callbacks
-                .register_callback("createHumanoid",
-                                   [&root,
-                                    itemCatalog](String name, String const& speciesChoice,
-                                                 std::size_t genderChoice,
-                                                 std::size_t bodyColorChoice, std::size_t alty,
-                                                 std::size_t hairChoice, std::size_t heady,
-                                                 std::size_t shirtChoice, std::size_t shirtColor,
-                                                 std::size_t pantsChoice, std::size_t pantsColor,
-                                                 std::size_t personality, LuaVariadic<LuaValue> ext)
-                                       -> std::expected<
-                                           LuaTupleReturn<Json, JsonObject, JsonObject>,
+    auto definitionsBindings = callbacks.register_all(
+
+        bind_callback("createHumanoid",
+                      [&root, itemCatalog](String name, String const& speciesChoice,
+                                           std::size_t genderChoice, std::size_t bodyColorChoice,
+                                           std::size_t alty, std::size_t hairChoice,
+                                           std::size_t heady, std::size_t shirtChoice,
+                                           std::size_t shirtColor, std::size_t pantsChoice,
+                                           std::size_t pantsColor, std::size_t personality,
+                                           LuaVariadic<LuaValue> ext)
+                          -> std::expected<LuaTupleReturn<Json, JsonObject, JsonObject>,
                                            StarException> {
-                                       auto database = root.content().get<SpeciesDatabase>();
-                                       if (!database)
-                                           return std::unexpected(std::move(database.error()));
-                                       auto result =
-                                           (*database)->create_humanoid(std::move(name),
-                                                                        speciesChoice, genderChoice,
-                                                                        bodyColorChoice, alty,
-                                                                        hairChoice, heady,
-                                                                        shirtChoice, shirtColor,
-                                                                        pantsChoice, pantsColor,
-                                                                        personality, ext,
-                                                                        itemCatalog);
-                                       if (!result)
-                                           return std::unexpected(std::move(result.error()));
-                                       auto identity = result->identity.to_json();
-                                       if (!identity)
-                                           return std::unexpected(std::move(identity.error()));
-                                       return LuaTupleReturn<
-                                           Json, JsonObject,
-                                           JsonObject>{std::move(*identity),
-                                                       std::move(result->humanoidParameters),
-                                                       std::move(result->armor)};
-                                   });
-        !r)
-        return std::unexpected(std::move(r.error()));
-
-    if (auto r =
-            callbacks.register_callback("effectConfig",
-                                        [&root](String const& effect)
-                                            -> std::expected<Json, StarException> {
-                                            auto database =
-                                                root.content().get<StatusEffectDatabase>();
-                                            if (!database)
-                                                return std::unexpected(std::move(database.error()));
-                                            auto config = (*database)->unique_effect_config(effect);
-                                            if (!config)
-                                                return std::unexpected(std::move(config.error()));
-                                            return config->get().to_json();
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
-
-    if (auto r =
-            callbacks.register_callback("monsterConfig",
-                                        [&root](String const& typeName)
-                                            -> std::expected<Json, StarException> {
-                                            auto database = root.content().get<MonsterDatabase>();
-                                            if (!database)
-                                                return std::unexpected(std::move(database.error()));
-                                            return (*database)->monster_config(typeName);
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
-
-    if (auto r =
-            callbacks.register_callback("biomeConfig",
-                                        [&root](String const& typeName)
-                                            -> std::expected<Json, StarException> {
-                                            auto database = root.content().get<BiomeDatabase>();
-                                            if (!database)
-                                                return std::unexpected(std::move(database.error()));
-                                            return (*database)->biome_config(typeName);
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
-
-    if (auto r =
-            callbacks.register_callback("treeFoliageConfig",
-                                        [&root](String const& typeName)
-                                            -> std::expected<Json, StarException> {
-                                            auto database = root.content().get<PlantDatabase>();
-                                            if (!database)
-                                                return std::unexpected(std::move(database.error()));
-                                            return (*database)->tree_foliage_config(typeName);
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r =
-            callbacks.register_callback("treeStemConfig",
-                                        [&root](String const& typeName)
-                                            -> std::expected<Json, StarException> {
-                                            auto database = root.content().get<PlantDatabase>();
-                                            if (!database)
-                                                return std::unexpected(std::move(database.error()));
-                                            return (*database)->tree_stem_config(typeName);
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
+                          auto database = root.content().get<SpeciesDatabase>();
+                          if (!database)
+                              return std::unexpected(std::move(database.error()));
+                          auto result =
+                              (*database)->create_humanoid(std::move(name), speciesChoice,
+                                                           genderChoice, bodyColorChoice, alty,
+                                                           hairChoice, heady, shirtChoice,
+                                                           shirtColor, pantsChoice, pantsColor,
+                                                           personality, ext, itemCatalog);
+                          if (!result)
+                              return std::unexpected(std::move(result.error()));
+                          auto identity = result->identity.to_json();
+                          if (!identity)
+                              return std::unexpected(std::move(identity.error()));
+                          return LuaTupleReturn<Json, JsonObject,
+                                                JsonObject>{std::move(*identity),
+                                                            std::move(result->humanoidParameters),
+                                                            std::move(result->armor)};
+                      }),
+        bind_callback("effectConfig",
+                      [&root](String const& effect) -> std::expected<Json, StarException> {
+                          auto database = root.content().get<StatusEffectDatabase>();
+                          if (!database)
+                              return std::unexpected(std::move(database.error()));
+                          auto config = (*database)->unique_effect_config(effect);
+                          if (!config)
+                              return std::unexpected(std::move(config.error()));
+                          return config->get().to_json();
+                      }),
+        bind_callback("monsterConfig",
+                      [&root](String const& typeName) -> std::expected<Json, StarException> {
+                          auto database = root.content().get<MonsterDatabase>();
+                          if (!database)
+                              return std::unexpected(std::move(database.error()));
+                          return (*database)->monster_config(typeName);
+                      }),
+        bind_callback("biomeConfig",
+                      [&root](String const& typeName) -> std::expected<Json, StarException> {
+                          auto database = root.content().get<BiomeDatabase>();
+                          if (!database)
+                              return std::unexpected(std::move(database.error()));
+                          return (*database)->biome_config(typeName);
+                      }),
+        bind_callback("treeFoliageConfig",
+                      [&root](String const& typeName) -> std::expected<Json, StarException> {
+                          auto database = root.content().get<PlantDatabase>();
+                          if (!database)
+                              return std::unexpected(std::move(database.error()));
+                          return (*database)->tree_foliage_config(typeName);
+                      }),
+        bind_callback("treeStemConfig",
+                      [&root](String const& typeName) -> std::expected<Json, StarException> {
+                          auto database = root.content().get<PlantDatabase>();
+                          if (!database)
+                              return std::unexpected(std::move(database.error()));
+                          return (*database)->tree_stem_config(typeName);
+                      }));
+    if (!definitionsBindings)
+        return std::unexpected(std::move(definitionsBindings.error()));
 
     return callbacks;
 }

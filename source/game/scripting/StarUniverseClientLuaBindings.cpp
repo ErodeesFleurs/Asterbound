@@ -137,116 +137,103 @@ namespace Star {
 std::expected<LuaCallbacks, StarException>
 lua_bindings::make_client_character_callbacks(UniverseClient& universe, std::stop_token lifetime) {
     LuaCallbacks callbacks;
-    if (auto registered =
-            callbacks.register_callback("characters",
-                                        [&universe, lifetime](LuaEngine& engine)
-                                            -> std::expected<JsonArray, StarException> {
-                                            if (lifetime.stop_requested() ||
-                                                engine.promise_lifetime().stop_requested())
-                                                return std::unexpected(LuaException(
-                                                    "Client character bindings are detached"));
-                                            return universe.characters();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
+    auto characterBindings = callbacks.register_all(
 
-    if (auto registered =
-            callbacks
-                .register_callback("createCharacter",
-                                   [&universe, lifetime](LuaEngine& engine, Json const& options)
-                                       -> std::expected<RpcPromise<Json>, StarException> {
-                                       auto const& scriptLifetime = engine.promise_lifetime();
-                                       if (lifetime.stop_requested() ||
-                                           scriptLifetime.stop_requested())
-                                           return std::unexpected(LuaException(
-                                               "Client character bindings are detached"));
-                                       auto identity = options.get("identity");
-                                       if (!identity)
-                                           return std::unexpected(std::move(identity.error()));
-                                       if (!identity->is_type(Json::Type::Object))
-                                           return std::unexpected(
-                                               LuaException("Expected a humanoid identity object"));
-                                       Json properties;
-                                       if (auto provided = options.find("properties"); !provided) {
-                                           return std::unexpected(std::move(provided.error()));
-                                       } else if (*provided) {
-                                           properties = (*provided)->get();
-                                           if (!properties.is_type(Json::Type::Object))
-                                               return std::unexpected(LuaException(
-                                                   "Expected a character properties object"));
-                                       }
-                                       std::optional<StringMap<String>> scriptContexts;
-                                       if (auto provided = options.find("scriptContexts");
-                                           !provided) {
-                                           return std::unexpected(std::move(provided.error()));
-                                       } else if (*provided) {
-                                           auto contexts = (*provided)->get().object_ptr();
-                                           if (!contexts)
-                                               return std::unexpected(std::move(contexts.error()));
-                                           scriptContexts.emplace();
-                                           for (auto const& [name, path] : **contexts) {
-                                               auto script = path.as<String>();
-                                               if (!script)
-                                                   return std::unexpected(
-                                                       std::move(script.error()));
-                                               scriptContexts->set(name, std::move(*script));
-                                           }
-                                       }
-                                       return universe
-                                           .request_create_character(std::move(*identity),
-                                                                     std::move(properties),
-                                                                     std::move(scriptContexts),
-                                                                     scriptLifetime.stop_possible()
-                                                                         ? scriptLifetime
-                                                                         : lifetime);
-                                   });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
+        bind_callback("characters",
+                      [&universe,
+                       lifetime](LuaEngine& engine) -> std::expected<JsonArray, StarException> {
+                          if (lifetime.stop_requested() ||
+                              engine.promise_lifetime().stop_requested())
+                              return std::unexpected(
+                                  LuaException("Client character bindings are detached"));
+                          return universe.characters();
+                      }),
+        bind_callback("createCharacter",
+                      [&universe, lifetime](LuaEngine& engine, Json const& options)
+                          -> std::expected<RpcPromise<Json>, StarException> {
+                          auto const& scriptLifetime = engine.promise_lifetime();
+                          if (lifetime.stop_requested() || scriptLifetime.stop_requested())
+                              return std::unexpected(
+                                  LuaException("Client character bindings are detached"));
+                          auto identity = options.get("identity");
+                          if (!identity)
+                              return std::unexpected(std::move(identity.error()));
+                          if (!identity->is_type(Json::Type::Object))
+                              return std::unexpected(
+                                  LuaException("Expected a humanoid identity object"));
+                          Json properties;
+                          if (auto provided = options.find("properties"); !provided) {
+                              return std::unexpected(std::move(provided.error()));
+                          } else if (*provided) {
+                              properties = (*provided)->get();
+                              if (!properties.is_type(Json::Type::Object))
+                                  return std::unexpected(
+                                      LuaException("Expected a character properties object"));
+                          }
+                          std::optional<StringMap<String>> scriptContexts;
+                          if (auto provided = options.find("scriptContexts"); !provided) {
+                              return std::unexpected(std::move(provided.error()));
+                          } else if (*provided) {
+                              auto contexts = (*provided)->get().object_ptr();
+                              if (!contexts)
+                                  return std::unexpected(std::move(contexts.error()));
+                              scriptContexts.emplace();
+                              for (auto const& [name, path] : **contexts) {
+                                  auto script = path.as<String>();
+                                  if (!script)
+                                      return std::unexpected(std::move(script.error()));
+                                  scriptContexts->set(name, std::move(*script));
+                              }
+                          }
+                          return universe.request_create_character(std::move(*identity),
+                                                                   std::move(properties),
+                                                                   std::move(scriptContexts),
+                                                                   scriptLifetime.stop_possible()
+                                                                       ? scriptLifetime
+                                                                       : lifetime);
+                      }));
+    if (!characterBindings)
+        return std::unexpected(std::move(characterBindings.error()));
 
     using Operation = UniverseClient::CharacterOperation;
-    constexpr std::pair<std::string_view, Operation> OPERATIONS[] = {
-        {"addCharacter", Operation::Add},
-        {"controlCharacter", Operation::Control},
-        {"removeCharacter", Operation::Remove},
-        {"replaceCharacter", Operation::Replace},
-    };
-    for (auto const& [name, operation] : OPERATIONS) {
-        if (auto registered =
-                callbacks
-                    .register_callback(String(name),
-                                       [&universe, lifetime, operation](LuaEngine& engine,
-                                                                        String const& uuid)
-                                           -> std::expected<RpcPromise<Json>, StarException> {
-                                           auto const& scriptLifetime = engine.promise_lifetime();
-                                           if (lifetime.stop_requested() ||
-                                               scriptLifetime.stop_requested())
-                                               return std::unexpected(LuaException(
-                                                   "Client character bindings are detached"));
+    auto character = [&universe, lifetime](String name, Operation operation) {
+        return bind_callback(std::move(name),
+                             [&universe, lifetime, operation](LuaEngine& engine, String const& uuid)
+                                 -> std::expected<RpcPromise<Json>, StarException> {
+                                 auto const& scriptLifetime = engine.promise_lifetime();
+                                 if (lifetime.stop_requested() || scriptLifetime.stop_requested())
+                                     return std::unexpected(
+                                         LuaException("Client character bindings are detached"));
 
-                                           auto hex = uuid.utf8();
-                                           // The legacy UUID decoder does not validate every hex digit.
-                                           if (hex.size() != UUID_SIZE * 2 ||
-                                               !std::ranges::all_of(hex, [](char digit) {
-                                                   return (digit >= '0' && digit <= '9') ||
-                                                          (digit >= 'a' && digit <= 'f') ||
-                                                          (digit >= 'A' && digit <= 'F');
-                                               }))
-                                               return std::unexpected(
-                                                   LuaException("Expected a 32-digit hexadecimal "
-                                                                "character UUID"));
-                                           auto parsed = Uuid::from_hex(hex);
-                                           if (!parsed)
-                                               return std::unexpected(std::move(parsed.error()));
-                                           // Requests belong to the invoking script, not the UI service owner.
-                                           return universe
-                                               .request_character(operation, *parsed,
-                                                                  scriptLifetime.stop_possible()
-                                                                      ? scriptLifetime
-                                                                      : lifetime);
-                                       });
-            !registered)
-            return std::unexpected(std::move(registered.error()));
-    }
+                                 auto hex = uuid.utf8();
+                                 // The legacy UUID decoder does not validate every hex digit.
+                                 if (hex.size() != UUID_SIZE * 2 ||
+                                     !std::ranges::all_of(hex, [](char digit) {
+                                         return (digit >= '0' && digit <= '9') ||
+                                                (digit >= 'a' && digit <= 'f') ||
+                                                (digit >= 'A' && digit <= 'F');
+                                     }))
+                                     return std::unexpected(
+                                         LuaException("Expected a 32-digit hexadecimal "
+                                                      "character UUID"));
+                                 auto parsed = Uuid::from_hex(hex);
+                                 if (!parsed)
+                                     return std::unexpected(std::move(parsed.error()));
+                                 // Requests belong to the invoking script, not the UI service owner.
+                                 return universe.request_character(operation, *parsed,
+                                                                   scriptLifetime.stop_possible()
+                                                                       ? scriptLifetime
+                                                                       : lifetime);
+                             });
+    };
+    auto operationBindings = callbacks.register_all(
+
+        character("addCharacter", Operation::Add),
+        character("controlCharacter", Operation::Control),
+        character("removeCharacter", Operation::Remove),
+        character("replaceCharacter", Operation::Replace));
+    if (!operationBindings)
+        return std::unexpected(std::move(operationBindings.error()));
     return callbacks;
 }
 
@@ -254,190 +241,167 @@ std::expected<LuaCallbacks, StarException>
 lua_bindings::make_universe_client_thread_callbacks(Root& root, UniverseClient& universe) {
     LuaCallbacks callbacks;
 
-    if (auto registration =
-            callbacks.register_callback("sendOwnUniverseMessage",
-                                        [&universe](String const& message, LuaVariadic<Json> args)
-                                            -> std::expected<RpcPromise<Json>, StarException> {
-                                            auto pair = RpcPromise<Json>::make_pair();
-                                            if (auto passed = universe.pass_message(
-                                                    {.message = message,
-                                                     .args = JsonArray::from(std::move(args)),
-                                                     .keeper = pair.second});
-                                                !passed)
-                                                return std::unexpected(std::move(passed.error()));
-                                            return std::move(pair.first);
-                                        });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration =
-            callbacks.register_callback("sendUniverseMessage",
-                                        [&universe](ConnectionId const& connection,
-                                                    String const& message, LuaVariadic<Json> args)
-                                            -> std::expected<RpcPromise<Json>, StarException> {
-                                            return universe.send_universe_message(connection,
-                                                                                  message,
-                                                                                  JsonArray::from(
-                                                                                      std::move(
-                                                                                          args)));
-                                        });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-    if (auto registration =
-            callbacks.register_callback("sendServerUniverseMessage",
-                                        [&universe](String const& message, LuaVariadic<Json> args)
-                                            -> std::expected<RpcPromise<Json>, StarException> {
-                                            return universe
-                                                .send_universe_message(SERVER_CONNECTION_ID,
-                                                                       message,
-                                                                       JsonArray::from(
-                                                                           std::move(args)));
-                                        });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
+    auto messageBindings = callbacks.register_all(
 
-    if (auto registration =
-            callbacks.register_callback("createClientCustomWorld",
-                                        [&universe](String name, Json templateData)
-                                            -> std::expected<void, StarException> {
-                                            return universe.create_custom_world(name,
-                                                                                std::move(
-                                                                                    templateData));
-                                        });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
+        bind_callback("sendOwnUniverseMessage",
+                      [&universe](String const& message, LuaVariadic<Json> args)
+                          -> std::expected<RpcPromise<Json>, StarException> {
+                          auto pair = RpcPromise<Json>::make_pair();
+                          if (auto passed =
+                                  universe.pass_message({.message = message,
+                                                         .args = JsonArray::from(std::move(args)),
+                                                         .keeper = pair.second});
+                              !passed)
+                              return std::unexpected(std::move(passed.error()));
+                          return std::move(pair.first);
+                      }),
+        bind_callback("sendUniverseMessage",
+                      [&universe](ConnectionId const& connection, String const& message,
+                                  LuaVariadic<Json> args)
+                          -> std::expected<RpcPromise<Json>, StarException> {
+                          return universe.send_universe_message(connection, message,
+                                                                JsonArray::from(std::move(args)));
+                      }),
+        bind_callback("sendServerUniverseMessage",
+                      [&universe](String const& message, LuaVariadic<Json> args)
+                          -> std::expected<RpcPromise<Json>, StarException> {
+                          return universe.send_universe_message(SERVER_CONNECTION_ID, message,
+                                                                JsonArray::from(std::move(args)));
+                      }));
+    if (!messageBindings)
+        return std::unexpected(std::move(messageBindings.error()));
 
-    if (auto registration = callbacks.register_callback(
-            "createClientCustomWorldFromConfig",
-            [&root, &universe](String name,
-                               Json worldConfig) -> std::expected<void, StarException> {
-                std::uint64_t worldSeed;
-                auto hasSeed = worldConfig.contains("seed");
-                if (!hasSeed)
-                    return std::unexpected(std::move(hasSeed.error()));
-                if (*hasSeed) {
-                    auto seed = worldConfig.get<std::uint64_t>("seed");
-                    if (!seed)
-                        return std::unexpected(std::move(seed.error()));
-                    worldSeed = *seed;
-                } else {
-                    worldSeed = root.random().next_u64();
-                }
-                auto worldType = worldConfig.get<String>("type");
-                if (!worldType)
-                    return std::unexpected(std::move(worldType.error()));
-                std::expected<std::shared_ptr<VisitableWorldParameters>, StarException>
-                    worldParameters;
-                if (auto terrestrialMatch = worldType->equals_ignore_case("Terrestrial");
-                    !terrestrialMatch) {
-                    return std::unexpected(std::move(terrestrialMatch.error()));
-                } else if (*terrestrialMatch) {
-                    auto planetType = worldConfig.get<String>("planetType");
-                    if (!planetType)
-                        return std::unexpected(std::move(planetType.error()));
-                    auto planetSize = worldConfig.get<String>("planetSize");
-                    if (!planetSize)
-                        return std::unexpected(std::move(planetSize.error()));
-                    worldParameters = generate_terrestrial_world_parameters(root, *planetType,
-                                                                            *planetSize, worldSeed);
-                } else if (auto asteroidMatch = worldType->equals_ignore_case("Asteroids");
-                           !asteroidMatch) {
-                    return std::unexpected(std::move(asteroidMatch.error()));
-                } else if (*asteroidMatch) {
-                    worldParameters = generate_asteroids_world_parameters(root, worldSeed);
-                } else if (auto dungeonMatch = worldType->equals_ignore_case("FloatingDungeon");
-                           !dungeonMatch) {
-                    return std::unexpected(std::move(dungeonMatch.error()));
-                } else if (*dungeonMatch) {
-                    auto dungeonWorld = worldConfig.get<String>("dungeonWorld");
-                    if (!dungeonWorld)
-                        return std::unexpected(std::move(dungeonWorld.error()));
-                    worldParameters =
-                        generate_floating_dungeon_world_parameters(root, *dungeonWorld);
-                } else {
-                    return std::unexpected(
-                        StarException::format("Unknown world type: '{}'\n", *worldType));
-                }
-                if (!worldParameters)
-                    return std::unexpected(std::move(worldParameters.error()));
-                auto level = worldConfig.opt<float>("level");
-                if (!level)
-                    return std::unexpected(std::move(level.error()));
-                if (*level)
-                    (*worldParameters)->threatLevel = **level;
-                auto beamUpRule = worldConfig.opt<String>("beamUpRule");
-                if (!beamUpRule)
-                    return std::unexpected(std::move(beamUpRule.error()));
-                if (*beamUpRule) {
-                    auto rule = enum_value<BEAM_UP_RULE_NAMES>(**beamUpRule);
-                    if (!rule)
-                        return std::unexpected(std::move(rule.error()));
-                    (*worldParameters)->beamUpRule = *rule;
-                }
-                auto disableDeathDrops = worldConfig.get<bool>("disableDeathDrops", false);
-                if (!disableDeathDrops)
-                    return std::unexpected(std::move(disableDeathDrops.error()));
-                (*worldParameters)->disableDeathDrops = *disableDeathDrops;
-                auto skyConfig = worldConfig.get("skyParameters", Json());
-                if (!skyConfig)
-                    return std::unexpected(std::move(skyConfig.error()));
-                auto skyParameters = SkyParameters::create(*skyConfig);
-                if (!skyParameters)
-                    return std::unexpected(std::move(skyParameters.error()));
-                auto worldTemplate =
-                    WorldTemplate::create(root, *worldParameters, *skyParameters, worldSeed);
-                if (!worldTemplate)
-                    return std::unexpected(std::move(worldTemplate.error()));
-                auto storedTemplate = (*worldTemplate)->store();
-                if (!storedTemplate)
-                    return std::unexpected(std::move(storedTemplate.error()));
-                return universe.create_custom_world(name, std::move(*storedTemplate));
-            });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
+    auto worldBindings = callbacks.register_all(
+
+        bind_callback("createClientCustomWorld",
+                      [&universe](String name,
+                                  Json templateData) -> std::expected<void, StarException> {
+                          return universe.create_custom_world(name, std::move(templateData));
+                      }),
+        bind_callback("createClientCustomWorldFromConfig",
+                      [&root, &universe](String name,
+                                         Json worldConfig) -> std::expected<void, StarException> {
+                          std::uint64_t worldSeed;
+                          auto hasSeed = worldConfig.contains("seed");
+                          if (!hasSeed)
+                              return std::unexpected(std::move(hasSeed.error()));
+                          if (*hasSeed) {
+                              auto seed = worldConfig.get<std::uint64_t>("seed");
+                              if (!seed)
+                                  return std::unexpected(std::move(seed.error()));
+                              worldSeed = *seed;
+                          } else {
+                              worldSeed = root.random().next_u64();
+                          }
+                          auto worldType = worldConfig.get<String>("type");
+                          if (!worldType)
+                              return std::unexpected(std::move(worldType.error()));
+                          std::expected<std::shared_ptr<VisitableWorldParameters>, StarException>
+                              worldParameters;
+                          if (auto terrestrialMatch = worldType->equals_ignore_case("Terrestrial");
+                              !terrestrialMatch) {
+                              return std::unexpected(std::move(terrestrialMatch.error()));
+                          } else if (*terrestrialMatch) {
+                              auto planetType = worldConfig.get<String>("planetType");
+                              if (!planetType)
+                                  return std::unexpected(std::move(planetType.error()));
+                              auto planetSize = worldConfig.get<String>("planetSize");
+                              if (!planetSize)
+                                  return std::unexpected(std::move(planetSize.error()));
+                              worldParameters =
+                                  generate_terrestrial_world_parameters(root, *planetType,
+                                                                        *planetSize, worldSeed);
+                          } else if (auto asteroidMatch =
+                                         worldType->equals_ignore_case("Asteroids");
+                                     !asteroidMatch) {
+                              return std::unexpected(std::move(asteroidMatch.error()));
+                          } else if (*asteroidMatch) {
+                              worldParameters =
+                                  generate_asteroids_world_parameters(root, worldSeed);
+                          } else if (auto dungeonMatch =
+                                         worldType->equals_ignore_case("FloatingDungeon");
+                                     !dungeonMatch) {
+                              return std::unexpected(std::move(dungeonMatch.error()));
+                          } else if (*dungeonMatch) {
+                              auto dungeonWorld = worldConfig.get<String>("dungeonWorld");
+                              if (!dungeonWorld)
+                                  return std::unexpected(std::move(dungeonWorld.error()));
+                              worldParameters =
+                                  generate_floating_dungeon_world_parameters(root, *dungeonWorld);
+                          } else {
+                              return std::unexpected(
+                                  StarException::format("Unknown world type: '{}'\n", *worldType));
+                          }
+                          if (!worldParameters)
+                              return std::unexpected(std::move(worldParameters.error()));
+                          auto level = worldConfig.opt<float>("level");
+                          if (!level)
+                              return std::unexpected(std::move(level.error()));
+                          if (*level)
+                              (*worldParameters)->threatLevel = **level;
+                          auto beamUpRule = worldConfig.opt<String>("beamUpRule");
+                          if (!beamUpRule)
+                              return std::unexpected(std::move(beamUpRule.error()));
+                          if (*beamUpRule) {
+                              auto rule = enum_value<BEAM_UP_RULE_NAMES>(**beamUpRule);
+                              if (!rule)
+                                  return std::unexpected(std::move(rule.error()));
+                              (*worldParameters)->beamUpRule = *rule;
+                          }
+                          auto disableDeathDrops =
+                              worldConfig.get<bool>("disableDeathDrops", false);
+                          if (!disableDeathDrops)
+                              return std::unexpected(std::move(disableDeathDrops.error()));
+                          (*worldParameters)->disableDeathDrops = *disableDeathDrops;
+                          auto skyConfig = worldConfig.get("skyParameters", Json());
+                          if (!skyConfig)
+                              return std::unexpected(std::move(skyConfig.error()));
+                          auto skyParameters = SkyParameters::create(*skyConfig);
+                          if (!skyParameters)
+                              return std::unexpected(std::move(skyParameters.error()));
+                          auto worldTemplate = WorldTemplate::create(root, *worldParameters,
+                                                                     *skyParameters, worldSeed);
+                          if (!worldTemplate)
+                              return std::unexpected(std::move(worldTemplate.error()));
+                          auto storedTemplate = (*worldTemplate)->store();
+                          if (!storedTemplate)
+                              return std::unexpected(std::move(storedTemplate.error()));
+                          return universe.create_custom_world(name, std::move(*storedTemplate));
+                      }));
+    if (!worldBindings)
+        return std::unexpected(std::move(worldBindings.error()));
 
     // The main table is installed before login. Session workers are joined before
     // reset_ releases the context and clock; never read the controlled Player here.
     auto query = [&]<typename F>(String name, F read) {
         using Result = std::expected<std::invoke_result_t<F, ClientContext const&>, StarException>;
-        return callbacks.register_callback(std::move(name), [&universe, read]() -> Result {
+        return bind_callback(std::move(name), [&universe, read]() -> Result {
             auto context = universe.client_context();
             if (!context || !universe.is_connected())
                 return std::unexpected(StarException("Universe is not connected"));
             return read(*context);
         });
     };
-    if (auto result = query("connectionId",
-                            [](ClientContext const& context) { return context.connection_id(); });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result =
-            query("time",
-                  [&universe](ClientContext const&) { return universe.universe_clock()->time(); });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result =
-            query("serverUuid",
-                  [](ClientContext const& context) { return context.server_uuid().hex(); });
-        !result)
-        return std::unexpected(std::move(result.error()));
+
     auto loginUuid = [](ClientContext const& context) { return context.player_uuid().hex(); };
-    if (auto result = query("originalPlayerUuid", loginUuid); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = query("clientUuid", loginUuid); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = query("serverOpenProtocolVersion",
-                            [](ClientContext const& context) {
-                                return context.net_compatibility_rules().version();
-                            });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = query("playerCount",
-                            [](ClientContext const& context) {
-                                auto count = context.player_count();
-                                return Vec2U(count.players, count.maxPlayers);
-                            });
-        !result)
-        return std::unexpected(std::move(result.error()));
+    auto sessionBindings = callbacks.register_all(
+
+        query("connectionId", [](ClientContext const& context) { return context.connection_id(); }),
+        query("time",
+              [&universe](ClientContext const&) { return universe.universe_clock()->time(); }),
+        query("serverUuid",
+              [](ClientContext const& context) { return context.server_uuid().hex(); }),
+        query("originalPlayerUuid", loginUuid), query("clientUuid", loginUuid),
+        query("serverOpenProtocolVersion",
+              [](ClientContext const& context) {
+                  return context.net_compatibility_rules().version();
+              }),
+        query("playerCount", [](ClientContext const& context) {
+            auto count = context.player_count();
+            return Vec2U(count.players, count.maxPlayers);
+        }));
+    if (!sessionBindings)
+        return std::unexpected(std::move(sessionBindings.error()));
 
     return callbacks;
 }
@@ -449,113 +413,83 @@ lua_bindings::make_universe_client_callbacks(Root& root, UniverseClient& univers
         return createdCallbacks;
     LuaCallbacks callbacks = std::move(*createdCallbacks);
 
-    if (auto registration =
-            callbacks.register_callback("subWorldActive",
-                                        [&universe](String const& worldId)
-                                            -> std::expected<bool, StarException> {
-                                            auto id = parse_world_id(worldId);
-                                            if (!id)
-                                                return std::unexpected(std::move(id.error()));
-                                            return universe.sub_world_exists_on_world(*id);
-                                        });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
+    auto subWorldBindings = callbacks.register_all(
 
-    if (auto registration =
-            callbacks.register_callback("loadSubWorld",
-                                        [&universe](String const& worldId)
-                                            -> std::expected<void, StarException> {
-                                            auto id = parse_world_id(worldId);
-                                            if (!id)
-                                                return std::unexpected(std::move(id.error()));
-                                            auto result = universe.get_sub_world_on_world(*id);
-                                            if (!result)
-                                                return std::unexpected(std::move(result.error()));
-                                            return {};
-                                        });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-
-    if (auto registration =
-            callbacks.register_callback("unloadSubWorld",
-                                        [&universe](String const& worldId)
-                                            -> std::expected<void, StarException> {
-                                            auto id = parse_world_id(worldId);
-                                            if (!id)
-                                                return std::unexpected(std::move(id.error()));
-                                            return universe.destroy_sub_world_on_world(*id);
-                                        });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-
-    if (auto registration =
-            callbacks.register_callback("sendSubWorldMessage",
-                                        [&universe](String const& worldId, String const& message,
-                                                    LuaVariadic<Json> args)
-                                            -> std::expected<RpcPromise<Json>, StarException> {
-                                            auto id = parse_world_id(worldId);
-                                            if (!id)
-                                                return std::unexpected(std::move(id.error()));
-                                            return universe
-                                                .send_sub_world_on_world_message(*id, message,
-                                                                                 JsonArray::from(
-                                                                                     std::move(
-                                                                                         args)));
-                                        });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
-
-    if (auto registration =
-            callbacks.register_callback("sendMainWorldMessage",
-                                        [&universe](String const& message, LuaVariadic<Json> args)
-                                            -> std::expected<RpcPromise<Json>, StarException> {
-                                            return universe.send_main_world_message(message,
-                                                                                    JsonArray::from(
-                                                                                        std::move(
-                                                                                            args)));
-                                        });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
+        bind_callback("subWorldActive",
+                      [&universe](String const& worldId) -> std::expected<bool, StarException> {
+                          auto id = parse_world_id(worldId);
+                          if (!id)
+                              return std::unexpected(std::move(id.error()));
+                          return universe.sub_world_exists_on_world(*id);
+                      }),
+        bind_callback("loadSubWorld",
+                      [&universe](String const& worldId) -> std::expected<void, StarException> {
+                          auto id = parse_world_id(worldId);
+                          if (!id)
+                              return std::unexpected(std::move(id.error()));
+                          auto result = universe.get_sub_world_on_world(*id);
+                          if (!result)
+                              return std::unexpected(std::move(result.error()));
+                          return {};
+                      }),
+        bind_callback("unloadSubWorld",
+                      [&universe](String const& worldId) -> std::expected<void, StarException> {
+                          auto id = parse_world_id(worldId);
+                          if (!id)
+                              return std::unexpected(std::move(id.error()));
+                          return universe.destroy_sub_world_on_world(*id);
+                      }),
+        bind_callback("sendSubWorldMessage",
+                      [&universe](String const& worldId, String const& message,
+                                  LuaVariadic<Json> args)
+                          -> std::expected<RpcPromise<Json>, StarException> {
+                          auto id = parse_world_id(worldId);
+                          if (!id)
+                              return std::unexpected(std::move(id.error()));
+                          return universe.send_sub_world_on_world_message(*id, message,
+                                                                          JsonArray::from(
+                                                                              std::move(args)));
+                      }),
+        bind_callback("sendMainWorldMessage",
+                      [&universe](String const& message, LuaVariadic<Json> args)
+                          -> std::expected<RpcPromise<Json>, StarException> {
+                          return universe.send_main_world_message(message,
+                                                                  JsonArray::from(std::move(args)));
+                      }));
+    if (!subWorldBindings)
+        return std::unexpected(std::move(subWorldBindings.error()));
 
     // primarily useful on the main world and other non-universe contexts, as universe is accessible everywhere on the main client thread
-    if (auto registration =
-            callbacks
-                .register_callback("callScriptContext",
-                                   [&universe](String const& contextName, String const& function,
-                                               LuaVariadic<LuaValue> const& args)
-                                       -> std::expected<std::optional<LuaValue>, StarException> {
-                                       auto context = universe.script_context(contextName);
-                                       if (!context)
-                                           return std::unexpected(
-                                               StarException::format("Context {} does not exist",
-                                                                     contextName));
-                                       return context->invoke(function, args);
-                                   });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
+    auto scriptBindings = callbacks.register_all(
 
-    // primarily useful on universe contexts
-    if (auto registration =
-            callbacks
-                .register_callback("callMainWorldScriptContext",
-                                   [&universe](String const& contextName, String const& function,
-                                               LuaVariadic<LuaValue> const& args)
-                                       -> std::expected<std::optional<LuaValue>, StarException> {
-                                       if (!universe.is_connected())
-                                           return std::unexpected(
-                                               StarException("Universe is not connected"));
-                                       auto world = universe.world_client();
-                                       if (!world->in_world())
-                                           return std::unexpected(StarException("Not in a world"));
-                                       auto context = world->script_context(contextName);
-                                       if (!context)
-                                           return std::unexpected(
-                                               StarException::format("Context {} does not exist",
-                                                                     contextName));
-                                       return context->invoke(function, args);
-                                   });
-        !registration)
-        return std::unexpected(std::move(registration.error()));
+        bind_callback("callScriptContext",
+                      [&universe](String const& contextName, String const& function,
+                                  LuaVariadic<LuaValue> const& args)
+                          -> std::expected<std::optional<LuaValue>, StarException> {
+                          auto context = universe.script_context(contextName);
+                          if (!context)
+                              return std::unexpected(
+                                  StarException::format("Context {} does not exist", contextName));
+                          return context->invoke(function, args);
+                      }),
+        // primarily useful on universe contexts
+        bind_callback("callMainWorldScriptContext",
+                      [&universe](String const& contextName, String const& function,
+                                  LuaVariadic<LuaValue> const& args)
+                          -> std::expected<std::optional<LuaValue>, StarException> {
+                          if (!universe.is_connected())
+                              return std::unexpected(StarException("Universe is not connected"));
+                          auto world = universe.world_client();
+                          if (!world->in_world())
+                              return std::unexpected(StarException("Not in a world"));
+                          auto context = world->script_context(contextName);
+                          if (!context)
+                              return std::unexpected(
+                                  StarException::format("Context {} does not exist", contextName));
+                          return context->invoke(function, args);
+                      }));
+    if (!scriptBindings)
+        return std::unexpected(std::move(scriptBindings.error()));
 
     return callbacks;
 }

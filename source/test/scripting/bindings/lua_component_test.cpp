@@ -2727,16 +2727,18 @@ const GameTestRegistration MIGRATED_BINDINGS(
         ASSERT_TRUE(directory);
         auto settings = binding_test_settings(fixture, *directory);
         ASSERT_TRUE(settings);
-        ASSERT_TRUE(File::write_file(
-            String(R"({"asterbound":{"binds":{"zoomIn":{},"pushToTalk":{}}}})"),
-            File::relative_to(settings->assetSources[0], "camera.binds")));
+        ASSERT_TRUE(
+            File::write_file(String(R"({"asterbound":{"binds":{"zoomIn":{},"pushToTalk":{}}}})"),
+                             File::relative_to(settings->assetSources[0], "camera.binds")));
         Json key = JsonArray{JsonObject{{"type", "key"}, {"value", "B"}}};
-        Json saved = JsonObject{
-            {"opensb", JsonObject{{"zoomIn", key}, {"pushToTalk", key}, {"custom", key}}},
-            {"asterbound", JsonObject{{"zoomIn", JsonArray{}}}}, {"other", 17}};
-        Json expected = JsonObject{
-            {"opensb", JsonObject{{"custom", key}}},
-            {"asterbound", JsonObject{{"zoomIn", JsonArray{}}, {"pushToTalk", key}}}, {"other", 17}};
+        Json saved = JsonObject{{"opensb",
+                                 JsonObject{{"zoomIn", key}, {"pushToTalk", key}, {"custom", key}}},
+                                {"asterbound", JsonObject{{"zoomIn", JsonArray{}}}},
+                                {"other", 17}};
+        Json expected =
+            JsonObject{{"opensb", JsonObject{{"custom", key}}},
+                       {"asterbound", JsonObject{{"zoomIn", JsonArray{}}, {"pushToTalk", key}}},
+                       {"other", 17}};
         for (bool first : {true, false}) {
             auto root = Root::create(*settings);
             ASSERT_TRUE(root);
@@ -2930,6 +2932,10 @@ const GameTestRegistration LUA_ENTITY_IDENTIFIERS(
             ASSERT_TRUE(callbacks);
             ASSERT_TRUE(context->set_callbacks("world", *callbacks));
             ASSERT_TRUE(context->set("id", (*npc)->entity_id()));
+            // A nil ID must fail conversion, not clear the existing unique ID.
+            auto rejected = context->eval<bool>("return not pcall(world.setUniqueId, id, nil)");
+            ASSERT_TRUE(rejected) << rejected.error().what();
+            EXPECT_TRUE(*rejected);
             auto identifiers =
                 context->eval<Json>("{world.entityUniqueId(id), world.entity(id):uniqueId()}");
             ASSERT_TRUE(identifiers) << identifiers.error().what();

@@ -51,6 +51,7 @@ import star.time;
 import star.universe_client;
 import star.universe_connection;
 import star.universe_server;
+import star.universe_server_lua_bindings;
 import star.uuid;
 import star.vector;
 import star.versioning_database;
@@ -1343,7 +1344,18 @@ const GameTestRegistration
         EXPECT_EQ(wingContext->team(), EntityDamageTeam(TeamType::PVP, teamNumber));
         EXPECT_EQ(soloContext->team(), EntityDamageTeam(TeamType::PVP, solo_pvp_team(solo->id)));
 
-        ASSERT_TRUE(server.set_pvp(wing->id, false));
+        // Lua uses truthiness, not the old native helper's optional default of true.
+        auto engine = LuaEngine::create();
+        ASSERT_TRUE(engine) << engine.error().what();
+        auto lua = (*engine)->create_context();
+        ASSERT_TRUE(lua) << lua.error().what();
+        auto callbacks = lua_bindings::make_universe_server_callbacks(root, server);
+        ASSERT_TRUE(callbacks && lua->set_callbacks("universe", *callbacks));
+        ASSERT_TRUE(lua->invoke_path<void>("universe.setPvp", wing->id));
+        EXPECT_EQ(wingContext->team(), EntityDamageTeam(TeamType::Friendly));
+        ASSERT_TRUE(lua->invoke_path<void>("universe.setPvp", wing->id, 0));
+        EXPECT_EQ(wingContext->team(), EntityDamageTeam(TeamType::PVP, teamNumber));
+        ASSERT_TRUE(lua->invoke_path<void>("universe.setPvp", wing->id, LUA_NIL));
         for (int tick = 0; tick != 4; ++tick)
             ASSERT_TRUE(Access::sync_teams(server));
         EXPECT_EQ(wingContext->team(), EntityDamageTeam(TeamType::Friendly));
@@ -1772,16 +1784,24 @@ const GameTestRegistration SUB_WORLD_FAILURE_DISCONNECT(
         Access::context(server, guest->id)->set_sub_world(SUB, *ship);
         // A third, already retired transport must not abort the live send pass.
         ASSERT_EQ(thread.add_client(MAX_CLIENT_CONNECTION_ID, spawn, true), true);
-        auto retired = make_scope_exit([&] {
-            EXPECT_TRUE(thread.remove_client(MAX_CLIENT_CONNECTION_ID));
-        });
+        auto retired =
+            make_scope_exit([&] { EXPECT_TRUE(thread.remove_client(MAX_CLIENT_CONNECTION_ID)); });
         auto ack = std::make_shared<WorldStartAcknowledgePacket>();
         auto otherId = connection_entity_space(owner->id).value().first;
         auto bad = std::make_shared<EntityCreatePacket>(EntityType::Player, ByteArray{},
                                                         ByteArray{}, otherId);
-        ASSERT_TRUE(Access::receive_batch(server, guest->id,
-            std::make_shared<ClientSubWorldPackets>(SUB, List<std::shared_ptr<Packet>>{
-                ack, std::make_shared<PingPacket>(11), bad, std::make_shared<PingPacket>(12)})));
+        ASSERT_TRUE(
+            Access::
+                receive_batch(server, guest->id,
+                              std::make_shared<
+                                  ClientSubWorldPackets>(SUB,
+                                                         List<std::shared_ptr<
+                                                             Packet>>{ack,
+                                                                      std::make_shared<PingPacket>(
+                                                                          11),
+                                                                      bad,
+                                                                      std::make_shared<PingPacket>(
+                                                                          12)})));
         thread.push_incoming_packets(owner->id, {ack, std::make_shared<PingPacket>(21)});
         ASSERT_TRUE(owner->connection.receive());
         ASSERT_TRUE(owner->connection.pull());

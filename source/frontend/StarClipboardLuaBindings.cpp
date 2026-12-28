@@ -213,134 +213,109 @@ lua_bindings::make_clipboard_callbacks(Input& input, RootBase& root, Logger& log
     auto available = [appController, alwaysAllow, &input]() {
         return alwaysAllow || (appController->is_focused() && input.clipboard_allowed());
     };
-    if (auto r = callbacks.register_callback("available", [=]() { return available(); }); !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_callback("hasText",
-                                             [=]() {
-                                                 return available() &&
-                                                        appController->has_clipboard();
-                                             });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_callback("getText",
-                                             [=]() -> std::optional<String> {
-                                                 if (!available())
-                                                     return {};
-                                                 return appController->get_clipboard();
-                                             });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_callback("getImage",
-                                             [=]() -> std::optional<std::string> {
-                                                 if (!available())
-                                                     return {};
-                                                 return appController->get_clipboard_image_bytes();
-                                             });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_callback("imageToPng",
-                                             [&logger](LuaEngine& engine, LuaString const& bytes)
-                                                 -> std::expected<LuaValue, StarException> {
-                                                 auto image = decode_thumbnail(bytes.view().utf8());
-                                                 if (!image)
-                                                     return LUA_NIL;
-                                                 Buffer buffer;
-                                                 if (!image->write_png(logger, buffer))
-                                                     return LUA_NIL;
-                                                 return engine.create_string(
-                                                     std::string_view(buffer.span()));
-                                             });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r =
-            callbacks.register_callback("getFileReference",
-                                        [=]() -> std::optional<std::string> {
-                                            if (!available())
-                                                return {};
-                                            return appController->get_clipboard_file_reference();
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_callback("setText",
-                                             [=](String const& text) {
-                                                 return appController->is_focused() &&
-                                                        appController->set_clipboard(text);
-                                             });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r =
-            callbacks
-                .register_callback("setData",
-                                   [=](LuaTable const& data) -> std::expected<bool, StarException> {
-                                       if (!appController->is_focused())
-                                           return false;
-                                       StringMap<ByteArray> clipboardData;
-                                       if (auto iteration = data.iterate(
-                                               [&](LuaValue const& key, LuaValue const& value)
-                                                   -> std::expected<void, StarException> {
-                                                   if (!std::holds_alternative<LuaString>(key) ||
-                                                       !std::holds_alternative<LuaString>(value))
-                                                       return std::unexpected(
-                                                           LuaException("Clipboard data keys and "
-                                                                        "values must be strings"));
-                                                   auto const& stringKey = std::get<LuaString>(key);
-                                                   auto const& stringValue =
-                                                       std::get<LuaString>(value);
-                                                   clipboardData[stringKey.to_string()] =
-                                                       ByteArray(std::span<char const>(
-                                                           stringValue.view().utf8()));
-                                                   return {};
-                                               });
-                                           !iteration)
-                                           return std::unexpected(std::move(iteration.error()));
-                                       return appController->set_clipboard_data(
-                                           std::move(clipboardData));
-                                   });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r =
-            callbacks
-                .register_callback("setImage",
-                                   [appController, &root, &logger](LuaValue const& imgOrPath)
-                                       -> std::expected<bool, StarException> {
-                                       if (!appController->is_focused())
-                                           return false;
-                                       auto writeImage = [&](Image const& image)
-                                           -> std::expected<bool, StarException> {
-                                           Buffer buffer;
-                                           if (auto written = image.write_png(logger, buffer);
-                                               !written)
-                                               return std::unexpected(std::move(written.error()));
-                                           return appController
-                                               ->set_clipboard_image(image,
-                                                                     std::ref(buffer.data()));
-                                       };
-                                       if (auto userdata = std::get_if<LuaUserData>(&imgOrPath)) {
-                                           auto isImage = userdata->is<Image>();
-                                           if (!isImage)
-                                               return isImage;
-                                           if (!*isImage)
-                                               return std::unexpected(LuaException(
-                                                   "Expected an Image or image asset path"));
-                                           auto value = userdata->get<Image>();
-                                           if (!value)
-                                               return std::unexpected(std::move(value.error()));
-                                           return writeImage(value->get());
-                                       }
-                                       auto path = std::get_if<LuaString>(&imgOrPath);
-                                       if (!path)
-                                           return std::unexpected(LuaException(
-                                               "Expected an Image or image asset path"));
-                                       auto assets = root.assets();
-                                       if (!assets)
-                                           return std::unexpected(std::move(assets.error()));
-                                       auto loaded = (*assets)->image(path->to_string());
-                                       if (!loaded)
-                                           return std::unexpected(std::move(loaded.error()));
-                                       return writeImage(**loaded);
-                                   });
-        !r)
-        return std::unexpected(std::move(r.error()));
+    auto readBindings = callbacks.register_all(
+
+        bind_callback("available", available),
+        bind_callback("hasText", [=]() { return available() && appController->has_clipboard(); }),
+        bind_callback("getText",
+                      [=]() -> std::optional<String> {
+                          if (!available())
+                              return {};
+                          return appController->get_clipboard();
+                      }),
+        bind_callback("getImage",
+                      [=]() -> std::optional<std::string> {
+                          if (!available())
+                              return {};
+                          return appController->get_clipboard_image_bytes();
+                      }),
+        bind_callback("imageToPng",
+                      [&logger](LuaEngine& engine,
+                                LuaString const& bytes) -> std::expected<LuaValue, StarException> {
+                          auto image = decode_thumbnail(bytes.view().utf8());
+                          if (!image)
+                              return LUA_NIL;
+                          Buffer buffer;
+                          if (!image->write_png(logger, buffer))
+                              return LUA_NIL;
+                          return engine.create_string(std::string_view(buffer.span()));
+                      }),
+        bind_callback("getFileReference", [=]() -> std::optional<std::string> {
+            if (!available())
+                return {};
+            return appController->get_clipboard_file_reference();
+        }));
+    if (!readBindings)
+        return std::unexpected(std::move(readBindings.error()));
+
+    auto writeBindings = callbacks.register_all(
+
+        bind_callback("setText",
+                      [=](String const& text) {
+                          return appController->is_focused() && appController->set_clipboard(text);
+                      }),
+        bind_callback("setData",
+                      [=](LuaTable const& data) -> std::expected<bool, StarException> {
+                          if (!appController->is_focused())
+                              return false;
+                          StringMap<ByteArray> clipboardData;
+                          if (auto iteration = data.iterate(
+                                  [&](LuaValue const& key,
+                                      LuaValue const& value) -> std::expected<void, StarException> {
+                                      if (!std::holds_alternative<LuaString>(key) ||
+                                          !std::holds_alternative<LuaString>(value))
+                                          return std::unexpected(
+                                              LuaException("Clipboard data keys and "
+                                                           "values must be strings"));
+                                      auto const& stringKey = std::get<LuaString>(key);
+                                      auto const& stringValue = std::get<LuaString>(value);
+                                      clipboardData[stringKey.to_string()] = ByteArray(
+                                          std::span<char const>(stringValue.view().utf8()));
+                                      return {};
+                                  });
+                              !iteration)
+                              return std::unexpected(std::move(iteration.error()));
+                          return appController->set_clipboard_data(std::move(clipboardData));
+                      }),
+        bind_callback("setImage",
+                      [appController, &root,
+                       &logger](LuaValue const& imgOrPath) -> std::expected<bool, StarException> {
+                          if (!appController->is_focused())
+                              return false;
+                          auto writeImage =
+                              [&](Image const& image) -> std::expected<bool, StarException> {
+                              Buffer buffer;
+                              if (auto written = image.write_png(logger, buffer); !written)
+                                  return std::unexpected(std::move(written.error()));
+                              return appController->set_clipboard_image(image,
+                                                                        std::ref(buffer.data()));
+                          };
+                          if (auto userdata = std::get_if<LuaUserData>(&imgOrPath)) {
+                              auto isImage = userdata->is<Image>();
+                              if (!isImage)
+                                  return isImage;
+                              if (!*isImage)
+                                  return std::unexpected(
+                                      LuaException("Expected an Image or image asset path"));
+                              auto value = userdata->get<Image>();
+                              if (!value)
+                                  return std::unexpected(std::move(value.error()));
+                              return writeImage(value->get());
+                          }
+                          auto path = std::get_if<LuaString>(&imgOrPath);
+                          if (!path)
+                              return std::unexpected(
+                                  LuaException("Expected an Image or image asset path"));
+                          auto assets = root.assets();
+                          if (!assets)
+                              return std::unexpected(std::move(assets.error()));
+                          auto loaded = (*assets)->image(path->to_string());
+                          if (!loaded)
+                              return std::unexpected(std::move(loaded.error()));
+                          return writeImage(**loaded);
+                      }));
+    if (!writeBindings)
+        return std::unexpected(std::move(writeBindings.error()));
     return callbacks;
 }
 

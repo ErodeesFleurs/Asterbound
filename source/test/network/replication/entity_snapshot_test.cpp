@@ -103,6 +103,28 @@ std::expected<Json, StarException> snapshot(SnapshotWorld& setup, EntityId id) {
     return setup.context->invoke_path<Json>("world.entitySnapshot", id);
 }
 
+const GameTestRegistration WORLD_CALLBACK_DOMAINS(
+    "LuaEntityBindings", "WorkerGeometryDoesNotExposeWorldWritesOrOverrideHostCallbacks",
+    [](GameTest& fixture) {
+        SnapshotWorld setup;
+        ASSERT_TRUE(setup.init(fixture.root()));
+        auto worker = lua_bindings::make_world_thread_callbacks(fixture.root().spatial_logger(),
+                                                                *setup.world);
+        ASSERT_TRUE(worker && setup.context->set_callbacks("worker", *worker));
+        auto domains = setup.context->eval<void>(R"LUA(
+            assert(worker.magnitude({3, 4}) == 5 and worker.size()[1] == world.size()[1])
+            assert(worker.spawnProjectile == nil and worker.setProperty == nil)
+            assert(world.isServer() and not world.isClient() and world.mainPlayer == nil)
+        )LUA");
+        ASSERT_TRUE(domains) << domains.error().what();
+
+        ASSERT_TRUE(worker->register_callback("setProperty", [] { return false; }));
+        ASSERT_TRUE(worker->register_callback("getProperty", [] { return false; }));
+        auto combined = lua_bindings::make_world_callbacks(*setup.world, std::move(*worker));
+        ASSERT_FALSE(combined);
+        EXPECT_TRUE(std::string_view(combined.error().what()).contains("'getProperty'"));
+    });
+
 const GameTestRegistration ENTITY_MESSAGE_BATCH(
     "EntityMessage", "MalformedArgumentsDoNotAbortServerPacketBatch", [](GameTest& fixture) {
         class MessageTarget final : public Entity {
@@ -118,11 +140,12 @@ const GameTestRegistration ENTITY_MESSAGE_BATCH(
                 return RectF::with_size({}, {1, 1});
             }
             MessageResponseResult receive_message(ConnectionId, String const& message,
-                                                   JsonArray const& args) override {
+                                                  JsonArray const& args) override {
                 ++calls;
                 if (message == "mixed")
-                    return std::unexpected(JsonException("invalid payload").with_related(
-                        StarException("rollback failed"), "rollback"));
+                    return std::unexpected(
+                        JsonException("invalid payload")
+                            .with_related(StarException("rollback failed"), "rollback"));
                 auto payload = args.get(0).get("value");
                 if (!payload)
                     return std::unexpected(std::move(payload.error()));
@@ -140,14 +163,16 @@ const GameTestRegistration ENTITY_MESSAGE_BATCH(
         constexpr auto CLIENT = MIN_CLIENT_CONNECTION_ID;
         auto added = world.add_client(CLIENT, SpawnTargetPosition(target->position()), true);
         ASSERT_TRUE(added && *added);
-        ASSERT_TRUE(world.handle_incoming_packets(
-            CLIENT, {std::make_shared<WorldStartAcknowledgePacket>()}));
+        ASSERT_TRUE(
+            world.handle_incoming_packets(CLIENT,
+                                          {std::make_shared<WorldStartAcknowledgePacket>()}));
         ASSERT_TRUE(world.get_outgoing_packets(CLIENT));
         Uuid bad = Uuid::nil();
         Uuid good(fixture.root().random());
         auto malformed = std::make_shared<EntityMessagePacket>(id, "probe", JsonArray{}, bad);
-        auto valid = std::make_shared<EntityMessagePacket>(
-            id, "probe", JsonArray{JsonObject{{"value", 19}}}, good);
+        auto valid =
+            std::make_shared<EntityMessagePacket>(id, "probe", JsonArray{JsonObject{{"value", 19}}},
+                                                  good);
         ASSERT_TRUE(world.handle_incoming_packets(CLIENT, {malformed, valid}));
         auto replies = world.get_outgoing_packets(CLIENT);
         ASSERT_TRUE(replies);
@@ -370,8 +395,9 @@ const GameTestRegistration PLAYER_SYNC_SIZE(
         constexpr std::size_t ITEM_BYTES = 256 * 1024, NAME_BYTES = 32 * 1024;
         auto database = fixture.root().content().get<ItemDatabase>();
         ASSERT_TRUE(database);
-        auto descriptor = ItemDescriptor::create(
-            "dirtmaterial", 1, JsonObject{{"payload", std::string(ITEM_BYTES, 'i')}});
+        auto descriptor =
+            ItemDescriptor::create("dirtmaterial", 1,
+                                   JsonObject{{"payload", std::string(ITEM_BYTES, 'i')}});
         ASSERT_TRUE(descriptor);
         auto item = (*database)->item(std::move(*descriptor));
         ASSERT_TRUE(item && *item);
@@ -382,16 +408,18 @@ const GameTestRegistration PLAYER_SYNC_SIZE(
         auto store = (*player)->net_store(admin);
         auto state = (*player)->write_net_state(0, admin);
         ASSERT_TRUE(store && state);
-        auto joined = setup.world->add_client(MIN_CLIENT_CONNECTION_ID,
-                                              SpawnTargetPosition(Vec2F(1024, 1024)), true, false,
-                                              admin);
+        auto joined =
+            setup.world->add_client(MIN_CLIENT_CONNECTION_ID,
+                                    SpawnTargetPosition(Vec2F(1024, 1024)), true, false, admin);
         ASSERT_TRUE(joined && *joined);
         auto space = connection_entity_space(MIN_CLIENT_CONNECTION_ID);
         ASSERT_TRUE(space);
         auto packet = std::make_shared<EntityCreatePacket>(EntityType::Player, std::move(*store),
                                                            std::move(state->first), space->first);
-        ASSERT_TRUE(setup.world->handle_incoming_packets(
-            MIN_CLIENT_CONNECTION_ID, {std::make_shared<WorldStartAcknowledgePacket>(), packet}));
+        ASSERT_TRUE(
+            setup.world->handle_incoming_packets(MIN_CLIENT_CONNECTION_ID,
+                                                 {std::make_shared<WorldStartAcknowledgePacket>(),
+                                                  packet}));
         auto remote = as<Player>(setup.world->entity(space->first));
         ASSERT_TRUE(remote && remote->is_slave());
 
@@ -842,14 +870,14 @@ const GameTestRegistration COASTING_FLIGHTS(
             for (std::size_t i = 0; i < WET; ++i)
                 reset(shots[start + i]->movement_controller(), i);
             unsigned index = 0;
-            EntityMap::MotionUpdate update{
-                DT, SimulationBatches(runtime), setup.world->geometry(),
-                [&](Vec2F p, RectF) -> std::optional<MotionStorage::Sample> {
-                    auto i = index++;
-                    if (i % 65 == 63 || i % 65 == 64)
-                        return {};
-                    return MotionStorage::Sample{setup.world->gravity(p).value(), 0};
-                }};
+            EntityMap::MotionUpdate
+                update{DT, SimulationBatches(runtime), setup.world->geometry(),
+                       [&](Vec2F p, RectF) -> std::optional<MotionStorage::Sample> {
+                           auto i = index++;
+                           if (i % 65 == 63 || i % 65 == 64)
+                               return {};
+                           return MotionStorage::Sample{setup.world->gravity(p).value(), 0};
+                       }};
             ASSERT_TRUE(map.update_by_type(
                 [&](EntityHandle handle, auto const&) -> std::expected<void, StarException> {
                     auto i = std::size_t(handle.id) - 1;

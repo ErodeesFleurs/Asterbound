@@ -256,8 +256,6 @@ spawn_projectile(World& world, String const& arg1, Vec2F const& arg2,
                  Json const& arg6);
 [[nodiscard]] std::expected<std::optional<EntityId>, StarException>
 spawn_vehicle(World& world, String const& vehicleName, Vec2F const& pos, Json const& extraConfig);
-[[nodiscard]] std::expected<Json, StarException> get_property(World& world, String const& arg1,
-                                                              Json const& arg2);
 [[nodiscard]] std::expected<void, StarException> set_property(World& world, String const& arg1,
                                                               Json const& arg2);
 [[nodiscard]] std::expected<std::optional<platformer_a_star::Path>, StarException>
@@ -270,35 +268,22 @@ platformer_path_start(World& world, Vec2F const& start, Vec2F const& end,
                       platformer_a_star::Parameters searchParameters);
 }  // namespace world_callbacks
 
-namespace client_world_callbacks {
-[[nodiscard]] std::expected<void, StarException> resend_entity(WorldClient& world, EntityId arg1);
-[[nodiscard]] std::expected<RectI, StarException> client_window(WorldClient& world);
-}  // namespace client_world_callbacks
-
 namespace server_world_callbacks {
-[[nodiscard]] std::expected<String, StarException> id(WorldServer& world);
 [[nodiscard]] std::expected<bool, StarException> break_object(WorldServer& world, EntityId arg1,
                                                               bool arg2);
-[[nodiscard]] std::expected<bool, StarException> is_visible_to_player(WorldServer& world,
-                                                                      RectF const& arg1);
 [[nodiscard]] std::expected<bool, StarException> load_region(WorldServer& world, RectF const& arg1);
 [[nodiscard]] std::expected<bool, StarException> region_active(WorldServer& world,
                                                                RectF const& arg1);
 [[nodiscard]] std::expected<void, StarException> set_tile_protection(WorldServer& world,
                                                                      DungeonId arg1, bool arg2);
-[[nodiscard]] std::expected<bool, StarException> is_player_modified(WorldServer& world,
-                                                                    RectI const& region);
 [[nodiscard]] std::expected<std::optional<LiquidLevel>, StarException>
 force_destroy_liquid(WorldServer& world, Vec2F const& position);
-[[nodiscard]] std::expected<EntityId, StarException> load_unique_entity(WorldServer& world,
-                                                                        String const& uniqueId);
 [[nodiscard]] std::expected<void, StarException>
 set_unique_id(WorldServer& world, EntityId entityId, std::optional<String> const& uniqueId);
 [[nodiscard]] std::expected<Json, StarException>
 take_item_drop(World& world, EntityId entityId, std::optional<EntityId> const& takenBy);
 [[nodiscard]] std::expected<void, StarException>
 set_player_start(WorldServer& world, Vec2F const& playerStart, std::optional<bool> respawnInWorld);
-[[nodiscard]] std::expected<List<EntityId>, StarException> players(WorldServer& world);
 [[nodiscard]] std::expected<LuaString, StarException> fidelity(WorldServer& world,
                                                                LuaEngine& engine);
 [[nodiscard]] std::expected<std::optional<LuaValue>, StarException>
@@ -492,8 +477,6 @@ container_item_apply(World& world, EntityId entityId, Json const& items, std::si
 [[nodiscard]] std::expected<std::optional<LuaValue>, StarException>
 call_scripted_entity(World& world, EntityId entityId, String const& function,
                      LuaVariadic<LuaValue> const& args);
-[[nodiscard]] std::expected<RpcPromise<Vec2F>, StarException>
-find_unique_entity(World& world, String const& uniqueId);
 [[nodiscard]] std::expected<RpcPromise<Json>, StarException>
 send_entity_message(World& world, LuaEngine& engine, LuaValue targetId, String const& message,
                     LuaVariadic<Json> args);
@@ -516,10 +499,6 @@ loungeable_anchor_count(World& world, EntityId entityId);
 }  // namespace world_entity_callbacks
 
 namespace world_environment_callbacks {
-[[nodiscard]] std::expected<float, StarException> light_level(World& world, Vec2F const& position);
-[[nodiscard]] std::expected<float, StarException> wind_level(World& world, Vec2F const& position);
-[[nodiscard]] std::expected<bool, StarException> breathable(World& world, Vec2F const& position);
-[[nodiscard]] std::expected<bool, StarException> underground(World& world, Vec2F const& position);
 [[nodiscard]] std::expected<LuaValue, StarException>
 material(World& world, LuaEngine& engine, Vec2F const& position, String const& layerName);
 [[nodiscard]] std::expected<LuaValue, StarException>
@@ -562,13 +541,10 @@ liquid_along_line(World& world, Vec2F const& start, Vec2F const& end);
 [[nodiscard]] std::expected<bool, StarException> tile_is_occupied(World& world, Vec2I const& arg1,
                                                                   std::optional<bool> const& arg2,
                                                                   std::optional<bool> const& arg3);
-[[nodiscard]] std::expected<double, StarException> time(World& world);
 [[nodiscard]] std::expected<std::uint64_t, StarException> day(World& world);
 [[nodiscard]] std::expected<double, StarException> time_of_day(World& world);
-[[nodiscard]] std::expected<float, StarException> day_length(World& world);
 [[nodiscard]] std::expected<std::optional<LiquidLevel>, StarException>
 liquid_at(World& world, std::variant<RectF, Vec2I> boundBoxOrPoint);
-[[nodiscard]] std::expected<float, StarException> gravity(World& world, Vec2F const& arg1);
 [[nodiscard]] std::expected<bool, StarException> spawn_liquid(World& world, Vec2F const& arg1,
                                                               LiquidId arg2, float arg3);
 [[nodiscard]] std::expected<std::optional<LiquidLevel>, StarException>
@@ -588,7 +564,10 @@ thread_local RenderFrameScope const* gRenderFrame = nullptr;
 RenderFrameScope::RenderFrameScope(WorldFrameView const& view,
                                    std::shared_ptr<WorldClient> const& world,
                                    std::shared_ptr<Player> const& player)
-    : previous_(gRenderFrame), view_(view), world_(world.get()), player_(player.get()) {
+    : previous_(gRenderFrame),
+      view_(view),
+      world_(world.get()),
+      player_(player.get()) {
     camera_.restore_render_transform(view.camera);
     gRenderFrame = this;
 }
@@ -623,7 +602,7 @@ Vec2F RenderFrameScope::position(Entity const& entity) {
 Vec2F RenderFrameScope::position(MovementController const& controller) {
     auto position = controller.position();
     if (auto scope = gRenderFrame; scope && scope->world_ && scope->player_ &&
-                                      &scope->player_->movement_controller() == &controller)
+                                   &scope->player_->movement_controller() == &controller)
         position += scope->world_->sample_entity(*scope->player_, scope->view_.presentation).offset;
     return position;
 }
@@ -1271,6 +1250,17 @@ static std::expected<ConnectionId, StarException> permission_connection(LuaValue
     return std::unexpected(StarException("Invalid world connection ID"));
 }
 
+// Only adapt a leading borrowed host. The remaining parameters are already the Lua
+// signature (including any injected engine); the target is fixed at compile time.
+template <auto Callback, typename Host>
+static auto bind_world(String name, Host& host) {
+    return [&]<typename Result, typename... Args>(Result (&)(Host&, Args...)) {
+        return bind_callback(std::move(name), [&host](Args&&... args) -> Result {
+            return Callback(host, std::forward<Args>(args)...);
+        });
+    }(*Callback);
+}
+
 // Thread-safe callbacks that can be used from any thread under the world
 [[nodiscard]] std::expected<LuaCallbacks, StarException>
 make_world_thread_callbacks(SpatialLogger& debug, World& world) {
@@ -1295,1071 +1285,553 @@ make_world_callbacks(World& world, LuaCallbacks callbacks,
     if (auto result = add_world_collision_callbacks(callbacks, world); !result)
         return std::unexpected(std::move(result.error()));
 
-    if (auto result =
-            callbacks.register_callback("havePermission",
-                                        [&world](std::optional<String> const& name) {
-                                            return world_permission(name).transform(
-                                                [&world](auto type) {
-                                                    return world.has_world_permission(type);
-                                                });
-                                        });
-        !result)
-        return std::unexpected(std::move(result.error()));
+    auto spawnsBindings = callbacks.register_all(
 
-    if (auto result = callbacks.register_callback_with_signature<
-                      bool, String, Vec2I, std::optional<int>,
-                      Json>("placeObject",
-                            [&world](String const& name, Vec2I const& position,
-                                     std::optional<int> const& direction, Json const& parameters) {
-                                return world_callbacks::place_object(world, name, position,
-                                                                     direction, parameters);
-                            });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = callbacks.register_callback_with_signature<
-                      std::optional<EntityId>, Json, Vec2F, std::optional<std::size_t>, Json,
-                      std::optional<Vec2F>,
-                      std::optional<float>>("spawnItem",
-                                            [&world](Json const& item, Vec2F const& position,
-                                                     std::optional<std::size_t> const& count,
-                                                     Json const& parameters,
-                                                     std::optional<Vec2F> const& velocity,
-                                                     std::optional<float> const& intangibleTime) {
-                                                return world_callbacks::spawn_item(world, item,
-                                                                                   position, count,
-                                                                                   parameters,
-                                                                                   velocity,
-                                                                                   intangibleTime);
-                                            });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                List<EntityId>, Vec2F, String, float,
-                std::optional<std::uint64_t>>("spawnTreasure",
-                                              [&world](Vec2F const& position, String const& pool,
-                                                       float level,
-                                                       std::optional<std::uint64_t> seed) {
-                                                  return world_callbacks::spawn_treasure(world,
-                                                                                         position,
-                                                                                         pool,
-                                                                                         level,
-                                                                                         seed);
-                                              });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                std::optional<EntityId>, String, Vec2F,
-                std::optional<JsonObject>>("spawnMonster",
-                                           [&world](String const& type, Vec2F const& position,
-                                                    std::optional<JsonObject> const& parameters) {
-                                               return world_callbacks::spawn_monster(world, type,
-                                                                                     position,
-                                                                                     parameters);
-                                           });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                std::optional<EntityId>, Vec2F, String, String, float, std::optional<std::uint64_t>,
-                Json>("spawnNpc",
-                      [&world](Vec2F const& position, String const& species, String const& type,
-                               float level, std::optional<std::uint64_t> seed,
-                               Json const& parameters) {
-                          return world_callbacks::spawn_npc(world, position, species, type, level,
-                                                            seed, parameters);
-                      });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                std::optional<EntityId>, Vec2F, String,
-                Json>("spawnStagehand",
-                      [&world](Vec2F const& position, String const& type, Json const& parameters) {
-                          return world_callbacks::spawn_stagehand(world, position, type,
-                                                                  parameters);
-                      });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = callbacks.register_callback_with_signature<
-                      std::optional<EntityId>, String, Vec2F, std::optional<EntityId>,
-                      std::optional<Vec2F>, bool,
-                      Json>("spawnProjectile",
-                            [&world, projectileRevision](String const& type, Vec2F const& position,
-                                                         std::optional<EntityId> const& source,
-                                                         std::optional<Vec2F> const& direction,
-                                                         bool trackSource, Json const& parameters) {
-                                auto result =
-                                    world_callbacks::spawn_projectile(world, type, position, source,
-                                                                      direction, trackSource,
-                                                                      parameters);
-                                if (projectileRevision && result && *result)
-                                    ++projectileRevision->get();
-                                return result;
-                            });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                std::optional<EntityId>, String, Vec2F,
-                Json>("spawnVehicle",
-                      [&world](String const& type, Vec2F const& position, Json const& parameters) {
-                          return world_callbacks::spawn_vehicle(world, type, position, parameters);
-                      });
-        !result)
-        return std::unexpected(std::move(result.error()));
+        bind_callback("havePermission",
+                      [&world](std::optional<String> const& name) {
+                          return world_permission(name).transform(
+                              [&world](auto type) { return world.has_world_permission(type); });
+                      }),
+        bind_world<&world_callbacks::place_object>("placeObject", world),
+        bind_world<&world_callbacks::spawn_item>("spawnItem", world),
+        bind_world<&world_callbacks::spawn_treasure>("spawnTreasure", world),
+        bind_world<&world_callbacks::spawn_monster>("spawnMonster", world),
+        bind_world<&world_callbacks::spawn_npc>("spawnNpc", world),
+        bind_world<&world_callbacks::spawn_stagehand>("spawnStagehand", world),
+        bind_callback("spawnProjectile",
+                      [&world, projectileRevision](String const& type, Vec2F const& position,
+                                                   std::optional<EntityId> const& source,
+                                                   std::optional<Vec2F> const& direction,
+                                                   bool trackSource, Json const& parameters) {
+                          auto result =
+                              world_callbacks::spawn_projectile(world, type, position, source,
+                                                                direction, trackSource, parameters);
+                          if (projectileRevision && result && *result)
+                              ++projectileRevision->get();
+                          return result;
+                      }),
+        bind_world<&world_callbacks::spawn_vehicle>("spawnVehicle", world));
+    if (!spawnsBindings)
+        return std::unexpected(std::move(spawnsBindings.error()));
     if (auto server = as_ref<WorldServer>(world)) {
-        if (auto result = callbacks.register_callback_with_signature<
-                          Json, String, Json>("getModData",
-                                              [&host = server->get()](String const& key,
-                                                                      Json const& def) {
-                                                  return host.mod_data(key, def);
-                                              });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result = callbacks.register_callback_with_signature<
-                          bool, String, Json>("setModData",
-                                              [&host = server->get()](String const& key,
-                                                                      Json const& value) {
-                                                  return host.set_mod_data(key, value);
-                                              });
-            !result)
-            return std::unexpected(std::move(result.error()));
+        auto modDataBindings = callbacks.register_all(
+
+            bind_method<&WorldServer::mod_data>("getModData", server->get()),
+            bind_method<&WorldServer::set_mod_data>("setModData", server->get()));
+        if (!modDataBindings)
+            return std::unexpected(std::move(modDataBindings.error()));
     }
-    if (auto result = callbacks.register_callback_with_signature<
-                      Json, String, Json>("getProperty",
-                                          [&world](String const& name, Json const& def) {
-                                              return world_callbacks::get_property(world, name,
-                                                                                   def);
-                                          });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = callbacks.register_callback_with_signature<
-                      void, String, Json>("setProperty",
-                                          [&world](String const& name, Json const& value) {
-                                              return world_callbacks::set_property(world, name,
-                                                                                   value);
-                                          });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                std::optional<platformer_a_star::Path>, Vec2F, Vec2F, ActorMovementParameters,
-                platformer_a_star::Parameters>("findPlatformerPath",
-                                               [&world](Vec2F const& start, Vec2F const& end,
-                                                        ActorMovementParameters&& movement,
-                                                        platformer_a_star::Parameters&& search) {
-                                                   return world_callbacks::
-                                                       find_platformer_path(world, start, end,
-                                                                            std::move(movement),
-                                                                            std::move(search));
-                                               });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                std::shared_ptr<platformer_a_star::PathFinder>, Vec2F, Vec2F,
-                ActorMovementParameters,
-                platformer_a_star::Parameters>("platformerPathStart",
-                                               [&world](Vec2F const& start, Vec2F const& end,
-                                                        ActorMovementParameters&& movement,
-                                                        platformer_a_star::Parameters&& search) {
-                                                   return world_callbacks::
-                                                       platformer_path_start(world, start, end,
-                                                                             std::move(movement),
-                                                                             std::move(search));
-                                               });
-        !result)
-        return std::unexpected(std::move(result.error()));
+    auto propertyBindings = callbacks.register_all(
 
-    if (auto result =
-            callbacks.register_callback("name",
-                                        [&world]() -> std::optional<String> {
-                                            if (auto serverWorld = as_ref<WorldServer>(world)) {
-                                                if (auto worldTemplate =
-                                                        serverWorld->get().world_template())
-                                                    return worldTemplate->world_name();
-                                            } else if (auto clientWorld =
-                                                           as_ref<WorldClient>(world)) {
-                                                if (auto worldTemplate =
-                                                        clientWorld->get().current_template())
-                                                    return worldTemplate->world_name();
-                                            }
-                                            return {};
-                                        });
-        !result)
-        return std::unexpected(std::move(result.error()));
+        bind_method<&World::get_property>("getProperty", world),
+        bind_world<&world_callbacks::set_property>("setProperty", world),
+        bind_world<&world_callbacks::find_platformer_path>("findPlatformerPath", world),
+        bind_world<&world_callbacks::platformer_path_start>("platformerPathStart", world));
+    if (!propertyBindings)
+        return std::unexpected(std::move(propertyBindings.error()));
 
-    if (auto result =
-            callbacks.register_callback("type",
-                                        [&world](LuaEngine& engine)
-                                            -> std::expected<LuaString, StarException> {
-                                            if (auto serverWorld = as_ref<WorldServer>(world)) {
-                                                if (auto worldParameters = serverWorld->get()
-                                                                               .world_template()
-                                                                               ->world_parameters())
-                                                    return engine.create_string(
-                                                        worldParameters->typeName);
-                                            } else if (auto clientWorld =
-                                                           as_ref<WorldClient>(world)) {
-                                                if (auto worldParameters = clientWorld->get()
-                                                                               .current_template()
-                                                                               ->world_parameters())
-                                                    return engine.create_string(
-                                                        worldParameters->typeName);
-                                            }
-                                            return engine.create_string("unknown");
-                                        });
-        !result)
-        return std::unexpected(std::move(result.error()));
+    auto planetBindings = callbacks.register_all(
 
-    if (auto result =
-            callbacks.register_callback("inSurfaceLayer",
-                                        [&world](Vec2I const& position) -> bool {
-                                            if (auto serverWorld = as_ref<WorldServer>(world))
-                                                return serverWorld->get()
-                                                    .world_template()
-                                                    ->in_surface_layer(position);
-                                            else if (auto clientWorld = as_ref<WorldClient>(world))
-                                                return clientWorld->get()
-                                                    .current_template()
-                                                    ->in_surface_layer(position);
-                                            return false;
-                                        });
-        !result)
-        return std::unexpected(std::move(result.error()));
+        bind_callback("name",
+                      [&world]() -> std::optional<String> {
+                          if (auto serverWorld = as_ref<WorldServer>(world)) {
+                              if (auto worldTemplate = serverWorld->get().world_template())
+                                  return worldTemplate->world_name();
+                          } else if (auto clientWorld = as_ref<WorldClient>(world)) {
+                              if (auto worldTemplate = clientWorld->get().current_template())
+                                  return worldTemplate->world_name();
+                          }
+                          return {};
+                      }),
+        bind_callback("type",
+                      [&world](LuaEngine& engine) -> std::expected<LuaString, StarException> {
+                          if (auto serverWorld = as_ref<WorldServer>(world)) {
+                              if (auto worldParameters =
+                                      serverWorld->get().world_template()->world_parameters())
+                                  return engine.create_string(worldParameters->typeName);
+                          } else if (auto clientWorld = as_ref<WorldClient>(world)) {
+                              if (auto worldParameters =
+                                      clientWorld->get().current_template()->world_parameters())
+                                  return engine.create_string(worldParameters->typeName);
+                          }
+                          return engine.create_string("unknown");
+                      }),
+        bind_callback("inSurfaceLayer",
+                      [&world](Vec2I const& position) -> bool {
+                          if (auto serverWorld = as_ref<WorldServer>(world))
+                              return serverWorld->get().world_template()->in_surface_layer(
+                                  position);
+                          else if (auto clientWorld = as_ref<WorldClient>(world))
+                              return clientWorld->get().current_template()->in_surface_layer(
+                                  position);
+                          return false;
+                      }),
+        bind_callback("surfaceLevel",
+                      [&world]() -> float {
+                          if (auto serverWorld = as_ref<WorldServer>(world))
+                              return serverWorld->get().world_template()->surface_level();
+                          else if (auto clientWorld = as_ref<WorldClient>(world))
+                              return clientWorld->get().current_template()->surface_level();
+                          else
+                              return world.geometry().size()[1] / 2.0f;
+                      }),
+        bind_callback("terrestrial", [&world]() -> bool {
+            if (auto serverWorld = as_ref<WorldServer>(world)) {
+                if (auto worldParameters = serverWorld->get().world_template()->world_parameters())
+                    return worldParameters->type() ==
+                           WorldParametersType::TerrestrialWorldParameters;
+            } else if (auto clientWorld = as_ref<WorldClient>(world)) {
+                if (auto worldParameters =
+                        clientWorld->get().current_template()->world_parameters())
+                    return worldParameters->type() ==
+                           WorldParametersType::TerrestrialWorldParameters;
+            }
+            return false;
+        }));
+    if (!planetBindings)
+        return std::unexpected(std::move(planetBindings.error()));
 
-    if (auto result =
-            callbacks.register_callback("surfaceLevel",
-                                        [&world]() -> float {
-                                            if (auto serverWorld = as_ref<WorldServer>(world))
-                                                return serverWorld->get()
-                                                    .world_template()
-                                                    ->surface_level();
-                                            else if (auto clientWorld = as_ref<WorldClient>(world))
-                                                return clientWorld->get()
-                                                    .current_template()
-                                                    ->surface_level();
-                                            else
-                                                return world.geometry().size()[1] / 2.0f;
-                                        });
-        !result)
-        return std::unexpected(std::move(result.error()));
+    auto biomesBindings = callbacks.register_all(
 
-    if (auto result =
-            callbacks.register_callback("terrestrial",
-                                        [&world]() -> bool {
-                                            if (auto serverWorld = as_ref<WorldServer>(world)) {
-                                                if (auto worldParameters = serverWorld->get()
-                                                                               .world_template()
-                                                                               ->world_parameters())
-                                                    return worldParameters->type() ==
-                                                           WorldParametersType::
-                                                               TerrestrialWorldParameters;
-                                            } else if (auto clientWorld =
-                                                           as_ref<WorldClient>(world)) {
-                                                if (auto worldParameters = clientWorld->get()
-                                                                               .current_template()
-                                                                               ->world_parameters())
-                                                    return worldParameters->type() ==
-                                                           WorldParametersType::
-                                                               TerrestrialWorldParameters;
-                                            }
-                                            return false;
-                                        });
-        !result)
-        return std::unexpected(std::move(result.error()));
-
-    if (auto result =
-            callbacks.register_callback("biomeBlocksAt",
-                                        [&world](Vec2I position)
-                                            -> std::expected<std::optional<List<MaterialId>>,
-                                                             StarException> {
-                                            std::shared_ptr<WorldTemplate const> worldTemplate;
-                                            if (auto client = as_ref<WorldClient>(world))
-                                                worldTemplate = client->get().current_template();
-                                            else if (auto server = as_ref<WorldServer>(world))
-                                                worldTemplate = server->get().world_template();
-                                            if (worldTemplate) {
-                                                auto blockResult =
-                                                    worldTemplate->block_info(position[0],
-                                                                              position[1]);
-                                                if (!blockResult)
-                                                    return std::unexpected(
-                                                        std::move(blockResult.error()));
-                                                auto biomeResult = worldTemplate->biome(
-                                                    blockResult->blockBiomeIndex);
-                                                if (!biomeResult)
-                                                    return std::unexpected(
-                                                        std::move(biomeResult.error()));
-                                                auto biome = std::move(*biomeResult);
-                                                if (biome) {
-                                                    List<MaterialId> blocks = {biome->mainBlock};
-                                                    blocks.append_range(biome->subBlocks);
-                                                    return blocks;
-                                                }
-                                            }
-                                            return {};
-                                        });
-        !result)
-        return std::unexpected(std::move(result.error()));
-
-    if (auto result =
-            callbacks.register_callback("dungeonId",
-                                        [&world](Vec2I position)
-                                            -> std::expected<DungeonId, StarException> {
-                                            if (auto serverWorld = as_ref<WorldServer>(world)) {
-                                                return serverWorld->get().dungeon_id(position);
-                                            } else {
-                                                auto clientWorld = convert_ref<WorldClient>(world);
-                                                if (!clientWorld)
-                                                    return std::unexpected(
-                                                        std::move(clientWorld.error()));
-                                                return clientWorld->get().dungeon_id(position);
-                                            }
-                                        });
-        !result)
-        return std::unexpected(std::move(result.error()));
-
-    if (auto result =
-            callbacks.register_callback("biomeAt",
-                                        [&world](
-                                            Vec2I position) -> std::expected<Json, StarException> {
-                                            std::shared_ptr<WorldTemplate const> worldTemplate;
-                                            if (auto client = as_ref<WorldClient>(world))
-                                                worldTemplate = client->get().current_template();
-                                            else if (auto server = as_ref<WorldServer>(world))
-                                                worldTemplate = server->get().world_template();
-                                            if (worldTemplate) {
-                                                auto blockResult =
-                                                    worldTemplate->block_info(position[0],
-                                                                              position[1]);
-                                                if (!blockResult)
-                                                    return std::unexpected(
-                                                        std::move(blockResult.error()));
-                                                auto biomeResult = worldTemplate->biome(
-                                                    blockResult->blockBiomeIndex);
-                                                if (!biomeResult)
-                                                    return std::unexpected(
-                                                        std::move(biomeResult.error()));
-                                                auto biome = std::move(*biomeResult);
-                                                if (biome) {
-                                                    return biome->to_json();
-                                                }
-                                            }
-                                            return {};
-                                        });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback("blockInfoAt",
-                                        [&world](
-                                            Vec2I position) -> std::expected<Json, StarException> {
-                                            std::shared_ptr<WorldTemplate const> worldTemplate;
-                                            if (auto client = as_ref<WorldClient>(world))
-                                                worldTemplate = client->get().current_template();
-                                            else if (auto server = as_ref<WorldServer>(world))
-                                                worldTemplate = server->get().world_template();
-                                            if (!worldTemplate)
-                                                return {};
-                                            auto blockResult =
-                                                worldTemplate->block_info(position[0], position[1]);
-                                            if (!blockResult)
-                                                return std::unexpected(
-                                                    std::move(blockResult.error()));
-                                            return blockResult->to_json();
-                                        });
-        !result)
-        return std::unexpected(std::move(result.error()));
+        bind_callback("biomeBlocksAt",
+                      [&world](Vec2I position)
+                          -> std::expected<std::optional<List<MaterialId>>, StarException> {
+                          std::shared_ptr<WorldTemplate const> worldTemplate;
+                          if (auto client = as_ref<WorldClient>(world))
+                              worldTemplate = client->get().current_template();
+                          else if (auto server = as_ref<WorldServer>(world))
+                              worldTemplate = server->get().world_template();
+                          if (worldTemplate) {
+                              auto blockResult =
+                                  worldTemplate->block_info(position[0], position[1]);
+                              if (!blockResult)
+                                  return std::unexpected(std::move(blockResult.error()));
+                              auto biomeResult = worldTemplate->biome(blockResult->blockBiomeIndex);
+                              if (!biomeResult)
+                                  return std::unexpected(std::move(biomeResult.error()));
+                              auto biome = std::move(*biomeResult);
+                              if (biome) {
+                                  List<MaterialId> blocks = {biome->mainBlock};
+                                  blocks.append_range(biome->subBlocks);
+                                  return blocks;
+                              }
+                          }
+                          return {};
+                      }),
+        bind_callback("dungeonId",
+                      [&world](Vec2I position) -> std::expected<DungeonId, StarException> {
+                          if (auto serverWorld = as_ref<WorldServer>(world)) {
+                              return serverWorld->get().dungeon_id(position);
+                          } else {
+                              auto clientWorld = convert_ref<WorldClient>(world);
+                              if (!clientWorld)
+                                  return std::unexpected(std::move(clientWorld.error()));
+                              return clientWorld->get().dungeon_id(position);
+                          }
+                      }),
+        bind_callback("biomeAt",
+                      [&world](Vec2I position) -> std::expected<Json, StarException> {
+                          std::shared_ptr<WorldTemplate const> worldTemplate;
+                          if (auto client = as_ref<WorldClient>(world))
+                              worldTemplate = client->get().current_template();
+                          else if (auto server = as_ref<WorldServer>(world))
+                              worldTemplate = server->get().world_template();
+                          if (worldTemplate) {
+                              auto blockResult =
+                                  worldTemplate->block_info(position[0], position[1]);
+                              if (!blockResult)
+                                  return std::unexpected(std::move(blockResult.error()));
+                              auto biomeResult = worldTemplate->biome(blockResult->blockBiomeIndex);
+                              if (!biomeResult)
+                                  return std::unexpected(std::move(biomeResult.error()));
+                              auto biome = std::move(*biomeResult);
+                              if (biome) {
+                                  return biome->to_json();
+                              }
+                          }
+                          return {};
+                      }),
+        bind_callback("blockInfoAt",
+                      [&world](Vec2I position) -> std::expected<Json, StarException> {
+                          std::shared_ptr<WorldTemplate const> worldTemplate;
+                          if (auto client = as_ref<WorldClient>(world))
+                              worldTemplate = client->get().current_template();
+                          else if (auto server = as_ref<WorldServer>(world))
+                              worldTemplate = server->get().world_template();
+                          if (!worldTemplate)
+                              return {};
+                          auto blockResult = worldTemplate->block_info(position[0], position[1]);
+                          if (!blockResult)
+                              return std::unexpected(std::move(blockResult.error()));
+                          return blockResult->to_json();
+                      }));
+    if (!biomesBindings)
+        return std::unexpected(std::move(biomesBindings.error()));
 
     if (auto clientWorld = as_ref<WorldClient>(world)) {
-        if (auto result = callbacks.register_callback("permissionConnection",
-                                                      [&world]() { return world.connection(); });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result = callbacks.register_callback("inWorld",
-                                                      [clientWorld]() {
-                                                          return clientWorld->get().in_world();
-                                                      });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result = callbacks.register_callback("mainPlayer",
-                                                      [clientWorld]() -> std::optional<int> {
-                                                          if (clientWorld->get().is_headless()) {
-                                                              return {};
-                                                          } else {
-                                                              return clientWorld->get()
-                                                                  .client_state()
-                                                                  .player_id();
-                                                          }
-                                                      });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result = callbacks.register_callback("headless",
-                                                      [clientWorld]() {
-                                                          return clientWorld->get().is_headless();
-                                                      });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result = callbacks.register_callback("subWorldId",
-                                                      [clientWorld]() {
-                                                          return clientWorld->get().sub_world_id();
-                                                      });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result = callbacks.register_callback("isClient", []() { return true; }); !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result = callbacks.register_callback("isServer", []() { return false; }); !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result = callbacks.register_callback("latency",
-                                                      [clientWorld]() {
-                                                          return clientWorld->get().latency();
-                                                      });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result =
-                callbacks.register_callback_with_signature<
-                    void, EntityId>("resendEntity",
-                                    [clientWorld](EntityId entity) {
-                                        return client_world_callbacks::resend_entity(clientWorld
-                                                                                         ->get(),
-                                                                                     entity);
-                                    });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result =
-                callbacks.register_callback_with_signature<
-                    RectI>("clientWindow",
-                           [clientWorld]() {
-                               return client_world_callbacks::client_window(clientWorld->get());
-                           });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result =
-                callbacks
-                    .register_callback("players",
-                                       [clientWorld]()
-                                           -> std::expected<List<EntityId>, StarException> {
-                                           List<EntityId> playerIds;
-                                           if (auto queried = clientWorld->get().for_all_entities(
-                                                   [&](std::shared_ptr<Entity> const& entity)
-                                                       -> std::expected<void, StarException> {
-                                                       if (entity->entity_type() ==
-                                                           EntityType::Player)
-                                                           playerIds.emplace_back(
-                                                               entity->entity_id());
-                                                       return {};
-                                                   });
-                                               !queried)
-                                               return std::unexpected(std::move(queried.error()));
-                                           return playerIds;
-                                       });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result =
-                callbacks.register_callback("callScriptContext",
-                                            [clientWorld](String const& contextName,
-                                                          String const& function,
-                                                          LuaVariadic<LuaValue> const& args)
-                                                -> std::expected<std::optional<LuaValue>,
-                                                                 StarException> {
-                                                auto context =
-                                                    clientWorld->get().script_context(contextName);
-                                                if (!context)
-                                                    return std::unexpected(
-                                                        StarException::
-                                                            format("Context {} does not exist",
-                                                                   contextName));
-                                                return context->invoke(function, args);
-                                            });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result =
-                callbacks.register_callback("unload",
-                                            [clientWorld]() -> std::expected<void, StarException> {
-                                                if (!clientWorld->get().is_headless())
-                                                    return std::unexpected(StarException::format(
-                                                        "Non-headless worlds cannot be unloaded."));
-                                                clientWorld->get().request_destroy();
-                                                return {};
-                                            });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result = callbacks.register_callback("template",
-                                                      [clientWorld]() {
-                                                          return clientWorld->get()
-                                                              .current_template()
-                                                              ->store();
-                                                      });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result = callbacks.register_callback("setTemplate",
-                                                      [clientWorld](Json worldTemplate)
-                                                          -> std::expected<void, StarException> {
-                                                          if (!can_build(clientWorld->get()))
-                                                              return {};
-                                                          clientWorld->get().set_template(
-                                                              std::move(worldTemplate));
-                                                          return {};
-                                                      });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result =
-                callbacks.register_callback("wire",
-                                            [clientWorld](Vec2I outputPosition,
-                                                          std::size_t outputIndex,
-                                                          Vec2I inputPosition,
-                                                          std::size_t inputIndex)
-                                                -> std::expected<void, StarException> {
-                                                if (!can_build(clientWorld->get()))
-                                                    return {};
-                                                clientWorld->get().wire(outputPosition, outputIndex,
-                                                                        inputPosition, inputIndex);
-                                                return {};
-                                            });
-            !result)
-            return std::unexpected(std::move(result.error()));
+        auto clientBindings = callbacks.register_all(
+
+            bind_method<&World::connection>("permissionConnection", world),
+            bind_method<&WorldClient::in_world>("inWorld", clientWorld->get()),
+            bind_callback("mainPlayer",
+                          [clientWorld]() -> std::optional<int> {
+                              if (clientWorld->get().is_headless()) {
+                                  return {};
+                              } else {
+                                  return clientWorld->get().client_state().player_id();
+                              }
+                          }),
+            bind_method<&WorldClient::is_headless>("headless", clientWorld->get()),
+            bind_method<&WorldClient::sub_world_id>("subWorldId", clientWorld->get()),
+            bind_callback("isClient", [] { return true; }),
+            bind_callback("isServer", [] { return false; }),
+            bind_method<&WorldClient::latency>("latency", clientWorld->get()),
+            bind_method<&WorldClient::resend_entity>("resendEntity", clientWorld->get()),
+            bind_method<&WorldClient::client_window>("clientWindow", clientWorld->get()));
+        if (!clientBindings)
+            return std::unexpected(std::move(clientBindings.error()));
+
+        auto sessionBindings = callbacks.register_all(
+
+            bind_callback("players",
+                          [clientWorld]() -> std::expected<List<EntityId>, StarException> {
+                              List<EntityId> playerIds;
+                              if (auto queried = clientWorld->get().for_all_entities(
+                                      [&](std::shared_ptr<Entity> const& entity)
+                                          -> std::expected<void, StarException> {
+                                          if (entity->entity_type() == EntityType::Player)
+                                              playerIds.emplace_back(entity->entity_id());
+                                          return {};
+                                      });
+                                  !queried)
+                                  return std::unexpected(std::move(queried.error()));
+                              return playerIds;
+                          }),
+            bind_callback("callScriptContext",
+                          [clientWorld](String const& contextName, String const& function,
+                                        LuaVariadic<LuaValue> const& args)
+                              -> std::expected<std::optional<LuaValue>, StarException> {
+                              auto context = clientWorld->get().script_context(contextName);
+                              if (!context)
+                                  return std::unexpected(
+                                      StarException::format("Context {} does not exist",
+                                                            contextName));
+                              return context->invoke(function, args);
+                          }),
+            bind_callback("unload",
+                          [clientWorld]() -> std::expected<void, StarException> {
+                              if (!clientWorld->get().is_headless())
+                                  return std::unexpected(StarException::format(
+                                      "Non-headless worlds cannot be unloaded."));
+                              clientWorld->get().request_destroy();
+                              return {};
+                          }),
+            bind_callback("template",
+                          [clientWorld]() {
+                              return clientWorld->get().current_template()->store();
+                          }),
+            bind_callback("setTemplate",
+                          [clientWorld](Json worldTemplate) -> std::expected<void, StarException> {
+                              if (!can_build(clientWorld->get()))
+                                  return {};
+                              clientWorld->get().set_template(std::move(worldTemplate));
+                              return {};
+                          }),
+            bind_callback("wire",
+                          [clientWorld](Vec2I outputPosition, std::size_t outputIndex,
+                                        Vec2I inputPosition, std::size_t inputIndex)
+                              -> std::expected<void, StarException> {
+                              if (!can_build(clientWorld->get()))
+                                  return {};
+                              clientWorld->get().wire(outputPosition, outputIndex, inputPosition,
+                                                      inputIndex);
+                              return {};
+                          }));
+        if (!sessionBindings)
+            return std::unexpected(std::move(sessionBindings.error()));
     }
 
     if (auto serverWorld = as_ref<WorldServer>(world)) {
-        if (auto result = callbacks.register_callback("isClient", []() { return false; }); !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result = callbacks.register_callback("isServer", []() { return true; }); !result)
-            return std::unexpected(std::move(result.error()));
+        auto permissionsBindings = callbacks.register_all(
 
-        if (auto result =
-                callbacks.register_callback("permissionConnection",
-                                            [&world]() {
-                                                return world.operation_origin().connection();
-                                            });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result =
-                callbacks
-                    .register_callback("connectionHasPermission",
-                                       [&server =
-                                            serverWorld->get()](LuaValue const& connection,
-                                                                std::optional<String> const& name)
-                                           -> std::expected<bool, StarException> {
-                                           auto id = permission_connection(connection);
-                                           if (!id)
-                                               return std::unexpected(std::move(id.error()));
-                                           auto type = world_permission(name);
-                                           if (!type)
-                                               return std::unexpected(std::move(type.error()));
-                                           return server.connection_has_permission(*id, *type);
-                                       });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result =
-                callbacks
-                    .register_callback("setConnectionHasPermission",
-                                       [&server = serverWorld->get()](LuaValue const& connection,
-                                                                      String name,
-                                                                      LuaValue const& allowed)
-                                           -> std::expected<void, StarException> {
-                                           auto id = permission_connection(connection);
-                                           if (!id)
-                                               return std::unexpected(std::move(id.error()));
-                                           auto type = world_permission(std::move(name));
-                                           if (!type)
-                                               return std::unexpected(std::move(type.error()));
-                                           if (!std::holds_alternative<LuaBoolean>(allowed))
-                                               return std::unexpected(StarException(
-                                                   "Expected a boolean permission value"));
-                                           server
-                                               .set_connection_has_permission(*id, *type,
-                                                                              std::get<LuaBoolean>(
-                                                                                  allowed));
-                                           return {};
-                                       });
-            !result)
-            return std::unexpected(std::move(result.error()));
+            bind_callback("isClient", [] { return false; }),
+            bind_callback("isServer", [] { return true; }),
+            bind_callback("permissionConnection",
+                          [&world]() { return world.operation_origin().connection(); }),
+            bind_callback("connectionHasPermission",
+                          [&server = serverWorld->get()](LuaValue const& connection,
+                                                         std::optional<String> const& name)
+                              -> std::expected<bool, StarException> {
+                              auto id = permission_connection(connection);
+                              if (!id)
+                                  return std::unexpected(std::move(id.error()));
+                              auto type = world_permission(name);
+                              if (!type)
+                                  return std::unexpected(std::move(type.error()));
+                              return server.connection_has_permission(*id, *type);
+                          }),
+            bind_callback("setConnectionHasPermission",
+                          [&server = serverWorld->get()](LuaValue const& connection, String name,
+                                                         LuaValue const& allowed)
+                              -> std::expected<void, StarException> {
+                              auto id = permission_connection(connection);
+                              if (!id)
+                                  return std::unexpected(std::move(id.error()));
+                              auto type = world_permission(std::move(name));
+                              if (!type)
+                                  return std::unexpected(std::move(type.error()));
+                              if (!std::holds_alternative<LuaBoolean>(allowed))
+                                  return std::unexpected(
+                                      StarException("Expected a boolean permission value"));
+                              server.set_connection_has_permission(*id, *type,
+                                                                   std::get<LuaBoolean>(allowed));
+                              return {};
+                          }));
+        if (!permissionsBindings)
+            return std::unexpected(std::move(permissionsBindings.error()));
 
-        if (auto result =
-                callbacks
-                    .register_callback_with_signature<String>("id",
-                                                              [serverWorld]() {
-                                                                  return server_world_callbacks::id(
-                                                                      serverWorld->get());
-                                                              });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result = callbacks.register_callback_with_signature<
-                          bool, EntityId,
-                          bool>("breakObject",
-                                [serverWorld](EntityId entity, bool smash) {
-                                    return server_world_callbacks::break_object(serverWorld->get(),
-                                                                                entity, smash);
-                                });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result = callbacks.register_callback_with_signature<
-                          bool, RectF>("isVisibleToPlayer",
-                                       [serverWorld](RectF const& region) {
-                                           return server_world_callbacks::
-                                               is_visible_to_player(serverWorld->get(), region);
-                                       });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result =
-                callbacks.register_callback_with_signature<
-                    LuaTable, LuaEngine&,
-                    List<RectF>>("visibleToPlayers",
-                                 [serverWorld](LuaEngine& engine, List<RectF> const& regions)
-                                     -> std::expected<LuaTable, StarException> {
-                                     if (regions.size() > std::numeric_limits<int>::max())
-                                         return std::unexpected(
-                                             LuaException("Too many visibility regions"));
-                                     auto flags = serverWorld->get().visible_to_players(
-                                         std::span<RectF const>(regions.data(), regions.size()));
-                                     if (!flags)
-                                         return std::unexpected(std::move(flags.error()));
-                                     auto table =
-                                         engine.create_table(static_cast<int>(flags->size()), 0);
-                                     if (!table)
-                                         return table;
-                                     for (std::size_t i = 0; i < flags->size(); ++i)
-                                         if (auto set = table->set(static_cast<int>(i + 1),
-                                                                   (*flags)[i] != 0);
-                                             !set)
-                                             return std::unexpected(std::move(set.error()));
-                                     return table;
-                                 });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result =
-                callbacks.register_callback_with_signature<
-                    bool, RectF>("loadRegion",
-                                 [serverWorld](RectF const& region) {
-                                     return server_world_callbacks::load_region(serverWorld->get(),
-                                                                                region);
-                                 });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result = callbacks.register_callback_with_signature<
-                          bool, RectF>("regionActive",
-                                       [serverWorld](RectF const& region) {
-                                           return server_world_callbacks::region_active(serverWorld
-                                                                                            ->get(),
-                                                                                        region);
-                                       });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result =
-                callbacks.register_callback_with_signature<
-                    void, DungeonId,
-                    bool>("setTileProtection",
-                          [serverWorld](DungeonId dungeon, bool protect) {
-                              return server_world_callbacks::set_tile_protection(serverWorld->get(),
-                                                                                 dungeon, protect);
-                          });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result =
-                callbacks.register_callback_with_signature<
-                    bool, RectI>("isPlayerModified",
-                                 [serverWorld](RectI const& region) {
-                                     return server_world_callbacks::is_player_modified(serverWorld
-                                                                                           ->get(),
-                                                                                       region);
-                                 });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result =
-                callbacks.register_callback_with_signature<
-                    std::optional<LiquidLevel>,
-                    Vec2F>("forceDestroyLiquid",
-                           [serverWorld](Vec2F const& position) {
-                               return server_world_callbacks::force_destroy_liquid(serverWorld
-                                                                                       ->get(),
-                                                                                   position);
-                           });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result = callbacks.register_callback_with_signature<
-                          EntityId,
-                          String>("loadUniqueEntity",
-                                  [serverWorld](String const& uniqueId) {
-                                      return server_world_callbacks::load_unique_entity(serverWorld
-                                                                                            ->get(),
-                                                                                        uniqueId);
-                                  });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result =
-                callbacks.register_callback_with_signature<
-                    void, EntityId,
-                    String>("setUniqueId",
-                            [serverWorld](EntityId entity, String&& uniqueId) {
-                                return server_world_callbacks::set_unique_id(serverWorld->get(),
-                                                                             entity,
-                                                                             std::move(uniqueId));
-                            });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result =
-                callbacks.register_callback_with_signature<
-                    Json, EntityId,
-                    std::optional<EntityId>>("takeItemDrop",
-                                             [&world](EntityId entity,
-                                                      std::optional<EntityId> const& takenBy) {
-                                                 return server_world_callbacks::
-                                                     take_item_drop(world, entity, takenBy);
-                                             });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result =
-                callbacks.register_callback_with_signature<
-                    void, Vec2F, std::optional<bool>>("setPlayerStart",
-                                                      [serverWorld](Vec2F const& position,
-                                                                    std::optional<bool> respawn) {
-                                                          return server_world_callbacks::
-                                                              set_player_start(serverWorld->get(),
-                                                                               position, respawn);
-                                                      });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result =
-                callbacks.register_callback_with_signature<
-                    std::optional<Json>, EntityId>("playerSyncSize",
-                                                   [serverWorld](EntityId id) {
-                                                       return serverWorld->get().player_sync_size(
-                                                           id);
-                                                   });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result =
-                callbacks.register_callback_with_signature<
-                    List<EntityId>>("players",
-                                    [serverWorld]() {
-                                        return server_world_callbacks::players(serverWorld->get());
-                                    });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result =
-                callbacks.register_callback_with_signature<
-                    LuaString, LuaEngine&>("fidelity",
-                                           [serverWorld](LuaEngine& engine) {
-                                               return server_world_callbacks::fidelity(serverWorld
-                                                                                           ->get(),
-                                                                                       engine);
-                                           });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result = callbacks.register_callback_with_signature<
-                          std::optional<LuaValue>, String, String,
-                          LuaVariadic<LuaValue>>("callScriptContext",
-                                                 [serverWorld](String const& context,
-                                                               String const& function,
-                                                               LuaVariadic<LuaValue> const& args) {
-                                                     return server_world_callbacks::
-                                                         call_script_context(serverWorld->get(),
-                                                                             context, function,
-                                                                             args);
-                                                 });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result =
-                callbacks.register_callback_with_signature<
-                    bool, ConnectionId, String,
-                    Json>("sendPacket",
-                          [serverWorld](ConnectionId client, String const& type, Json const& data) {
-                              return server_world_callbacks::send_packet(serverWorld->get(), client,
-                                                                         type, data);
-                          });
-            !result)
-            return std::unexpected(std::move(result.error()));
+        auto regionsBindings = callbacks.register_all(
 
-        if (auto result = callbacks.register_callback_with_signature<double>("skyTime",
-                                                                             [serverWorld]() {
-                                                                                 return serverWorld
-                                                                                     ->get()
-                                                                                     .sky()
-                                                                                     ->epoch_time();
-                                                                             });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result = callbacks.register_callback_with_signature<
-                          void, double>("setSkyTime",
-                                        [serverWorld](double skyTime) {
-                                            if (can_build(serverWorld->get()))
-                                                serverWorld->get().sky()->set_epoch_time(skyTime);
-                                        });
-            !result)
-            return std::unexpected(std::move(result.error()));
+            bind_method<&WorldServer::world_id>("id", serverWorld->get()),
+            bind_world<&server_world_callbacks::break_object>("breakObject", serverWorld->get()),
+            bind_method<&WorldServer::is_visible_to_player>("isVisibleToPlayer",
+                                                            serverWorld->get()),
+            bind_callback("visibleToPlayers",
+                          [serverWorld](LuaEngine& engine, List<RectF> const& regions)
+                              -> std::expected<LuaTable, StarException> {
+                              if (regions.size() > std::numeric_limits<int>::max())
+                                  return std::unexpected(
+                                      LuaException("Too many visibility regions"));
+                              auto flags = serverWorld->get().visible_to_players(
+                                  std::span<RectF const>(regions.data(), regions.size()));
+                              if (!flags)
+                                  return std::unexpected(std::move(flags.error()));
+                              auto table = engine.create_table(static_cast<int>(flags->size()), 0);
+                              if (!table)
+                                  return table;
+                              for (std::size_t i = 0; i < flags->size(); ++i)
+                                  if (auto set =
+                                          table->set(static_cast<int>(i + 1), (*flags)[i] != 0);
+                                      !set)
+                                      return std::unexpected(std::move(set.error()));
+                              return table;
+                          }),
+            bind_world<&server_world_callbacks::load_region>("loadRegion", serverWorld->get()),
+            bind_world<&server_world_callbacks::region_active>("regionActive", serverWorld->get()),
+            bind_world<&server_world_callbacks::set_tile_protection>("setTileProtection",
+                                                                     serverWorld->get()),
+            bind_method<&WorldServer::is_player_modified>("isPlayerModified", serverWorld->get()),
+            bind_world<&server_world_callbacks::force_destroy_liquid>("forceDestroyLiquid",
+                                                                      serverWorld->get()));
+        if (!regionsBindings)
+            return std::unexpected(std::move(regionsBindings.error()));
 
-        if (auto result = callbacks.register_callback("expiryTime",
-                                                      [serverWorld]() -> float {
-                                                          return serverWorld->get().expiry_time();
-                                                      });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result =
-                callbacks.register_callback("setExpiryTime",
-                                            [serverWorld](float expiryTime) {
-                                                if (can_build(serverWorld->get()))
-                                                    serverWorld->get().set_expiry_time(expiryTime);
-                                            });
-            !result)
-            return std::unexpected(std::move(result.error()));
+        auto playersBindings = callbacks.register_all(
 
-        if (auto result =
-                callbacks.register_callback("wire",
-                                            [serverWorld](Vec2I outputPosition,
-                                                          std::size_t outputIndex,
-                                                          Vec2I inputPosition,
-                                                          std::size_t inputIndex)
-                                                -> std::expected<void, StarException> {
-                                                if (!can_build(serverWorld->get()))
-                                                    return {};
-                                                return serverWorld->get().wire(outputPosition,
-                                                                               outputIndex,
-                                                                               inputPosition,
-                                                                               inputIndex);
-                                            });
-            !result)
-            return std::unexpected(std::move(result.error()));
+            bind_method<&WorldServer::load_unique_entity>("loadUniqueEntity", serverWorld->get()),
+            bind_callback("setUniqueId",
+                          [&server = serverWorld->get()](EntityId entity, String&& uniqueId) {
+                              return server_world_callbacks::set_unique_id(server, entity,
+                                                                           std::move(uniqueId));
+                          }),
+            bind_world<&server_world_callbacks::take_item_drop>("takeItemDrop", world),
+            bind_world<&server_world_callbacks::set_player_start>("setPlayerStart",
+                                                                  serverWorld->get()),
+            bind_method<&WorldServer::player_sync_size>("playerSyncSize", serverWorld->get()),
+            bind_method<&WorldServer::players>("players", serverWorld->get()),
+            bind_world<&server_world_callbacks::fidelity>("fidelity", serverWorld->get()),
+            bind_world<&server_world_callbacks::call_script_context>("callScriptContext",
+                                                                     serverWorld->get()),
+            bind_world<&server_world_callbacks::send_packet>("sendPacket", serverWorld->get()));
+        if (!playersBindings)
+            return std::unexpected(std::move(playersBindings.error()));
 
-        if (auto result =
-                callbacks.register_callback("flyingType",
-                                            [serverWorld]()
-                                                -> std::expected<String, StarException> {
-                                                auto name = enum_name<FLYING_TYPE_NAMES>(
-                                                    serverWorld->get().sky()->flying_type());
-                                                if (!name)
-                                                    return std::unexpected(std::move(name.error()));
-                                                return String(*name);
-                                            });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result =
-                callbacks.register_callback("warpPhase",
-                                            [serverWorld]()
-                                                -> std::expected<String, StarException> {
-                                                auto name = enum_name<WARP_PHASE_NAMES>(
-                                                    serverWorld->get().sky()->warp_phase());
-                                                if (!name)
-                                                    return std::unexpected(std::move(name.error()));
-                                                return String(*name);
-                                            });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result =
-                callbacks.register_callback("setUniverseFlag",
-                                            [&server = serverWorld->get()](String const& flagName)
-                                                -> std::expected<void, StarException> {
-                                                if (!can_build(server))
-                                                    return {};
-                                                return server.universe_settings()->set_flag(
-                                                    flagName);
-                                            });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result = callbacks.register_callback("universeFlags",
-                                                      [serverWorld]() {
-                                                          return serverWorld->get()
-                                                              .universe_settings()
-                                                              ->flags();
-                                                      });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result = callbacks.register_callback("universeFlagSet",
-                                                      [serverWorld](String const& flagName) {
-                                                          return serverWorld->get()
-                                                              .universe_settings()
-                                                              ->has_flag(flagName);
-                                                      });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result =
-                callbacks.register_callback("placeDungeon",
-                                            [serverWorld](String dungeonName, Vec2I position,
-                                                          std::optional<DungeonId> dungeonId)
-                                                -> std::expected<bool, StarException> {
-                                                if (!can_build(serverWorld->get()))
-                                                    return false;
-                                                return serverWorld->get().place_dungeon(dungeonName,
-                                                                                        position,
-                                                                                        dungeonId);
-                                            });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result =
-                callbacks.register_callback("tryPlaceDungeon",
-                                            [serverWorld](String dungeonName, Vec2I position,
-                                                          std::optional<DungeonId> dungeonId)
-                                                -> std::expected<bool, StarException> {
-                                                if (!can_build(serverWorld->get()))
-                                                    return false;
-                                                return serverWorld->get().place_dungeon(dungeonName,
-                                                                                        position,
-                                                                                        dungeonId,
-                                                                                        false);
-                                            });
-            !result)
-            return std::unexpected(std::move(result.error()));
+        auto skyBindings = callbacks.register_all(
 
-        if (auto result =
-                callbacks.register_callback("addBiomeRegion",
-                                            [&server = serverWorld->get()](Vec2I position,
-                                                                           String const& biome,
-                                                                           String const& selector,
-                                                                           int width)
-                                                -> std::expected<void, StarException> {
-                                                if (!can_build(server))
-                                                    return {};
-                                                return server.add_biome_region(position, biome,
-                                                                               selector, width);
-                                            });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result =
-                callbacks.register_callback("expandBiomeRegion",
-                                            [&server = serverWorld->get()](Vec2I position,
-                                                                           int width)
-                                                -> std::expected<void, StarException> {
-                                                if (!can_build(server))
-                                                    return {};
-                                                return server.expand_biome_region(position, width);
-                                            });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result =
-                callbacks.register_callback("pregenerateAddBiome",
-                                            [&server = serverWorld->get()](Vec2I position,
-                                                                           int width)
-                                                -> std::expected<bool, StarException> {
-                                                if (!can_build(server))
-                                                    return false;
-                                                return server.pregenerate_add_biome(position,
-                                                                                    width);
-                                            });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result =
-                callbacks.register_callback("pregenerateExpandBiome",
-                                            [&server = serverWorld->get()](Vec2I position,
-                                                                           int width)
-                                                -> std::expected<bool, StarException> {
-                                                if (!can_build(server))
-                                                    return false;
-                                                return server.pregenerate_expand_biome(position,
-                                                                                       width);
-                                            });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result =
-                callbacks.register_callback("setLayerEnvironmentBiome",
-                                            [&server = serverWorld->get()](Vec2I position)
-                                                -> std::expected<void, StarException> {
-                                                if (!can_build(server))
-                                                    return {};
-                                                return server.set_layer_environment_biome(position);
-                                            });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result =
-                callbacks.register_callback("setPlanetType",
-                                            [&server = serverWorld->get()](String const& type,
-                                                                           String const& biome)
-                                                -> std::expected<void, StarException> {
-                                                if (!can_build(server))
-                                                    return {};
-                                                return server.set_planet_type(type, biome);
-                                            });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result =
-                callbacks.register_callback("setDungeonGravity",
-                                            [&server =
-                                                 serverWorld->get()](DungeonId dungeonId,
-                                                                     std::optional<float> gravity)
-                                                -> std::expected<void, StarException> {
-                                                if (!can_build(server))
-                                                    return {};
-                                                return server.set_dungeon_gravity(dungeonId,
-                                                                                  gravity);
-                                            });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result =
-                callbacks.register_callback("setDungeonBreathable",
-                                            [&server =
-                                                 serverWorld->get()](DungeonId dungeonId,
-                                                                     std::optional<bool> breathable)
-                                                -> std::expected<void, StarException> {
-                                                if (!can_build(server))
-                                                    return {};
-                                                return server.set_dungeon_breathable(dungeonId,
-                                                                                     breathable);
-                                            });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result =
-                callbacks.register_callback("setDungeonId",
-                                            [&server = serverWorld->get()](RectI tileRegion,
-                                                                           DungeonId dungeonId)
-                                                -> std::expected<void, StarException> {
-                                                if (!can_build(server))
-                                                    return {};
-                                                return server.set_dungeon_id(tileRegion, dungeonId);
-                                            });
-            !result)
-            return std::unexpected(std::move(result.error()));
+            bind_callback("skyTime",
+                          [serverWorld]() { return serverWorld->get().sky()->epoch_time(); }),
+            bind_callback("setSkyTime",
+                          [serverWorld](double skyTime) {
+                              if (can_build(serverWorld->get()))
+                                  serverWorld->get().sky()->set_epoch_time(skyTime);
+                          }),
+            bind_method<&WorldServer::expiry_time>("expiryTime", serverWorld->get()),
+            bind_callback("setExpiryTime",
+                          [serverWorld](float expiryTime) {
+                              if (can_build(serverWorld->get()))
+                                  serverWorld->get().set_expiry_time(expiryTime);
+                          }),
+            bind_callback("wire",
+                          [serverWorld](Vec2I outputPosition, std::size_t outputIndex,
+                                        Vec2I inputPosition, std::size_t inputIndex)
+                              -> std::expected<void, StarException> {
+                              if (!can_build(serverWorld->get()))
+                                  return {};
+                              return serverWorld->get().wire(outputPosition, outputIndex,
+                                                             inputPosition, inputIndex);
+                          }),
+            bind_callback("flyingType",
+                          [serverWorld]() -> std::expected<String, StarException> {
+                              auto name = enum_name<FLYING_TYPE_NAMES>(
+                                  serverWorld->get().sky()->flying_type());
+                              if (!name)
+                                  return std::unexpected(std::move(name.error()));
+                              return String(*name);
+                          }),
+            bind_callback("warpPhase", [serverWorld]() -> std::expected<String, StarException> {
+                auto name = enum_name<WARP_PHASE_NAMES>(serverWorld->get().sky()->warp_phase());
+                if (!name)
+                    return std::unexpected(std::move(name.error()));
+                return String(*name);
+            }));
+        if (!skyBindings)
+            return std::unexpected(std::move(skyBindings.error()));
 
-        if (auto result =
-                callbacks.register_callback("enqueuePlacement",
-                                            [serverWorld = serverWorld](List<Json> const& configs,
-                                                                        std::optional<DungeonId> id)
-                                                -> std::expected<RpcPromise<Vec2I>, StarException> {
-                                                auto& server = serverWorld->get();
-                                                if (!can_build(server))
-                                                    return RpcPromise<Vec2I>::make_failed(
-                                                        "Build permission denied");
-                                                List<BiomeItemDistribution> distributions;
-                                                distributions.reserve(configs.size());
-                                                for (auto const& config : configs) {
-                                                    auto distribution = BiomeItemDistribution::
-                                                        create(server.root(), config,
-                                                               server.services().random.next_u64());
-                                                    if (!distribution)
-                                                        return std::unexpected(
-                                                            std::move(distribution.error()));
-                                                    distributions.push_back(
-                                                        std::move(*distribution));
-                                                }
-                                                return serverWorld->get()
-                                                    .enqueue_placement(std::move(distributions),
-                                                                       id);
-                                            });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result =
-                callbacks.register_callback("template",
-                                            [serverWorld]() {
-                                                return serverWorld->get().world_template()->store();
-                                            });
-            !result)
-            return std::unexpected(std::move(result.error()));
-        if (auto result =
-                callbacks.register_callback("setTemplate",
-                                            [serverWorld](Json worldTemplate)
-                                                -> std::expected<void, StarException> {
-                                                if (!can_build(serverWorld->get()))
-                                                    return {};
-                                                auto newTemplateResult =
-                                                    WorldTemplate::create(serverWorld->get().root(),
-                                                                          worldTemplate);
-                                                if (!newTemplateResult)
-                                                    return std::unexpected(
-                                                        std::move(newTemplateResult.error()));
-                                                return serverWorld->get().set_template(
-                                                    std::move(*newTemplateResult));
-                                            });
-            !result)
-            return std::unexpected(std::move(result.error()));
+        auto flagsBindings = callbacks.register_all(
+
+            bind_callback("setUniverseFlag",
+                          [&server = serverWorld->get()](
+                              String const& flagName) -> std::expected<void, StarException> {
+                              if (!can_build(server))
+                                  return {};
+                              return server.universe_settings()->set_flag(flagName);
+                          }),
+            bind_callback("universeFlags",
+                          [serverWorld]() {
+                              return serverWorld->get().universe_settings()->flags();
+                          }),
+            bind_callback("universeFlagSet", [serverWorld](String const& flagName) {
+                return serverWorld->get().universe_settings()->has_flag(flagName);
+            }));
+        if (!flagsBindings)
+            return std::unexpected(std::move(flagsBindings.error()));
+
+        auto generationBindings = callbacks.register_all(
+
+            bind_callback("placeDungeon",
+                          [serverWorld](String dungeonName, Vec2I position,
+                                        std::optional<DungeonId> dungeonId)
+                              -> std::expected<bool, StarException> {
+                              if (!can_build(serverWorld->get()))
+                                  return false;
+                              return serverWorld->get().place_dungeon(dungeonName, position,
+                                                                      dungeonId);
+                          }),
+            bind_callback("tryPlaceDungeon",
+                          [serverWorld](String dungeonName, Vec2I position,
+                                        std::optional<DungeonId> dungeonId)
+                              -> std::expected<bool, StarException> {
+                              if (!can_build(serverWorld->get()))
+                                  return false;
+                              return serverWorld->get().place_dungeon(dungeonName, position,
+                                                                      dungeonId, false);
+                          }),
+            bind_callback("addBiomeRegion",
+                          [&server = serverWorld->get()](Vec2I position, String const& biome,
+                                                         String const& selector, int width)
+                              -> std::expected<void, StarException> {
+                              if (!can_build(server))
+                                  return {};
+                              return server.add_biome_region(position, biome, selector, width);
+                          }),
+            bind_callback("expandBiomeRegion",
+                          [&server = serverWorld->get()](Vec2I position, int width)
+                              -> std::expected<void, StarException> {
+                              if (!can_build(server))
+                                  return {};
+                              return server.expand_biome_region(position, width);
+                          }),
+            bind_callback("pregenerateAddBiome",
+                          [&server = serverWorld->get()](Vec2I position, int width)
+                              -> std::expected<bool, StarException> {
+                              if (!can_build(server))
+                                  return false;
+                              return server.pregenerate_add_biome(position, width);
+                          }),
+            bind_callback("pregenerateExpandBiome",
+                          [&server = serverWorld->get()](Vec2I position, int width)
+                              -> std::expected<bool, StarException> {
+                              if (!can_build(server))
+                                  return false;
+                              return server.pregenerate_expand_biome(position, width);
+                          }),
+            bind_callback("setLayerEnvironmentBiome",
+                          [&server = serverWorld->get()](
+                              Vec2I position) -> std::expected<void, StarException> {
+                              if (!can_build(server))
+                                  return {};
+                              return server.set_layer_environment_biome(position);
+                          }),
+            bind_callback("setPlanetType",
+                          [&server = serverWorld->get()](String const& type, String const& biome)
+                              -> std::expected<void, StarException> {
+                              if (!can_build(server))
+                                  return {};
+                              return server.set_planet_type(type, biome);
+                          }));
+        if (!generationBindings)
+            return std::unexpected(std::move(generationBindings.error()));
+
+        auto dungeonsBindings = callbacks.register_all(
+
+            bind_callback("setDungeonGravity",
+                          [&server = serverWorld->get()](DungeonId dungeonId,
+                                                         std::optional<float> gravity)
+                              -> std::expected<void, StarException> {
+                              if (!can_build(server))
+                                  return {};
+                              return server.set_dungeon_gravity(dungeonId, gravity);
+                          }),
+            bind_callback("setDungeonBreathable",
+                          [&server = serverWorld->get()](DungeonId dungeonId,
+                                                         std::optional<bool> breathable)
+                              -> std::expected<void, StarException> {
+                              if (!can_build(server))
+                                  return {};
+                              return server.set_dungeon_breathable(dungeonId, breathable);
+                          }),
+            bind_callback("setDungeonId",
+                          [&server = serverWorld->get()](RectI tileRegion, DungeonId dungeonId)
+                              -> std::expected<void, StarException> {
+                              if (!can_build(server))
+                                  return {};
+                              return server.set_dungeon_id(tileRegion, dungeonId);
+                          }),
+            bind_callback("enqueuePlacement",
+                          [serverWorld = serverWorld](List<Json> const& configs,
+                                                      std::optional<DungeonId> id)
+                              -> std::expected<RpcPromise<Vec2I>, StarException> {
+                              auto& server = serverWorld->get();
+                              if (!can_build(server))
+                                  return RpcPromise<Vec2I>::make_failed("Build permission denied");
+                              List<BiomeItemDistribution> distributions;
+                              distributions.reserve(configs.size());
+                              for (auto const& config : configs) {
+                                  auto distribution =
+                                      BiomeItemDistribution::create(server.root(), config,
+                                                                    server.services()
+                                                                        .random.next_u64());
+                                  if (!distribution)
+                                      return std::unexpected(std::move(distribution.error()));
+                                  distributions.push_back(std::move(*distribution));
+                              }
+                              return serverWorld->get().enqueue_placement(std::move(distributions),
+                                                                          id);
+                          }),
+            bind_callback("template",
+                          [serverWorld]() { return serverWorld->get().world_template()->store(); }),
+            bind_callback("setTemplate",
+                          [serverWorld](Json worldTemplate) -> std::expected<void, StarException> {
+                              if (!can_build(serverWorld->get()))
+                                  return {};
+                              auto newTemplateResult =
+                                  WorldTemplate::create(serverWorld->get().root(), worldTemplate);
+                              if (!newTemplateResult)
+                                  return std::unexpected(std::move(newTemplateResult.error()));
+                              return serverWorld->get().set_template(std::move(*newTemplateResult));
+                          }));
+        if (!dungeonsBindings)
+            return std::unexpected(std::move(dungeonsBindings.error()));
     }
 
     return callbacks;
@@ -2375,40 +1847,12 @@ make_world_callbacks(World& world, LuaCallbacks callbacks,
 
 std::expected<void, StarException> add_world_debug_callbacks(SpatialLogger& debug,
                                                              LuaCallbacks& callbacks) {
-    if (auto result = callbacks.register_callback_with_signature<
-                      void, Vec2F, Color>("debugPoint",
-                                          [&debug](Vec2F const& position, Color const& color) {
-                                              return world_debug_callbacks::debug_point(debug,
-                                                                                        position,
-                                                                                        color);
-                                          });
-        !result)
-        return result;
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                void, Vec2F, Vec2F, Color>("debugLine",
-                                           [&debug](Vec2F const& start, Vec2F const& end,
-                                                    Color const& color) {
-                                               return world_debug_callbacks::debug_line(debug,
-                                                                                        start, end,
-                                                                                        color);
-                                           });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      void, PolyF, Color>("debugPoly",
-                                          [&debug](PolyF const& poly, Color const& color) {
-                                              return world_debug_callbacks::debug_poly(debug, poly,
-                                                                                       color);
-                                          });
-        !result)
-        return result;
-    return callbacks.register_callback_with_signature<
-        void, LuaEngine&,
-        LuaVariadic<LuaValue>>("debugText",
-                               [&debug](LuaEngine& engine, LuaVariadic<LuaValue> const& args) {
-                                   return world_debug_callbacks::debug_text(debug, engine, args);
-                               });
+    return callbacks.register_all(
+
+        bind_world<&world_debug_callbacks::debug_point>("debugPoint", debug),
+        bind_world<&world_debug_callbacks::debug_line>("debugLine", debug),
+        bind_world<&world_debug_callbacks::debug_poly>("debugPoly", debug),
+        bind_world<&world_debug_callbacks::debug_text>("debugText", debug));
 }
 
 std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& callbacks,
@@ -2442,59 +1886,53 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
         }
         return view;
     };
-    if (auto result =
-            callbacks.register_callback("entityDamageBar",
-                                        [&world, damageBarView](
-                                            EntityId id) -> std::expected<Json, StarException> {
-                                            if (auto entity = world.get<DamageBarEntity>(id))
-                                                return damageBarView(*entity, true);
-                                            return Json();
-                                        });
-        !result)
-        return result;
-    if (auto result =
-            callbacks
-                .register_callback("damageBarEntities",
-                                   [&world, damageBarView](std::optional<RectF> region,
-                                                           std::optional<String> typeName)
-                                       -> std::expected<Json, StarException> {
-                                       std::optional<DamageBarType> type;
-                                       if (typeName) {
-                                           auto parsed =
-                                               enum_value<DAMAGE_BAR_TYPE_NAMES>(*typeName);
-                                           if (!parsed)
-                                               return std::unexpected(std::move(parsed.error()));
-                                           type = *parsed;
-                                       }
-                                       JsonArray views;
-                                       auto append = [&](std::shared_ptr<Entity> const& value)
-                                           -> std::expected<void, StarException> {
-                                           if (auto entity = as<DamageBarEntity>(value);
-                                               entity && (!type || entity->damage_bar() == *type)) {
-                                               auto view = damageBarView(*entity, false);
-                                               if (!view)
-                                                   return std::unexpected(std::move(view.error()));
-                                               views.emplace_back(std::move(*view));
-                                           }
-                                           return {};
-                                       };
-                                       if (region) {
-                                           auto entities = world.query<DamageBarEntity>(*region);
-                                           if (!entities)
-                                               return std::unexpected(std::move(entities.error()));
-                                           views.reserve(entities->size());
-                                           for (auto const& entity : *entities)
-                                               if (auto added = append(entity); !added)
-                                                   return std::unexpected(std::move(added.error()));
-                                       } else {
-                                           if (auto collected = world.for_all_entities(append);
-                                               !collected)
-                                               return std::unexpected(std::move(collected.error()));
-                                       }
-                                       return views;
-                                   });
-        !result)
-        return result;
+    auto barsBindings = callbacks.register_all(
+
+        bind_callback("entityDamageBar",
+                      [&world, damageBarView](EntityId id) -> std::expected<Json, StarException> {
+                          if (auto entity = world.get<DamageBarEntity>(id))
+                              return damageBarView(*entity, true);
+                          return Json();
+                      }),
+        bind_callback("damageBarEntities",
+                      [&world, damageBarView](std::optional<RectF> region,
+                                              std::optional<String> typeName)
+                          -> std::expected<Json, StarException> {
+                          std::optional<DamageBarType> type;
+                          if (typeName) {
+                              auto parsed = enum_value<DAMAGE_BAR_TYPE_NAMES>(*typeName);
+                              if (!parsed)
+                                  return std::unexpected(std::move(parsed.error()));
+                              type = *parsed;
+                          }
+                          JsonArray views;
+                          auto append = [&](std::shared_ptr<Entity> const& value)
+                              -> std::expected<void, StarException> {
+                              if (auto entity = as<DamageBarEntity>(value);
+                                  entity && (!type || entity->damage_bar() == *type)) {
+                                  auto view = damageBarView(*entity, false);
+                                  if (!view)
+                                      return std::unexpected(std::move(view.error()));
+                                  views.emplace_back(std::move(*view));
+                              }
+                              return {};
+                          };
+                          if (region) {
+                              auto entities = world.query<DamageBarEntity>(*region);
+                              if (!entities)
+                                  return std::unexpected(std::move(entities.error()));
+                              views.reserve(entities->size());
+                              for (auto const& entity : *entities)
+                                  if (auto added = append(entity); !added)
+                                      return std::unexpected(std::move(added.error()));
+                          } else {
+                              if (auto collected = world.for_all_entities(append); !collected)
+                                  return std::unexpected(std::move(collected.error()));
+                          }
+                          return views;
+                      }));
+    if (!barsBindings)
+        return barsBindings;
 
     // A one-entry cache bounds memory independently of the number of queried
     // entities. Animation still comes from the real portrait provider each
@@ -2507,1046 +1945,343 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
         std::uint64_t revision{};
     };
     auto portraitCache = std::make_shared<PortraitViewCache>();
-    if (auto result =
-            callbacks
-                .register_callback("entityPortraitView",
-                                   [&world,
-                                    portraitCache](LuaEngine& engine, EntityId id,
-                                                   String const& modeName,
-                                                   std::optional<std::uint64_t> knownRevision)
-                                       -> std::expected<std::optional<LuaTable>, StarException> {
-                                       auto entity = world.get<PortraitEntity>(id);
-                                       if (!entity)
-                                           return {};
-                                       auto mode = enum_value<PORTRAIT_MODE_NAMES>(modeName);
-                                       if (!mode)
-                                           return std::unexpected(std::move(mode.error()));
-                                       auto portrait = entity->portrait(*mode);
-                                       if (!portrait)
-                                           return std::unexpected(std::move(portrait.error()));
-                                       auto& cache = *portraitCache;
-                                       if (cache.entity.lock() != entity ||
-                                           cache.mode != modeName || cache.drawables != *portrait) {
-                                           auto metadata =
-                                               world.services()
-                                                   .content.get<ImageMetadataDatabase>();
-                                           if (!metadata)
-                                               return std::unexpected(std::move(metadata.error()));
-                                           auto bounds =
-                                               Drawable::bound_box_all(**metadata, *portrait, true);
-                                           if (!bounds)
-                                               return std::unexpected(std::move(bounds.error()));
-                                           cache.entity = entity;
-                                           cache.mode = modeName;
-                                           cache.drawables = std::move(*portrait);
-                                           cache.bounds = *bounds;
-                                           ++cache.revision;
-                                       }
-                                       auto view = engine.create_table(0, 3);
-                                       if (!view)
-                                           return std::unexpected(std::move(view.error()));
-                                       if (auto set = view->set("revision", cache.revision); !set)
-                                           return std::unexpected(std::move(set.error()));
-                                       if (!knownRevision || *knownRevision != cache.revision) {
-                                           if (auto set = view->set("drawables", cache.drawables);
-                                               !set)
-                                               return std::unexpected(std::move(set.error()));
-                                           if (auto set = view->set("bounds", cache.bounds); !set)
-                                               return std::unexpected(std::move(set.error()));
-                                       }
-                                       return std::move(*view);
-                                   });
-        !result)
-        return result;
+    auto portraitsBindings = callbacks.register_all(
 
-    if (auto result = callbacks.register_callback_with_signature<
-                      LuaTable, LuaEngine&, Vec2F, LuaValue,
-                      std::optional<LuaTable>>("entityQuery",
-                                               [&world](LuaEngine& engine, Vec2F const& position,
-                                                        LuaValue const& bound,
-                                                        std::optional<LuaTable>&& options) {
-                                                   return world_entity_callbacks::
-                                                       entity_query(world, engine, position, bound,
-                                                                    std::move(options));
-                                               });
-        !result)
-        return result;
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                std::size_t, LuaEngine&, Vec2F, LuaValue,
-                std::optional<LuaTable>>("entityQueryCount",
-                                         [&world](LuaEngine& engine, Vec2F const& position,
-                                                  LuaValue const& bound,
-                                                  std::optional<LuaTable>&& options) {
-                                             return entity_query<Entity, std::size_t>(world, engine,
-                                                                                      position,
-                                                                                      bound,
-                                                                                      std::move(
-                                                                                          options));
-                                         });
-        !result)
-        return result;
-    // Bypass the temporary options and arguments tables, not the selector:
-    // notify may mutate this very table, re-enter the query or move a later hit.
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                std::size_t, LuaEngine&, Vec2F, float, std::optional<LuaTable>,
-                LuaTable>("notifyEntities",
-                          [&world](LuaEngine& engine, Vec2F position, float radius,
-                                   std::optional<LuaTable> const& types, LuaTable&& notification)
-                              -> std::expected<std::size_t, StarException> {
-                              EntityQuery query;
-                              if (auto parsed = query.read_types(types); !parsed)
-                                  return std::unexpected(std::move(parsed.error()));
-                              query.radiusQuery.emplace(position, radius);
-                              query.callScript.emplace("notify");
-                              query.callScriptArgs.emplace_back(std::move(notification));
-                              return query.run<Entity, std::size_t>(world, engine, {}, {});
-                          });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      LuaTable, LuaEngine&, Vec2F, LuaValue,
-                      std::optional<LuaTable>>("monsterQuery",
-                                               [&world](LuaEngine& engine, Vec2F const& position,
-                                                        LuaValue const& bound,
-                                                        std::optional<LuaTable>&& options) {
-                                                   return world_entity_callbacks::
-                                                       monster_query(world, engine, position, bound,
-                                                                     std::move(options));
-                                               });
-        !result)
-        return result;
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                LuaTable, LuaEngine&, Vec2F, LuaValue,
-                std::optional<LuaTable>>("npcQuery",
-                                         [&world](LuaEngine& engine, Vec2F const& position,
-                                                  LuaValue const& bound,
-                                                  std::optional<LuaTable>&& options) {
-                                             return world_entity_callbacks::npc_query(world, engine,
-                                                                                      position,
-                                                                                      bound,
-                                                                                      std::move(
-                                                                                          options));
-                                         });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      LuaTable, LuaEngine&, Vec2F, LuaValue,
-                      std::optional<LuaTable>>("objectQuery",
-                                               [&world](LuaEngine& engine, Vec2F const& position,
-                                                        LuaValue const& bound,
-                                                        std::optional<LuaTable>&& options) {
-                                                   return world_entity_callbacks::
-                                                       object_query(world, engine, position, bound,
-                                                                    std::move(options));
-                                               });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      LuaTable, LuaEngine&, Vec2F, LuaValue,
-                      std::optional<LuaTable>>("itemDropQuery",
-                                               [&world](LuaEngine& engine, Vec2F const& position,
-                                                        LuaValue const& bound,
-                                                        std::optional<LuaTable>&& options) {
-                                                   return world_entity_callbacks::
-                                                       item_drop_query(world, engine, position,
-                                                                       bound, std::move(options));
-                                               });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      LuaTable, LuaEngine&, Vec2F, LuaValue,
-                      std::optional<LuaTable>>("playerQuery",
-                                               [&world](LuaEngine& engine, Vec2F const& position,
-                                                        LuaValue const& bound,
-                                                        std::optional<LuaTable>&& options) {
-                                                   return world_entity_callbacks::
-                                                       player_query(world, engine, position, bound,
-                                                                    std::move(options));
-                                               });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      LuaTable, LuaEngine&, Vec2F, LuaValue,
-                      std::optional<LuaTable>>("loungeableQuery",
-                                               [&world](LuaEngine& engine, Vec2F const& position,
-                                                        LuaValue const& bound,
-                                                        std::optional<LuaTable>&& options) {
-                                                   return world_entity_callbacks::
-                                                       loungeable_query(world, engine, position,
-                                                                        bound, std::move(options));
-                                               });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      LuaTable, LuaEngine&, Vec2F, Vec2F,
-                      std::optional<LuaTable>>("entityLineQuery",
-                                               [&world](LuaEngine& engine, Vec2F const& start,
-                                                        Vec2F const& end,
-                                                        std::optional<LuaTable>&& options) {
-                                                   return world_entity_callbacks::
-                                                       entity_line_query(world, engine, start, end,
-                                                                         std::move(options));
-                                               });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      LuaTable, LuaEngine&, Vec2F, Vec2F,
-                      std::optional<LuaTable>>("objectLineQuery",
-                                               [&world](LuaEngine& engine, Vec2F const& start,
-                                                        Vec2F const& end,
-                                                        std::optional<LuaTable>&& options) {
-                                                   return world_entity_callbacks::
-                                                       object_line_query(world, engine, start, end,
-                                                                         std::move(options));
-                                               });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      LuaTable, LuaEngine&, Vec2F, Vec2F,
-                      std::optional<LuaTable>>("npcLineQuery",
-                                               [&world](LuaEngine& engine, Vec2F const& start,
-                                                        Vec2F const& end,
-                                                        std::optional<LuaTable>&& options) {
-                                                   return world_entity_callbacks::
-                                                       npc_line_query(world, engine, start, end,
-                                                                      std::move(options));
-                                               });
-        !result)
-        return result;
-    if (auto result =
-            callbacks
-                .register_callback("objectAt",
-                                   [&world](Vec2I const& tilePosition)
-                                       -> std::expected<std::optional<int>, StarException> {
-                                       auto objectResult =
-                                           world.find_entity_at_tile(tilePosition,
-                                                                     [](std::shared_ptr<
-                                                                         TileEntity> const& entity)
-                                                                         -> std::expected<
-                                                                             bool, StarException> {
-                                                                         return is<Object>(entity);
-                                                                     });
-                                       if (!objectResult)
-                                           return std::unexpected(std::move(objectResult.error()));
-                                       auto object = std::move(*objectResult);
-                                       if (object)
-                                           return object->entity_id();
-                                       return {};
-                                   });
-        !result)
-        return result;
+        bind_callback("entityPortraitView",
+                      [&world, portraitCache](LuaEngine& engine, EntityId id,
+                                              String const& modeName,
+                                              std::optional<std::uint64_t> knownRevision)
+                          -> std::expected<std::optional<LuaTable>, StarException> {
+                          auto entity = world.get<PortraitEntity>(id);
+                          if (!entity)
+                              return {};
+                          auto mode = enum_value<PORTRAIT_MODE_NAMES>(modeName);
+                          if (!mode)
+                              return std::unexpected(std::move(mode.error()));
+                          auto portrait = entity->portrait(*mode);
+                          if (!portrait)
+                              return std::unexpected(std::move(portrait.error()));
+                          auto& cache = *portraitCache;
+                          if (cache.entity.lock() != entity || cache.mode != modeName ||
+                              cache.drawables != *portrait) {
+                              auto metadata = world.services().content.get<ImageMetadataDatabase>();
+                              if (!metadata)
+                                  return std::unexpected(std::move(metadata.error()));
+                              auto bounds = Drawable::bound_box_all(**metadata, *portrait, true);
+                              if (!bounds)
+                                  return std::unexpected(std::move(bounds.error()));
+                              cache.entity = entity;
+                              cache.mode = modeName;
+                              cache.drawables = std::move(*portrait);
+                              cache.bounds = *bounds;
+                              ++cache.revision;
+                          }
+                          auto view = engine.create_table(0, 3);
+                          if (!view)
+                              return std::unexpected(std::move(view.error()));
+                          if (auto set = view->set("revision", cache.revision); !set)
+                              return std::unexpected(std::move(set.error()));
+                          if (!knownRevision || *knownRevision != cache.revision) {
+                              if (auto set = view->set("drawables", cache.drawables); !set)
+                                  return std::unexpected(std::move(set.error()));
+                              if (auto set = view->set("bounds", cache.bounds); !set)
+                                  return std::unexpected(std::move(set.error()));
+                          }
+                          return std::move(*view);
+                      }),
+        bind_world<&world_entity_callbacks::entity_query>("entityQuery", world),
+        bind_callback("entityQueryCount",
+                      [&world](LuaEngine& engine, Vec2F const& position, LuaValue const& bound,
+                               std::optional<LuaTable>&& options) {
+                          return entity_query<Entity, std::size_t>(world, engine, position, bound,
+                                                                   std::move(options));
+                      }),
+        // Bypass the temporary options and arguments tables, not the selector:
+        // notify may mutate this very table, re-enter the query or move a later hit.
+        bind_callback("notifyEntities",
+                      [&world](LuaEngine& engine, Vec2F position, float radius,
+                               std::optional<LuaTable> const& types, LuaTable&& notification)
+                          -> std::expected<std::size_t, StarException> {
+                          EntityQuery query;
+                          if (auto parsed = query.read_types(types); !parsed)
+                              return std::unexpected(std::move(parsed.error()));
+                          query.radiusQuery.emplace(position, radius);
+                          query.callScript.emplace("notify");
+                          query.callScriptArgs.emplace_back(std::move(notification));
+                          return query.run<Entity, std::size_t>(world, engine, {}, {});
+                      }));
+    if (!portraitsBindings)
+        return portraitsBindings;
 
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                std::optional<std::shared_ptr<Entity>>,
-                EntityId>("entity",
-                          [&world](EntityId entityId) -> std::optional<std::shared_ptr<Entity>> {
-                              if (auto entity = world.entity(entityId)) {
-                                  return entity;
-                              } else {
-                                  return {};
-                              }
-                          });
-        !result)
-        return result;
+    auto queriesBindings = callbacks.register_all(
 
-    if (auto result =
-            callbacks.register_callback("entities",
-                                        [&world](LuaEngine& engine, std::optional<LuaTable> options)
-                                            -> std::expected<LuaTable, StarException> {
-                                            return EntityQuery{}.run<Entity>(world, engine, options,
-                                                                             {});
-                                        });
-        !result)
-        return result;
+        bind_world<&world_entity_callbacks::monster_query>("monsterQuery", world),
+        bind_world<&world_entity_callbacks::npc_query>("npcQuery", world),
+        bind_world<&world_entity_callbacks::object_query>("objectQuery", world),
+        bind_world<&world_entity_callbacks::item_drop_query>("itemDropQuery", world),
+        bind_world<&world_entity_callbacks::player_query>("playerQuery", world),
+        bind_world<&world_entity_callbacks::loungeable_query>("loungeableQuery", world),
+        bind_world<&world_entity_callbacks::entity_line_query>("entityLineQuery", world),
+        bind_world<&world_entity_callbacks::object_line_query>("objectLineQuery", world),
+        bind_world<&world_entity_callbacks::npc_line_query>("npcLineQuery", world));
+    if (!queriesBindings)
+        return queriesBindings;
 
-    if (auto result = callbacks.register_callback_with_signature<
-                      bool, int>("entityExists",
-                                 [&world](int entity) {
-                                     return world_entity_callbacks::entity_exists(world, entity);
-                                 });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      std::optional<Json>,
-                      EntityId>("entitySnapshot",
-                                [&world](EntityId entity) {
-                                    return world_entity_callbacks::entity_snapshot(world, entity);
-                                });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      bool, int, int>("entityCanDamage",
-                                      [&world](int source, int target) {
-                                          return world_entity_callbacks::entity_can_damage(world,
-                                                                                           source,
-                                                                                           target);
-                                      });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      Json, EntityId>("entityDamageTeam",
-                                      [&world](EntityId entity) {
-                                          return world_entity_callbacks::entity_damage_team(world,
-                                                                                            entity);
-                                      });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      bool, EntityId>("entityAggressive",
-                                      [&world](EntityId entity) {
-                                          return world_entity_callbacks::entity_aggressive(world,
-                                                                                           entity);
-                                      });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      std::optional<LuaString>, LuaEngine&,
-                      int>("entityType",
-                           [&world](LuaEngine& engine, int entity) {
-                               return world_entity_callbacks::entity_type(world, engine, entity);
-                           });
-        !result)
-        return result;
-    if (auto result =
-            callbacks
-                .register_callback("entityPositions",
-                                   [&world](LuaTable const& ids) {
-                                       return ids.map_array<
-                                           EntityId>(4096,
-                                                     [&world](EntityId id)
-                                                         -> std::expected<std::variant<Vec2F, bool>,
-                                                                          StarException> {
-                                                         if (auto entity = world.entity(id))
-                                                             return entity->position();
-                                                         return false;
-                                                     });
-                                   });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      std::optional<Vec2F>,
-                      int>("entityPosition",
-                           [&world](int entity) {
-                               return world_entity_callbacks::entity_position(world, entity);
-                           });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      std::optional<Vec2F>,
-                      int>("entityVelocity",
-                           [&world](int entity) {
-                               return world_entity_callbacks::entity_velocity(world, entity);
-                           });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      std::optional<RectF>,
-                      int>("entityMetaBoundBox",
-                           [&world](int entity) {
-                               return world_entity_callbacks::entity_meta_bound_box(world, entity);
-                           });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      std::optional<std::uint64_t>, EntityId,
-                      String>("entityCurrency",
-                              [&world](EntityId entity, String const& currency) {
-                                  return world_entity_callbacks::entity_currency(world, entity,
-                                                                                 currency);
-                              });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      std::optional<std::uint64_t>, EntityId, Json,
-                      std::optional<bool>>("entityHasCountOfItem",
-                                           [&world](EntityId entity, Json&& descriptor,
-                                                    std::optional<bool> exactMatch) {
-                                               return world_entity_callbacks::
-                                                   entity_has_count_of_item(world, entity,
-                                                                            std::move(descriptor),
-                                                                            exactMatch);
-                                           });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      std::optional<Vec2F>,
-                      EntityId>("entityHealth",
-                                [&world](EntityId entity) {
-                                    return world_entity_callbacks::entity_health(world, entity);
-                                });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      std::optional<String>,
-                      EntityId>("entitySpecies",
-                                [&world](EntityId entity) {
-                                    return world_entity_callbacks::entity_species(world, entity);
-                                });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      std::optional<String>,
-                      EntityId>("entityGender",
-                                [&world](EntityId entity) {
-                                    return world_entity_callbacks::entity_gender(world, entity);
-                                });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      std::optional<String>,
-                      EntityId>("entityName",
-                                [&world](EntityId entity) {
-                                    return world_entity_callbacks::entity_name(world, entity);
-                                });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      std::optional<Json>,
-                      EntityId>("entityNametag",
-                                [&world](EntityId entity) {
-                                    return world_entity_callbacks::entity_nametag(world, entity);
-                                });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      std::optional<String>, EntityId,
-                      std::optional<String>>("entityDescription",
-                                             [&world](EntityId entity,
-                                                      std::optional<String> const& species) {
-                                                 return world_entity_callbacks::
-                                                     entity_description(world, entity, species);
-                                             });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      std::optional<List<Drawable>>, EntityId,
-                      String>("entityPortrait",
-                              [&world](EntityId entity, String const& mode) {
-                                  return world_entity_callbacks::entity_portrait(world, entity,
-                                                                                 mode);
-                              });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      std::optional<String>, EntityId,
-                      String>("entityHandItem",
-                              [&world](EntityId entity, String const& hand) {
-                                  return world_entity_callbacks::entity_hand_item(world, entity,
-                                                                                  hand);
-                              });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      Json, EntityId,
-                      String>("entityHandItemDescriptor",
-                              [&world](EntityId entity, String const& hand) {
-                                  return world_entity_callbacks::entity_hand_item_descriptor(world,
-                                                                                             entity,
-                                                                                             hand);
-                              });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      std::optional<String>,
-                      EntityId>("entityUniqueId",
-                                [&world](EntityId entity) {
-                                    return world_entity_callbacks::entity_unique_id(world, entity);
-                                });
-        !result)
-        return result;
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                Json, EntityId, String,
-                std::optional<Json>>("getObjectParameter",
-                                     [&world](EntityId entity, String const& name,
-                                              std::optional<Json> const& def) {
-                                         return world_entity_callbacks::get_object_parameter(world,
-                                                                                             entity,
-                                                                                             name,
-                                                                                             def);
-                                     });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      Json, EntityId, String,
-                      std::optional<Json>>("getNpcScriptParameter",
-                                           [&world](EntityId entity, String const& name,
-                                                    std::optional<Json> const& def) {
-                                               return world_entity_callbacks::
-                                                   get_npc_script_parameter(world, entity, name,
-                                                                            def);
-                                           });
-        !result)
-        return result;
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                List<Vec2I>, EntityId>("objectSpaces",
-                                       [&world](EntityId entity) {
-                                           return world_entity_callbacks::object_spaces(world,
-                                                                                        entity);
-                                       });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      std::optional<int>,
-                      EntityId>("farmableStage",
-                                [&world](EntityId entity) {
-                                    return world_entity_callbacks::farmable_stage(world, entity);
-                                });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      std::optional<int>,
-                      EntityId>("containerSize",
-                                [&world](EntityId entity) {
-                                    return world_entity_callbacks::container_size(world, entity);
-                                });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      bool, EntityId>("containerClose",
-                                      [&world](EntityId entity) {
-                                          return world_entity_callbacks::container_close(world,
-                                                                                         entity);
-                                      });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      bool, EntityId>("containerOpen",
-                                      [&world](EntityId entity) {
-                                          return world_entity_callbacks::container_open(world,
-                                                                                        entity);
-                                      });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      Json, EntityId>("containerItems",
-                                      [&world](EntityId entity) {
-                                          return world_entity_callbacks::container_items(world,
-                                                                                         entity);
-                                      });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      Json, EntityId,
-                      std::size_t>("containerItemAt",
-                                   [&world](EntityId entity, std::size_t offset) {
-                                       return world_entity_callbacks::container_item_at(world,
-                                                                                        entity,
-                                                                                        offset);
-                                   });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      std::optional<bool>, EntityId,
-                      Json>("containerConsume",
-                            [&world](EntityId entity, Json const& items) {
-                                return world_entity_callbacks::container_consume(world, entity,
-                                                                                 items);
-                            });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      std::optional<bool>, EntityId, std::size_t,
-                      int>("containerConsumeAt",
-                           [&world](EntityId entity, std::size_t offset, int count) {
-                               return world_entity_callbacks::container_consume_at(world, entity,
-                                                                                   offset, count);
-                           });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      std::optional<std::size_t>, EntityId,
-                      Json>("containerAvailable",
-                            [&world](EntityId entity, Json const& items) {
-                                return world_entity_callbacks::container_available(world, entity,
-                                                                                   items);
-                            });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      Json, EntityId>("containerTakeAll",
-                                      [&world](EntityId entity) {
-                                          return world_entity_callbacks::container_take_all(world,
-                                                                                            entity);
-                                      });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      Json, EntityId,
-                      std::size_t>("containerTakeAt",
-                                   [&world](EntityId entity, std::size_t offset) {
-                                       return world_entity_callbacks::container_take_at(world,
-                                                                                        entity,
-                                                                                        offset);
-                                   });
-        !result)
-        return result;
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                Json, EntityId, std::size_t,
-                int>("containerTakeNumItemsAt",
-                     [&world](EntityId entity, std::size_t offset, int count) {
-                         return world_entity_callbacks::container_take_num_items_at(world, entity,
-                                                                                    offset, count);
-                     });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      std::optional<std::size_t>, EntityId,
-                      Json>("containerItemsCanFit",
-                            [&world](EntityId entity, Json const& items) {
-                                return world_entity_callbacks::container_items_can_fit(world,
-                                                                                       entity,
-                                                                                       items);
-                            });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      Json, EntityId,
-                      Json>("containerItemsFitWhere",
-                            [&world](EntityId entity, Json const& items) {
-                                return world_entity_callbacks::container_items_fit_where(world,
-                                                                                         entity,
-                                                                                         items);
-                            });
-        !result)
-        return result;
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                Json, EntityId, Json>("containerAddItems",
-                                      [&world](EntityId entity, Json const& items) {
-                                          return world_entity_callbacks::container_add_items(world,
-                                                                                             entity,
-                                                                                             items);
-                                      });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      Json, EntityId,
-                      Json>("containerStackItems",
-                            [&world](EntityId entity, Json const& items) {
-                                return world_entity_callbacks::container_stack_items(world, entity,
-                                                                                     items);
-                            });
-        !result)
-        return result;
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                Json, EntityId, Json,
-                std::size_t>("containerPutItemsAt",
-                             [&world](EntityId entity, Json const& items, std::size_t offset) {
-                                 return world_entity_callbacks::container_put_items_at(world,
-                                                                                       entity,
-                                                                                       items,
-                                                                                       offset);
-                             });
-        !result)
-        return result;
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                Json, EntityId, Json,
-                std::size_t>("containerSwapItems",
-                             [&world](EntityId entity, Json const& items, std::size_t offset) {
-                                 return world_entity_callbacks::container_swap_items(world, entity,
-                                                                                     items, offset);
-                             });
-        !result)
-        return result;
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                Json, EntityId, Json, std::size_t>("containerSwapItemsNoCombine",
-                                                   [&world](EntityId entity, Json const& items,
-                                                            std::size_t offset) {
-                                                       return world_entity_callbacks::
-                                                           container_swap_items_no_combine(world,
-                                                                                           entity,
-                                                                                           items,
-                                                                                           offset);
+    auto entitiesBindings = callbacks.register_all(
+
+        bind_callback("objectAt",
+                      [&world](Vec2I const& tilePosition)
+                          -> std::expected<std::optional<int>, StarException> {
+                          auto objectResult =
+                              world
+                                  .find_entity_at_tile(tilePosition,
+                                                       [](std::shared_ptr<TileEntity> const& entity)
+                                                           -> std::expected<bool, StarException> {
+                                                           return is<Object>(entity);
+                                                       });
+                          if (!objectResult)
+                              return std::unexpected(std::move(objectResult.error()));
+                          auto object = std::move(*objectResult);
+                          if (object)
+                              return object->entity_id();
+                          return {};
+                      }),
+        bind_callback("entity",
+                      [&world](EntityId entityId) -> std::optional<std::shared_ptr<Entity>> {
+                          if (auto entity = world.entity(entityId)) {
+                              return entity;
+                          } else {
+                              return {};
+                          }
+                      }),
+        bind_callback("entities",
+                      [&world](LuaEngine& engine, std::optional<LuaTable> options)
+                          -> std::expected<LuaTable, StarException> {
+                          return EntityQuery{}.run<Entity>(world, engine, options, {});
+                      }),
+        bind_world<&world_entity_callbacks::entity_exists>("entityExists", world),
+        bind_world<&world_entity_callbacks::entity_snapshot>("entitySnapshot", world),
+        bind_world<&world_entity_callbacks::entity_can_damage>("entityCanDamage", world),
+        bind_world<&world_entity_callbacks::entity_damage_team>("entityDamageTeam", world),
+        bind_world<&world_entity_callbacks::entity_aggressive>("entityAggressive", world),
+        bind_world<&world_entity_callbacks::entity_type>("entityType", world));
+    if (!entitiesBindings)
+        return entitiesBindings;
+
+    auto positionsBindings = callbacks.register_all(
+
+        bind_callback("entityPositions",
+                      [&world](LuaTable const& ids) {
+                          return ids
+                              .map_array<EntityId>(4096,
+                                                   [&world](EntityId id)
+                                                       -> std::expected<std::variant<Vec2F, bool>,
+                                                                        StarException> {
+                                                       if (auto entity = world.entity(id))
+                                                           return entity->position();
+                                                       return false;
                                                    });
-        !result)
-        return result;
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                Json, EntityId, Json,
-                std::size_t>("containerItemApply",
-                             [&world](EntityId entity, Json const& items, std::size_t offset) {
-                                 return world_entity_callbacks::container_item_apply(world, entity,
-                                                                                     items, offset);
-                             });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      std::optional<LuaValue>, EntityId, String,
-                      LuaVariadic<LuaValue>>("callScriptedEntity",
-                                             [&world](EntityId entity, String const& function,
-                                                      LuaVariadic<LuaValue> const& args) {
-                                                 return world_entity_callbacks::
-                                                     call_scripted_entity(world, entity, function,
-                                                                          args);
-                                             });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      RpcPromise<Vec2F>,
-                      String>("findUniqueEntity",
-                              [&world](String const& uniqueId) {
-                                  return world_entity_callbacks::find_unique_entity(world,
-                                                                                    uniqueId);
-                              });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      RpcPromise<Json>, LuaEngine&, LuaValue, String,
-                      LuaVariadic<Json>>("sendEntityMessage",
-                                         [&world](LuaEngine& engine, LuaValue&& entity,
-                                                  String const& message, LuaVariadic<Json>&& args) {
-                                             return world_entity_callbacks::
-                                                 send_entity_message(world, engine,
-                                                                     std::move(entity), message,
-                                                                     std::move(args));
-                                         });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      std::optional<List<EntityId>>, EntityId,
-                      std::optional<std::size_t>>("loungingEntities",
-                                                  [&world](EntityId entity,
-                                                           std::optional<std::size_t> anchor) {
-                                                      return world_entity_callbacks::
-                                                          lounging_entities(world, entity, anchor);
-                                                  });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      std::optional<bool>, EntityId,
-                      std::optional<std::size_t>>("loungeableOccupied",
-                                                  [&world](EntityId entity,
-                                                           std::optional<std::size_t> anchor) {
-                                                      return world_entity_callbacks::
-                                                          loungeable_occupied(world, entity,
-                                                                              anchor);
-                                                  });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      std::optional<std::size_t>,
-                      EntityId>("loungeableAnchorCount",
-                                [&world](EntityId entity) {
-                                    return world_entity_callbacks::loungeable_anchor_count(world,
-                                                                                           entity);
-                                });
-        !result)
-        return result;
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                bool, EntityId,
-                std::optional<bool>>("isMonster",
-                                     [&world](EntityId entity,
-                                              std::optional<bool> const& aggressive) {
-                                         return world_entity_callbacks::is_monster(world, entity,
-                                                                                   aggressive);
-                                     });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      std::optional<String>,
-                      EntityId>("monsterType",
-                                [&world](EntityId entity) {
-                                    return world_entity_callbacks::monster_type(world, entity);
-                                });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      std::optional<String>,
-                      EntityId>("npcType",
-                                [&world](EntityId entity) {
-                                    return world_entity_callbacks::npc_type(world, entity);
-                                });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      std::optional<String>,
-                      EntityId>("stagehandType",
-                                [&world](EntityId entity) {
-                                    return world_entity_callbacks::stagehand_type(world, entity);
-                                });
-        !result)
-        return result;
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                bool, EntityId,
-                std::optional<int>>("isNpc",
-                                    [&world](EntityId entity, std::optional<int> const& team) {
-                                        return world_entity_callbacks::is_npc(world, entity, team);
-                                    });
-        !result)
-        return result;
-    if (auto result =
-            callbacks.register_callback("isEntityInteractive",
-                                        [&world](EntityId entityId) -> std::optional<bool> {
-                                            if (auto entity =
-                                                    world.get<InteractiveEntity>(entityId))
-                                                return entity->is_interactive();
-                                            return {};
-                                        });
-        !result)
-        return result;
-    if (auto result =
-            callbacks.register_callback("entityAimPosition",
-                                        [&world](EntityId entityId)
-                                            -> std::expected<std::optional<Vec2F>, StarException> {
-                                            if (auto entity = world.get<ToolUserEntity>(entityId)) {
-                                                auto position = entity->aim_position();
-                                                if (!position)
-                                                    return std::unexpected(
-                                                        std::move(position.error()));
-                                                return *position;
-                                            }
-                                            return {};
-                                        });
-        !result)
-        return result;
-    if (auto result =
-            callbacks.register_callback("entityMouthPosition",
-                                        [&world](EntityId entityId)
-                                            -> std::expected<std::optional<Vec2F>, StarException> {
-                                            if (auto entity = world.get<ChattyEntity>(entityId)) {
-                                                auto positionResult = entity->mouth_position();
-                                                if (!positionResult)
-                                                    return std::unexpected(
-                                                        std::move(positionResult.error()));
-                                                auto position = std::move(*positionResult);
-                                                return position;
-                                            }
-                                            return {};
-                                        });
-        !result)
-        return result;
-    if (auto result =
-            callbacks.register_callback("entityTypeName",
-                                        [&world](EntityId entityId)
-                                            -> std::expected<std::optional<String>, StarException> {
-                                            auto entity = world.entity(entityId);
-                                            if (auto monster = as<Monster>(entity))
-                                                return monster->type_name();
-                                            if (auto npc = as<Npc>(entity))
-                                                return npc->npc_type();
-                                            if (auto vehicle = as<Vehicle>(entity))
-                                                return vehicle->name();
-                                            if (auto object = as<Object>(entity))
-                                                return object->name();
-                                            if (auto itemDrop = as<ItemDrop>(entity)) {
-                                                if (itemDrop->item())
-                                                    return itemDrop->item()->name();
-                                            }
-                                            return {};
-                                        });
-        !result)
-        return result;
-    return callbacks.register_callback("itemDropItem", [&world](EntityId const& entityId) -> Json {
-        if (auto itemDrop = world.get<ItemDrop>(entityId))
-            return itemDrop->item()->descriptor().to_json();
-        return {};
-    });
+                      }),
+        bind_world<&world_entity_callbacks::entity_position>("entityPosition", world),
+        bind_world<&world_entity_callbacks::entity_velocity>("entityVelocity", world),
+        bind_world<&world_entity_callbacks::entity_meta_bound_box>("entityMetaBoundBox", world),
+        bind_world<&world_entity_callbacks::entity_currency>("entityCurrency", world),
+        bind_world<&world_entity_callbacks::entity_has_count_of_item>("entityHasCountOfItem",
+                                                                      world));
+    if (!positionsBindings)
+        return positionsBindings;
+
+    auto attributesBindings = callbacks.register_all(
+
+        bind_world<&world_entity_callbacks::entity_health>("entityHealth", world),
+        bind_world<&world_entity_callbacks::entity_species>("entitySpecies", world),
+        bind_world<&world_entity_callbacks::entity_gender>("entityGender", world),
+        bind_world<&world_entity_callbacks::entity_name>("entityName", world),
+        bind_world<&world_entity_callbacks::entity_nametag>("entityNametag", world),
+        bind_world<&world_entity_callbacks::entity_description>("entityDescription", world),
+        bind_world<&world_entity_callbacks::entity_portrait>("entityPortrait", world),
+        bind_world<&world_entity_callbacks::entity_hand_item>("entityHandItem", world),
+        bind_world<&world_entity_callbacks::entity_hand_item_descriptor>("entityHandItemDescriptor",
+                                                                         world),
+        bind_world<&world_entity_callbacks::entity_unique_id>("entityUniqueId", world));
+    if (!attributesBindings)
+        return attributesBindings;
+
+    auto objectsBindings = callbacks.register_all(
+
+        bind_world<&world_entity_callbacks::get_object_parameter>("getObjectParameter", world),
+        bind_world<&world_entity_callbacks::get_npc_script_parameter>("getNpcScriptParameter",
+                                                                      world),
+        bind_world<&world_entity_callbacks::object_spaces>("objectSpaces", world),
+        bind_world<&world_entity_callbacks::farmable_stage>("farmableStage", world));
+    if (!objectsBindings)
+        return objectsBindings;
+
+    auto containersBindings = callbacks.register_all(
+
+        bind_world<&world_entity_callbacks::container_size>("containerSize", world),
+        bind_world<&world_entity_callbacks::container_close>("containerClose", world),
+        bind_world<&world_entity_callbacks::container_open>("containerOpen", world),
+        bind_world<&world_entity_callbacks::container_items>("containerItems", world),
+        bind_world<&world_entity_callbacks::container_item_at>("containerItemAt", world),
+        bind_world<&world_entity_callbacks::container_consume>("containerConsume", world),
+        bind_world<&world_entity_callbacks::container_consume_at>("containerConsumeAt", world),
+        bind_world<&world_entity_callbacks::container_available>("containerAvailable", world),
+        bind_world<&world_entity_callbacks::container_take_all>("containerTakeAll", world),
+        bind_world<&world_entity_callbacks::container_take_at>("containerTakeAt", world),
+        bind_world<&world_entity_callbacks::container_take_num_items_at>("containerTakeNumItemsAt",
+                                                                         world));
+    if (!containersBindings)
+        return containersBindings;
+
+    auto transfersBindings = callbacks.register_all(
+
+        bind_world<&world_entity_callbacks::container_items_can_fit>("containerItemsCanFit", world),
+        bind_world<&world_entity_callbacks::container_items_fit_where>("containerItemsFitWhere",
+                                                                       world),
+        bind_world<&world_entity_callbacks::container_add_items>("containerAddItems", world),
+        bind_world<&world_entity_callbacks::container_stack_items>("containerStackItems", world),
+        bind_world<&world_entity_callbacks::container_put_items_at>("containerPutItemsAt", world),
+        bind_world<&world_entity_callbacks::container_swap_items>("containerSwapItems", world),
+        bind_world<
+            &world_entity_callbacks::container_swap_items_no_combine>("containerSwapItemsNoCombine",
+                                                                      world),
+        bind_world<&world_entity_callbacks::container_item_apply>("containerItemApply", world));
+    if (!transfersBindings)
+        return transfersBindings;
+
+    auto messagesBindings = callbacks.register_all(
+
+        bind_world<&world_entity_callbacks::call_scripted_entity>("callScriptedEntity", world),
+        bind_method<&World::find_unique_entity>("findUniqueEntity", world),
+        bind_world<&world_entity_callbacks::send_entity_message>("sendEntityMessage", world),
+        bind_world<&world_entity_callbacks::lounging_entities>("loungingEntities", world),
+        bind_world<&world_entity_callbacks::loungeable_occupied>("loungeableOccupied", world),
+        bind_world<&world_entity_callbacks::loungeable_anchor_count>("loungeableAnchorCount",
+                                                                     world));
+    if (!messagesBindings)
+        return messagesBindings;
+
+    return callbacks.register_all(
+
+        bind_world<&world_entity_callbacks::is_monster>("isMonster", world),
+        bind_world<&world_entity_callbacks::monster_type>("monsterType", world),
+        bind_world<&world_entity_callbacks::npc_type>("npcType", world),
+        bind_world<&world_entity_callbacks::stagehand_type>("stagehandType", world),
+        bind_world<&world_entity_callbacks::is_npc>("isNpc", world),
+        bind_callback("isEntityInteractive",
+                      [&world](EntityId entityId) -> std::optional<bool> {
+                          if (auto entity = world.get<InteractiveEntity>(entityId))
+                              return entity->is_interactive();
+                          return {};
+                      }),
+        bind_callback("entityAimPosition",
+                      [&world](
+                          EntityId entityId) -> std::expected<std::optional<Vec2F>, StarException> {
+                          if (auto entity = world.get<ToolUserEntity>(entityId)) {
+                              auto position = entity->aim_position();
+                              if (!position)
+                                  return std::unexpected(std::move(position.error()));
+                              return *position;
+                          }
+                          return {};
+                      }),
+        bind_callback("entityMouthPosition",
+                      [&world](
+                          EntityId entityId) -> std::expected<std::optional<Vec2F>, StarException> {
+                          if (auto entity = world.get<ChattyEntity>(entityId)) {
+                              auto positionResult = entity->mouth_position();
+                              if (!positionResult)
+                                  return std::unexpected(std::move(positionResult.error()));
+                              auto position = std::move(*positionResult);
+                              return position;
+                          }
+                          return {};
+                      }),
+        bind_callback("entityTypeName",
+                      [&world](EntityId entityId)
+                          -> std::expected<std::optional<String>, StarException> {
+                          auto entity = world.entity(entityId);
+                          if (auto monster = as<Monster>(entity))
+                              return monster->type_name();
+                          if (auto npc = as<Npc>(entity))
+                              return npc->npc_type();
+                          if (auto vehicle = as<Vehicle>(entity))
+                              return vehicle->name();
+                          if (auto object = as<Object>(entity))
+                              return object->name();
+                          if (auto itemDrop = as<ItemDrop>(entity)) {
+                              if (itemDrop->item())
+                                  return itemDrop->item()->name();
+                          }
+                          return {};
+                      }),
+        bind_callback("itemDropItem", [&world](EntityId const& entityId) -> Json {
+            if (auto itemDrop = world.get<ItemDrop>(entityId))
+                return itemDrop->item()->descriptor().to_json();
+            return {};
+        }));
 }
 
 std::expected<void, StarException> add_world_environment_callbacks(LuaCallbacks& callbacks,
                                                                    World& world) {
-    if (auto result = callbacks.register_callback_with_signature<
-                      float, Vec2F>("lightLevel",
-                                    [&world](Vec2F const& position) {
-                                        return world_environment_callbacks::light_level(world,
-                                                                                        position);
-                                    });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      float, Vec2F>("windLevel",
-                                    [&world](Vec2F const& position) {
-                                        return world_environment_callbacks::wind_level(world,
-                                                                                       position);
-                                    });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      bool, Vec2F>("breathable",
-                                   [&world](Vec2F const& position) {
-                                       return world_environment_callbacks::breathable(world,
-                                                                                      position);
-                                   });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      bool, Vec2F>("underground",
-                                   [&world](Vec2F const& position) {
-                                       return world_environment_callbacks::underground(world,
-                                                                                       position);
-                                   });
-        !result)
-        return result;
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                LuaValue, LuaEngine&, Vec2F,
-                String>("material",
-                        [&world](LuaEngine& engine, Vec2F const& position, String const& layer) {
-                            return world_environment_callbacks::material(world, engine, position,
-                                                                         layer);
-                        });
-        !result)
-        return result;
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                LuaValue, LuaEngine&, Vec2F,
-                String>("mod",
-                        [&world](LuaEngine& engine, Vec2F const& position, String const& layer) {
-                            return world_environment_callbacks::mod(world, engine, position, layer);
-                        });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      float, Vec2F,
-                      String>("materialHueShift",
-                              [&world](Vec2F const& position, String const& layer) {
-                                  return world_environment_callbacks::material_hue_shift(world,
-                                                                                         position,
-                                                                                         layer);
-                              });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      float, Vec2F,
-                      String>("modHueShift",
-                              [&world](Vec2F const& position, String const& layer) {
-                                  return world_environment_callbacks::mod_hue_shift(world, position,
-                                                                                    layer);
-                              });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      MaterialColorVariant, Vec2F,
-                      String>("materialColor",
-                              [&world](Vec2F const& position, String const& layer) {
-                                  return world_environment_callbacks::material_color(world,
-                                                                                     position,
-                                                                                     layer);
-                              });
-        !result)
-        return result;
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                void, Vec2F, String, MaterialColorVariant>("setMaterialColor",
-                                                           [&world](Vec2F const& position,
-                                                                    String const& layer,
-                                                                    MaterialColorVariant color) {
-                                                               return world_environment_callbacks::
-                                                                   set_material_color(world,
-                                                                                      position,
-                                                                                      layer, color);
-                                                           });
-        !result)
-        return result;
+    auto terrainBindings = callbacks.register_all(
 
-    if (auto result =
-            callbacks
-                .register_callback("oceanLevel",
-                                   [&world](Vec2I position) -> std::expected<int, StarException> {
-                                       std::shared_ptr<WorldTemplate const> worldTemplate;
-                                       if (auto server = as_ref<WorldServer>(world))
-                                           worldTemplate = server->get().world_template();
-                                       else {
-                                           auto client = convert_ref<WorldClient>(world);
-                                           if (!client)
-                                               return std::unexpected(std::move(client.error()));
-                                           worldTemplate = client->get().current_template();
-                                       }
-                                       auto blockResult =
-                                           worldTemplate->block_info(position[0], position[1]);
-                                       if (!blockResult)
-                                           return std::unexpected(std::move(blockResult.error()));
-                                       return blockResult->oceanLiquidLevel;
-                                   });
-        !result)
-        return result;
+        bind_method<&World::light_level>("lightLevel", world),
+        bind_method<&World::wind_level>("windLevel", world),
+        bind_method<&World::breathable>("breathable", world),
+        bind_method<&World::is_underground>("underground", world),
+        bind_world<&world_environment_callbacks::material>("material", world),
+        bind_world<&world_environment_callbacks::mod>("mod", world),
+        bind_world<&world_environment_callbacks::material_hue_shift>("materialHueShift", world),
+        bind_world<&world_environment_callbacks::mod_hue_shift>("modHueShift", world),
+        bind_world<&world_environment_callbacks::material_color>("materialColor", world),
+        bind_world<&world_environment_callbacks::set_material_color>("setMaterialColor", world));
+    if (!terrainBindings)
+        return terrainBindings;
 
-    if (auto result =
-            callbacks.register_callback("environmentStatusEffects",
-                                        [&world](Vec2F const& position) {
-                                            return world.environment_status_effects(position);
-                                        });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback("weatherStatusEffects",
-                                                  [&world](Vec2F const& position) {
-                                                      return world.weather_status_effects(position);
-                                                  });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback("exposedToWeather",
-                                                  [&world](Vec2F const& position) {
-                                                      return world.exposed_to_weather(position);
-                                                  });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback("activeWeather",
-                                                  [&world](Vec2F const& position) {
-                                                      return world.active_weather(position);
-                                                  });
-        !result)
-        return result;
+    auto weatherBindings = callbacks.register_all(
 
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                bool, List<Vec2I>, String, Vec2F, String, float, std::optional<unsigned>,
-                std::optional<EntityId>>("damageTiles",
-                                         [&world](List<Vec2I> const& positions, String const& layer,
-                                                  Vec2F const& source, String const& type,
-                                                  float damage,
-                                                  std::optional<unsigned> const& harvestLevel,
-                                                  std::optional<EntityId> sourceEntity) {
-                                             if (!can_build(world))
-                                                 return std::expected<bool, StarException>(false);
-                                             return world_environment_callbacks::
-                                                 damage_tiles(world, positions, layer, source, type,
-                                                              damage, harvestLevel, sourceEntity);
-                                         });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      bool, Vec2F, float, String, Vec2F, String, float, std::optional<unsigned>,
-                      std::optional<EntityId>>("damageTileArea",
-                                               [&world](Vec2F center, float radius, String&& layer,
-                                                        Vec2F source, String&& type, float damage,
-                                                        std::optional<unsigned> const& harvestLevel,
-                                                        std::optional<EntityId> sourceEntity) {
-                                                   return world_environment_callbacks::
-                                                       damage_tile_area(world, center, radius,
-                                                                        std::move(layer), source,
-                                                                        std::move(type), damage,
-                                                                        harvestLevel, sourceEntity);
-                                               });
-        !result)
-        return result;
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                bool, Vec2I, String, String, std::optional<int>,
-                bool>("placeMaterial",
-                      [&world](Vec2I const& position, String const& layer, String const& material,
-                               std::optional<int> const& hue, bool allowOverlap) {
-                          return world_environment_callbacks::place_material(world, position, layer,
-                                                                             material, hue,
-                                                                             allowOverlap);
-                      });
-        !result)
-        return result;
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                bool, List<Vec2I>, String, String, std::optional<int>,
-                bool>("replaceMaterials",
+        bind_callback("oceanLevel",
+                      [&world](Vec2I position) -> std::expected<int, StarException> {
+                          std::shared_ptr<WorldTemplate const> worldTemplate;
+                          if (auto server = as_ref<WorldServer>(world))
+                              worldTemplate = server->get().world_template();
+                          else {
+                              auto client = convert_ref<WorldClient>(world);
+                              if (!client)
+                                  return std::unexpected(std::move(client.error()));
+                              worldTemplate = client->get().current_template();
+                          }
+                          auto blockResult = worldTemplate->block_info(position[0], position[1]);
+                          if (!blockResult)
+                              return std::unexpected(std::move(blockResult.error()));
+                          return blockResult->oceanLiquidLevel;
+                      }),
+        bind_method<&World::environment_status_effects>("environmentStatusEffects", world),
+        bind_method<&World::weather_status_effects>("weatherStatusEffects", world),
+        bind_method<&World::exposed_to_weather>("exposedToWeather", world),
+        bind_method<&World::active_weather>("activeWeather", world));
+    if (!weatherBindings)
+        return weatherBindings;
+
+    auto editsBindings = callbacks.register_all(
+
+        bind_callback("damageTiles",
+                      [&world](List<Vec2I> const& positions, String const& layer,
+                               Vec2F const& source, String const& type, float damage,
+                               std::optional<unsigned> const& harvestLevel,
+                               std::optional<EntityId> sourceEntity) {
+                          if (!can_build(world))
+                              return std::expected<bool, StarException>(false);
+                          return world_environment_callbacks::damage_tiles(world, positions, layer,
+                                                                           source, type, damage,
+                                                                           harvestLevel,
+                                                                           sourceEntity);
+                      }),
+        bind_world<&world_environment_callbacks::damage_tile_area>("damageTileArea", world),
+        bind_world<&world_environment_callbacks::place_material>("placeMaterial", world),
+        bind_callback("replaceMaterials",
                       [&world](List<Vec2I> const& positions, String const& layer,
                                String const& material, std::optional<int> const& hue,
                                bool enableDrops) {
@@ -3555,368 +2290,121 @@ std::expected<void, StarException> add_world_environment_callbacks(LuaCallbacks&
                           return world_environment_callbacks::replace_materials(world, positions,
                                                                                 layer, material,
                                                                                 hue, enableDrops);
-                      });
-        !result)
-        return result;
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                bool, Vec2F, float, String, String, std::optional<int>,
-                bool>("replaceMaterialArea",
-                      [&world](Vec2F center, float radius, String const& layer,
-                               String const& material, std::optional<int> const& hue,
-                               bool enableDrops) {
-                          return world_environment_callbacks::replace_material_area(world, center,
-                                                                                    radius, layer,
-                                                                                    material, hue,
-                                                                                    enableDrops);
-                      });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      bool, Vec2I, String, String, std::optional<int>,
-                      bool>("placeMod",
-                            [&world](Vec2I const& position, String const& layer, String const& mod,
-                                     std::optional<int> const& hue, bool allowOverlap) {
-                                return world_environment_callbacks::place_mod(world, position,
-                                                                              layer, mod, hue,
-                                                                              allowOverlap);
-                            });
-        !result)
-        return result;
+                      }),
+        bind_world<&world_environment_callbacks::replace_material_area>("replaceMaterialArea",
+                                                                        world),
+        bind_world<&world_environment_callbacks::place_mod>("placeMod", world));
+    if (!editsBindings)
+        return editsBindings;
 
-    if (auto result =
-            callbacks.register_callback("radialTileQuery",
-                                        [&world](Vec2F center, float radius, String layerName)
-                                            -> std::expected<List<Vec2I>, StarException> {
-                                            auto layerPointerResult =
-                                                enum_value<TILE_LAYER_NAMES>(layerName);
-                                            if (!layerPointerResult)
-                                                return std::unexpected(
-                                                    std::move(layerPointerResult.error()));
-                                            auto layerPointer = std::move(*layerPointerResult);
-                                            auto layer = layerPointer;
-                                            List<Vec2I> tiles;
-                                            for (auto const& tile :
-                                                 tile_area_brush(radius, center, false)) {
-                                                if (world.material(tile, layer) !=
-                                                    EMPTY_MATERIAL_ID)
-                                                    tiles.push_back(tile);
-                                            }
-                                            return tiles;
-                                        });
-        !result)
-        return result;
+    auto tilesBindings = callbacks.register_all(
 
-    if (auto result = callbacks.register_callback_with_signature<
-                      List<std::pair<Vec2I, LiquidLevel>>, Vec2F,
-                      Vec2F>("liquidAlongLine",
-                             [&world](Vec2F const& start, Vec2F const& end) {
-                                 return world_environment_callbacks::liquid_along_line(world, start,
-                                                                                       end);
-                             });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      bool, Vec2I, std::optional<bool>,
-                      std::optional<bool>>("tileIsOccupied",
-                                           [&world](Vec2I const& position,
-                                                    std::optional<bool> const& foreground,
-                                                    std::optional<bool> const& background) {
-                                               return world_environment_callbacks::
-                                                   tile_is_occupied(world, position, foreground,
-                                                                    background);
-                                           });
-        !result)
-        return result;
-    if (auto result =
-            callbacks.register_callback_with_signature<float>("threatLevel",
-                                                              [&world]() -> decltype(auto) {
-                                                                  return world.threat_level();
-                                                              });
-        !result)
-        return result;
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                double>("time", [&world]() { return world_environment_callbacks::time(world); });
-        !result)
-        return result;
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                std::uint64_t>("day",
-                               [&world]() { return world_environment_callbacks::day(world); });
-        !result)
-        return result;
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                double>("timeOfDay",
-                        [&world]() { return world_environment_callbacks::time_of_day(world); });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      float>("dayLength",
-                             [&world]() { return world_environment_callbacks::day_length(world); });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      std::optional<LiquidLevel>,
-                      std::variant<RectF, Vec2I>>("liquidAt",
-                                                  [&world](std::variant<RectF, Vec2I>&& bound) {
-                                                      return world_environment_callbacks::
-                                                          liquid_at(world, std::move(bound));
-                                                  });
-        !result)
-        return result;
-    if (auto result =
-            callbacks.register_callback("gravitySamples",
-                                        [&world](LuaTable const& positions) {
-                                            return positions
-                                                .map_array<Vec2F>(4096, [&world](Vec2F position) {
-                                                    return world.gravity(position);
-                                                });
-                                        });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      float, Vec2F>("gravity",
-                                    [&world](Vec2F const& position) {
-                                        return world_environment_callbacks::gravity(world,
-                                                                                    position);
-                                    });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      bool, Vec2F, LiquidId,
-                      float>("spawnLiquid",
-                             [&world](Vec2F const& position, LiquidId liquid, float amount) {
-                                 return world_environment_callbacks::spawn_liquid(world, position,
-                                                                                  liquid, amount);
-                             });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      std::optional<LiquidLevel>,
-                      Vec2F>("destroyLiquid",
-                             [&world](Vec2F const& position) {
-                                 return world_environment_callbacks::destroy_liquid(world,
-                                                                                    position);
-                             });
-        !result)
-        return result;
-    return callbacks.register_callback_with_signature<
-        bool, Vec2F>("isTileProtected", [&world](Vec2F const& position) {
-        return world_environment_callbacks::is_tile_protected(world, position);
-    });
+        bind_callback("radialTileQuery",
+                      [&world](Vec2F center, float radius,
+                               String layerName) -> std::expected<List<Vec2I>, StarException> {
+                          auto layerPointerResult = enum_value<TILE_LAYER_NAMES>(layerName);
+                          if (!layerPointerResult)
+                              return std::unexpected(std::move(layerPointerResult.error()));
+                          auto layerPointer = std::move(*layerPointerResult);
+                          auto layer = layerPointer;
+                          List<Vec2I> tiles;
+                          for (auto const& tile : tile_area_brush(radius, center, false)) {
+                              if (world.material(tile, layer) != EMPTY_MATERIAL_ID)
+                                  tiles.push_back(tile);
+                          }
+                          return tiles;
+                      }),
+        bind_world<&world_environment_callbacks::liquid_along_line>("liquidAlongLine", world),
+        bind_world<&world_environment_callbacks::tile_is_occupied>("tileIsOccupied", world),
+        bind_method<&World::threat_level>("threatLevel", world));
+    if (!tilesBindings)
+        return tilesBindings;
+
+    auto timeBindings = callbacks.register_all(
+
+        bind_method<&World::epoch_time>("time", world),
+        bind_world<&world_environment_callbacks::day>("day", world),
+        bind_world<&world_environment_callbacks::time_of_day>("timeOfDay", world),
+        bind_method<&World::day_length>("dayLength", world));
+    if (!timeBindings)
+        return timeBindings;
+
+    return callbacks.register_all(
+
+        bind_world<&world_environment_callbacks::liquid_at>("liquidAt", world),
+        bind_callback("gravitySamples",
+                      [&world](LuaTable const& positions) {
+                          return positions.map_array<Vec2F>(4096, [&world](Vec2F position) {
+                              return world.gravity(position);
+                          });
+                      }),
+        bind_method<&World::gravity>("gravity", world),
+        bind_world<&world_environment_callbacks::spawn_liquid>("spawnLiquid", world),
+        bind_world<&world_environment_callbacks::destroy_liquid>("destroyLiquid", world),
+        bind_world<&world_environment_callbacks::is_tile_protected>("isTileProtected", world));
 }
 
 std::expected<void, StarException> add_world_geometry_callbacks(LuaCallbacks& callbacks,
                                                                 World& world) {
 
-    if (auto result =
-            callbacks.register_callback("size",
-                                        [&world]() -> Vec2U { return world.geometry().size(); });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      float, Vec2F,
-                      std::optional<Vec2F>>("magnitude",
-                                            [&world](Vec2F position, std::optional<Vec2F> other) {
-                                                return world_geometry_callbacks::magnitude(world,
-                                                                                           position,
-                                                                                           other);
-                                            });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      Vec2F, Vec2F, Vec2F>("distance",
-                                           [&world](Vec2F const& start, Vec2F const& end) {
-                                               return world_geometry_callbacks::distance(world,
-                                                                                         start,
-                                                                                         end);
-                                           });
-        !result)
-        return result;
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                bool, PolyF, Vec2F>("polyContains",
-                                    [&world](PolyF const& poly, Vec2F const& position) {
-                                        return world_geometry_callbacks::poly_contains(world, poly,
-                                                                                       position);
-                                    });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      LuaValue, LuaEngine&,
-                      LuaValue>("xwrap",
-                                [&world](LuaEngine& engine, LuaValue const& position) {
-                                    return world_geometry_callbacks::xwrap(world, engine, position);
-                                });
-        !result)
-        return result;
-    return callbacks.register_callback_with_signature<
-        LuaValue, LuaEngine&, std::variant<Vec2F, float>,
-        std::variant<Vec2F, float>>("nearestTo",
-                                    [&world](LuaEngine& engine,
-                                             std::variant<Vec2F, float> const& source,
-                                             std::variant<Vec2F, float> const& target) {
-                                        return world_geometry_callbacks::nearest_to(world, engine,
-                                                                                    source, target);
-                                    });
+    return callbacks.register_all(
+
+        bind_callback("size", [&world]() -> Vec2U { return world.geometry().size(); }),
+        bind_world<&world_geometry_callbacks::magnitude>("magnitude", world),
+        bind_world<&world_geometry_callbacks::distance>("distance", world),
+        bind_world<&world_geometry_callbacks::poly_contains>("polyContains", world),
+        bind_world<&world_geometry_callbacks::xwrap>("xwrap", world),
+        bind_world<&world_geometry_callbacks::nearest_to>("nearestTo", world));
 }
 
 std::expected<void, StarException> add_world_collision_callbacks(LuaCallbacks& callbacks,
                                                                  World& world) {
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                bool, RectF,
-                std::optional<CollisionSet>>("rectCollision",
-                                             [&world](RectF const& rect,
-                                                      std::optional<CollisionSet> const& kinds) {
-                                                 return world_collision_callbacks::
-                                                     rect_collision(world, rect, kinds);
-                                             });
-        !result)
-        return result;
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                bool, Vec2F,
-                std::optional<CollisionSet>>("pointTileCollision",
-                                             [&world](Vec2F const& point,
-                                                      std::optional<CollisionSet> const& kinds) {
-                                                 return world_collision_callbacks::
-                                                     point_tile_collision(world, point, kinds);
-                                             });
-        !result)
-        return result;
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                bool, Vec2F, Vec2F,
-                std::optional<CollisionSet>>("lineTileCollision",
-                                             [&world](Vec2F const& start, Vec2F const& end,
-                                                      std::optional<CollisionSet> const& kinds) {
-                                                 return world_collision_callbacks::
-                                                     line_tile_collision(world, start, end, kinds);
-                                             });
-        !result)
-        return result;
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                std::optional<std::pair<Vec2F, Vec2I>>, Vec2F, Vec2F,
-                std::optional<CollisionSet>>("lineTileCollisionPoint",
-                                             [&world](Vec2F const& start, Vec2F const& end,
-                                                      std::optional<CollisionSet> const& kinds) {
-                                                 return world_collision_callbacks::
-                                                     line_tile_collision_point(world, start, end,
-                                                                               kinds);
-                                             });
-        !result)
-        return result;
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                bool, RectF,
-                std::optional<CollisionSet>>("rectTileCollision",
-                                             [&world](RectF const& rect,
-                                                      std::optional<CollisionSet> const& kinds) {
-                                                 return world_collision_callbacks::
-                                                     rect_tile_collision(world, rect, kinds);
-                                             });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      bool, RectD, std::optional<double>>("rectTileSupported",
-                                                          [&world](RectD const& bounds,
-                                                                   std::optional<double> limit) {
-                                                              return world_collision_callbacks::
-                                                                  rect_tile_supported(world, bounds,
-                                                                                      limit);
-                                                          });
-        !result)
-        return result;
+    auto tilesBindings = callbacks.register_all(
+
+        bind_world<&world_collision_callbacks::rect_collision>("rectCollision", world),
+        bind_world<&world_collision_callbacks::point_tile_collision>("pointTileCollision", world),
+        bind_world<&world_collision_callbacks::line_tile_collision>("lineTileCollision", world),
+        bind_world<&world_collision_callbacks::line_tile_collision_point>("lineTileCollisionPoint",
+                                                                          world),
+        bind_world<&world_collision_callbacks::rect_tile_collision>("rectTileCollision", world),
+        bind_world<&world_collision_callbacks::rect_tile_supported>("rectTileSupported", world));
+    if (!tilesBindings)
+        return tilesBindings;
     // Keep the tile and liquid reads on the world owner. Translate in Lua's
     // double precision before the separate floor and body projections.
-    if (auto result =
-            callbacks
-                .register_callback("supportedTilePositions",
-                                   [&world](RectD const& bounds, LuaTable const& positions,
-                                            Vec2F target, std::optional<double> limit) {
-                                       return positions.map_array<
-                                           Vec2D>(4096,
-                                                  [&](Vec2D position)
-                                                      -> std::expected<bool, StarException> {
-                                                      auto supported = world_collision_callbacks::
-                                                          rect_tile_supported(world,
-                                                                              bounds.translated(
-                                                                                  position),
-                                                                              limit);
-                                                      if (!supported || !*supported)
-                                                          return supported;
-                                                      auto blocked = world_collision_callbacks::
-                                                          line_tile_collision(world,
-                                                                              Vec2F(position),
-                                                                              target, {});
-                                                      if (!blocked)
-                                                          return blocked;
-                                                      return !*blocked;
-                                                  });
-                                   });
-        !result)
-        return result;
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                bool, Vec2F,
-                std::optional<CollisionSet>>("pointCollision",
-                                             [&world](Vec2F const& point,
-                                                      std::optional<CollisionSet> const& kinds) {
-                                                 return world
-                                                     .point_collision(point,
-                                                                      kinds.value_or(
-                                                                          DEFAULT_COLLISION_SET));
-                                             });
-        !result)
-        return result;
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                LuaTupleReturn<std::optional<Vec2F>, std::optional<Vec2F>>, Vec2F, Vec2F,
-                std::optional<CollisionSet>>("lineCollision",
-                                             [&world](Vec2F const& start, Vec2F const& end,
-                                                      std::optional<CollisionSet> const& kinds) {
-                                                 return world_collision_callbacks::
-                                                     line_collision(world, start, end, kinds);
-                                             });
-        !result)
-        return result;
-    if (auto result =
-            callbacks.register_callback_with_signature<
-                bool, PolyF, std::optional<Vec2F>,
-                std::optional<CollisionSet>>("polyCollision",
-                                             [&world](PolyF const& poly,
-                                                      std::optional<Vec2F> const& position,
-                                                      std::optional<CollisionSet> const& kinds) {
-                                                 return world_collision_callbacks::
-                                                     poly_collision(world, poly, position, kinds);
-                                             });
-        !result)
-        return result;
-    if (auto result = callbacks.register_callback_with_signature<
-                      List<Vec2I>, Vec2F, Vec2F, std::optional<CollisionSet>,
-                      std::optional<int>>("collisionBlocksAlongLine",
-                                          [&world](Vec2F const& start, Vec2F const& end,
-                                                   std::optional<CollisionSet> const& kinds,
-                                                   std::optional<int> const& limit) {
-                                              return world_collision_callbacks::
-                                                  collision_blocks_along_line(world, start, end,
-                                                                              kinds, limit);
-                                          });
-        !result)
-        return result;
-    return callbacks.register_callback_with_signature<
-        std::optional<Vec2F>, PolyF, Vec2F, float,
-        std::optional<CollisionSet>>("resolvePolyCollision",
-                                     [&world](PolyF&& poly, Vec2F const& position, float correction,
-                                              std::optional<CollisionSet> const& kinds) {
-                                         return world_collision_callbacks::
-                                             resolve_poly_collision(world, std::move(poly),
-                                                                    position, correction, kinds);
+    return callbacks.register_all(
+
+        bind_callback("supportedTilePositions",
+                      [&world](RectD const& bounds, LuaTable const& positions, Vec2F target,
+                               std::optional<double> limit) {
+                          return positions.map_array<
+                              Vec2D>(4096,
+                                     [&](Vec2D position) -> std::expected<bool, StarException> {
+                                         auto supported = world_collision_callbacks::
+                                             rect_tile_supported(world, bounds.translated(position),
+                                                                 limit);
+                                         if (!supported || !*supported)
+                                             return supported;
+                                         auto blocked = world_collision_callbacks::
+                                             line_tile_collision(world, Vec2F(position), target,
+                                                                 {});
+                                         if (!blocked)
+                                             return blocked;
+                                         return !*blocked;
                                      });
+                      }),
+        bind_callback("pointCollision",
+                      [&world](Vec2F const& point, std::optional<CollisionSet> const& kinds) {
+                          return world.point_collision(point,
+                                                       kinds.value_or(DEFAULT_COLLISION_SET));
+                      }),
+        bind_world<&world_collision_callbacks::line_collision>("lineCollision", world),
+        bind_world<&world_collision_callbacks::poly_collision>("polyCollision", world),
+        bind_world<
+            &world_collision_callbacks::collision_blocks_along_line>("collisionBlocksAlongLine",
+                                                                     world),
+        bind_world<&world_collision_callbacks::resolve_poly_collision>("resolvePolyCollision",
+                                                                       world));
 }
 
 std::expected<float, StarException> world_geometry_callbacks::magnitude(World& world, Vec2F pos1,
@@ -4526,25 +3014,12 @@ world_callbacks::spawn_vehicle(World& world, String const& vehicleName, Vec2F co
     return vehicle->in_world() ? std::optional<EntityId>(vehicle->entity_id()) : std::nullopt;
 }
 
-std::expected<double, StarException> world_environment_callbacks::time(World& world) {
-    return world.epoch_time();
-}
-
 std::expected<std::uint64_t, StarException> world_environment_callbacks::day(World& world) {
     return world.day();
 }
 
 std::expected<double, StarException> world_environment_callbacks::time_of_day(World& world) {
     return world.time_of_day() / world.day_length();
-}
-
-std::expected<float, StarException> world_environment_callbacks::day_length(World& world) {
-    return world.day_length();
-}
-
-std::expected<Json, StarException> world_callbacks::get_property(World& world, String const& arg1,
-                                                                 Json const& arg2) {
-    return world.get_property(arg1, arg2);
 }
 
 std::expected<void, StarException> world_callbacks::set_property(World& world, String const& arg1,
@@ -4566,11 +3041,6 @@ world_environment_callbacks::liquid_at(World& world, std::variant<RectF, Vec2I> 
     if (levelResult->liquid != EMPTY_LIQUID_ID)
         return *levelResult;
     return {};
-}
-
-std::expected<float, StarException> world_environment_callbacks::gravity(World& world,
-                                                                         Vec2F const& arg1) {
-    return world.gravity(arg1);
 }
 
 std::expected<bool, StarException> world_environment_callbacks::spawn_liquid(World& world,
@@ -4628,19 +3098,6 @@ world_callbacks::platformer_path_start(World& world, Vec2F const& start, Vec2F c
                                                  std::move(searchParameters));
 }
 
-std::expected<void, StarException> client_world_callbacks::resend_entity(WorldClient& world,
-                                                                         EntityId arg1) {
-    return world.resend_entity(arg1);
-}
-
-std::expected<RectI, StarException> client_world_callbacks::client_window(WorldClient& world) {
-    return world.client_window();
-}
-
-std::expected<String, StarException> server_world_callbacks::id(WorldServer& world) {
-    return world.world_id();
-}
-
 std::expected<bool, StarException> server_world_callbacks::break_object(WorldServer& world,
                                                                         EntityId arg1, bool arg2) {
     if (!can_build(world))
@@ -4652,11 +3109,6 @@ std::expected<bool, StarException> server_world_callbacks::break_object(WorldSer
         return true;
     }
     return false;
-}
-
-std::expected<bool, StarException> server_world_callbacks::is_visible_to_player(WorldServer& world,
-                                                                                RectF const& arg1) {
-    return world.is_visible_to_player(arg1);
 }
 
 std::expected<bool, StarException> server_world_callbacks::load_region(WorldServer& world,
@@ -4676,11 +3128,6 @@ server_world_callbacks::set_tile_protection(WorldServer& world, DungeonId arg1, 
     return world.set_tile_protection(arg1, arg2);
 }
 
-std::expected<bool, StarException> server_world_callbacks::is_player_modified(WorldServer& world,
-                                                                              RectI const& region) {
-    return world.is_player_modified(region);
-}
-
 std::expected<std::optional<LiquidLevel>, StarException>
 server_world_callbacks::force_destroy_liquid(WorldServer& world, Vec2F const& position) {
     if (!can_build(world))
@@ -4696,11 +3143,6 @@ server_world_callbacks::force_destroy_liquid(WorldServer& world, Vec2F const& po
             return liquidLevel;
     }
     return {};
-}
-
-std::expected<EntityId, StarException>
-server_world_callbacks::load_unique_entity(WorldServer& world, String const& uniqueId) {
-    return world.load_unique_entity(uniqueId);
 }
 
 std::expected<void, StarException>
@@ -4748,10 +3190,6 @@ server_world_callbacks::set_player_start(WorldServer& world, Vec2F const& player
     if (can_build(world))
         world.set_player_start(playerStart, respawnInWorld.value_or(false));
     return {};
-}
-
-std::expected<List<EntityId>, StarException> server_world_callbacks::players(WorldServer& world) {
-    return world.players();
 }
 
 std::expected<LuaString, StarException> server_world_callbacks::fidelity(WorldServer& world,
@@ -5743,11 +4181,6 @@ std::expected<std::optional<LuaValue>, StarException> world_entity_callbacks::ca
     return entity->dispatch_script(function, args);
 }
 
-std::expected<RpcPromise<Vec2F>, StarException>
-world_entity_callbacks::find_unique_entity(World& world, String const& uniqueId) {
-    return world.find_unique_entity(uniqueId);
-}
-
 std::expected<RpcPromise<Json>, StarException>
 world_entity_callbacks::send_entity_message(World& world, LuaEngine& engine, LuaValue targetId,
                                             String const& message, LuaVariadic<Json> args) {
@@ -5839,26 +4272,6 @@ world_entity_callbacks::is_npc(World& world, EntityId entityId,
     }
 
     return false;
-}
-
-std::expected<float, StarException>
-world_environment_callbacks::light_level(World& world, Vec2F const& position) {
-    return world.light_level(position);
-}
-
-std::expected<float, StarException> world_environment_callbacks::wind_level(World& world,
-                                                                            Vec2F const& position) {
-    return world.wind_level(position);
-}
-
-std::expected<bool, StarException> world_environment_callbacks::breathable(World& world,
-                                                                           Vec2F const& position) {
-    return world.breathable(position);
-}
-
-std::expected<bool, StarException> world_environment_callbacks::underground(World& world,
-                                                                            Vec2F const& position) {
-    return world.is_underground(position);
 }
 
 std::expected<LuaValue, StarException>

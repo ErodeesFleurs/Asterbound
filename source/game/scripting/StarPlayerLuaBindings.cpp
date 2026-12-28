@@ -315,879 +315,440 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
                                                                                Player& player) {
     LuaCallbacks callbacks;
 
-    if (auto registered =
-            callbacks.register_callback("inWorld", [&player] { return player.in_world(); });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
+    auto stateBindings = callbacks.register_all(
 
-    if (auto registered =
-            callbacks.register_callback("save",
-                                        [&player]() -> std::expected<Json, StarException> {
-                                            return player.disk_store();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks
-                .register_callback("load",
-                                   [&player](
-                                       Json const& data) -> std::expected<void, StarException> {
-                                       auto saved = player.disk_store();
-                                       if (!saved)
-                                           return std::unexpected(std::move(saved.error()));
-                                       auto loaded = player.disk_load(data);
-                                       if (loaded)
-                                           return {};
-                                       auto rollback = player.disk_load(*saved);
-                                       if (!rollback)
-                                           return std::unexpected(loaded.error().with_context(
-                                               Star::
-                                                   format("Player load failed; restoring saved "
-                                                          "player state also failed: {}",
-                                                          Star::print_exception(ExceptionDiagnostic(
-                                                                                    rollback
-                                                                                        .error()),
-                                                                                true))));
-                                       return std::unexpected(std::move(loaded.error()));
-                                   });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
+        bind_method<&Player::in_world>("inWorld", player),
+        bind_method<&Player::disk_store>("save", player),
+        bind_callback("load",
+                      [&player](Json const& data) -> std::expected<void, StarException> {
+                          auto saved = player.disk_store();
+                          if (!saved)
+                              return std::unexpected(std::move(saved.error()));
+                          auto loaded = player.disk_load(data);
+                          if (loaded)
+                              return {};
+                          auto rollback = player.disk_load(*saved);
+                          if (!rollback)
+                              return std::unexpected(loaded.error().with_context(
+                                  Star::format("Player load failed; restoring saved "
+                                               "player state also failed: {}",
+                                               Star::print_exception(ExceptionDiagnostic(
+                                                                         rollback.error()),
+                                                                     true))));
+                          return std::unexpected(std::move(loaded.error()));
+                      }),
+        bind_callback("effectsAnimator",
+                      [&player]() -> std::expected<LuaCallbacks, StarException> {
+                          return lua_bindings::make_networked_animator_callbacks(
+                              *player.effects_animator());
+                      }),
+        bind_callback("busyState",
+                      [&player] {
+                          return enum_name<PLAYER_BUSY_STATE_NAMES>(player.busy_state())
+                              .transform([](auto name) { return String(name); });
+                      }),
+        bind_callback("busyStates",
+                      [&player]() -> std::expected<JsonArray, StarException> {
+                          // Keep the array marker even when no state is active.
+                          JsonArray names;
+                          for (auto state : {PlayerBusyState::Menu, PlayerBusyState::Chatting}) {
+                              if (!player.busy_state_active(state))
+                                  continue;
+                              auto name = enum_name<PLAYER_BUSY_STATE_NAMES>(state);
+                              if (!name)
+                                  return std::unexpected(std::move(name.error()));
+                              names.emplace_back(String(*name));
+                          }
+                          return names;
+                      }),
+        bind_callback("busyIndicatorHidden",
+                      [&player](String const& name) {
+                          return busy_indicator(name).transform([&player](auto state) {
+                              return player.busy_indicator_hidden(state);
+                          });
+                      }),
+        bind_callback("setBusyIndicatorHidden", [&player](String const& name, bool hidden) {
+            return busy_indicator(name).and_then(
+                [&](auto state) { return player.set_busy_indicator_hidden(state, hidden); });
+        }));
+    if (!stateBindings)
+        return std::unexpected(std::move(stateBindings.error()));
 
-    if (auto registered =
-            callbacks.register_callback("effectsAnimator",
-                                        [&player]() -> std::expected<LuaCallbacks, StarException> {
-                                            return lua_bindings::make_networked_animator_callbacks(
-                                                *player.effects_animator());
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
+    auto teamBindings = callbacks.register_all(
 
-    if (auto registered =
-            callbacks.register_callback("busyState",
-                                        [&player] {
-                                            return enum_name<PLAYER_BUSY_STATE_NAMES>(
-                                                       player.busy_state())
-                                                .transform([](auto name) { return String(name); });
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("busyStates",
-                                        [&player]() -> std::expected<JsonArray, StarException> {
-                                            // Keep the array marker even when no state is active.
-                                            JsonArray names;
-                                            for (auto state : {PlayerBusyState::Menu,
-                                                               PlayerBusyState::Chatting}) {
-                                                if (!player.busy_state_active(state))
-                                                    continue;
-                                                auto name =
-                                                    enum_name<PLAYER_BUSY_STATE_NAMES>(state);
-                                                if (!name)
-                                                    return std::unexpected(std::move(name.error()));
-                                                names.emplace_back(String(*name));
-                                            }
-                                            return names;
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("busyIndicatorHidden",
-                                        [&player](String const& name) {
-                                            return busy_indicator(name).transform(
-                                                [&player](auto state) {
-                                                    return player.busy_indicator_hidden(state);
-                                                });
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("setBusyIndicatorHidden",
-                                        [&player](String const& name, bool hidden) {
-                                            return busy_indicator(name).and_then([&](auto state) {
-                                                return player.set_busy_indicator_hidden(state,
-                                                                                        hidden);
-                                            });
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
+        bind_method<&Player::team_name>("teamName", player),
+        bind_method<&Player::set_team_name>("setTeamName", player),
+        bind_callback("teamPortrait",
+                      [&player]() -> std::optional<Json> {
+                          auto const& portrait = player.team_portrait();
+                          if (portrait.is_null())
+                              return {};
+                          return portrait;
+                      }),
+        bind_image_callback("setTeamPortrait",
+                            [&player](std::optional<Json> portrait) {
+                                return player.set_team_portrait(
+                                    std::move(portrait).value_or(Json()));
+                            }),
+        bind_callback("teamMembers",
+                      [&player]() -> std::expected<std::optional<JsonArray>, StarException> {
+                          if (auto client = player.universe_client()) {
+                              return client->get().team_client()->members().transformed(
+                                  [](TeamClient::Member const& member) -> Json {
+                                      return JsonObject{{"name", member.name},
+                                                        {"uuid", member.uuid.hex()},
+                                                        {"entity", member.entity},
+                                                        {"healthPercentage",
+                                                         member.healthPercentage},
+                                                        {"energyPercentage",
+                                                         member.energyPercentage}};
+                                  });
+                          }
+                          return {};
+                      }));
+    if (!teamBindings)
+        return std::unexpected(std::move(teamBindings.error()));
 
-    if (auto registered =
-            callbacks.register_callback("teamName", [&player] { return player.team_name(); });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("setTeamName",
-                                        [&player](std::optional<String> name) {
-                                            return player.set_team_name(std::move(name));
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered = callbacks.register_callback("teamPortrait",
-                                                      [&player]() -> std::optional<Json> {
-                                                          auto const& portrait =
-                                                              player.team_portrait();
-                                                          if (portrait.is_null())
-                                                              return {};
-                                                          return portrait;
-                                                      });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered = callbacks.register_image_callback(
-            "setTeamPortrait", [&player](std::optional<Json> portrait) {
-                return player.set_team_portrait(std::move(portrait).value_or(Json()));
-            });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
+    auto humanoidBindings = callbacks.register_all(
 
-    if (auto registered =
-            callbacks
-                .register_callback("teamMembers",
-                                   [&player]()
-                                       -> std::expected<std::optional<JsonArray>, StarException> {
-                                       if (auto client = player.universe_client()) {
-                                           return client->get()
-                                               .team_client()
-                                               ->members()
-                                               .transformed(
-                                                   [](TeamClient::Member const& member) -> Json {
-                                                       return JsonObject{{"name", member.name},
-                                                                         {"uuid",
-                                                                          member.uuid.hex()},
-                                                                         {"entity", member.entity},
-                                                                         {"healthPercentage",
-                                                                          member.healthPercentage},
-                                                                         {"energyPercentage",
-                                                                          member.energyPercentage}};
-                                                   });
-                                       }
-                                       return {};
-                                   });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
+        bind_callback("humanoidIdentity",
+                      [&player]() -> std::expected<Json, StarException> {
+                          return player.humanoid()->identity().to_json();
+                      }),
+        bind_image_callback("setHumanoidIdentity",
+                            [&player](Json const& id) -> std::expected<void, StarException> {
+                                auto identity = HumanoidIdentity::create(id);
+                                if (!identity)
+                                    return std::unexpected(std::move(identity.error()));
+                                return player.set_identity(std::move(*identity));
+                            }),
+        bind_image_method<&Player::set_humanoid_parameter>("setHumanoidParameter", player),
+        bind_method<&Player::get_humanoid_parameter>("getHumanoidParameter", player),
+        bind_image_method<&Player::set_humanoid_parameters>("setHumanoidParameters", player),
+        bind_method<&Player::get_humanoid_parameters>("getHumanoidParameters", player),
+        bind_method<&Player::refresh_humanoid_parameters>("refreshHumanoidParameters", player),
+        bind_method<&Player::set_death_particle_burst>("setDeathParticleBurst", player),
+        bind_callback("humanoidConfig",
+                      [&player](bool withOverrides) -> std::expected<Json, StarException> {
+                          return player.humanoid()->humanoid_config(withOverrides);
+                      }),
+        bind_method<&Player::control_movement_state>("controlMovementState", player));
+    if (!humanoidBindings)
+        return std::unexpected(std::move(humanoidBindings.error()));
 
-    if (auto registered =
-            callbacks.register_callback("humanoidIdentity",
-                                        [&player]() -> std::expected<Json, StarException> {
-                                            return player.humanoid()->identity().to_json();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_image_callback("setHumanoidIdentity",
-                                        [&player](
-                                            Json const& id) -> std::expected<void, StarException> {
-                                            auto identity = HumanoidIdentity::create(id);
-                                            if (!identity)
-                                                return std::unexpected(std::move(identity.error()));
-                                            return player.set_identity(std::move(*identity));
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_image_callback("setHumanoidParameter",
-                                        [&player](String key, std::optional<Json> value)
-                                            -> std::expected<void, StarException> {
-                                            return player.set_humanoid_parameter(std::move(key),
-                                                                                 std::move(value));
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("getHumanoidParameter",
-                                        [&player](String key)
-                                            -> std::expected<std::optional<Json>, StarException> {
-                                            return player.get_humanoid_parameter(std::move(key));
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered = callbacks.register_image_callback("setHumanoidParameters",
-                                                      [&player](JsonObject parameters)
-                                                          -> std::expected<void, StarException> {
-                                                          return player.set_humanoid_parameters(
-                                                              std::move(parameters));
-                                                      });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("getHumanoidParameters",
-                                        [&player]() -> std::expected<JsonObject, StarException> {
-                                            return player.get_humanoid_parameters();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("refreshHumanoidParameters",
-                                        [&player]() -> std::expected<void, StarException> {
-                                            return player.refresh_humanoid_parameters();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("setDeathParticleBurst",
-                                        [&player](std::optional<String> const& emitter) {
-                                            player.set_death_particle_burst(emitter);
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered = callbacks.register_callback("humanoidConfig",
-                                                      [&player](bool withOverrides)
-                                                          -> std::expected<Json, StarException> {
-                                                          return player.humanoid()->humanoid_config(
-                                                              withOverrides);
-                                                      });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("controlMovementState",
-                                        [&player](std::optional<String> const& state)
-                                            -> std::expected<void, StarException> {
-                                            return player.control_movement_state(state);
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
+    auto directivesBindings = callbacks.register_all(
 
-    if (auto registered =
-            callbacks.register_callback("bodyDirectives",
-                                        [&player]() -> std::expected<String, StarException> {
-                                            return player.identity().bodyDirectives.string();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered = callbacks.register_image_callback("setBodyDirectives",
-                                                      [&player](String const& str)
-                                                          -> std::expected<void, StarException> {
-                                                          return player.set_body_directives(str);
-                                                      });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
+        bind_callback("bodyDirectives",
+                      [&player] { return player.identity().bodyDirectives.string(); }),
+        bind_image_method<&Player::set_body_directives>("setBodyDirectives", player),
+        bind_callback("emoteDirectives",
+                      [&player] { return player.identity().emoteDirectives.string(); }),
+        bind_image_method<&Player::set_emote_directives>("setEmoteDirectives", player),
+        bind_callback("hairGroup", [&player] { return player.identity().hairGroup; }),
+        bind_image_method<&Player::set_hair_group>("setHairGroup", player),
+        bind_callback("hairType", [&player] { return player.identity().hairType; }),
+        bind_image_method<&Player::set_hair_type>("setHairType", player),
+        bind_callback("hairDirectives",
+                      [&player] { return player.identity().hairDirectives.string(); }),
+        bind_image_method<&Player::set_hair_directives>("setHairDirectives", player));
+    if (!directivesBindings)
+        return std::unexpected(std::move(directivesBindings.error()));
 
-    if (auto registered =
-            callbacks.register_callback("emoteDirectives",
-                                        [&player]() -> std::expected<String, StarException> {
-                                            return player.identity().emoteDirectives.string();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered = callbacks.register_image_callback("setEmoteDirectives",
-                                                      [&player](String const& str)
-                                                          -> std::expected<void, StarException> {
-                                                          return player.set_emote_directives(str);
-                                                      });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
+    auto facialPartsBindings = callbacks.register_all(
 
-    if (auto registered =
-            callbacks.register_callback("hairGroup",
-                                        [&player]() -> std::expected<String, StarException> {
-                                            return player.identity().hairGroup;
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered = callbacks.register_image_callback("setHairGroup",
-                                                      [&player](String const& str)
-                                                          -> std::expected<void, StarException> {
-                                                          return player.set_hair_group(str);
-                                                      });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("hairType",
-                                        [&player]() -> std::expected<String, StarException> {
-                                            return player.identity().hairType;
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered = callbacks.register_image_callback("setHairType",
-                                                      [&player](String const& str)
-                                                          -> std::expected<void, StarException> {
-                                                          return player.set_hair_type(str);
-                                                      });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("hairDirectives",
-                                        [&player]() -> std::expected<String, StarException> {
-                                            return player.identity().hairDirectives.string();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered = callbacks.register_image_callback("setHairDirectives",
-                                                      [&player](String const& str)
-                                                          -> std::expected<void, StarException> {
-                                                          return player.set_hair_directives(str);
-                                                      });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
+        bind_callback("facialHairGroup", [&player] { return player.identity().facialHairGroup; }),
+        bind_image_method<&Player::set_facial_hair_group>("setFacialHairGroup", player),
+        bind_callback("facialHairType", [&player] { return player.identity().facialHairType; }),
+        bind_image_method<&Player::set_facial_hair_type>("setFacialHairType", player),
+        bind_callback("facialHairDirectives",
+                      [&player] { return player.identity().facialHairDirectives.string(); }),
+        bind_image_method<&Player::set_facial_hair_directives>("setFacialHairDirectives", player),
+        bind_callback("facialMaskGroup", [&player] { return player.identity().facialMaskGroup; }),
+        bind_image_method<&Player::set_facial_mask_group>("setFacialMaskGroup", player),
+        bind_callback("facialMaskType", [&player] { return player.identity().facialMaskType; }),
+        bind_image_method<&Player::set_facial_mask_type>("setFacialMaskType", player),
+        bind_callback("facialMaskDirectives",
+                      [&player] { return player.identity().facialMaskDirectives.string(); }),
+        bind_image_method<&Player::set_facial_mask_directives>("setFacialMaskDirectives", player));
+    if (!facialPartsBindings)
+        return std::unexpected(std::move(facialPartsBindings.error()));
 
-    if (auto registered =
-            callbacks.register_callback("facialHairGroup",
-                                        [&player]() -> std::expected<String, StarException> {
-                                            return player.identity().facialHairGroup;
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered = callbacks.register_image_callback("setFacialHairGroup",
-                                                      [&player](String const& str)
-                                                          -> std::expected<void, StarException> {
-                                                          return player.set_facial_hair_group(str);
-                                                      });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("facialHairType",
-                                        [&player]() -> std::expected<String, StarException> {
-                                            return player.identity().facialHairType;
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered = callbacks.register_image_callback("setFacialHairType",
-                                                      [&player](String const& str)
-                                                          -> std::expected<void, StarException> {
-                                                          return player.set_facial_hair_type(str);
-                                                      });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("facialHairDirectives",
-                                        [&player]() -> std::expected<String, StarException> {
-                                            return player.identity().facialHairDirectives.string();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_image_callback("setFacialHairDirectives",
-                                        [&player](String const& str)
-                                            -> std::expected<void, StarException> {
-                                            return player.set_facial_hair_directives(str);
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
+    auto hairBindings = callbacks.register_all(
 
-    if (auto registered =
-            callbacks.register_callback("facialMaskGroup",
-                                        [&player]() -> std::expected<String, StarException> {
-                                            return player.identity().facialMaskGroup;
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered = callbacks.register_image_callback("setFacialMaskGroup",
-                                                      [&player](String const& str)
-                                                          -> std::expected<void, StarException> {
-                                                          return player.set_facial_mask_group(str);
-                                                      });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("facialMaskType",
-                                        [&player]() -> std::expected<String, StarException> {
-                                            return player.identity().facialMaskType;
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered = callbacks.register_image_callback("setFacialMaskType",
-                                                      [&player](String const& str)
-                                                          -> std::expected<void, StarException> {
-                                                          return player.set_facial_mask_type(str);
-                                                      });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("facialMaskDirectives",
-                                        [&player]() -> std::expected<String, StarException> {
-                                            return player.identity().facialMaskDirectives.string();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_image_callback("setFacialMaskDirectives",
-                                        [&player](String const& str)
-                                            -> std::expected<void, StarException> {
-                                            return player.set_facial_mask_directives(str);
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks
-                .register_callback("hair",
-                                   [&player]()
-                                       -> std::expected<
-                                           decltype(lua_tuple_return(String(), String(), String())),
+        bind_callback("hair",
+                      [&player]()
+                          -> std::expected<decltype(lua_tuple_return(String(), String(), String())),
                                            StarException> {
-                                       HumanoidIdentity const& identity = player.identity();
-                                       return lua_tuple_return(identity.hairGroup,
-                                                               identity.hairType,
-                                                               identity.hairDirectives.string());
-                                   });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks
-                .register_callback("facialHair",
-                                   [&player]()
-                                       -> std::expected<
-                                           decltype(lua_tuple_return(String(), String(), String())),
+                          HumanoidIdentity const& identity = player.identity();
+                          return lua_tuple_return(identity.hairGroup, identity.hairType,
+                                                  identity.hairDirectives.string());
+                      }),
+        bind_callback("facialHair",
+                      [&player]()
+                          -> std::expected<decltype(lua_tuple_return(String(), String(), String())),
                                            StarException> {
-                                       HumanoidIdentity const& identity = player.identity();
-                                       return lua_tuple_return(identity.facialHairGroup,
-                                                               identity.facialHairType,
-                                                               identity.facialHairDirectives
-                                                                   .string());
-                                   });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks
-                .register_callback("facialMask",
-                                   [&player]()
-                                       -> std::expected<
-                                           decltype(lua_tuple_return(String(), String(), String())),
+                          HumanoidIdentity const& identity = player.identity();
+                          return lua_tuple_return(identity.facialHairGroup, identity.facialHairType,
+                                                  identity.facialHairDirectives.string());
+                      }),
+        bind_callback("facialMask",
+                      [&player]()
+                          -> std::expected<decltype(lua_tuple_return(String(), String(), String())),
                                            StarException> {
-                                       HumanoidIdentity const& identity = player.identity();
-                                       return lua_tuple_return(identity.facialMaskGroup,
-                                                               identity.facialMaskType,
-                                                               identity.facialMaskDirectives
-                                                                   .string());
-                                   });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
+                          HumanoidIdentity const& identity = player.identity();
+                          return lua_tuple_return(identity.facialMaskGroup, identity.facialMaskType,
+                                                  identity.facialMaskDirectives.string());
+                      }),
+        bind_image_callback("setFacialHair",
+                            [&player](std::optional<String> const& group,
+                                      std::optional<String> const& type,
+                                      std::optional<String> const& directives)
+                                -> std::expected<void, StarException> {
+                                if (group && type && directives)
+                                    return player.set_facial_hair(*group, *type, *directives);
+                                if (group) {
+                                    if (auto changed = player.set_facial_hair_group(*group);
+                                        !changed)
+                                        return changed;
+                                }
+                                if (type) {
+                                    if (auto changed = player.set_facial_hair_type(*type); !changed)
+                                        return changed;
+                                }
+                                if (directives) {
+                                    if (auto changed =
+                                            player.set_facial_hair_directives(*directives);
+                                        !changed)
+                                        return changed;
+                                }
+                                return {};
+                            }),
+        bind_image_callback("setFacialMask",
+                            [&player](std::optional<String> const& group,
+                                      std::optional<String> const& type,
+                                      std::optional<String> const& directives)
+                                -> std::expected<void, StarException> {
+                                if (group && type && directives)
+                                    return player.set_facial_mask(*group, *type, *directives);
+                                if (group) {
+                                    if (auto changed = player.set_facial_mask_group(*group);
+                                        !changed)
+                                        return changed;
+                                }
+                                if (type) {
+                                    if (auto changed = player.set_facial_mask_type(*type); !changed)
+                                        return changed;
+                                }
+                                if (directives) {
+                                    if (auto changed =
+                                            player.set_facial_mask_directives(*directives);
+                                        !changed)
+                                        return changed;
+                                }
+                                return {};
+                            }),
+        bind_image_callback("setHair",
+                            [&player](std::optional<String> const& group,
+                                      std::optional<String> const& type,
+                                      std::optional<String> const& directives)
+                                -> std::expected<void, StarException> {
+                                if (group && type && directives)
+                                    return player.set_hair(*group, *type, *directives);
+                                if (group) {
+                                    if (auto changed = player.set_hair_group(*group); !changed)
+                                        return changed;
+                                }
+                                if (type) {
+                                    if (auto changed = player.set_hair_type(*type); !changed)
+                                        return changed;
+                                }
+                                if (directives) {
+                                    if (auto changed = player.set_hair_directives(*directives);
+                                        !changed)
+                                        return changed;
+                                }
+                                return {};
+                            }));
+    if (!hairBindings)
+        return std::unexpected(std::move(hairBindings.error()));
 
-    if (auto registered =
-            callbacks
-                .register_image_callback("setFacialHair",
-                                   [&player](std::optional<String> const& group,
-                                             std::optional<String> const& type,
-                                             std::optional<String> const& directives)
-                                       -> std::expected<void, StarException> {
-                                       if (group && type && directives)
-                                           return player.set_facial_hair(*group, *type,
-                                                                         *directives);
-                                       if (group) {
-                                           if (auto changed = player.set_facial_hair_group(*group);
-                                               !changed)
-                                               return changed;
-                                       }
-                                       if (type) {
-                                           if (auto changed = player.set_facial_hair_type(*type);
-                                               !changed)
-                                               return changed;
-                                       }
-                                       if (directives) {
-                                           if (auto changed =
-                                                   player.set_facial_hair_directives(*directives);
-                                               !changed)
-                                               return changed;
-                                       }
-                                       return {};
-                                   });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
+    auto identityBindings = callbacks.register_all(
 
-    if (auto registered =
-            callbacks
-                .register_image_callback("setFacialMask",
-                                   [&player](std::optional<String> const& group,
-                                             std::optional<String> const& type,
-                                             std::optional<String> const& directives)
-                                       -> std::expected<void, StarException> {
-                                       if (group && type && directives)
-                                           return player.set_facial_mask(*group, *type,
-                                                                         *directives);
-                                       if (group) {
-                                           if (auto changed = player.set_facial_mask_group(*group);
-                                               !changed)
-                                               return changed;
-                                       }
-                                       if (type) {
-                                           if (auto changed = player.set_facial_mask_type(*type);
-                                               !changed)
-                                               return changed;
-                                       }
-                                       if (directives) {
-                                           if (auto changed =
-                                                   player.set_facial_mask_directives(*directives);
-                                               !changed)
-                                               return changed;
-                                       }
-                                       return {};
-                                   });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
+        bind_method<&Player::description>("description", player),
+        bind_method<&Player::set_description>("setDescription", player),
+        bind_method<&Player::name>("name", player),
+        bind_image_method<&Player::set_name>("setName", player),
+        bind_method<&Player::nametag>("nametag", player),
+        bind_method<&Player::set_nametag>("setNametag", player),
+        bind_method<&Player::species>("species", player),
+        bind_image_method<&Player::set_species>("setSpecies", player),
+        bind_callback("imagePath", [&player] { return player.identity().imagePath; }),
+        bind_image_method<&Player::set_image_path>("setImagePath", player),
+        bind_callback("gender",
+                      [&player]() -> std::expected<String, StarException> {
+                          auto value = enum_name<GENDER_NAMES>(player.gender());
+                          if (!value)
+                              return std::unexpected(std::move(value.error()));
+                          return String(*value);
+                      }),
+        bind_image_callback("setGender",
+                            [&player](String const& gender) -> std::expected<void, StarException> {
+                                auto value = enum_value<GENDER_NAMES>(gender);
+                                if (!value)
+                                    return std::unexpected(std::move(value.error()));
+                                return player.set_gender(*value);
+                            }),
+        bind_callback("personality",
+                      [&player]() -> std::expected<Json, StarException> {
+                          return json_from_personality(player.identity().personality);
+                      }),
+        bind_image_callback("setPersonality",
+                            [&player](Json const& personalityConfig)
+                                -> std::expected<void, StarException> {
+                                Personality personality = player.identity().personality;
+                                if (auto parsed = parse_personality(personality, personalityConfig);
+                                    !parsed)
+                                    return std::unexpected(std::move(parsed.error()));
+                                return player.set_personality(personality);
+                            }),
+        bind_method<&Player::favorite_color>("favoriteColor", player),
+        bind_method<&Player::set_favorite_color>("setFavoriteColor", player));
+    if (!identityBindings)
+        return std::unexpected(std::move(identityBindings.error()));
 
-    if (auto registered =
-            callbacks
-                .register_image_callback("setHair",
-                                   [&player](std::optional<String> const& group,
-                                             std::optional<String> const& type,
-                                             std::optional<String> const& directives)
-                                       -> std::expected<void, StarException> {
-                                       if (group && type && directives)
-                                           return player.set_hair(*group, *type, *directives);
-                                       if (group) {
-                                           if (auto changed = player.set_hair_group(*group);
-                                               !changed)
-                                               return changed;
-                                       }
-                                       if (type) {
-                                           if (auto changed = player.set_hair_type(*type); !changed)
-                                               return changed;
-                                       }
-                                       if (directives) {
-                                           if (auto changed =
-                                                   player.set_hair_directives(*directives);
-                                               !changed)
-                                               return changed;
-                                       }
-                                       return {};
-                                   });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
+    auto movementBindings = callbacks.register_all(
 
-    if (auto registered =
-            callbacks.register_callback("description",
-                                        [&player]() -> std::expected<String, StarException> {
-                                            return player.description();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered = callbacks.register_callback("setDescription",
-                                                      [&player](String const& description)
-                                                          -> std::expected<void, StarException> {
-                                                          player.set_description(description);
-                                                          return {};
-                                                      });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
+        bind_callback("mode",
+                      [&player]() -> std::expected<String, StarException> {
+                          auto value = enum_name<PLAYER_MODE_NAMES>(player.mode_type());
+                          if (!value)
+                              return std::unexpected(std::move(value.error()));
+                          return String(*value);
+                      }),
+        bind_callback("hungerEnabled", [&player]() { return player.mode_config().hunger; }),
+        bind_callback("lastDamagedTarget",
+                      [&player]() -> std::optional<EntityId> {
+                          auto id = player.last_damaged_target();
+                          return id == NULL_ENTITY_ID ? std::nullopt : std::optional<EntityId>(id);
+                      }),
+        bind_method<&Player::time_since_last_gave_damage>("timeSinceLastGaveDamage", player),
+        bind_method<&Player::position>("position", player),
+        bind_callback("setMode",
+                      [&player](String const& modeName) -> std::expected<void, StarException> {
+                          auto value = enum_value<PLAYER_MODE_NAMES>(modeName);
+                          if (!value)
+                              return std::unexpected(std::move(value.error()));
+                          return player.set_mode_type(*value);
+                      }),
+        bind_method<&Player::interact_radius>("interactRadius", player),
+        bind_method<&Player::set_interact_radius>("setInteractRadius", player),
+        bind_callback("setRenderLayer",
+                      [&player](std::optional<String> const& layer)
+                          -> std::expected<void, StarException> {
+                          if (layer) {
+                              auto parsed = parse_render_layer(*layer);
+                              if (!parsed)
+                                  return std::unexpected(std::move(parsed.error()));
+                              return player.set_render_layer(*parsed);
+                          }
+                          return player.set_render_layer({});
+                      }));
+    if (!movementBindings)
+        return std::unexpected(std::move(movementBindings.error()));
 
-    if (auto registered =
-            callbacks.register_callback("name",
-                                        [&player]() -> std::expected<String, StarException> {
-                                            return player.name();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered = callbacks.register_image_callback("setName",
-                                                      [&player](String const& name)
-                                                          -> std::expected<void, StarException> {
-                                                          return player.set_name(name);
-                                                      });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
+    auto actionBarBindings = callbacks.register_all(
 
-    if (auto registered =
-            callbacks.register_callback("nametag",
-                                        [&player]() -> std::expected<String, StarException> {
-                                            return player.nametag();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("setNametag",
-                                        [&player](std::optional<String> const& nametag)
-                                            -> std::expected<void, StarException> {
-                                            return player.set_nametag(nametag);
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("species",
-                                        [&player]() -> std::expected<String, StarException> {
-                                            return player.species();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered = callbacks.register_image_callback("setSpecies",
-                                                      [&player](String const& species)
-                                                          -> std::expected<void, StarException> {
-                                                          return player.set_species(species);
-                                                      });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("imagePath",
-                                        [&player]()
-                                            -> std::expected<std::optional<String>, StarException> {
-                                            return player.identity().imagePath;
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_image_callback("setImagePath",
-                                        [&player](std::optional<String> const& imagePath)
-                                            -> std::expected<void, StarException> {
-                                            return player.set_image_path(imagePath);
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("gender",
-                                        [&player]() -> std::expected<String, StarException> {
-                                            auto value = enum_name<GENDER_NAMES>(player.gender());
-                                            if (!value)
-                                                return std::unexpected(std::move(value.error()));
-                                            return String(*value);
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_image_callback("setGender",
-                                        [&player](String const& gender)
-                                            -> std::expected<void, StarException> {
-                                            auto value = enum_value<GENDER_NAMES>(gender);
-                                            if (!value)
-                                                return std::unexpected(std::move(value.error()));
-                                            return player.set_gender(*value);
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("personality",
-                                        [&player]() -> std::expected<Json, StarException> {
-                                            return json_from_personality(
-                                                player.identity().personality);
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_image_callback("setPersonality",
-                                        [&player](Json const& personalityConfig)
-                                            -> std::expected<void, StarException> {
-                                            Personality personality = player.identity().personality;
-                                            if (auto parsed = parse_personality(personality,
-                                                                                personalityConfig);
-                                                !parsed)
-                                                return std::unexpected(std::move(parsed.error()));
-                                            return player.set_personality(personality);
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("favoriteColor",
-                                        [&player]() -> std::expected<Color, StarException> {
-                                            return player.favorite_color();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered = callbacks.register_callback("setFavoriteColor",
-                                                      [&player](Color color)
-                                                          -> std::expected<void, StarException> {
-                                                          return player.set_favorite_color(color);
-                                                      });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("mode",
-                                        [&player]() -> std::expected<String, StarException> {
-                                            auto value =
-                                                enum_name<PLAYER_MODE_NAMES>(player.mode_type());
-                                            if (!value)
-                                                return std::unexpected(std::move(value.error()));
-                                            return String(*value);
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("hungerEnabled",
-                                        [&player]() { return player.mode_config().hunger; });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered = callbacks.register_callback("lastDamagedTarget",
-                                                      [&player]() -> std::optional<EntityId> {
-                                                          auto id = player.last_damaged_target();
-                                                          return id == NULL_ENTITY_ID
-                                                                     ? std::nullopt
-                                                                     : std::optional<EntityId>(id);
-                                                      });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("timeSinceLastGaveDamage",
-                                        [&player]() {
-                                            return player.time_since_last_gave_damage();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("position", [&player]() { return player.position(); });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("setMode",
-                                        [&player](String const& modeName)
-                                            -> std::expected<void, StarException> {
-                                            auto value = enum_value<PLAYER_MODE_NAMES>(modeName);
-                                            if (!value)
-                                                return std::unexpected(std::move(value.error()));
-                                            return player.set_mode_type(*value);
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("interactRadius",
-                                        [&player]() -> std::expected<float, StarException> {
-                                            return player.interact_radius();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered = callbacks.register_callback("setInteractRadius",
-                                                      [&player](float radius)
-                                                          -> std::expected<void, StarException> {
-                                                          player.set_interact_radius(radius);
-                                                          return {};
-                                                      });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("setRenderLayer",
-                                        [&player](std::optional<String> const& layer)
-                                            -> std::expected<void, StarException> {
-                                            if (layer) {
-                                                auto parsed = parse_render_layer(*layer);
-                                                if (!parsed)
-                                                    return std::unexpected(
-                                                        std::move(parsed.error()));
-                                                return player.set_render_layer(*parsed);
-                                            }
-                                            return player.set_render_layer({});
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("actionBarGroup",
-                                        [&player] {
-                                            auto inventory = player.inventory();
-                                            return lua_tuple_return(inventory->custom_bar_group() +
-                                                                        1,
-                                                                    inventory->custom_bar_groups());
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("setActionBarGroup",
-                                        [&player](std::int64_t group)
-                                            -> std::expected<void, StarException> {
-                                            if (group < 1)
-                                                return std::unexpected(
-                                                    StarException("Action bar group out of range"));
-                                            return player.inventory()->set_custom_bar_group(
-                                                static_cast<std::uint64_t>(group - 1));
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks
-                .register_callback("selectedActionBarSlot",
-                                   [&player](LuaEngine& engine)
-                                       -> std::expected<std::optional<LuaValue>, StarException> {
-                                       auto location =
-                                           player.inventory()->selected_action_bar_location();
-                                       if (std::holds_alternative<CustomBarIndex>(location)) {
-                                           auto value = engine.lua_from<int>(
-                                               std::get<CustomBarIndex>(location) + 1);
-                                           if (!value)
-                                               return std::unexpected(std::move(value.error()));
-                                           return std::optional<LuaValue>(std::move(*value));
-                                       }
-                                       if (std::holds_alternative<EssentialItem>(location)) {
-                                           auto name = enum_name<ESSENTIAL_ITEM_NAMES>(
-                                               std::get<EssentialItem>(location));
-                                           if (!name)
-                                               return std::unexpected(std::move(name.error()));
-                                           auto value = engine.lua_from<std::string_view>(*name);
-                                           if (!value)
-                                               return std::unexpected(std::move(value.error()));
-                                           return std::optional<LuaValue>(std::move(*value));
-                                       }
-                                       return {};
-                                   });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks
-                .register_callback("setSelectedActionBarSlot",
-                                   [&player](
-                                       std::variant<std::monostate, std::int64_t, String> const&
-                                           slot) -> std::expected<void, StarException> {
-                                       auto inventory = player.inventory();
-                                       if (std::holds_alternative<std::monostate>(slot))
-                                           return inventory->select_action_bar_location({});
-                                       if (auto number = std::get_if<std::int64_t>(&slot)) {
-                                           auto index = lua_action_bar_index(*inventory, *number);
-                                           if (!index)
-                                               return std::unexpected(std::move(index.error()));
-                                           return inventory->select_action_bar_location(*index);
-                                       }
-                                       auto item =
-                                           enum_value<ESSENTIAL_ITEM_NAMES>(std::get<String>(slot));
-                                       if (!item)
-                                           return std::unexpected(std::move(item.error()));
-                                       return inventory->select_action_bar_location(*item);
-                                   });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("actionBarSlotLink",
-                                        [&player](std::int64_t slot, String const& handName)
-                                            -> std::expected<std::optional<InventorySlot>,
-                                                             StarException> {
-                                            auto inventory = player.inventory();
-                                            auto index = lua_action_bar_index(*inventory, slot);
-                                            if (!index)
-                                                return std::unexpected(std::move(index.error()));
-                                            if (handName == "primary")
-                                                return inventory->custom_bar_primary_slot(*index);
-                                            if (handName == "alt")
-                                                return inventory->custom_bar_secondary_slot(*index);
-                                            return std::unexpected(
-                                                StarException::format("Unknown tool hand {}",
-                                                                      handName));
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks
-                .register_callback("setActionBarSlotLink",
-                                   [&player](std::int64_t slot, String const& handName,
-                                             std::optional<InventorySlot> inventorySlot)
-                                       -> std::expected<void, StarException> {
-                                       auto inventory = player.inventory();
-                                       auto index = lua_action_bar_index(*inventory, slot);
-                                       if (!index)
-                                           return std::unexpected(std::move(index.error()));
-                                       if (inventorySlot && !inventory->slot_valid(*inventorySlot))
-                                           return std::unexpected(
-                                               StarException("Inventory slot out of range"));
-                                       if (handName == "primary")
-                                           return inventory
-                                               ->set_custom_bar_primary_slot(*index,
-                                                                             std::move(
-                                                                                 inventorySlot));
-                                       if (handName == "alt")
-                                           return inventory
-                                               ->set_custom_bar_secondary_slot(*index,
-                                                                               std::move(
-                                                                                   inventorySlot));
-                                       return std::unexpected(
-                                           StarException::format("Unknown tool hand {}", handName));
-                                   });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
+        bind_callback("actionBarGroup",
+                      [&player] {
+                          auto inventory = player.inventory();
+                          return lua_tuple_return(inventory->custom_bar_group() + 1,
+                                                  inventory->custom_bar_groups());
+                      }),
+        bind_callback("setActionBarGroup",
+                      [&player](std::int64_t group) -> std::expected<void, StarException> {
+                          if (group < 1)
+                              return std::unexpected(
+                                  StarException("Action bar group out of range"));
+                          return player.inventory()->set_custom_bar_group(
+                              static_cast<std::uint64_t>(group - 1));
+                      }),
+        bind_callback("selectedActionBarSlot",
+                      [&player](LuaEngine& engine)
+                          -> std::expected<std::optional<LuaValue>, StarException> {
+                          auto location = player.inventory()->selected_action_bar_location();
+                          if (std::holds_alternative<CustomBarIndex>(location)) {
+                              auto value =
+                                  engine.lua_from<int>(std::get<CustomBarIndex>(location) + 1);
+                              if (!value)
+                                  return std::unexpected(std::move(value.error()));
+                              return std::optional<LuaValue>(std::move(*value));
+                          }
+                          if (std::holds_alternative<EssentialItem>(location)) {
+                              auto name = enum_name<ESSENTIAL_ITEM_NAMES>(
+                                  std::get<EssentialItem>(location));
+                              if (!name)
+                                  return std::unexpected(std::move(name.error()));
+                              auto value = engine.lua_from<std::string_view>(*name);
+                              if (!value)
+                                  return std::unexpected(std::move(value.error()));
+                              return std::optional<LuaValue>(std::move(*value));
+                          }
+                          return {};
+                      }),
+        bind_callback("setSelectedActionBarSlot",
+                      [&player](std::variant<std::monostate, std::int64_t, String> const& slot)
+                          -> std::expected<void, StarException> {
+                          auto inventory = player.inventory();
+                          if (std::holds_alternative<std::monostate>(slot))
+                              return inventory->select_action_bar_location({});
+                          if (auto number = std::get_if<std::int64_t>(&slot)) {
+                              auto index = lua_action_bar_index(*inventory, *number);
+                              if (!index)
+                                  return std::unexpected(std::move(index.error()));
+                              return inventory->select_action_bar_location(*index);
+                          }
+                          auto item = enum_value<ESSENTIAL_ITEM_NAMES>(std::get<String>(slot));
+                          if (!item)
+                              return std::unexpected(std::move(item.error()));
+                          return inventory->select_action_bar_location(*item);
+                      }),
+        bind_callback("actionBarSlotLink",
+                      [&player](std::int64_t slot, String const& handName)
+                          -> std::expected<std::optional<InventorySlot>, StarException> {
+                          auto inventory = player.inventory();
+                          auto index = lua_action_bar_index(*inventory, slot);
+                          if (!index)
+                              return std::unexpected(std::move(index.error()));
+                          if (handName == "primary")
+                              return inventory->custom_bar_primary_slot(*index);
+                          if (handName == "alt")
+                              return inventory->custom_bar_secondary_slot(*index);
+                          return std::unexpected(
+                              StarException::format("Unknown tool hand {}", handName));
+                      }),
+        bind_callback("setActionBarSlotLink",
+                      [&player](std::int64_t slot, String const& handName,
+                                std::optional<InventorySlot> inventorySlot)
+                          -> std::expected<void, StarException> {
+                          auto inventory = player.inventory();
+                          auto index = lua_action_bar_index(*inventory, slot);
+                          if (!index)
+                              return std::unexpected(std::move(index.error()));
+                          if (inventorySlot && !inventory->slot_valid(*inventorySlot))
+                              return std::unexpected(StarException("Inventory slot out of range"));
+                          if (handName == "primary")
+                              return inventory->set_custom_bar_primary_slot(*index,
+                                                                            std::move(
+                                                                                inventorySlot));
+                          if (handName == "alt")
+                              return inventory->set_custom_bar_secondary_slot(*index,
+                                                                              std::move(
+                                                                                  inventorySlot));
+                          return std::unexpected(
+                              StarException::format("Unknown tool hand {}", handName));
+                      }));
+    if (!actionBarBindings)
+        return std::unexpected(std::move(actionBarBindings.error()));
 
     struct ActionBarViewCache {
         std::weak_ptr<PlayerInventory const> inventory;
@@ -1197,187 +758,157 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
         unsigned group = 0;
         std::uint64_t revision = 0;
     };
-    if (auto registered =
-            callbacks
-                .register_callback("actionBarView",
-                                   [&player,
-                                    cache = ActionBarViewCache{}](LuaEngine& engine,
-                                                                  std::optional<std::uint64_t>
-                                                                      knownRevision) mutable
-                                       -> std::expected<std::optional<LuaTable>, StarException> {
-                                       auto inventory = player.inventory();
-                                       auto indexes = inventory->custom_bar_indexes();
-                                       std::size_t size = indexes * 2 + ESSENTIAL_ITEM_COUNT + 1;
-                                       bool rebound = cache.inventory.owner_before(inventory) ||
-                                                      inventory.owner_before(cache.inventory);
-                                       bool changed =
-                                           rebound || cache.items.size() != size ||
-                                           cache.selection !=
-                                               inventory->selected_action_bar_location() ||
-                                           cache.group != inventory->custom_bar_group();
-                                       if (rebound)
-                                           cache.inventory = inventory;
-                                       cache.items.resize(size);
-                                       cache.flags.resize(size);
-                                       auto remember = [&](std::size_t i,
-                                                           std::shared_ptr<Item> item) {
-                                           unsigned flags =
-                                               item
+    auto barLinksBindings = callbacks.register_all(
+
+        bind_callback("actionBarView",
+                      [&player,
+                       cache =
+                           ActionBarViewCache{}](LuaEngine& engine,
+                                                 std::optional<std::uint64_t> knownRevision) mutable
+                          -> std::expected<std::optional<LuaTable>, StarException> {
+                          auto inventory = player.inventory();
+                          auto indexes = inventory->custom_bar_indexes();
+                          std::size_t size = indexes * 2 + ESSENTIAL_ITEM_COUNT + 1;
+                          bool rebound = cache.inventory.owner_before(inventory) ||
+                                         inventory.owner_before(cache.inventory);
+                          bool changed =
+                              rebound || cache.items.size() != size ||
+                              cache.selection != inventory->selected_action_bar_location() ||
+                              cache.group != inventory->custom_bar_group();
+                          if (rebound)
+                              cache.inventory = inventory;
+                          cache.items.resize(size);
+                          cache.flags.resize(size);
+                          auto remember = [&](std::size_t i, std::shared_ptr<Item> item) {
+                              unsigned flags = item
                                                    ? (item->two_handed() ? 1u : 0u) |
                                                          (item->has_secondary_drawables() ? 2u : 0u)
                                                    : 0u;
-                                           changed = changed || cache.items[i] != item ||
-                                                     cache.flags[i] != flags;
-                                           cache.items[i] = std::move(item);
-                                           cache.flags[i] = flags;
-                                       };
-                                       for (std::size_t i = 0; i < indexes; ++i) {
-                                           auto primary = inventory->custom_bar_primary_slot(i);
-                                           if (!primary)
-                                               return std::unexpected(std::move(primary.error()));
-                                           auto secondary = inventory->custom_bar_secondary_slot(i);
-                                           if (!secondary)
-                                               return std::unexpected(std::move(secondary.error()));
-                                           auto first = *primary
-                                                            ? inventory->items_at(**primary)
-                                                            : std::expected<std::shared_ptr<Item>,
-                                                                            StarException>(
-                                                                  std::shared_ptr<Item>{});
-                                           if (!first)
-                                               return std::unexpected(std::move(first.error()));
-                                           auto second = *secondary
-                                                             ? inventory->items_at(**secondary)
-                                                             : std::expected<std::shared_ptr<Item>,
-                                                                             StarException>(
-                                                                   std::shared_ptr<Item>{});
-                                           if (!second)
-                                               return std::unexpected(std::move(second.error()));
-                                           remember(i * 2, std::move(*first));
-                                           remember(i * 2 + 1, std::move(*second));
-                                       }
-                                       for (unsigned i = 0; i < ESSENTIAL_ITEM_COUNT; ++i)
-                                           remember(indexes * 2 + i,
-                                                    inventory->essential_item(
-                                                        static_cast<EssentialItem>(i)));
-                                       remember(size - 1, inventory->swap_slot_item());
-                                       cache.selection = inventory->selected_action_bar_location();
-                                       cache.group = inventory->custom_bar_group();
-                                       // Context rebinding must not reuse a token still held by a session pane.
-                                       static std::atomic<std::uint64_t> nextRevision{0};
-                                       if (changed || !cache.revision)
-                                           cache.revision =
-                                               nextRevision.fetch_add(1,
-                                                                      std::memory_order_relaxed) +
-                                               1;
-                                       if (knownRevision && *knownRevision == cache.revision)
-                                           return {};
-                                       auto view = engine.create_table(0, 7);
-                                       if (!view)
-                                           return std::unexpected(std::move(view.error()));
-                                       auto put = [&](std::string_view name, auto value) {
-                                           return view->set(name, std::move(value));
-                                       };
-                                       if (auto r = put("revision", cache.revision); !r)
-                                           return std::unexpected(std::move(r.error()));
-                                       if (auto r = put("indexes", indexes); !r)
-                                           return std::unexpected(std::move(r.error()));
-                                       if (auto r = put("groups", inventory->custom_bar_groups());
-                                           !r)
-                                           return std::unexpected(std::move(r.error()));
-                                       if (auto r = put("group", cache.group + 1); !r)
-                                           return std::unexpected(std::move(r.error()));
-                                       if (auto index =
-                                               std::get_if<CustomBarIndex>(&cache.selection)) {
-                                           if (auto r = put("selected", *index + 1); !r)
-                                               return std::unexpected(std::move(r.error()));
-                                       } else if (auto essential = std::get_if<EssentialItem>(
-                                                      &cache.selection)) {
-                                           auto name = enum_name<ESSENTIAL_ITEM_NAMES>(*essential);
-                                           if (!name)
-                                               return std::unexpected(std::move(name.error()));
-                                           if (auto r = put("selected", *name); !r)
-                                               return std::unexpected(std::move(r.error()));
-                                       }
-                                       auto items = engine.create_table(static_cast<int>(size), 0);
-                                       if (!items)
-                                           return std::unexpected(std::move(items.error()));
-                                       for (std::size_t i = 0; i < size; ++i) {
-                                           auto entry = engine.create_table(0, 4);
-                                           if (!entry)
-                                               return std::unexpected(std::move(entry.error()));
-                                           if (auto const& item = cache.items[i]) {
-                                               auto handle = engine.create_userdata(item);
-                                               if (!handle)
-                                                   return std::unexpected(
-                                                       std::move(handle.error()));
-                                               if (auto r =
-                                                       entry->set("handle", std::move(*handle));
-                                                   !r)
-                                                   return std::unexpected(std::move(r.error()));
-                                               std::size_t identity = 0;
-                                               while (cache.items[identity] != item)
-                                                   ++identity;
-                                               if (auto r = entry->set("identity", identity + 1);
-                                                   !r)
-                                                   return std::unexpected(std::move(r.error()));
-                                           }
-                                           if (auto r = entry->set("twoHanded",
-                                                                   (cache.flags[i] & 1) != 0);
-                                               !r)
-                                               return std::unexpected(std::move(r.error()));
-                                           if (auto r = entry->set("secondaryDrawables",
-                                                                   (cache.flags[i] & 2) != 0);
-                                               !r)
-                                               return std::unexpected(std::move(r.error()));
-                                           if (auto r = items->set(i + 1, std::move(*entry)); !r)
-                                               return std::unexpected(std::move(r.error()));
-                                       }
-                                       if (auto r = put("items", std::move(*items)); !r)
-                                           return std::unexpected(std::move(r.error()));
-                                       return std::optional<LuaTable>(std::move(*view));
-                                   });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("linkActionBarSwap",
-                                        [&player](std::int64_t slot, bool primary)
-                                            -> std::expected<void, StarException> {
-                                            auto inventory = player.inventory();
-                                            auto index = lua_action_bar_index(*inventory, slot);
-                                            if (!index)
-                                                return std::unexpected(std::move(index.error()));
-                                            return inventory->link_custom_bar_swap(*index, primary);
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("clearActionBarLink",
-                                        [&player](std::int64_t slot, bool primary)
-                                            -> std::expected<void, StarException> {
-                                            auto inventory = player.inventory();
-                                            auto index = lua_action_bar_index(*inventory, slot);
-                                            if (!index)
-                                                return std::unexpected(std::move(index.error()));
-                                            return inventory->clear_custom_bar_link(*index,
-                                                                                    primary);
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks
-                .register_callback("itemBagSize",
-                                   [&player](String const& bagName)
-                                       -> std::expected<std::optional<unsigned>, StarException> {
-                                       if (auto bag = player.inventory()->bag_contents(bagName))
-                                           return static_cast<unsigned>(bag->size());
-                                       else
-                                           return {};
-                                   });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
+                              changed =
+                                  changed || cache.items[i] != item || cache.flags[i] != flags;
+                              cache.items[i] = std::move(item);
+                              cache.flags[i] = flags;
+                          };
+                          for (std::size_t i = 0; i < indexes; ++i) {
+                              auto primary = inventory->custom_bar_primary_slot(i);
+                              if (!primary)
+                                  return std::unexpected(std::move(primary.error()));
+                              auto secondary = inventory->custom_bar_secondary_slot(i);
+                              if (!secondary)
+                                  return std::unexpected(std::move(secondary.error()));
+                              auto first =
+                                  *primary ? inventory->items_at(**primary)
+                                           : std::expected<std::shared_ptr<Item>, StarException>(
+                                                 std::shared_ptr<Item>{});
+                              if (!first)
+                                  return std::unexpected(std::move(first.error()));
+                              auto second =
+                                  *secondary ? inventory->items_at(**secondary)
+                                             : std::expected<std::shared_ptr<Item>, StarException>(
+                                                   std::shared_ptr<Item>{});
+                              if (!second)
+                                  return std::unexpected(std::move(second.error()));
+                              remember(i * 2, std::move(*first));
+                              remember(i * 2 + 1, std::move(*second));
+                          }
+                          for (unsigned i = 0; i < ESSENTIAL_ITEM_COUNT; ++i)
+                              remember(indexes * 2 + i,
+                                       inventory->essential_item(static_cast<EssentialItem>(i)));
+                          remember(size - 1, inventory->swap_slot_item());
+                          cache.selection = inventory->selected_action_bar_location();
+                          cache.group = inventory->custom_bar_group();
+                          // Context rebinding must not reuse a token still held by a session pane.
+                          static std::atomic<std::uint64_t> nextRevision{0};
+                          if (changed || !cache.revision)
+                              cache.revision =
+                                  nextRevision.fetch_add(1, std::memory_order_relaxed) + 1;
+                          if (knownRevision && *knownRevision == cache.revision)
+                              return {};
+                          auto view = engine.create_table(0, 7);
+                          if (!view)
+                              return std::unexpected(std::move(view.error()));
+                          auto put = [&](std::string_view name, auto value) {
+                              return view->set(name, std::move(value));
+                          };
+                          if (auto r = put("revision", cache.revision); !r)
+                              return std::unexpected(std::move(r.error()));
+                          if (auto r = put("indexes", indexes); !r)
+                              return std::unexpected(std::move(r.error()));
+                          if (auto r = put("groups", inventory->custom_bar_groups()); !r)
+                              return std::unexpected(std::move(r.error()));
+                          if (auto r = put("group", cache.group + 1); !r)
+                              return std::unexpected(std::move(r.error()));
+                          if (auto index = std::get_if<CustomBarIndex>(&cache.selection)) {
+                              if (auto r = put("selected", *index + 1); !r)
+                                  return std::unexpected(std::move(r.error()));
+                          } else if (auto essential =
+                                         std::get_if<EssentialItem>(&cache.selection)) {
+                              auto name = enum_name<ESSENTIAL_ITEM_NAMES>(*essential);
+                              if (!name)
+                                  return std::unexpected(std::move(name.error()));
+                              if (auto r = put("selected", *name); !r)
+                                  return std::unexpected(std::move(r.error()));
+                          }
+                          auto items = engine.create_table(static_cast<int>(size), 0);
+                          if (!items)
+                              return std::unexpected(std::move(items.error()));
+                          for (std::size_t i = 0; i < size; ++i) {
+                              auto entry = engine.create_table(0, 4);
+                              if (!entry)
+                                  return std::unexpected(std::move(entry.error()));
+                              if (auto const& item = cache.items[i]) {
+                                  auto handle = engine.create_userdata(item);
+                                  if (!handle)
+                                      return std::unexpected(std::move(handle.error()));
+                                  if (auto r = entry->set("handle", std::move(*handle)); !r)
+                                      return std::unexpected(std::move(r.error()));
+                                  std::size_t identity = 0;
+                                  while (cache.items[identity] != item)
+                                      ++identity;
+                                  if (auto r = entry->set("identity", identity + 1); !r)
+                                      return std::unexpected(std::move(r.error()));
+                              }
+                              if (auto r = entry->set("twoHanded", (cache.flags[i] & 1) != 0); !r)
+                                  return std::unexpected(std::move(r.error()));
+                              if (auto r =
+                                      entry->set("secondaryDrawables", (cache.flags[i] & 2) != 0);
+                                  !r)
+                                  return std::unexpected(std::move(r.error()));
+                              if (auto r = items->set(i + 1, std::move(*entry)); !r)
+                                  return std::unexpected(std::move(r.error()));
+                          }
+                          if (auto r = put("items", std::move(*items)); !r)
+                              return std::unexpected(std::move(r.error()));
+                          return std::optional<LuaTable>(std::move(*view));
+                      }),
+        bind_callback("linkActionBarSwap",
+                      [&player](std::int64_t slot,
+                                bool primary) -> std::expected<void, StarException> {
+                          auto inventory = player.inventory();
+                          auto index = lua_action_bar_index(*inventory, slot);
+                          if (!index)
+                              return std::unexpected(std::move(index.error()));
+                          return inventory->link_custom_bar_swap(*index, primary);
+                      }),
+        bind_callback("clearActionBarLink",
+                      [&player](std::int64_t slot,
+                                bool primary) -> std::expected<void, StarException> {
+                          auto inventory = player.inventory();
+                          auto index = lua_action_bar_index(*inventory, slot);
+                          if (!index)
+                              return std::unexpected(std::move(index.error()));
+                          return inventory->clear_custom_bar_link(*index, primary);
+                      }),
+        bind_callback("itemBagSize",
+                      [&player](String const& bagName)
+                          -> std::expected<std::optional<unsigned>, StarException> {
+                          if (auto bag = player.inventory()->bag_contents(bagName))
+                              return static_cast<unsigned>(bag->size());
+                          else
+                              return {};
+                      }));
+    if (!barLinksBindings)
+        return std::unexpected(std::move(barLinksBindings.error()));
 
     auto makeItem = [&content = root.content()](
                         Json const& item) -> std::expected<std::shared_ptr<Item>, StarException> {
@@ -1390,1928 +921,1228 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_player_callbacks(R
             return std::unexpected(std::move(descriptor.error()));
         return (*database)->item(*descriptor);
     };
-    if (auto registered =
-            callbacks.register_callback("itemAllowedInBag",
-                                        [makeItem, &player](String const& bagName, Json const& item)
-                                            -> std::expected<bool, StarException> {
-                                            auto inventory = player.inventory();
-                                            if (!inventory->bag_contents(bagName))
-                                                return false;
-                                            auto created = makeItem(item);
-                                            if (!created)
-                                                return std::unexpected(std::move(created.error()));
-                                            return inventory->item_allowed_in_bag(*created,
-                                                                                  bagName);
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("item",
-                                        [&player](InventorySlot const& slot)
-                                            -> std::expected<std::optional<Json>, StarException> {
-                                            if (!player.inventory()->slot_valid(slot))
-                                                return {};
-                                            auto item = player.inventory()->items_at(slot);
-                                            if (!item)
-                                                return std::unexpected(std::move(item.error()));
-                                            if (!*item)
-                                                return {};
-                                            return item_safe_descriptor(*item).to_json();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_image_callback("setItem",
-                                        [makeItem, &player](InventorySlot const& slot,
-                                                            Json const& item)
-                                            -> std::expected<void, StarException> {
-                                            if (!player.inventory()->slot_valid(slot))
-                                                return {};
-                                            auto created = makeItem(item);
-                                            if (!created)
-                                                return std::unexpected(std::move(created.error()));
-                                            if (auto changed =
-                                                    player.inventory()->set_item(slot, *created);
-                                                !changed)
-                                                return std::unexpected(std::move(changed.error()));
-                                            return {};
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("setDamageTeam",
-                                        [&player](String const& typeName,
-                                                  std::optional<std::uint16_t> teamNumber)
-                                            -> std::expected<void, StarException> {
-                                            auto type = enum_value<TEAM_TYPE_NAMES>(typeName);
-                                            if (!type)
-                                                return std::unexpected(std::move(type.error()));
-                                            player.set_team(
-                                                EntityDamageTeam(*type, teamNumber.value_or(0)));
-                                            return {};
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered = callbacks.register_callback("say",
-                                                      [&player](String const& message)
-                                                          -> std::expected<void, StarException> {
-                                                          return player.add_chat_message(message);
-                                                      });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("emote",
-                                        [&player](String const& emote,
-                                                  std::optional<float> cooldown)
-                                            -> std::expected<void, StarException> {
-                                            auto value = enum_value<HUMANOID_EMOTE_NAMES>(emote);
-                                            if (!value)
-                                                return std::unexpected(std::move(value.error()));
-                                            player.add_emote(*value, cooldown);
-                                            return {};
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks
-                .register_callback("currentEmote",
-                                   [&player]() -> std::expected<decltype(lua_tuple_return(String(),
-                                                                                          float())),
-                                                                StarException> {
-                                       auto emote = player.current_emote();
-                                       auto name = enum_name<HUMANOID_EMOTE_NAMES>(emote.first);
-                                       if (!name)
-                                           return std::unexpected(std::move(name.error()));
-                                       return lua_tuple_return(String(*name), emote.second);
-                                   });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered = callbacks.register_callback("dance",
-                                                      [&player](std::optional<String> const& dance)
-                                                          -> std::expected<void, StarException> {
-                                                          return player.set_dance(dance);
-                                                      });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("currentState",
-                                        [&player]() -> std::expected<String, StarException> {
-                                            auto value = enum_name<Player::STATE_NAMES>(
-                                                player.current_state());
-                                            if (!value)
-                                                return std::unexpected(std::move(value.error()));
-                                            return String(*value);
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("aimPosition",
-                                        [&player]() -> std::expected<Vec2F, StarException> {
-                                            return player.aim_position();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("controlAimPosition",
-                                        [&player](Vec2F const& position) { player.aim(position); });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("controlShifting",
-                                        [&player](std::optional<bool> shifting) {
-                                            player.set_shifting(shifting.value_or(false));
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered = callbacks.register_callback("controlTrigger",
-                                                      [&player](std::optional<bool> pressed) {
-                                                          if (pressed.value_or(false))
-                                                              player.begin_trigger();
-                                                          else
-                                                              player.end_trigger();
-                                                      });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("controlFire",
-                                        [&player](std::optional<String> const& mode)
-                                            -> std::expected<void, StarException> {
-                                            if (!mode) {
-                                                player.end_primary_fire();
-                                                player.end_alt_fire();
-                                                return {};
-                                            }
-                                            auto name = mode->utf8();
-                                            if (control_name_matches(name, "primary") ||
-                                                control_name_matches(name, "beginprimary"))
-                                                player.begin_primary_fire();
-                                            else if (control_name_matches(name, "endprimary"))
-                                                player.end_primary_fire();
-                                            else if (control_name_matches(name, "alt") ||
-                                                     control_name_matches(name, "beginalt"))
-                                                player.begin_alt_fire();
-                                            else if (control_name_matches(name, "endalt"))
-                                                player.end_alt_fire();
-                                            else
-                                                return std::unexpected(
-                                                    LuaException::
-                                                        format("Unknown player fire control '{}'",
-                                                               *mode));
-                                            return {};
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks
-                .register_callback("controlAction",
-                                   [&player](std::optional<String> const& action)
-                                       -> std::expected<void, StarException> {
-                                       if (!action)
-                                           return {};
-                                       constexpr std::pair<std::string_view, void (Player::*)()>
-                                           ACTIONS[] = {
-                                               {"left", &Player::move_left},
-                                               {"right", &Player::move_right},
-                                               {"up", &Player::move_up},
-                                               {"down", &Player::move_down},
-                                               {"jump", &Player::jump},
-                                               {"begintrigger", &Player::begin_trigger},
-                                               {"endtrigger", &Player::end_trigger},
-                                               {"beginprimaryfire", &Player::begin_primary_fire},
-                                               {"endprimaryfire", &Player::end_primary_fire},
-                                               {"beginaltfire", &Player::begin_alt_fire},
-                                               {"endaltfire", &Player::end_alt_fire},
-                                       };
-                                       auto name = action->utf8();
-                                       for (auto const& [key, invoke] : ACTIONS) {
-                                           if (control_name_matches(name, key)) {
-                                               (player.*invoke)();
-                                               return {};
-                                           }
-                                       }
-                                       if (control_name_matches(name, "shift"))
-                                           player.set_shifting(true);
-                                       else if (control_name_matches(name, "unshift"))
-                                           player.set_shifting(false);
-                                       else if (control_name_matches(name, "special1"))
-                                           return player.special(1);
-                                       else if (control_name_matches(name, "special2"))
-                                           return player.special(2);
-                                       else if (control_name_matches(name, "special3"))
-                                           return player.special(3);
-                                       else if (control_name_matches(name, "dropitem"))
-                                           return player.drop_item();
-                                       else
-                                           return std::unexpected(
-                                               LuaException::
-                                                   format("Unknown player control action '{}'",
-                                                          *action));
-                                       return {};
-                                   });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("id",
-                                        [&player]() -> std::expected<EntityId, StarException> {
-                                            return player.entity_id();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("uniqueId",
-                                        [&player]()
-                                            -> std::expected<std::optional<String>, StarException> {
-                                            return player.unique_id();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("isAdmin",
-                                        [&player]() -> std::expected<bool, StarException> {
-                                            return player.is_admin();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("interact",
-                                        [&player](String const& type, Json configData,
-                                                  std::optional<EntityId> sourceEntityId)
-                                            -> std::expected<void, StarException> {
-                                            auto action =
-                                                InteractAction::create(type,
-                                                                       sourceEntityId.value_or(
-                                                                           NULL_ENTITY_ID),
-                                                                       std::move(configData));
-                                            if (!action)
-                                                return std::unexpected(std::move(action.error()));
-                                            if (!sourceEntityId &&
-                                                action->type == InteractActionType::Message)
-                                                action->entityId = player.entity_id();
-                                            return player.interact(std::move(*action));
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("shipUpgrades",
-                                        [&player]() -> std::expected<Json, StarException> {
-                                            return player.ship_upgrades().to_json();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("upgradeShip",
-                                        [&player](
-                                            Json upgrades) -> std::expected<void, StarException> {
-                                            return player.apply_ship_upgrades(std::move(upgrades));
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("setUniverseFlag",
-                                        [&player](
-                                            String flagName) -> std::expected<void, StarException> {
-                                            auto invoked = player.client_context()
-                                                               ->rpc_interface()
-                                                               ->invoke_remote("universe.setFlag",
-                                                                               std::move(flagName));
-                                            if (!invoked)
-                                                return std::unexpected(std::move(invoked.error()));
-                                            return {};
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("giveBlueprint",
-                                        [&player](Json const& item)
-                                            -> std::expected<void, StarException> {
-                                            auto descriptor = ItemDescriptor::create(item);
-                                            if (!descriptor)
-                                                return std::unexpected(
-                                                    std::move(descriptor.error()));
-                                            if (auto given = player.add_blueprint(*descriptor);
-                                                !given)
-                                                return std::unexpected(std::move(given.error()));
-                                            return {};
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("blueprintKnown",
-                                        [&player](Json const& item)
-                                            -> std::expected<bool, StarException> {
-                                            auto descriptor = ItemDescriptor::create(item);
-                                            if (!descriptor)
-                                                return std::unexpected(
-                                                    std::move(descriptor.error()));
-                                            return player.blueprint_known(*descriptor);
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered = callbacks.register_callback(
-            "availableRecipes",
-            [&content = root.content(), &player](
-                std::optional<StringSet> const& filter) -> std::expected<JsonArray, StarException> {
-                auto binding = content.pin();
-                auto database = binding.snapshot().get<ItemDatabase>();
-                if (!database)
-                    return std::unexpected(std::move(database.error()));
-                auto inventory = player.inventory();
-                auto items = inventory->available_items();
-                if (!items)
-                    return std::unexpected(std::move(items.error()));
-                auto recipes =
-                    (*database)->recipes_from_bag_contents(*items,
-                                                           inventory->available_currencies(),
-                                                           filter.value_or(StringSet{}));
-                JsonArray result;
-                result.reserve(recipes.size());
-                for (auto const& recipe : recipes) {
-                    auto json = recipe.to_json();
-                    if (!json)
-                        return std::unexpected(std::move(json.error()));
-                    result.push_back(std::move(*json));
-                }
-                return result;
-            });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered = callbacks.register_callback("makeTechAvailable",
-                                                      [&player](String const& tech)
-                                                          -> std::expected<void, StarException> {
-                                                          player.techs().make_available(tech);
-                                                          return {};
-                                                      });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered = callbacks.register_callback("makeTechUnavailable",
-                                                      [&player](String const& tech)
-                                                          -> std::expected<void, StarException> {
-                                                          player.techs().make_unavailable(tech);
-                                                          return {};
-                                                      });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered = callbacks.register_callback("enableTech",
-                                                      [&player](String const& tech)
-                                                          -> std::expected<void, StarException> {
-                                                          return player.techs().enable(tech);
-                                                      });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered = callbacks.register_callback("equipTech",
-                                                      [&root, &player](String const& tech)
-                                                          -> std::expected<void, StarException> {
-                                                          return player.techs().equip(root, tech);
-                                                      });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered = callbacks.register_callback("unequipTech",
-                                                      [&player](String const& tech)
-                                                          -> std::expected<void, StarException> {
-                                                          player.techs().unequip(tech);
-                                                          return {};
-                                                      });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("availableTechs",
-                                        [&player] {
-                                            return TechLuaList{player.techs().available_techs()};
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("enabledTechs",
-                                        [&player] {
-                                            return TechLuaList{player.techs().enabled_techs()};
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("equippedTech",
-                                        [&player](String const& typeName)
-                                            -> std::expected<std::optional<std::string_view>,
-                                                             StarException> {
-                                            auto techType = enum_value<TECH_TYPE_NAMES>(typeName);
-                                            if (!techType)
-                                                return std::unexpected(std::move(techType.error()));
-                                            if (auto equipped =
-                                                    player.techs().equipped_tech(*techType))
-                                                return std::optional<std::string_view>(
-                                                    equipped->get().utf8());
-                                            return std::nullopt;
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("currency",
-                                        [&player](String const& currencyType)
-                                            -> std::expected<std::uint64_t, StarException> {
-                                            return player.currency(currencyType);
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("addCurrency",
-                                        [&player](String const& currencyType, std::uint64_t amount)
-                                            -> std::expected<void, StarException> {
-                                            return player.inventory()->add_currency(currencyType,
-                                                                                    amount);
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("consumeCurrency",
-                                        [&player](String const& currencyType, std::uint64_t amount)
-                                            -> std::expected<bool, StarException> {
-                                            return player.inventory()
-                                                ->consume_currency(currencyType, amount);
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("cleanupItems",
-                                        [&player]() -> std::expected<void, StarException> {
-                                            return player.inventory()->cleanup();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered = callbacks.register_image_callback("giveItem",
-                                                      [&player](Json const& item)
-                                                          -> std::expected<void, StarException> {
-                                                          auto descriptor =
-                                                              ItemDescriptor::create(item);
-                                                          if (!descriptor)
-                                                              return std::unexpected(
-                                                                  std::move(descriptor.error()));
-                                                          return player.give_item(*descriptor);
-                                                      });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_image_callback("giveEssentialItem",
-                                        [makeItem, &player](String const& slotName,
-                                                            Json const& item)
-                                            -> std::expected<void, StarException> {
-                                            auto slot = enum_value<ESSENTIAL_ITEM_NAMES>(slotName);
-                                            if (!slot)
-                                                return std::unexpected(std::move(slot.error()));
-                                            auto created = makeItem(item);
-                                            if (!created)
-                                                return std::unexpected(std::move(created.error()));
-                                            player.inventory()->set_essential_item(*slot, *created);
-                                            return {};
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("essentialItem",
-                                        [&player](String const& slotName)
-                                            -> std::expected<Json, StarException> {
-                                            auto slot = enum_value<ESSENTIAL_ITEM_NAMES>(slotName);
-                                            if (!slot)
-                                                return std::unexpected(std::move(slot.error()));
-                                            return item_safe_descriptor(
-                                                       player.inventory()->essential_item(*slot))
-                                                .to_json();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("removeEssentialItem",
-                                        [&player](String const& slotName)
-                                            -> std::expected<void, StarException> {
-                                            auto slot = enum_value<ESSENTIAL_ITEM_NAMES>(slotName);
-                                            if (!slot)
-                                                return std::unexpected(std::move(slot.error()));
-                                            player.inventory()->set_essential_item(*slot, {});
-                                            return {};
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_image_callback("setEquippedItem",
-                                        [makeItem, &player](String const& slotName,
-                                                            Json const& item)
-                                            -> std::expected<void, StarException> {
-                                            auto slot = enum_value<EQUIPMENT_SLOT_NAMES>(slotName);
-                                            if (!slot)
-                                                return std::unexpected(std::move(slot.error()));
-                                            auto created = makeItem(item);
-                                            if (!created)
-                                                return std::unexpected(std::move(created.error()));
-                                            if (auto changed =
-                                                    player.inventory()->set_item(InventorySlot(
-                                                                                     *slot),
-                                                                                 *created);
-                                                !changed)
-                                                return std::unexpected(std::move(changed.error()));
-                                            return {};
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("equippedItem",
-                                        [&player](String const& slotName)
-                                            -> std::expected<Json, StarException> {
-                                            auto slot = enum_value<EQUIPMENT_SLOT_NAMES>(slotName);
-                                            if (!slot)
-                                                return std::unexpected(std::move(slot.error()));
-                                            auto item =
-                                                player.inventory()->items_at(InventorySlot(*slot));
-                                            if (!item)
-                                                return std::unexpected(std::move(item.error()));
-                                            if (*item)
-                                                return (*item)->descriptor().to_json();
-                                            return Json();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("armorVisible",
-                                        [&player](String const& slotName)
-                                            -> std::expected<std::optional<bool>, StarException> {
-                                            auto slot =
-                                                maybe_enum_value<EQUIPMENT_SLOT_NAMES>(slotName);
-                                            if (!slot)
-                                                return std::unexpected(std::move(slot.error()));
-                                            if (*slot)
-                                                return player.inventory()->equipment_visibility(
-                                                    **slot);
-                                            return {};
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks
-                .register_callback("setArmorVisible",
-                                   [&player](String const& slotName,
-                                             bool visible) -> std::expected<bool, StarException> {
-                                       auto slot = maybe_enum_value<EQUIPMENT_SLOT_NAMES>(slotName);
-                                       if (!slot)
-                                           return std::unexpected(std::move(slot.error()));
-                                       if (*slot) {
-                                           player.inventory()->set_equipment_visibility(**slot,
-                                                                                        visible);
-                                           return true;
-                                       }
-                                       return false;
-                                   });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("hasItem",
-                                        [&player](Json const& item, std::optional<bool> exactMatch)
-                                            -> std::expected<bool, StarException> {
-                                            auto descriptor = ItemDescriptor::create(item);
-                                            if (!descriptor)
-                                                return std::unexpected(
-                                                    std::move(descriptor.error()));
-                                            return player.has_item(*descriptor,
-                                                                   exactMatch.value_or(false));
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("hasCountOfItem",
-                                        [&player](Json const& item, std::optional<bool> exactMatch)
-                                            -> std::expected<std::uint64_t, StarException> {
-                                            auto descriptor = ItemDescriptor::create(item);
-                                            if (!descriptor)
-                                                return std::unexpected(
-                                                    std::move(descriptor.error()));
-                                            return player.has_count_of_item(*descriptor,
-                                                                            exactMatch.value_or(
-                                                                                false));
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("consumeItem",
-                                        [&player](Json const& item,
-                                                  std::optional<bool> consumePartial,
-                                                  std::optional<bool> exactMatch)
-                                            -> std::expected<Json, StarException> {
-                                            auto descriptor = ItemDescriptor::create(item);
-                                            if (!descriptor)
-                                                return std::unexpected(
-                                                    std::move(descriptor.error()));
-                                            auto taken =
-                                                player.take_item(*descriptor,
-                                                                 consumePartial.value_or(false),
-                                                                 exactMatch.value_or(false));
-                                            if (!taken)
-                                                return std::unexpected(std::move(taken.error()));
-                                            return taken->to_json();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("inventoryTags",
-                                        [&player]() -> std::expected<StringMap<std::size_t>,
-                                                                     StarException> {
-                                            auto items = player.inventory()->all_items();
-                                            if (!items)
-                                                return std::unexpected(std::move(items.error()));
-                                            StringMap<std::size_t> counts;
-                                            for (auto const& item : *items) {
-                                                auto tags = item->item_tags();
-                                                if (!tags)
-                                                    return std::unexpected(std::move(tags.error()));
-                                                for (auto const& tag : *tags)
-                                                    ++counts[tag];
-                                            }
-                                            return counts;
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("itemsWithTag",
-                                        [&player](String const& tag)
-                                            -> std::expected<JsonArray, StarException> {
-                                            auto inventory = player.inventory()->all_items();
-                                            if (!inventory)
-                                                return std::unexpected(
-                                                    std::move(inventory.error()));
-                                            JsonArray items;
-                                            for (auto const& item : *inventory) {
-                                                auto tags = item->item_tags();
-                                                if (!tags)
-                                                    return std::unexpected(std::move(tags.error()));
-                                                for (auto const& itemTag : *tags) {
-                                                    if (itemTag == tag)
-                                                        items.push_back(
-                                                            item->descriptor().to_json());
-                                                }
-                                            }
-                                            return items;
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks
-                .register_callback("consumeTaggedItem",
-                                   [&player](String const& tag, std::uint64_t count) {
-                                       return consume_filtered_items(*player.inventory(), count,
-                                                                     [&](Item const& item) {
-                                                                         return item.has_item_tag(
-                                                                             tag);
-                                                                     });
-                                   });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("hasItemWithParameter",
-                                        [&player](String const& parameterName,
-                                                  Json const& parameterValue)
-                                            -> std::expected<bool, StarException> {
-                                            auto items = player.inventory()->all_items();
-                                            if (!items)
-                                                return std::unexpected(std::move(items.error()));
-                                            for (auto const& item : *items) {
-                                                auto value =
-                                                    item->instance_value(parameterName, Json());
-                                                if (!value)
-                                                    return std::unexpected(
-                                                        std::move(value.error()));
-                                                if (*value == parameterValue)
-                                                    return true;
-                                            }
-                                            return false;
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered = callbacks.register_callback(
-            "consumeItemWithParameter",
-            [&player](String const& parameterName, Json const& parameterValue,
-                      std::uint64_t count) {
-                return consume_filtered_items(*player.inventory(), count,
-                                              [&](Item const& item)
-                                                  -> std::expected<bool, StarException> {
-                                                  auto value =
-                                                      item.instance_value(parameterName, Json());
-                                                  if (!value)
-                                                      return std::unexpected(
-                                                          std::move(value.error()));
-                                                  return *value == parameterValue;
-                                              });
-            });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("getItemWithParameter",
-                                        [&player](String const& parameterName,
-                                                  Json const& parameterValue)
-                                            -> std::expected<Json, StarException> {
-                                            auto items = player.inventory()->all_items();
-                                            if (!items)
-                                                return std::unexpected(std::move(items.error()));
-                                            for (auto const& item : *items) {
-                                                auto value =
-                                                    item->instance_value(parameterName, Json());
-                                                if (!value)
-                                                    return value;
-                                                if (*value == parameterValue)
-                                                    return item->descriptor().to_json();
-                                            }
-                                            return Json();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks
-                .register_callback("primaryHandItem",
-                                   [&player]()
-                                       -> std::expected<std::optional<Json>, StarException> {
-                                       if (!player.primary_hand_item())
-                                           return {};
-                                       return player.primary_hand_item()->descriptor().to_json();
-                                   });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("altHandItem",
-                                        [&player]()
-                                            -> std::expected<std::optional<Json>, StarException> {
-                                            if (!player.alt_hand_item())
-                                                return {};
-                                            return player.alt_hand_item()->descriptor().to_json();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("primaryHandItemTags",
-                                        [&player]() -> std::expected<StringSet, StarException> {
-                                            if (!player.primary_hand_item())
-                                                return {};
-                                            return player.primary_hand_item()->item_tags();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("altHandItemTags",
-                                        [&player]() -> std::expected<StringSet, StarException> {
-                                            if (!player.alt_hand_item())
-                                                return {};
-                                            return player.alt_hand_item()->item_tags();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("swapSlotItem",
-                                        [&player]()
-                                            -> std::expected<std::optional<Json>, StarException> {
-                                            if (!player.inventory()->swap_slot_item())
-                                                return {};
-                                            return player.inventory()
-                                                ->swap_slot_item()
-                                                ->descriptor()
-                                                .to_json();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_image_callback("setSwapSlotItem",
-                                        [makeItem, &player](Json const& item)
-                                            -> std::expected<void, StarException> {
-                                            auto created = makeItem(item);
-                                            if (!created)
-                                                return std::unexpected(std::move(created.error()));
-                                            return player.inventory()->set_swap_slot_item(*created);
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("canStartQuest",
-                                        [&root, &player](Json const& quest)
-                                            -> std::expected<bool, StarException> {
-                                            auto arc = QuestArcDescriptor::from_json(root, quest);
-                                            if (!arc)
-                                                return std::unexpected(std::move(arc.error()));
-                                            return player.quest_manager()->can_start(*arc);
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("startQuest",
-                                        [&root, &player](Json const& quest,
-                                                         std::optional<String> const& serverUuid,
-                                                         std::optional<String> const& worldId)
-                                            -> std::expected<String, StarException> {
-                                            auto arc = QuestArcDescriptor::from_json(root, quest);
-                                            if (!arc)
-                                                return std::unexpected(std::move(arc.error()));
-                                            auto created =
-                                                Quest::create(root, std::move(*arc), 0, player);
-                                            if (!created)
-                                                return std::unexpected(std::move(created.error()));
-                                            auto followUp = std::move(*created);
-                                            if (serverUuid) {
-                                                auto uuid = Uuid::from_hex((*serverUuid).utf8());
-                                                if (!uuid)
-                                                    return std::unexpected(std::move(uuid.error()));
-                                                followUp->set_server_uuid(*uuid);
-                                            }
-                                            if (worldId) {
-                                                auto id = parse_world_id(*worldId);
-                                                if (!id)
-                                                    return std::unexpected(std::move(id.error()));
-                                                followUp->set_world_id(*id);
-                                            }
-                                            if (auto offered =
-                                                    player.quest_manager()->offer(followUp);
-                                                !offered)
-                                                return std::unexpected(std::move(offered.error()));
-                                            return followUp->quest_id();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("questIds",
-                                        [&player]() -> std::expected<StringList, StarException> {
-                                            return player.quest_manager()->quest_ids();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("serverQuestIds",
-                                        [&player]() -> std::expected<StringList, StarException> {
-                                            return player.quest_manager()->server_quest_ids();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("quest",
-                                        [&player](String const& questId)
-                                            -> std::expected<Json, StarException> {
-                                            if (auto quest =
-                                                    player.quest_manager()->find_quest(questId))
-                                                return quest->disk_store();
-                                            return {};
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("questPortrait",
-                                        [&player](String const& questId, String const& portraitName)
-                                            -> std::expected<std::optional<List<Drawable>>,
-                                                             StarException> {
-                                            if (auto quest =
-                                                    player.quest_manager()->find_quest(questId))
-                                                if (auto layers = quest->portrait(portraitName))
-                                                    return std::optional<List<Drawable>>(
-                                                        layers->get());
-                                            return {};
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("questState",
-                                        [&player](String const& questId)
-                                            -> std::expected<std::optional<String>, StarException> {
-                                            auto quest =
-                                                player.quest_manager()->find_quest(questId);
-                                            if (!quest)
-                                                return {};
-                                            auto state =
-                                                enum_name<QUEST_STATE_NAMES>(quest->state());
-                                            if (!state)
-                                                return std::unexpected(std::move(state.error()));
-                                            return String(*state);
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks
-                .register_callback("questObjectives",
-                                   [&player](String const& questId)
-                                       -> std::expected<std::optional<JsonArray>, StarException> {
-                                       auto quest = player.quest_manager()->get_quest(questId);
-                                       if (!quest)
-                                           return std::unexpected(std::move(quest.error()));
-                                       return (*quest)->objective_list();
-                                   });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks
-                .register_callback("callQuest",
-                                   [&player](String const& questId, String const& func,
-                                             LuaVariadic<LuaValue> const& args)
-                                       -> std::expected<std::optional<LuaValue>, StarException> {
-                                       if (auto quest = player.quest_manager()->find_quest(questId))
-                                           return quest->call_script(func, args);
-                                       return {};
-                                   });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("hasQuest",
-                                        [&player](String const& questId)
-                                            -> std::expected<bool, StarException> {
-                                            return player.quest_manager()->has_quest(questId);
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("hasAcceptedQuest",
-                                        [&player](String const& questId)
-                                            -> std::expected<bool, StarException> {
-                                            return player.quest_manager()->has_accepted_quest(
-                                                questId);
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("hasActiveQuest",
-                                        [&player](String const& questId)
-                                            -> std::expected<bool, StarException> {
-                                            return player.quest_manager()->is_active(questId);
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("hasCompletedQuest",
-                                        [&player](String const& questId)
-                                            -> std::expected<bool, StarException> {
-                                            return player.quest_manager()->has_completed(questId);
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("trackedQuestId",
-                                        [&player]()
-                                            -> std::expected<std::optional<String>, StarException> {
-                                            return player.quest_manager()->tracked_quest_id();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("setTrackedQuest",
-                                        [&player](String const& questId)
-                                            -> std::expected<void, StarException> {
-                                            if (!player.quest_manager()->is_current(questId))
-                                                player.quest_manager()->set_as_tracked(questId);
-                                            else
-                                                player.quest_manager()->set_as_tracked({});
-                                            return {};
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("canTurnInQuest",
-                                        [&player](String const& questId)
-                                            -> std::expected<bool, StarException> {
-                                            return player.quest_manager()->can_turn_in(questId);
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("currentQuestId",
-                                        [&player]()
-                                            -> std::expected<std::optional<String>, StarException> {
-                                            return player.quest_manager()->tracked_quest_id();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("currentQuest",
-                                        [&player]() -> std::expected<Json, StarException> {
-                                            if (auto quest =
-                                                    player.quest_manager()->current_quest())
-                                                return quest->disk_store();
-                                            return {};
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("currentQuestView",
-                                        [&player]() -> Json {
-                                            auto current = player.quest_manager()->current_quest();
-                                            if (!current)
-                                                return {};
-                                            auto const& quest = *current;
-                                            JsonObject view;
-                                            view.reserve(4);
-                                            view.set("id", quest.quest_id());
-                                            if (auto const& objectives = quest.objective_list())
-                                                view.set("objectives", *objectives);
-                                            if (auto progress = quest.progress())
-                                                view.set("progress", *progress);
-                                            if (auto direction = quest.compass_direction())
-                                                view.set("compassDirection", *direction);
-                                            return view;
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("pendingQuestDialog",
-                                        [&player](String const& kind) {
-                                            return player.quest_manager()->pending_dialog(kind);
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("nextQuestDialog",
-                                        [&player](QuestDialogPriority priority)
-                                            -> std::expected<Json, StarException> {
-                                            auto length = priority.array.raw_length();
-                                            if (!length)
-                                                return std::unexpected(std::move(length.error()));
-                                            SmallList<String, 4> ordered;
-                                            for (LuaInt index = 0; index < *length; ++index) {
-                                                auto kind =
-                                                    priority.array.raw_get<String>(index + 1);
-                                                if (!kind)
-                                                    return std::unexpected(std::move(kind.error()));
-                                                ordered.emplace_back(std::move(*kind));
-                                            }
-                                            return player.quest_manager()->pending_dialog(
-                                                std::span<String const>(ordered.data(),
-                                                                        ordered.size()));
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("questDialogValid",
-                                        [&player](std::uint64_t token) {
-                                            return player.quest_manager()->dialog_valid(token);
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("acknowledgeQuestDialog",
-                                        [&player](std::uint64_t token) {
-                                            return player.quest_manager()->acknowledge_dialog(
-                                                token);
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("questDialogCinema",
-                                        [&player](std::uint64_t token) {
-                                            return player.quest_manager()->dialog_cinema(token);
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("finishQuestDialog",
-                                        [&player](std::uint64_t token, String const& decision) {
-                                            return player.quest_manager()->finish_dialog(token,
-                                                                                         decision);
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("questLogEntries",
-                                        [&player](bool completed) -> Json {
-                                            auto manager = player.quest_manager();
-                                            auto quests = completed
-                                                              ? manager->list_completed_quests()
-                                                              : manager->list_active_quests();
-                                            auto playerWorld =
-                                                player.client_context()
-                                                    ? player.client_context()->player_world_id()
-                                                    : WorldId{};
-                                            JsonArray entries;
-                                            entries.reserve(quests.size());
-                                            for (auto const& quest : quests) {
-                                                auto const& world = quest->world_id();
-                                                entries.emplace_back(
-                                                    JsonObject{{"id", quest->quest_id()},
-                                                               {"title", quest->title()},
-                                                               {"main", quest->main_quest()},
-                                                               {"unread", quest->unread()},
-                                                               {"tracked", manager->is_current(
-                                                                               quest->quest_id())},
-                                                               {"currentWorld",
-                                                                world && playerWorld == *world},
-                                                               {"portraitRevision",
-                                                                quest->portrait_revision()}});
-                                            }
-                                            JsonObject result{{"entries", std::move(entries)}};
-                                            if (auto current = manager->current_quest())
-                                                result.set("current", current->quest_id());
-                                            return result;
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks
-                .register_callback("questLogDetails",
-                                   [&player](String const& id,
-                                             std::optional<std::uint64_t> knownRevision,
-                                             std::optional<std::uint64_t> knownPortraitRevision,
-                                             std::optional<std::uint64_t> knownRewardsRevision)
-                                       -> std::expected<Json, StarException> {
-                                       auto manager = player.quest_manager();
-                                       auto found = manager->find_quest(id);
-                                       if (!found)
-                                           return Json{};
-                                       auto const& quest = *found;
-                                       bool active = quest.state() == QuestState::Active;
-                                       bool abandonable = false;
-                                       if (active) {
-                                           auto allowed = quest.can_be_abandoned();
-                                           if (!allowed)
-                                               return std::unexpected(std::move(allowed.error()));
-                                           abandonable = *allowed;
-                                       }
-                                       JsonObject result{{"active", active},
-                                                         {"tracked", manager->is_current(id)},
-                                                         {"canAbandon", abandonable},
-                                                         {"revision",
-                                                          quest.presentation_revision()},
-                                                         {"portraitRevision",
-                                                          quest.portrait_revision()},
-                                                         {"rewardsRevision",
-                                                          quest.rewards_revision()}};
-                                       if (!knownRevision ||
-                                           *knownRevision != quest.presentation_revision()) {
-                                           result.set("title", quest.title());
-                                           result.set("text", quest.text());
-                                       }
-                                       if (!knownPortraitRevision ||
-                                           *knownPortraitRevision != quest.portrait_revision()) {
-                                           result.set("portraitTitle", "");
-                                           if (auto portrait = quest.portrait("Objective")) {
-                                               auto json =
-                                                   json_from_list(portrait->get(),
-                                                                  [](Drawable const& drawable) {
-                                                                      return drawable.to_json();
-                                                                  });
-                                               if (!json)
-                                                   return json;
-                                               result.set("portrait", std::move(*json));
-                                               result.set("portraitTitle",
-                                                          quest.portrait_title("Objective")
-                                                              .value_or(""));
-                                           }
-                                       }
-                                       if (!knownRewardsRevision ||
-                                           *knownRewardsRevision != quest.rewards_revision()) {
-                                           JsonArray rewards;
-                                           rewards.reserve(quest.rewards().size());
-                                           for (auto const& reward : quest.rewards())
-                                               rewards.emplace_back(reward->descriptor().to_json());
-                                           result.set("rewards", std::move(rewards));
-                                       }
-                                       return result;
-                                   });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered = callbacks.register_callback("markQuestRead",
-                                                      [&player](String const& id) {
-                                                          player.quest_manager()->mark_as_read(id);
-                                                      });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("abandonQuest",
-                                        [&player](String const& id)
-                                            -> std::expected<bool, StarException> {
-                                            auto manager = player.quest_manager();
-                                            auto quest = manager->find_quest(id);
-                                            if (!quest || quest->state() != QuestState::Active)
-                                                return false;
-                                            auto allowed = quest->can_be_abandoned();
-                                            if (!allowed)
-                                                return allowed;
-                                            if (!*allowed)
-                                                return false;
-                                            if (auto abandoned = quest->abandon(); !abandoned)
-                                                return std::unexpected(
-                                                    std::move(abandoned.error()));
-                                            return true;
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("currentQuestWorld",
-                                        [&player]()
-                                            -> std::expected<std::optional<String>, StarException> {
-                                            if (auto quest =
-                                                    player.quest_manager()->current_quest()) {
-                                                if (auto const& worldId = quest->world_id()) {
-                                                    auto id = Star::print_world_id(*worldId);
-                                                    if (!id)
-                                                        return std::unexpected(
-                                                            std::move(id.error()));
-                                                    return std::move(*id);
-                                                }
-                                            }
-                                            return {};
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("questWorlds",
-                                        [&player]() -> std::expected<List<std::pair<String, bool>>,
-                                                                     StarException> {
-                                            List<std::pair<String, bool>> result;
-                                            auto current = player.quest_manager()->current_quest();
-                                            for (auto const& quest :
-                                                 player.quest_manager()->list_active_quests()) {
-                                                if (auto const& worldId = quest->world_id()) {
-                                                    auto id = Star::print_world_id(*worldId);
-                                                    if (!id)
-                                                        return std::unexpected(
-                                                            std::move(id.error()));
-                                                    bool selected =
-                                                        current &&
-                                                        current->quest_id() == quest->quest_id();
-                                                    result.push_back({std::move(*id), selected});
-                                                }
-                                            }
-                                            return result;
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("currentQuestLocation",
-                                        [&player]() -> std::expected<Json, StarException> {
-                                            if (auto quest =
-                                                    player.quest_manager()->current_quest()) {
-                                                if (auto location = quest->location()) {
-                                                    return JsonObject{{"system",
-                                                                       json_from_vec3i(
-                                                                           location->first)},
-                                                                      {"location",
-                                                                       json_from_system_location(
-                                                                           location->second)}};
-                                                }
-                                            }
-                                            return Json();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("questLocations",
-                                        [&player]() -> std::expected<List<std::pair<Json, bool>>,
-                                                                     StarException> {
-                                            List<std::pair<Json, bool>> result;
-                                            auto current = player.quest_manager()->current_quest();
-                                            for (auto const& quest :
-                                                 player.quest_manager()->list_active_quests()) {
-                                                if (auto location = quest->location()) {
-                                                    Json locationJson =
-                                                        JsonObject{{"system", json_from_vec3i(
-                                                                                  location->first)},
-                                                                   {"location",
-                                                                    json_from_system_location(
-                                                                        location->second)}};
-                                                    bool selected =
-                                                        current &&
-                                                        current->quest_id() == quest->quest_id();
-                                                    result.push_back(
-                                                        {std::move(locationJson), selected});
-                                                }
-                                            }
-                                            return result;
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("enableMission",
-                                        [&player](String const& mission)
-                                            -> std::expected<void, StarException> {
-                                            AiState& state = player.ai_state();
-                                            if (!state.completedMissions.contains(mission))
-                                                state.availableMissions.add(mission);
-                                            return {};
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered = callbacks.register_callback("completeMission",
-                                                      [&player](String const& mission)
-                                                          -> std::expected<void, StarException> {
-                                                          AiState& state = player.ai_state();
-                                                          state.availableMissions.remove(mission);
-                                                          state.completedMissions.add(mission);
-                                                          return {};
-                                                      });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("hasCompletedMission",
-                                        [&player](String const& mission)
-                                            -> std::expected<bool, StarException> {
-                                            return player.ai_state().completedMissions.contains(
-                                                mission);
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("radioMessage",
-                                        [&player](Json const& messageConfig,
-                                                  std::optional<float> const& delay)
-                                            -> std::expected<void, StarException> {
-                                            return player.queue_radio_message(messageConfig,
-                                                                              delay.value_or(0));
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("interruptRadioMessage",
-                                        [&player]() { return player.interrupt_radio_message(); });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("pullPendingRadioMessage",
-                                        [&player]()
-                                            -> std::expected<std::optional<Json>, StarException> {
-                                            auto pending = player.pull_pending_radio_message();
-                                            if (!pending)
-                                                return std::unexpected(std::move(pending.error()));
-                                            if (!*pending)
-                                                return std::optional<Json>{};
-                                            auto const& message = **pending;
-                                            return std::optional<Json>{
-                                                JsonObject{{"messageId", message.messageId},
-                                                           {"text", message.text},
-                                                           {"senderName", message.senderName},
-                                                           {"portraitImage", message.portraitImage},
-                                                           {"portraitFrames",
-                                                            message.portraitFrames},
-                                                           {"portraitSpeed", message.portraitSpeed},
-                                                           {"textSpeed", message.textSpeed},
-                                                           {"persistTime", message.persistTime},
-                                                           {"chatterSound", message.chatterSound}}};
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("worldId",
-                                        [&player]() -> std::expected<String, StarException> {
-                                            return Star::print_world_id(
-                                                player.client_context()->player_world_id());
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("serverUuid",
-                                        [&player]() -> std::expected<String, StarException> {
-                                            return player.client_context()->server_uuid().hex();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("ownShipWorldId",
-                                        [&player]() -> std::expected<String, StarException> {
-                                            auto uuid = player.uuid();
-                                            if (!uuid)
-                                                return std::unexpected(std::move(uuid.error()));
-                                            return Star::print_world_id(ClientShipWorldId(*uuid));
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("lounge",
-                                        [&player](EntityId entityId,
-                                                  std::optional<std::size_t> anchorIndex)
-                                            -> std::expected<bool, StarException> {
-                                            return player.lounge(entityId, anchorIndex.value_or(0));
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("isLounging",
-                                        [&player]() -> std::expected<bool, StarException> {
-                                            return static_cast<bool>(player.lounging_in());
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("loungingIn",
-                                        [&player]() -> std::expected<std::optional<EntityId>,
-                                                                     StarException> {
-                                            if (auto anchorState = player.lounging_in())
-                                                return anchorState->entityId;
-                                            return {};
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered =
-            callbacks.register_callback("stopLounging",
-                                        [&player]() -> std::expected<void, StarException> {
-                                            return player.stop_lounging();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("playTime",
-                                        [&player]() -> std::expected<double, StarException> {
-                                            return player.log().play_time();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("introComplete",
-                                        [&player]() -> std::expected<bool, StarException> {
-                                            return player.log().intro_complete();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    if (auto registered = callbacks.register_callback("setIntroComplete",
-                                                      [&player](bool complete)
-                                                          -> std::expected<void, StarException> {
-                                                          player.log().set_intro_complete(complete);
-                                                          return {};
-                                                      });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("warp",
-                                        [&player](String action, std::optional<String> animation,
-                                                  std::optional<bool> deploy)
-                                            -> std::expected<void, StarException> {
-                                            player.set_pending_warp(action, animation,
-                                                                    deploy.value_or(false));
-                                            return {};
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("canDeploy",
-                                        [&player]() -> std::expected<bool, StarException> {
-                                            return player.can_deploy();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("isDeployed",
-                                        [&player]() -> std::expected<bool, StarException> {
-                                            return player.is_deployed();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("confirm",
-                                        [&player](Json dialogConfig)
-                                            -> std::expected<RpcPromise<Json>, StarException> {
-                                            auto pair = RpcPromise<Json>::make_pair();
-                                            player.queue_confirmation(dialogConfig, pair.second);
-                                            return pair.first;
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("playCinematic",
-                                        [&player](Json const& cinematic, std::optional<bool> unique)
-                                            -> std::expected<void, StarException> {
-                                            return player.set_pending_cinematic(cinematic,
-                                                                                unique.value_or(
-                                                                                    false));
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("recordEvent",
-                                        [&player](String eventName, Json fields)
-                                            -> std::expected<void, StarException> {
-                                            player.statistics()->record_event(std::move(eventName),
-                                                                              std::move(fields));
-                                            return {};
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("worldHasOrbitBookmark",
-                                        [&player](Json const& coords)
-                                            -> std::expected<bool, StarException> {
-                                            auto coordinate = CelestialCoordinate::create(coords);
-                                            if (!coordinate)
-                                                return std::unexpected(
-                                                    std::move(coordinate.error()));
-                                            return player.universe_map()->has_world_bookmark(
-                                                *coordinate);
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("orbitBookmarks",
-                                        [&player]() -> std::expected<List<std::pair<Vec3I, Json>>,
-                                                                     StarException> {
-                                            return player.universe_map()->orbit_bookmarks_json();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("systemBookmarks",
-                                        [&player](Json const& coords)
-                                            -> std::expected<List<Json>, StarException> {
-                                            auto coordinate = CelestialCoordinate::create(coords);
-                                            if (!coordinate)
-                                                return std::unexpected(
-                                                    std::move(coordinate.error()));
-                                            return player.universe_map()->system_bookmarks_json(
-                                                *coordinate);
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("addOrbitBookmark",
-                                        [&player](Json const& system, Json const& bookmarkConfig)
-                                            -> std::expected<bool, StarException> {
-                                            auto coordinate = CelestialCoordinate::create(system);
-                                            if (!coordinate)
-                                                return std::unexpected(
-                                                    std::move(coordinate.error()));
-                                            auto bookmark =
-                                                OrbitBookmark::from_json(bookmarkConfig);
-                                            if (!bookmark)
-                                                return std::unexpected(std::move(bookmark.error()));
-                                            return player.universe_map()
-                                                ->add_orbit_bookmark(*coordinate,
-                                                                     std::move(*bookmark));
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("removeOrbitBookmark",
-                                        [&player](Json const& system, Json const& bookmarkConfig)
-                                            -> std::expected<bool, StarException> {
-                                            auto coordinate = CelestialCoordinate::create(system);
-                                            if (!coordinate)
-                                                return std::unexpected(
-                                                    std::move(coordinate.error()));
-                                            auto bookmark =
-                                                OrbitBookmark::from_json(bookmarkConfig);
-                                            if (!bookmark)
-                                                return std::unexpected(std::move(bookmark.error()));
-                                            return player.universe_map()
-                                                ->remove_orbit_bookmark(*coordinate, *bookmark);
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("teleportBookmarks",
-                                        [&player]() -> std::expected<List<Json>, StarException> {
-                                            return player.universe_map()->teleport_bookmarks_json();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("addTeleportBookmark",
-                                        [&player](Json const& bookmarkConfig)
-                                            -> std::expected<bool, StarException> {
-                                            auto bookmark =
-                                                TeleportBookmark::from_json(bookmarkConfig);
-                                            if (!bookmark)
-                                                return std::unexpected(std::move(bookmark.error()));
-                                            return player.universe_map()->add_teleport_bookmark(
-                                                std::move(*bookmark));
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("removeTeleportBookmark",
-                                        [&player](Json const& bookmarkConfig)
-                                            -> std::expected<bool, StarException> {
-                                            auto bookmark =
-                                                TeleportBookmark::from_json(bookmarkConfig);
-                                            if (!bookmark)
-                                                return std::unexpected(std::move(bookmark.error()));
-                                            return player.universe_map()->remove_teleport_bookmark(
-                                                *bookmark);
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("isMapped",
-                                        [&player](Json const& coords)
-                                            -> std::expected<bool, StarException> {
-                                            auto coordinate = CelestialCoordinate::create(coords);
-                                            if (!coordinate)
-                                                return std::unexpected(
-                                                    std::move(coordinate.error()));
-                                            return player.universe_map()->is_mapped(*coordinate);
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("mappedObjects",
-                                        [&player](Json const& coords)
-                                            -> std::expected<Json, StarException> {
-                                            auto coordinate = CelestialCoordinate::create(coords);
-                                            if (!coordinate)
-                                                return std::unexpected(
-                                                    std::move(coordinate.error()));
-                                            return player.universe_map()->mapped_objects_json(
-                                                *coordinate);
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("collectables",
-                                        [&player](String const& collection)
-                                            -> std::expected<StringList, StarException> {
-                                            return player.log().collectables(collection);
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("getProperty",
-                                        [&player](String const& name,
-                                                  std::optional<Json> const& defaultValue)
-                                            -> std::expected<Json, StarException> {
-                                            return player
-                                                .get_generic_property(name, defaultValue.value_or(
-                                                                                Json()));
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("setProperty",
-                                        [&player](String const& name, Json const& value)
-                                            -> std::expected<void, StarException> {
-                                            player.set_generic_property(name, value);
-                                            return {};
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("addScannedObject",
-                                        [&player](String const& objectName)
-                                            -> std::expected<bool, StarException> {
-                                            return player.log().add_scanned_object(objectName);
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("removeScannedObject",
-                                        [&player](String const& objectName)
-                                            -> std::expected<void, StarException> {
-                                            player.log().remove_scanned_object(objectName);
-                                            return {};
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
+    auto bagBindings = callbacks.register_all(
+
+        bind_callback("itemAllowedInBag",
+                      [makeItem, &player](String const& bagName,
+                                          Json const& item) -> std::expected<bool, StarException> {
+                          auto inventory = player.inventory();
+                          if (!inventory->bag_contents(bagName))
+                              return false;
+                          auto created = makeItem(item);
+                          if (!created)
+                              return std::unexpected(std::move(created.error()));
+                          return inventory->item_allowed_in_bag(*created, bagName);
+                      }),
+        bind_callback("item",
+                      [&player](InventorySlot const& slot)
+                          -> std::expected<std::optional<Json>, StarException> {
+                          if (!player.inventory()->slot_valid(slot))
+                              return {};
+                          auto item = player.inventory()->items_at(slot);
+                          if (!item)
+                              return std::unexpected(std::move(item.error()));
+                          if (!*item)
+                              return {};
+                          return item_safe_descriptor(*item).to_json();
+                      }),
+        bind_image_callback("setItem",
+                            [makeItem, &player](InventorySlot const& slot, Json const& item)
+                                -> std::expected<void, StarException> {
+                                if (!player.inventory()->slot_valid(slot))
+                                    return {};
+                                auto created = makeItem(item);
+                                if (!created)
+                                    return std::unexpected(std::move(created.error()));
+                                if (auto changed = player.inventory()->set_item(slot, *created);
+                                    !changed)
+                                    return std::unexpected(std::move(changed.error()));
+                                return {};
+                            }));
+    if (!bagBindings)
+        return std::unexpected(std::move(bagBindings.error()));
+
+    auto actionsBindings = callbacks.register_all(
+
+        bind_callback("setDamageTeam",
+                      [&player](String const& typeName, std::optional<std::uint16_t> teamNumber)
+                          -> std::expected<void, StarException> {
+                          auto type = enum_value<TEAM_TYPE_NAMES>(typeName);
+                          if (!type)
+                              return std::unexpected(std::move(type.error()));
+                          player.set_team(EntityDamageTeam(*type, teamNumber.value_or(0)));
+                          return {};
+                      }),
+        bind_callback("say",
+                      [&player](String const& message) {
+                          return player.add_chat_message(message);
+                      }),
+        bind_callback("emote",
+                      [&player](String const& emote, std::optional<float> cooldown)
+                          -> std::expected<void, StarException> {
+                          auto value = enum_value<HUMANOID_EMOTE_NAMES>(emote);
+                          if (!value)
+                              return std::unexpected(std::move(value.error()));
+                          player.add_emote(*value, cooldown);
+                          return {};
+                      }),
+        bind_callback("currentEmote",
+                      [&player]() -> std::expected<decltype(lua_tuple_return(String(), float())),
+                                                   StarException> {
+                          auto emote = player.current_emote();
+                          auto name = enum_name<HUMANOID_EMOTE_NAMES>(emote.first);
+                          if (!name)
+                              return std::unexpected(std::move(name.error()));
+                          return lua_tuple_return(String(*name), emote.second);
+                      }),
+        bind_method<&Player::set_dance>("dance", player),
+        bind_callback("currentState", [&player]() -> std::expected<String, StarException> {
+            auto value = enum_name<Player::STATE_NAMES>(player.current_state());
+            if (!value)
+                return std::unexpected(std::move(value.error()));
+            return String(*value);
+        }));
+    if (!actionsBindings)
+        return std::unexpected(std::move(actionsBindings.error()));
+
+    auto controlsBindings = callbacks.register_all(
+
+        bind_method<&Player::aim_position>("aimPosition", player),
+        bind_method<&Player::aim>("controlAimPosition", player),
+        bind_callback("controlShifting",
+                      [&player](std::optional<bool> shifting) {
+                          player.set_shifting(shifting.value_or(false));
+                      }),
+        bind_callback("controlTrigger",
+                      [&player](std::optional<bool> pressed) {
+                          if (pressed.value_or(false))
+                              player.begin_trigger();
+                          else
+                              player.end_trigger();
+                      }),
+        bind_callback("controlFire",
+                      [&player](
+                          std::optional<String> const& mode) -> std::expected<void, StarException> {
+                          if (!mode) {
+                              player.end_primary_fire();
+                              player.end_alt_fire();
+                              return {};
+                          }
+                          auto name = mode->utf8();
+                          if (control_name_matches(name, "primary") ||
+                              control_name_matches(name, "beginprimary"))
+                              player.begin_primary_fire();
+                          else if (control_name_matches(name, "endprimary"))
+                              player.end_primary_fire();
+                          else if (control_name_matches(name, "alt") ||
+                                   control_name_matches(name, "beginalt"))
+                              player.begin_alt_fire();
+                          else if (control_name_matches(name, "endalt"))
+                              player.end_alt_fire();
+                          else
+                              return std::unexpected(
+                                  LuaException::format("Unknown player fire control '{}'", *mode));
+                          return {};
+                      }),
+        bind_callback("controlAction",
+                      [&player](std::optional<String> const& action)
+                          -> std::expected<void, StarException> {
+                          if (!action)
+                              return {};
+                          constexpr std::pair<std::string_view, void (Player::*)()> ACTIONS[] = {
+                              {"left", &Player::move_left},
+                              {"right", &Player::move_right},
+                              {"up", &Player::move_up},
+                              {"down", &Player::move_down},
+                              {"jump", &Player::jump},
+                              {"begintrigger", &Player::begin_trigger},
+                              {"endtrigger", &Player::end_trigger},
+                              {"beginprimaryfire", &Player::begin_primary_fire},
+                              {"endprimaryfire", &Player::end_primary_fire},
+                              {"beginaltfire", &Player::begin_alt_fire},
+                              {"endaltfire", &Player::end_alt_fire},
+                          };
+                          auto name = action->utf8();
+                          for (auto const& [key, invoke] : ACTIONS) {
+                              if (control_name_matches(name, key)) {
+                                  (player.*invoke)();
+                                  return {};
+                              }
+                          }
+                          if (control_name_matches(name, "shift"))
+                              player.set_shifting(true);
+                          else if (control_name_matches(name, "unshift"))
+                              player.set_shifting(false);
+                          else if (control_name_matches(name, "special1"))
+                              return player.special(1);
+                          else if (control_name_matches(name, "special2"))
+                              return player.special(2);
+                          else if (control_name_matches(name, "special3"))
+                              return player.special(3);
+                          else if (control_name_matches(name, "dropitem"))
+                              return player.drop_item();
+                          else
+                              return std::unexpected(
+                                  LuaException::format("Unknown player control action '{}'",
+                                                       *action));
+                          return {};
+                      }));
+    if (!controlsBindings)
+        return std::unexpected(std::move(controlsBindings.error()));
+
+    auto interactionBindings = callbacks.register_all(
+
+        bind_method<&Player::entity_id>("id", player),
+        bind_method<&Player::unique_id>("uniqueId", player),
+        bind_method<&Player::is_admin>("isAdmin", player),
+        bind_callback("interact",
+                      [&player](String const& type, Json configData,
+                                std::optional<EntityId> sourceEntityId)
+                          -> std::expected<void, StarException> {
+                          auto action =
+                              InteractAction::create(type, sourceEntityId.value_or(NULL_ENTITY_ID),
+                                                     std::move(configData));
+                          if (!action)
+                              return std::unexpected(std::move(action.error()));
+                          if (!sourceEntityId && action->type == InteractActionType::Message)
+                              action->entityId = player.entity_id();
+                          return player.interact(std::move(*action));
+                      }),
+        bind_callback("shipUpgrades",
+                      [&player]() -> std::expected<Json, StarException> {
+                          return player.ship_upgrades().to_json();
+                      }),
+        bind_method<&Player::apply_ship_upgrades>("upgradeShip", player),
+        bind_callback("setUniverseFlag",
+                      [&player](String flagName) -> std::expected<void, StarException> {
+                          auto invoked =
+                              player.client_context()
+                                  ->rpc_interface()
+                                  ->invoke_remote("universe.setFlag", std::move(flagName));
+                          if (!invoked)
+                              return std::unexpected(std::move(invoked.error()));
+                          return {};
+                      }));
+    if (!interactionBindings)
+        return std::unexpected(std::move(interactionBindings.error()));
+
+    auto progressionBindings = callbacks.register_all(
+
+        bind_callback("giveBlueprint",
+                      [&player](Json const& item) -> std::expected<void, StarException> {
+                          auto descriptor = ItemDescriptor::create(item);
+                          if (!descriptor)
+                              return std::unexpected(std::move(descriptor.error()));
+                          if (auto given = player.add_blueprint(*descriptor); !given)
+                              return std::unexpected(std::move(given.error()));
+                          return {};
+                      }),
+        bind_callback("blueprintKnown",
+                      [&player](Json const& item) -> std::expected<bool, StarException> {
+                          auto descriptor = ItemDescriptor::create(item);
+                          if (!descriptor)
+                              return std::unexpected(std::move(descriptor.error()));
+                          return player.blueprint_known(*descriptor);
+                      }),
+        bind_callback("availableRecipes",
+                      [&content = root.content(), &player](std::optional<StringSet> const& filter)
+                          -> std::expected<JsonArray, StarException> {
+                          auto binding = content.pin();
+                          auto database = binding.snapshot().get<ItemDatabase>();
+                          if (!database)
+                              return std::unexpected(std::move(database.error()));
+                          auto inventory = player.inventory();
+                          auto items = inventory->available_items();
+                          if (!items)
+                              return std::unexpected(std::move(items.error()));
+                          auto recipes =
+                              (*database)
+                                  ->recipes_from_bag_contents(*items,
+                                                              inventory->available_currencies(),
+                                                              filter.value_or(StringSet{}));
+                          JsonArray result;
+                          result.reserve(recipes.size());
+                          for (auto const& recipe : recipes) {
+                              auto json = recipe.to_json();
+                              if (!json)
+                                  return std::unexpected(std::move(json.error()));
+                              result.push_back(std::move(*json));
+                          }
+                          return result;
+                      }),
+        bind_callback("makeTechAvailable",
+                      [&player](String const& tech) -> std::expected<void, StarException> {
+                          player.techs().make_available(tech);
+                          return {};
+                      }),
+        bind_callback("makeTechUnavailable",
+                      [&player](String const& tech) -> std::expected<void, StarException> {
+                          player.techs().make_unavailable(tech);
+                          return {};
+                      }),
+        bind_callback("enableTech",
+                      [&player](String const& tech) -> std::expected<void, StarException> {
+                          return player.techs().enable(tech);
+                      }),
+        bind_callback("equipTech",
+                      [&root, &player](String const& tech) -> std::expected<void, StarException> {
+                          return player.techs().equip(root, tech);
+                      }),
+        bind_callback("unequipTech",
+                      [&player](String const& tech) -> std::expected<void, StarException> {
+                          player.techs().unequip(tech);
+                          return {};
+                      }),
+        bind_callback("availableTechs",
+                      [&player] { return TechLuaList{player.techs().available_techs()}; }),
+        bind_callback("enabledTechs",
+                      [&player] { return TechLuaList{player.techs().enabled_techs()}; }),
+        bind_callback("equippedTech",
+                      [&player](String const& typeName)
+                          -> std::expected<std::optional<std::string_view>, StarException> {
+                          auto techType = enum_value<TECH_TYPE_NAMES>(typeName);
+                          if (!techType)
+                              return std::unexpected(std::move(techType.error()));
+                          if (auto equipped = player.techs().equipped_tech(*techType))
+                              return std::optional<std::string_view>(equipped->get().utf8());
+                          return std::nullopt;
+                      }));
+    if (!progressionBindings)
+        return std::unexpected(std::move(progressionBindings.error()));
+
+    auto currenciesBindings = callbacks.register_all(
+
+        bind_method<&Player::currency>("currency", player),
+        bind_callback("addCurrency",
+                      [&player](String const& currencyType,
+                                std::uint64_t amount) -> std::expected<void, StarException> {
+                          return player.inventory()->add_currency(currencyType, amount);
+                      }),
+        bind_callback("consumeCurrency",
+                      [&player](String const& currencyType,
+                                std::uint64_t amount) -> std::expected<bool, StarException> {
+                          return player.inventory()->consume_currency(currencyType, amount);
+                      }),
+        bind_callback("cleanupItems", [&player]() -> std::expected<void, StarException> {
+            return player.inventory()->cleanup();
+        }));
+    if (!currenciesBindings)
+        return std::unexpected(std::move(currenciesBindings.error()));
+
+    auto equipmentBindings = callbacks.register_all(
+
+        bind_image_callback("giveItem",
+                            [&player](Json const& item) -> std::expected<void, StarException> {
+                                auto descriptor = ItemDescriptor::create(item);
+                                if (!descriptor)
+                                    return std::unexpected(std::move(descriptor.error()));
+                                return player.give_item(*descriptor);
+                            }),
+        bind_image_callback("giveEssentialItem",
+                            [makeItem, &player](String const& slotName, Json const& item)
+                                -> std::expected<void, StarException> {
+                                auto slot = enum_value<ESSENTIAL_ITEM_NAMES>(slotName);
+                                if (!slot)
+                                    return std::unexpected(std::move(slot.error()));
+                                auto created = makeItem(item);
+                                if (!created)
+                                    return std::unexpected(std::move(created.error()));
+                                player.inventory()->set_essential_item(*slot, *created);
+                                return {};
+                            }),
+        bind_callback("essentialItem",
+                      [&player](String const& slotName) -> std::expected<Json, StarException> {
+                          auto slot = enum_value<ESSENTIAL_ITEM_NAMES>(slotName);
+                          if (!slot)
+                              return std::unexpected(std::move(slot.error()));
+                          return item_safe_descriptor(player.inventory()->essential_item(*slot))
+                              .to_json();
+                      }),
+        bind_callback("removeEssentialItem",
+                      [&player](String const& slotName) -> std::expected<void, StarException> {
+                          auto slot = enum_value<ESSENTIAL_ITEM_NAMES>(slotName);
+                          if (!slot)
+                              return std::unexpected(std::move(slot.error()));
+                          player.inventory()->set_essential_item(*slot, {});
+                          return {};
+                      }),
+        bind_image_callback("setEquippedItem",
+                            [makeItem, &player](String const& slotName, Json const& item)
+                                -> std::expected<void, StarException> {
+                                auto slot = enum_value<EQUIPMENT_SLOT_NAMES>(slotName);
+                                if (!slot)
+                                    return std::unexpected(std::move(slot.error()));
+                                auto created = makeItem(item);
+                                if (!created)
+                                    return std::unexpected(std::move(created.error()));
+                                if (auto changed =
+                                        player.inventory()->set_item(InventorySlot(*slot),
+                                                                     *created);
+                                    !changed)
+                                    return std::unexpected(std::move(changed.error()));
+                                return {};
+                            }),
+        bind_callback("equippedItem",
+                      [&player](String const& slotName) -> std::expected<Json, StarException> {
+                          auto slot = enum_value<EQUIPMENT_SLOT_NAMES>(slotName);
+                          if (!slot)
+                              return std::unexpected(std::move(slot.error()));
+                          auto item = player.inventory()->items_at(InventorySlot(*slot));
+                          if (!item)
+                              return std::unexpected(std::move(item.error()));
+                          if (*item)
+                              return (*item)->descriptor().to_json();
+                          return Json();
+                      }),
+        bind_callback("armorVisible",
+                      [&player](String const& slotName)
+                          -> std::expected<std::optional<bool>, StarException> {
+                          auto slot = maybe_enum_value<EQUIPMENT_SLOT_NAMES>(slotName);
+                          if (!slot)
+                              return std::unexpected(std::move(slot.error()));
+                          if (*slot)
+                              return player.inventory()->equipment_visibility(**slot);
+                          return {};
+                      }),
+        bind_callback("setArmorVisible",
+                      [&player](String const& slotName,
+                                bool visible) -> std::expected<bool, StarException> {
+                          auto slot = maybe_enum_value<EQUIPMENT_SLOT_NAMES>(slotName);
+                          if (!slot)
+                              return std::unexpected(std::move(slot.error()));
+                          if (*slot) {
+                              player.inventory()->set_equipment_visibility(**slot, visible);
+                              return true;
+                          }
+                          return false;
+                      }));
+    if (!equipmentBindings)
+        return std::unexpected(std::move(equipmentBindings.error()));
+
+    auto filtersBindings = callbacks.register_all(
+
+        bind_callback("hasItem",
+                      [&player](Json const& item, std::optional<bool> exactMatch)
+                          -> std::expected<bool, StarException> {
+                          auto descriptor = ItemDescriptor::create(item);
+                          if (!descriptor)
+                              return std::unexpected(std::move(descriptor.error()));
+                          return player.has_item(*descriptor, exactMatch.value_or(false));
+                      }),
+        bind_callback("hasCountOfItem",
+                      [&player](Json const& item, std::optional<bool> exactMatch)
+                          -> std::expected<std::uint64_t, StarException> {
+                          auto descriptor = ItemDescriptor::create(item);
+                          if (!descriptor)
+                              return std::unexpected(std::move(descriptor.error()));
+                          return player.has_count_of_item(*descriptor, exactMatch.value_or(false));
+                      }),
+        bind_callback("consumeItem",
+                      [&player](Json const& item, std::optional<bool> consumePartial,
+                                std::optional<bool> exactMatch)
+                          -> std::expected<Json, StarException> {
+                          auto descriptor = ItemDescriptor::create(item);
+                          if (!descriptor)
+                              return std::unexpected(std::move(descriptor.error()));
+                          auto taken = player.take_item(*descriptor, consumePartial.value_or(false),
+                                                        exactMatch.value_or(false));
+                          if (!taken)
+                              return std::unexpected(std::move(taken.error()));
+                          return taken->to_json();
+                      }),
+        bind_callback("inventoryTags",
+                      [&player]() -> std::expected<StringMap<std::size_t>, StarException> {
+                          auto items = player.inventory()->all_items();
+                          if (!items)
+                              return std::unexpected(std::move(items.error()));
+                          StringMap<std::size_t> counts;
+                          for (auto const& item : *items) {
+                              auto tags = item->item_tags();
+                              if (!tags)
+                                  return std::unexpected(std::move(tags.error()));
+                              for (auto const& tag : *tags)
+                                  ++counts[tag];
+                          }
+                          return counts;
+                      }),
+        bind_callback("itemsWithTag",
+                      [&player](String const& tag) -> std::expected<JsonArray, StarException> {
+                          auto inventory = player.inventory()->all_items();
+                          if (!inventory)
+                              return std::unexpected(std::move(inventory.error()));
+                          JsonArray items;
+                          for (auto const& item : *inventory) {
+                              auto tags = item->item_tags();
+                              if (!tags)
+                                  return std::unexpected(std::move(tags.error()));
+                              for (auto const& itemTag : *tags) {
+                                  if (itemTag == tag)
+                                      items.push_back(item->descriptor().to_json());
+                              }
+                          }
+                          return items;
+                      }),
+        bind_callback("consumeTaggedItem",
+                      [&player](String const& tag, std::uint64_t count) {
+                          return consume_filtered_items(*player.inventory(), count,
+                                                        [&](Item const& item) {
+                                                            return item.has_item_tag(tag);
+                                                        });
+                      }),
+        bind_callback("hasItemWithParameter",
+                      [&player](String const& parameterName,
+                                Json const& parameterValue) -> std::expected<bool, StarException> {
+                          auto items = player.inventory()->all_items();
+                          if (!items)
+                              return std::unexpected(std::move(items.error()));
+                          for (auto const& item : *items) {
+                              auto value = item->instance_value(parameterName, Json());
+                              if (!value)
+                                  return std::unexpected(std::move(value.error()));
+                              if (*value == parameterValue)
+                                  return true;
+                          }
+                          return false;
+                      }),
+        bind_callback("consumeItemWithParameter",
+                      [&player](String const& parameterName, Json const& parameterValue,
+                                std::uint64_t count) {
+                          return consume_filtered_items(*player.inventory(), count,
+                                                        [&](Item const& item)
+                                                            -> std::expected<bool, StarException> {
+                                                            auto value =
+                                                                item.instance_value(parameterName,
+                                                                                    Json());
+                                                            if (!value)
+                                                                return std::unexpected(
+                                                                    std::move(value.error()));
+                                                            return *value == parameterValue;
+                                                        });
+                      }),
+        bind_callback("getItemWithParameter",
+                      [&player](String const& parameterName,
+                                Json const& parameterValue) -> std::expected<Json, StarException> {
+                          auto items = player.inventory()->all_items();
+                          if (!items)
+                              return std::unexpected(std::move(items.error()));
+                          for (auto const& item : *items) {
+                              auto value = item->instance_value(parameterName, Json());
+                              if (!value)
+                                  return value;
+                              if (*value == parameterValue)
+                                  return item->descriptor().to_json();
+                          }
+                          return Json();
+                      }));
+    if (!filtersBindings)
+        return std::unexpected(std::move(filtersBindings.error()));
+
+    auto handsBindings = callbacks.register_all(
+
+        bind_callback("primaryHandItem",
+                      [&player]() -> std::expected<std::optional<Json>, StarException> {
+                          if (!player.primary_hand_item())
+                              return {};
+                          return player.primary_hand_item()->descriptor().to_json();
+                      }),
+        bind_callback("altHandItem",
+                      [&player]() -> std::expected<std::optional<Json>, StarException> {
+                          if (!player.alt_hand_item())
+                              return {};
+                          return player.alt_hand_item()->descriptor().to_json();
+                      }),
+        bind_callback("primaryHandItemTags",
+                      [&player]() -> std::expected<StringSet, StarException> {
+                          if (!player.primary_hand_item())
+                              return {};
+                          return player.primary_hand_item()->item_tags();
+                      }),
+        bind_callback("altHandItemTags",
+                      [&player]() -> std::expected<StringSet, StarException> {
+                          if (!player.alt_hand_item())
+                              return {};
+                          return player.alt_hand_item()->item_tags();
+                      }),
+        bind_callback("swapSlotItem",
+                      [&player]() -> std::expected<std::optional<Json>, StarException> {
+                          if (!player.inventory()->swap_slot_item())
+                              return {};
+                          return player.inventory()->swap_slot_item()->descriptor().to_json();
+                      }),
+        bind_image_callback("setSwapSlotItem",
+                            [makeItem,
+                             &player](Json const& item) -> std::expected<void, StarException> {
+                                auto created = makeItem(item);
+                                if (!created)
+                                    return std::unexpected(std::move(created.error()));
+                                return player.inventory()->set_swap_slot_item(*created);
+                            }));
+    if (!handsBindings)
+        return std::unexpected(std::move(handsBindings.error()));
+
+    auto questsBindings = callbacks.register_all(
+
+        bind_callback("canStartQuest",
+                      [&root, &player](Json const& quest) -> std::expected<bool, StarException> {
+                          auto arc = QuestArcDescriptor::from_json(root, quest);
+                          if (!arc)
+                              return std::unexpected(std::move(arc.error()));
+                          return player.quest_manager()->can_start(*arc);
+                      }),
+        bind_callback("startQuest",
+                      [&root, &player](Json const& quest, std::optional<String> const& serverUuid,
+                                       std::optional<String> const& worldId)
+                          -> std::expected<String, StarException> {
+                          auto arc = QuestArcDescriptor::from_json(root, quest);
+                          if (!arc)
+                              return std::unexpected(std::move(arc.error()));
+                          auto created = Quest::create(root, std::move(*arc), 0, player);
+                          if (!created)
+                              return std::unexpected(std::move(created.error()));
+                          auto followUp = std::move(*created);
+                          if (serverUuid) {
+                              auto uuid = Uuid::from_hex((*serverUuid).utf8());
+                              if (!uuid)
+                                  return std::unexpected(std::move(uuid.error()));
+                              followUp->set_server_uuid(*uuid);
+                          }
+                          if (worldId) {
+                              auto id = parse_world_id(*worldId);
+                              if (!id)
+                                  return std::unexpected(std::move(id.error()));
+                              followUp->set_world_id(*id);
+                          }
+                          if (auto offered = player.quest_manager()->offer(followUp); !offered)
+                              return std::unexpected(std::move(offered.error()));
+                          return followUp->quest_id();
+                      }),
+        bind_callback("questIds",
+                      [&player]() -> std::expected<StringList, StarException> {
+                          return player.quest_manager()->quest_ids();
+                      }),
+        bind_callback("serverQuestIds",
+                      [&player]() -> std::expected<StringList, StarException> {
+                          return player.quest_manager()->server_quest_ids();
+                      }),
+        bind_callback("quest",
+                      [&player](String const& questId) -> std::expected<Json, StarException> {
+                          if (auto quest = player.quest_manager()->find_quest(questId))
+                              return quest->disk_store();
+                          return {};
+                      }),
+        bind_callback("questPortrait",
+                      [&player](String const& questId, String const& portraitName)
+                          -> std::expected<std::optional<List<Drawable>>, StarException> {
+                          if (auto quest = player.quest_manager()->find_quest(questId))
+                              if (auto layers = quest->portrait(portraitName))
+                                  return std::optional<List<Drawable>>(layers->get());
+                          return {};
+                      }),
+        bind_callback("questState",
+                      [&player](String const& questId)
+                          -> std::expected<std::optional<String>, StarException> {
+                          auto quest = player.quest_manager()->find_quest(questId);
+                          if (!quest)
+                              return {};
+                          auto state = enum_name<QUEST_STATE_NAMES>(quest->state());
+                          if (!state)
+                              return std::unexpected(std::move(state.error()));
+                          return String(*state);
+                      }),
+        bind_callback("questObjectives",
+                      [&player](String const& questId)
+                          -> std::expected<std::optional<JsonArray>, StarException> {
+                          auto quest = player.quest_manager()->get_quest(questId);
+                          if (!quest)
+                              return std::unexpected(std::move(quest.error()));
+                          return (*quest)->objective_list();
+                      }),
+        bind_callback("callQuest",
+                      [&player](String const& questId, String const& func,
+                                LuaVariadic<LuaValue> const& args)
+                          -> std::expected<std::optional<LuaValue>, StarException> {
+                          if (auto quest = player.quest_manager()->find_quest(questId))
+                              return quest->call_script(func, args);
+                          return {};
+                      }));
+    if (!questsBindings)
+        return std::unexpected(std::move(questsBindings.error()));
+
+    auto trackingBindings = callbacks.register_all(
+
+        bind_callback("hasQuest",
+                      [&player](String const& questId) -> std::expected<bool, StarException> {
+                          return player.quest_manager()->has_quest(questId);
+                      }),
+        bind_callback("hasAcceptedQuest",
+                      [&player](String const& questId) -> std::expected<bool, StarException> {
+                          return player.quest_manager()->has_accepted_quest(questId);
+                      }),
+        bind_callback("hasActiveQuest",
+                      [&player](String const& questId) -> std::expected<bool, StarException> {
+                          return player.quest_manager()->is_active(questId);
+                      }),
+        bind_callback("hasCompletedQuest",
+                      [&player](String const& questId) -> std::expected<bool, StarException> {
+                          return player.quest_manager()->has_completed(questId);
+                      }),
+        bind_callback("trackedQuestId",
+                      [&player]() -> std::expected<std::optional<String>, StarException> {
+                          return player.quest_manager()->tracked_quest_id();
+                      }),
+        bind_callback("setTrackedQuest",
+                      [&player](String const& questId) -> std::expected<void, StarException> {
+                          if (!player.quest_manager()->is_current(questId))
+                              player.quest_manager()->set_as_tracked(questId);
+                          else
+                              player.quest_manager()->set_as_tracked({});
+                          return {};
+                      }),
+        bind_callback("canTurnInQuest",
+                      [&player](String const& questId) -> std::expected<bool, StarException> {
+                          return player.quest_manager()->can_turn_in(questId);
+                      }),
+        bind_callback("currentQuestId",
+                      [&player]() -> std::expected<std::optional<String>, StarException> {
+                          return player.quest_manager()->tracked_quest_id();
+                      }),
+        bind_callback("currentQuest",
+                      [&player]() -> std::expected<Json, StarException> {
+                          if (auto quest = player.quest_manager()->current_quest())
+                              return quest->disk_store();
+                          return {};
+                      }),
+        bind_callback("currentQuestView", [&player]() -> Json {
+            auto current = player.quest_manager()->current_quest();
+            if (!current)
+                return {};
+            auto const& quest = *current;
+            JsonObject view;
+            view.reserve(4);
+            view.set("id", quest.quest_id());
+            if (auto const& objectives = quest.objective_list())
+                view.set("objectives", *objectives);
+            if (auto progress = quest.progress())
+                view.set("progress", *progress);
+            if (auto direction = quest.compass_direction())
+                view.set("compassDirection", *direction);
+            return view;
+        }));
+    if (!trackingBindings)
+        return std::unexpected(std::move(trackingBindings.error()));
+
+    auto dialogsBindings = callbacks.register_all(
+
+        bind_callback("pendingQuestDialog",
+                      [&player](String const& kind) {
+                          return player.quest_manager()->pending_dialog(kind);
+                      }),
+        bind_callback("nextQuestDialog",
+                      [&player](
+                          QuestDialogPriority priority) -> std::expected<Json, StarException> {
+                          auto length = priority.array.raw_length();
+                          if (!length)
+                              return std::unexpected(std::move(length.error()));
+                          SmallList<String, 4> ordered;
+                          for (LuaInt index = 0; index < *length; ++index) {
+                              auto kind = priority.array.raw_get<String>(index + 1);
+                              if (!kind)
+                                  return std::unexpected(std::move(kind.error()));
+                              ordered.emplace_back(std::move(*kind));
+                          }
+                          return player.quest_manager()->pending_dialog(
+                              std::span<String const>(ordered.data(), ordered.size()));
+                      }),
+        bind_callback("questDialogValid",
+                      [&player](std::uint64_t token) {
+                          return player.quest_manager()->dialog_valid(token);
+                      }),
+        bind_callback("acknowledgeQuestDialog",
+                      [&player](std::uint64_t token) {
+                          return player.quest_manager()->acknowledge_dialog(token);
+                      }),
+        bind_callback("questDialogCinema",
+                      [&player](std::uint64_t token) {
+                          return player.quest_manager()->dialog_cinema(token);
+                      }),
+        bind_callback("finishQuestDialog", [&player](std::uint64_t token, String const& decision) {
+            return player.quest_manager()->finish_dialog(token, decision);
+        }));
+    if (!dialogsBindings)
+        return std::unexpected(std::move(dialogsBindings.error()));
+
+    auto questLogBindings = callbacks.register_all(
+
+        bind_callback("questLogEntries",
+                      [&player](bool completed) -> Json {
+                          auto manager = player.quest_manager();
+                          auto quests = completed ? manager->list_completed_quests()
+                                                  : manager->list_active_quests();
+                          auto playerWorld = player.client_context()
+                                                 ? player.client_context()->player_world_id()
+                                                 : WorldId{};
+                          JsonArray entries;
+                          entries.reserve(quests.size());
+                          for (auto const& quest : quests) {
+                              auto const& world = quest->world_id();
+                              entries.emplace_back(
+                                  JsonObject{{"id", quest->quest_id()},
+                                             {"title", quest->title()},
+                                             {"main", quest->main_quest()},
+                                             {"unread", quest->unread()},
+                                             {"tracked", manager->is_current(quest->quest_id())},
+                                             {"currentWorld", world && playerWorld == *world},
+                                             {"portraitRevision", quest->portrait_revision()}});
+                          }
+                          JsonObject result{{"entries", std::move(entries)}};
+                          if (auto current = manager->current_quest())
+                              result.set("current", current->quest_id());
+                          return result;
+                      }),
+        bind_callback("questLogDetails",
+                      [&player](String const& id, std::optional<std::uint64_t> knownRevision,
+                                std::optional<std::uint64_t> knownPortraitRevision,
+                                std::optional<std::uint64_t> knownRewardsRevision)
+                          -> std::expected<Json, StarException> {
+                          auto manager = player.quest_manager();
+                          auto found = manager->find_quest(id);
+                          if (!found)
+                              return Json{};
+                          auto const& quest = *found;
+                          bool active = quest.state() == QuestState::Active;
+                          bool abandonable = false;
+                          if (active) {
+                              auto allowed = quest.can_be_abandoned();
+                              if (!allowed)
+                                  return std::unexpected(std::move(allowed.error()));
+                              abandonable = *allowed;
+                          }
+                          JsonObject result{{"active", active},
+                                            {"tracked", manager->is_current(id)},
+                                            {"canAbandon", abandonable},
+                                            {"revision", quest.presentation_revision()},
+                                            {"portraitRevision", quest.portrait_revision()},
+                                            {"rewardsRevision", quest.rewards_revision()}};
+                          if (!knownRevision || *knownRevision != quest.presentation_revision()) {
+                              result.set("title", quest.title());
+                              result.set("text", quest.text());
+                          }
+                          if (!knownPortraitRevision ||
+                              *knownPortraitRevision != quest.portrait_revision()) {
+                              result.set("portraitTitle", "");
+                              if (auto portrait = quest.portrait("Objective")) {
+                                  auto json =
+                                      json_from_list(portrait->get(), [](Drawable const& drawable) {
+                                          return drawable.to_json();
+                                      });
+                                  if (!json)
+                                      return json;
+                                  result.set("portrait", std::move(*json));
+                                  result.set("portraitTitle",
+                                             quest.portrait_title("Objective").value_or(""));
+                              }
+                          }
+                          if (!knownRewardsRevision ||
+                              *knownRewardsRevision != quest.rewards_revision()) {
+                              JsonArray rewards;
+                              rewards.reserve(quest.rewards().size());
+                              for (auto const& reward : quest.rewards())
+                                  rewards.emplace_back(reward->descriptor().to_json());
+                              result.set("rewards", std::move(rewards));
+                          }
+                          return result;
+                      }),
+        bind_callback("markQuestRead",
+                      [&player](String const& id) { player.quest_manager()->mark_as_read(id); }),
+        bind_callback("abandonQuest",
+                      [&player](String const& id) -> std::expected<bool, StarException> {
+                          auto manager = player.quest_manager();
+                          auto quest = manager->find_quest(id);
+                          if (!quest || quest->state() != QuestState::Active)
+                              return false;
+                          auto allowed = quest->can_be_abandoned();
+                          if (!allowed)
+                              return allowed;
+                          if (!*allowed)
+                              return false;
+                          if (auto abandoned = quest->abandon(); !abandoned)
+                              return std::unexpected(std::move(abandoned.error()));
+                          return true;
+                      }),
+        bind_callback("currentQuestWorld",
+                      [&player]() -> std::expected<std::optional<String>, StarException> {
+                          if (auto quest = player.quest_manager()->current_quest()) {
+                              if (auto const& worldId = quest->world_id()) {
+                                  auto id = Star::print_world_id(*worldId);
+                                  if (!id)
+                                      return std::unexpected(std::move(id.error()));
+                                  return std::move(*id);
+                              }
+                          }
+                          return {};
+                      }),
+        bind_callback("questWorlds",
+                      [&player]() -> std::expected<List<std::pair<String, bool>>, StarException> {
+                          List<std::pair<String, bool>> result;
+                          auto current = player.quest_manager()->current_quest();
+                          for (auto const& quest : player.quest_manager()->list_active_quests()) {
+                              if (auto const& worldId = quest->world_id()) {
+                                  auto id = Star::print_world_id(*worldId);
+                                  if (!id)
+                                      return std::unexpected(std::move(id.error()));
+                                  bool selected =
+                                      current && current->quest_id() == quest->quest_id();
+                                  result.push_back({std::move(*id), selected});
+                              }
+                          }
+                          return result;
+                      }),
+        bind_callback("currentQuestLocation",
+                      [&player]() -> std::expected<Json, StarException> {
+                          if (auto quest = player.quest_manager()->current_quest()) {
+                              if (auto location = quest->location()) {
+                                  return JsonObject{{"system", json_from_vec3i(location->first)},
+                                                    {"location",
+                                                     json_from_system_location(location->second)}};
+                              }
+                          }
+                          return Json();
+                      }),
+        bind_callback("questLocations",
+                      [&player]() -> std::expected<List<std::pair<Json, bool>>, StarException> {
+                          List<std::pair<Json, bool>> result;
+                          auto current = player.quest_manager()->current_quest();
+                          for (auto const& quest : player.quest_manager()->list_active_quests()) {
+                              if (auto location = quest->location()) {
+                                  Json locationJson =
+                                      JsonObject{{"system", json_from_vec3i(location->first)},
+                                                 {"location",
+                                                  json_from_system_location(location->second)}};
+                                  bool selected =
+                                      current && current->quest_id() == quest->quest_id();
+                                  result.push_back({std::move(locationJson), selected});
+                              }
+                          }
+                          return result;
+                      }));
+    if (!questLogBindings)
+        return std::unexpected(std::move(questLogBindings.error()));
+
+    auto missionsBindings = callbacks.register_all(
+
+        bind_callback("enableMission",
+                      [&player](String const& mission) -> std::expected<void, StarException> {
+                          AiState& state = player.ai_state();
+                          if (!state.completedMissions.contains(mission))
+                              state.availableMissions.add(mission);
+                          return {};
+                      }),
+        bind_callback("completeMission",
+                      [&player](String const& mission) -> std::expected<void, StarException> {
+                          AiState& state = player.ai_state();
+                          state.availableMissions.remove(mission);
+                          state.completedMissions.add(mission);
+                          return {};
+                      }),
+        bind_callback("hasCompletedMission",
+                      [&player](String const& mission) -> std::expected<bool, StarException> {
+                          return player.ai_state().completedMissions.contains(mission);
+                      }),
+        bind_callback("radioMessage",
+                      [&player](Json const& messageConfig, std::optional<float> const& delay)
+                          -> std::expected<void, StarException> {
+                          return player.queue_radio_message(messageConfig, delay.value_or(0));
+                      }),
+        bind_method<&Player::interrupt_radio_message>("interruptRadioMessage", player),
+        bind_callback("pullPendingRadioMessage",
+                      [&player]() -> std::expected<std::optional<Json>, StarException> {
+                          auto pending = player.pull_pending_radio_message();
+                          if (!pending)
+                              return std::unexpected(std::move(pending.error()));
+                          if (!*pending)
+                              return std::optional<Json>{};
+                          auto const& message = **pending;
+                          return std::optional<Json>{
+                              JsonObject{{"messageId", message.messageId},
+                                         {"text", message.text},
+                                         {"senderName", message.senderName},
+                                         {"portraitImage", message.portraitImage},
+                                         {"portraitFrames", message.portraitFrames},
+                                         {"portraitSpeed", message.portraitSpeed},
+                                         {"textSpeed", message.textSpeed},
+                                         {"persistTime", message.persistTime},
+                                         {"chatterSound", message.chatterSound}}};
+                      }));
+    if (!missionsBindings)
+        return std::unexpected(std::move(missionsBindings.error()));
+
+    auto travelBindings = callbacks.register_all(
+
+        bind_callback("worldId",
+                      [&player]() -> std::expected<String, StarException> {
+                          return Star::print_world_id(player.client_context()->player_world_id());
+                      }),
+        bind_callback("serverUuid",
+                      [&player]() -> std::expected<String, StarException> {
+                          return player.client_context()->server_uuid().hex();
+                      }),
+        bind_callback("ownShipWorldId",
+                      [&player]() -> std::expected<String, StarException> {
+                          auto uuid = player.uuid();
+                          if (!uuid)
+                              return std::unexpected(std::move(uuid.error()));
+                          return Star::print_world_id(ClientShipWorldId(*uuid));
+                      }),
+        bind_callback("lounge",
+                      [&player](EntityId entityId, std::optional<std::size_t> anchorIndex)
+                          -> std::expected<bool, StarException> {
+                          return player.lounge(entityId, anchorIndex.value_or(0));
+                      }),
+        bind_callback("isLounging",
+                      [&player]() -> std::expected<bool, StarException> {
+                          return static_cast<bool>(player.lounging_in());
+                      }),
+        bind_callback("loungingIn",
+                      [&player]() -> std::expected<std::optional<EntityId>, StarException> {
+                          if (auto anchorState = player.lounging_in())
+                              return anchorState->entityId;
+                          return {};
+                      }),
+        bind_method<&Player::stop_lounging>("stopLounging", player));
+    if (!travelBindings)
+        return std::unexpected(std::move(travelBindings.error()));
+
+    auto deploymentBindings = callbacks.register_all(
+
+        bind_callback("playTime",
+                      [&player]() -> std::expected<double, StarException> {
+                          return player.log().play_time();
+                      }),
+        bind_callback("introComplete",
+                      [&player]() -> std::expected<bool, StarException> {
+                          return player.log().intro_complete();
+                      }),
+        bind_callback("setIntroComplete",
+                      [&player](bool complete) -> std::expected<void, StarException> {
+                          player.log().set_intro_complete(complete);
+                          return {};
+                      }),
+        bind_callback("warp",
+                      [&player](String action, std::optional<String> animation,
+                                std::optional<bool> deploy) -> std::expected<void, StarException> {
+                          player.set_pending_warp(action, animation, deploy.value_or(false));
+                          return {};
+                      }),
+        bind_method<&Player::can_deploy>("canDeploy", player),
+        bind_method<&Player::is_deployed>("isDeployed", player),
+        bind_callback("confirm",
+                      [&player](
+                          Json dialogConfig) -> std::expected<RpcPromise<Json>, StarException> {
+                          auto pair = RpcPromise<Json>::make_pair();
+                          player.queue_confirmation(dialogConfig, pair.second);
+                          return pair.first;
+                      }),
+        bind_callback("playCinematic",
+                      [&player](Json const& cinematic,
+                                std::optional<bool> unique) -> std::expected<void, StarException> {
+                          return player.set_pending_cinematic(cinematic, unique.value_or(false));
+                      }),
+        bind_callback("recordEvent",
+                      [&player](String eventName,
+                                Json fields) -> std::expected<void, StarException> {
+                          player.statistics()->record_event(std::move(eventName),
+                                                            std::move(fields));
+                          return {};
+                      }));
+    if (!deploymentBindings)
+        return std::unexpected(std::move(deploymentBindings.error()));
+
+    auto bookmarksBindings = callbacks.register_all(
+
+        bind_callback("worldHasOrbitBookmark",
+                      [&player](Json const& coords) -> std::expected<bool, StarException> {
+                          auto coordinate = CelestialCoordinate::create(coords);
+                          if (!coordinate)
+                              return std::unexpected(std::move(coordinate.error()));
+                          return player.universe_map()->has_world_bookmark(*coordinate);
+                      }),
+        bind_callback("orbitBookmarks",
+                      [&player]() -> std::expected<List<std::pair<Vec3I, Json>>, StarException> {
+                          return player.universe_map()->orbit_bookmarks_json();
+                      }),
+        bind_callback("systemBookmarks",
+                      [&player](Json const& coords) -> std::expected<List<Json>, StarException> {
+                          auto coordinate = CelestialCoordinate::create(coords);
+                          if (!coordinate)
+                              return std::unexpected(std::move(coordinate.error()));
+                          return player.universe_map()->system_bookmarks_json(*coordinate);
+                      }),
+        bind_callback("addOrbitBookmark",
+                      [&player](Json const& system,
+                                Json const& bookmarkConfig) -> std::expected<bool, StarException> {
+                          auto coordinate = CelestialCoordinate::create(system);
+                          if (!coordinate)
+                              return std::unexpected(std::move(coordinate.error()));
+                          auto bookmark = OrbitBookmark::from_json(bookmarkConfig);
+                          if (!bookmark)
+                              return std::unexpected(std::move(bookmark.error()));
+                          return player.universe_map()->add_orbit_bookmark(*coordinate,
+                                                                           std::move(*bookmark));
+                      }),
+        bind_callback("removeOrbitBookmark",
+                      [&player](Json const& system,
+                                Json const& bookmarkConfig) -> std::expected<bool, StarException> {
+                          auto coordinate = CelestialCoordinate::create(system);
+                          if (!coordinate)
+                              return std::unexpected(std::move(coordinate.error()));
+                          auto bookmark = OrbitBookmark::from_json(bookmarkConfig);
+                          if (!bookmark)
+                              return std::unexpected(std::move(bookmark.error()));
+                          return player.universe_map()->remove_orbit_bookmark(*coordinate,
+                                                                              *bookmark);
+                      }),
+        bind_callback("teleportBookmarks",
+                      [&player]() -> std::expected<List<Json>, StarException> {
+                          return player.universe_map()->teleport_bookmarks_json();
+                      }),
+        bind_callback("addTeleportBookmark",
+                      [&player](Json const& bookmarkConfig) -> std::expected<bool, StarException> {
+                          auto bookmark = TeleportBookmark::from_json(bookmarkConfig);
+                          if (!bookmark)
+                              return std::unexpected(std::move(bookmark.error()));
+                          return player.universe_map()->add_teleport_bookmark(std::move(*bookmark));
+                      }),
+        bind_callback("removeTeleportBookmark",
+                      [&player](Json const& bookmarkConfig) -> std::expected<bool, StarException> {
+                          auto bookmark = TeleportBookmark::from_json(bookmarkConfig);
+                          if (!bookmark)
+                              return std::unexpected(std::move(bookmark.error()));
+                          return player.universe_map()->remove_teleport_bookmark(*bookmark);
+                      }),
+        bind_callback("isMapped",
+                      [&player](Json const& coords) -> std::expected<bool, StarException> {
+                          auto coordinate = CelestialCoordinate::create(coords);
+                          if (!coordinate)
+                              return std::unexpected(std::move(coordinate.error()));
+                          return player.universe_map()->is_mapped(*coordinate);
+                      }),
+        bind_callback("mappedObjects",
+                      [&player](Json const& coords) -> std::expected<Json, StarException> {
+                          auto coordinate = CelestialCoordinate::create(coords);
+                          if (!coordinate)
+                              return std::unexpected(std::move(coordinate.error()));
+                          return player.universe_map()->mapped_objects_json(*coordinate);
+                      }));
+    if (!bookmarksBindings)
+        return std::unexpected(std::move(bookmarksBindings.error()));
+
+    auto propertiesBindings = callbacks.register_all(
+
+        bind_callback("collectables",
+                      [&player](
+                          String const& collection) -> std::expected<StringList, StarException> {
+                          return player.log().collectables(collection);
+                      }),
+        bind_callback("getProperty",
+                      [&player](String const& name, std::optional<Json> const& defaultValue)
+                          -> std::expected<Json, StarException> {
+                          return player.get_generic_property(name, defaultValue.value_or(Json()));
+                      }),
+        bind_method<&Player::set_generic_property>("setProperty", player),
+        bind_callback("addScannedObject",
+                      [&player](String const& objectName) -> std::expected<bool, StarException> {
+                          return player.log().add_scanned_object(objectName);
+                      }),
+        bind_callback("removeScannedObject",
+                      [&player](String const& objectName) -> std::expected<void, StarException> {
+                          player.log().remove_scanned_object(objectName);
+                          return {};
+                      }));
+    if (!propertiesBindings)
+        return std::unexpected(std::move(propertiesBindings.error()));
 
     // codex bindings
-    if (auto registered = callbacks.register_callback("isCodexKnown",
-                                                      [&player](String const& id) {
-                                                          return player.codexes()->contains(id);
-                                                      });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
+    auto codexBindings = callbacks.register_all(
 
-    if (auto registered = callbacks.register_callback("isCodexRead",
-                                                      [&player](String const& id) {
-                                                          return player.codexes()->is_read(id);
-                                                      });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered = callbacks.register_callback("markCodexRead",
-                                                      [&player](String const& id) {
-                                                          return player.codexes()->set_read(id,
-                                                                                            true);
-                                                      });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered = callbacks.register_callback("markCodexUnread",
-                                                      [&player](String const& id) {
-                                                          return player.codexes()->set_read(id,
-                                                                                            false);
-                                                      });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("learnCodex",
-                                        [&player](String const& id, std::optional<bool> markRead)
-                                            -> std::expected<void, StarException> {
-                                            auto learned =
-                                                player.codexes()->learn(id,
-                                                                        markRead.value_or(false));
-                                            if (!learned)
-                                                return std::unexpected(std::move(learned.error()));
-                                            return {};
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("getCodexes",
-                                        [&player]() -> std::expected<Json, StarException> {
-                                            return player.codexes()->to_json();
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered = callbacks.register_callback(
-            "getCodex",
-            [&player](String const& id) -> std::expected<Json, StarException> {
-                auto codex = player.codexes()->find(id);
-                if (!codex)
-                    return Json();
-                return JsonObject{{"id", codex->id()},
-                                  {"species", codex->species()},
-                                  {"title", codex->title()},
-                                  {"description", codex->description()},
-                                  {"icon", codex->icon()},
-                                  {"contentPages", json_from_string_list(codex->pages())}};
-            });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("getCodexList",
-                                        [&player] {
-                                            return CodexLuaList<CodexListShape::Legacy>{
-                                                player.codexes()->entries()};
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("codexRevision",
-                                        [&player] {
-                                            auto const& domain = player.codexes();
-                                            return LuaTupleReturn<
-                                                std::uint64_t, std::uint64_t>{domain->revision(),
+        bind_callback("isCodexKnown",
+                      [&player](String const& id) { return player.codexes()->contains(id); }),
+        bind_callback("isCodexRead",
+                      [&player](String const& id) { return player.codexes()->is_read(id); }),
+        bind_callback("markCodexRead",
+                      [&player](String const& id) { return player.codexes()->set_read(id, true); }),
+        bind_callback("markCodexUnread",
+                      [&player](String const& id) {
+                          return player.codexes()->set_read(id, false);
+                      }),
+        bind_callback("learnCodex",
+                      [&player](String const& id, std::optional<bool> markRead)
+                          -> std::expected<void, StarException> {
+                          auto learned = player.codexes()->learn(id, markRead.value_or(false));
+                          if (!learned)
+                              return std::unexpected(std::move(learned.error()));
+                          return {};
+                      }),
+        bind_callback("getCodexes",
+                      [&player]() -> std::expected<Json, StarException> {
+                          return player.codexes()->to_json();
+                      }),
+        bind_callback("getCodex",
+                      [&player](String const& id) -> std::expected<Json, StarException> {
+                          auto codex = player.codexes()->find(id);
+                          if (!codex)
+                              return Json();
+                          return JsonObject{
+                              {"id", codex->id()},
+                              {"species", codex->species()},
+                              {"title", codex->title()},
+                              {"description", codex->description()},
+                              {"icon", codex->icon()},
+                              {"contentPages", json_from_string_list(codex->pages())}};
+                      }),
+        bind_callback("getCodexList",
+                      [&player] {
+                          return CodexLuaList<CodexListShape::Legacy>{player.codexes()->entries()};
+                      }),
+        bind_callback("codexRevision",
+                      [&player] {
+                          auto const& domain = player.codexes();
+                          return LuaTupleReturn<std::uint64_t, std::uint64_t>{domain->revision(),
                                                                               domain->domain_id()};
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
+                      }),
+        bind_callback("getCodexSummaries",
+                      [&player] {
+                          return CodexLuaList<CodexListShape::Summary>{player.codexes()->entries()};
+                      }),
+        bind_callback("getNewCodexId",
+                      [&player]() -> std::expected<std::optional<String>, StarException> {
+                          if (auto codex = player.codexes()->first_unread())
+                              return codex->id();
+                          return {};
+                      }),
+        bind_callback("getNewCodex",
+                      [&player]() -> std::expected<std::optional<String>, StarException> {
+                          if (auto codex = player.codexes()->first_unread())
+                              return codex->title();
 
-    if (auto registered =
-            callbacks.register_callback("getCodexSummaries",
-                                        [&player] {
-                                            return CodexLuaList<CodexListShape::Summary>{
-                                                player.codexes()->entries()};
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
+                          return {};
+                      }));
+    if (!codexBindings)
+        return std::unexpected(std::move(codexBindings.error()));
 
-    if (auto registered =
-            callbacks.register_callback("getNewCodexId",
-                                        [&player]()
-                                            -> std::expected<std::optional<String>, StarException> {
-                                            if (auto codex = player.codexes()->first_unread())
-                                                return codex->id();
-                                            return {};
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
+    auto presentationBindings = callbacks.register_all(
 
-    if (auto registered =
-            callbacks.register_callback("getNewCodex",
-                                        [&player]()
-                                            -> std::expected<std::optional<String>, StarException> {
-                                            if (auto codex = player.codexes()->first_unread())
-                                                return codex->title();
-
-                                            return {};
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("setAnimationParameter",
-                                        [&player](String name, Json value)
-                                            -> std::expected<void, StarException> {
-                                            return player.set_animation_parameter(std::move(name),
-                                                                                  std::move(value));
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("setCameraFocusEntity",
-                                        [&player](std::optional<EntityId> const& entityId)
-                                            -> std::expected<void, StarException> {
-                                            player.set_camera_focus_entity(entityId);
-                                            return {};
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-
-    if (auto registered =
-            callbacks.register_callback("headRotation",
-                                        [&player]() -> std::expected<Json, StarException> {
-                                            return player.get_secret_property(
-                                                "humanoid.headRotation");
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
-    // more accurate than mcontroller.facingDirection
-    if (auto registered =
-            callbacks.register_callback("facingDirection",
-                                        [&player]() -> std::expected<int, StarException> {
-                                            return numerical_direction(
-                                                player.humanoid()->facing_direction());
-                                        });
-        !registered)
-        return std::unexpected(std::move(registered.error()));
+        bind_method<&Player::set_animation_parameter>("setAnimationParameter", player),
+        bind_method<&Player::set_camera_focus_entity>("setCameraFocusEntity", player),
+        bind_callback("headRotation",
+                      [&player]() -> std::expected<Json, StarException> {
+                          return player.get_secret_property("humanoid.headRotation");
+                      }),
+        // more accurate than mcontroller.facingDirection
+        bind_callback("facingDirection", [&player]() -> std::expected<int, StarException> {
+            return numerical_direction(player.humanoid()->facing_direction());
+        }));
+    if (!presentationBindings)
+        return std::unexpected(std::move(presentationBindings.error()));
 
     return callbacks;
 }

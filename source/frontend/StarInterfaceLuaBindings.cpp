@@ -1,5 +1,6 @@
 module;
 import std;
+import star.algorithm;
 import star.json;
 import star.json_extra;
 import star.xx_hash;
@@ -181,369 +182,221 @@ import star.client_context;
 
 namespace Star {
 
+// Keep the host borrowed. Check the session before any access, including chat callbacks.
+template <typename Action>
+static auto bind_interface(std::stop_token const& lifetime, String name, Action action) {
+    return [&]<typename... Args>(std::type_identity<std::tuple<Args...>>) {
+        return bind_callback(std::move(name),
+                             [lifetime, action = std::move(action)](
+                                 Args&&... args) -> std::invoke_result_t<Action const&, Args...> {
+                                 if (lifetime.stop_requested())
+                                     return std::unexpected(GuiException("Interface is detached"));
+                                 return action(std::forward<Args>(args)...);
+                             });
+    }(std::type_identity<typename FunctionTraits<Action>::ArgumentTypes>{});
+}
+
 std::expected<LuaCallbacks, StarException>
 lua_bindings::make_interface_callbacks(MainInterface& mainInterface) {
     LuaCallbacks callbacks;
     auto lifetime = mainInterface.callback_stop_token();
-    if (auto r = callbacks.register_callback("hudVisible",
-                                             [&mainInterface,
-                                              lifetime]() -> std::expected<bool, StarException> {
-                                                 if (lifetime.stop_requested())
-                                                     return std::unexpected(
-                                                         GuiException("Interface is detached"));
-                                                 return mainInterface.hud_visible();
-                                             });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_callback("setHudVisible",
-                                             [&mainInterface, lifetime](bool visible)
-                                                 -> std::expected<void, StarException> {
-                                                 if (lifetime.stop_requested())
-                                                     return std::unexpected(
-                                                         GuiException("Interface is detached"));
-                                                 mainInterface.set_hud_visible(visible);
-                                                 return {};
-                                             });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_callback("returnToTitle",
-                                             [&mainInterface,
-                                              lifetime]() -> std::expected<void, StarException> {
-                                                 if (lifetime.stop_requested())
-                                                     return std::unexpected(
-                                                         GuiException("Interface is detached"));
-                                                 mainInterface.return_to_title();
-                                                 return {};
-                                             });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r =
-            callbacks.register_callback("itemTooltip",
-                                        [&mainInterface, lifetime](LuaUserData const& handle)
-                                            -> std::expected<LuaUserData, StarException> {
-                                            if (lifetime.stop_requested())
-                                                return std::unexpected(
-                                                    GuiException("Interface is detached"));
-                                            auto item = handle.get<std::shared_ptr<Item>>();
-                                            if (!item)
-                                                return std::unexpected(std::move(item.error()));
-                                            auto tooltip = mainInterface.item_tooltip(item->get());
-                                            if (!tooltip)
-                                                return std::unexpected(std::move(tooltip.error()));
-                                            return handle.engine().create_userdata(
-                                                std::move(*tooltip));
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_callback("playCinematic",
-                                             [&mainInterface, lifetime](Json const& config)
-                                                 -> std::expected<void, StarException> {
-                                                 if (lifetime.stop_requested())
-                                                     return std::unexpected(
-                                                         GuiException("Interface is detached"));
-                                                 return mainInterface.play_cinematic(config);
-                                             });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r =
-            callbacks
-                .register_callback("bindCanvas",
-                                   [&mainInterface, lifetime](LuaEngine& engine, String const& name,
-                                                              std::optional<bool> ignoreScale)
-                                       -> std::expected<std::optional<LuaCanvas>, StarException> {
-                                       if (lifetime.stop_requested())
-                                           return std::unexpected(
-                                               GuiException("Interface is detached"));
-                                       auto canvas =
-                                           mainInterface.fetch_canvas(name,
-                                                                      ignoreScale.value_or(false));
-                                       if (!canvas)
-                                           return std::unexpected(std::move(canvas.error()));
-                                       if (*canvas)
-                                           return std::optional<LuaCanvas>(
-                                               LuaCanvas{.canvas = std::move(*canvas),
-                                                         .lifetime = engine.promise_lifetime(),
-                                                         .hostLifetime = lifetime,
-                                                         .owner = {}});
-                                       return std::optional<LuaCanvas>{};
-                                   });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r =
-            callbacks.register_callback("callPane",
-                                        [&mainInterface,
-                                         lifetime](String const& id, String const& method,
-                                                   std::optional<JsonArray> arguments)
-                                            -> std::expected<std::optional<Json>, StarException> {
-                                            if (lifetime.stop_requested())
-                                                return std::unexpected(
-                                                    GuiException("Interface is detached"));
-                                            return mainInterface.call_pane(id, method,
-                                                                           arguments.value_or(
-                                                                               JsonArray{}));
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_callback("sendPaneEvent",
-                                             [&mainInterface, lifetime](String const& id,
-                                                                        String const& event,
-                                                                        Json payload)
-                                                 -> std::expected<void, StarException> {
-                                                 if (lifetime.stop_requested())
-                                                     return std::unexpected(
-                                                         GuiException("Interface is detached"));
-                                                 return mainInterface.send_pane_event(id, event,
-                                                                                      std::move(
-                                                                                          payload));
-                                             });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r =
-            callbacks.register_callback("createPane",
-                                        [&mainInterface, lifetime](String const& id, Json config,
-                                                                   String const& layer)
-                                            -> std::expected<void, StarException> {
-                                            if (lifetime.stop_requested())
-                                                return std::unexpected(
-                                                    GuiException("Interface is detached"));
-                                            return mainInterface.create_pane(id, std::move(config),
-                                                                             layer);
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_callback("destroyPane",
-                                             [&mainInterface, lifetime](String const& id)
-                                                 -> std::expected<void, StarException> {
-                                                 if (lifetime.stop_requested())
-                                                     return std::unexpected(
-                                                         GuiException("Interface is detached"));
-                                                 return mainInterface.destroy_pane(id);
-                                             });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_callback("session",
-                                             [&mainInterface,
-                                              lifetime]() -> std::expected<Json, StarException> {
-                                                 if (lifetime.stop_requested())
-                                                     return std::unexpected(
-                                                         GuiException("Interface is detached"));
-                                                 return mainInterface.ui_session();
-                                             });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_callback("paneIdAvailable",
-                                             [lifetime](String const& id)
-                                                 -> std::expected<bool, StarException> {
-                                                 if (lifetime.stop_requested())
-                                                     return std::unexpected(
-                                                         GuiException("Interface is detached"));
-                                                 return MainInterface::pane_id_available(id);
-                                             });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r =
-            callbacks.register_callback("paneInputTargets",
-                                        [&mainInterface,
-                                         lifetime]() -> std::expected<JsonArray, StarException> {
-                                            if (lifetime.stop_requested())
-                                                return std::unexpected(
-                                                    GuiException("Interface is detached"));
-                                            return mainInterface.pane_input_targets();
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_callback("paneLayerOccupied",
-                                             [&mainInterface, lifetime](String const& layer)
-                                                 -> std::expected<bool, StarException> {
-                                                 if (lifetime.stop_requested())
-                                                     return std::unexpected(
-                                                         GuiException("Interface is detached"));
-                                                 return mainInterface.pane_layer_occupied(layer);
-                                             });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r =
-            callbacks.register_callback("paneDisplayed",
-                                        [&mainInterface, lifetime](String const& name)
-                                            -> std::expected<bool, StarException> {
-                                            if (lifetime.stop_requested())
-                                                return std::unexpected(
-                                                    GuiException("Interface is detached"));
-                                            auto pane = mainInterface.find_registered_pane(name);
-                                            if (!pane)
-                                                return std::unexpected(std::move(pane.error()));
-                                            return *pane && (*pane)->is_displayed();
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r =
-            callbacks.register_callback("paneVisible",
-                                        [&mainInterface, lifetime](String const& name)
-                                            -> std::expected<bool, StarException> {
-                                            if (lifetime.stop_requested())
-                                                return std::unexpected(
-                                                    GuiException("Interface is detached"));
-                                            auto pane = mainInterface.find_registered_pane(name);
-                                            if (!pane)
-                                                return std::unexpected(std::move(pane.error()));
-                                            return *pane && (*pane)->is_displayed() &&
-                                                   (*pane)->visibility();
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_callback("cinematicActive",
-                                             [&mainInterface,
-                                              lifetime]() -> std::expected<bool, StarException> {
-                                                 if (lifetime.stop_requested())
-                                                     return std::unexpected(
-                                                         GuiException("Interface is detached"));
-                                                 return mainInterface.cinematic_active();
-                                             });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_callback("cursorWorldPosition",
-                                             [&mainInterface,
-                                              lifetime]() -> std::expected<Vec2F, StarException> {
-                                                 if (lifetime.stop_requested())
-                                                     return std::unexpected(
-                                                         GuiException("Interface is detached"));
-                                                 return mainInterface.cursor_world_position();
-                                             });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_callback("travelState",
-                                             [&mainInterface,
-                                              lifetime]() -> std::expected<Json, StarException> {
-                                                 if (lifetime.stop_requested())
-                                                     return std::unexpected(
-                                                         GuiException("Interface is detached"));
-                                                 return mainInterface.travel_state();
-                                             });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r =
-            callbacks.register_callback("travel",
-                                        [&mainInterface, lifetime](String const& operation,
-                                                                   std::optional<String> member)
-                                            -> std::expected<bool, StarException> {
-                                            if (lifetime.stop_requested())
-                                                return std::unexpected(
-                                                    GuiException("Interface is detached"));
-                                            std::optional<Uuid> target;
-                                            if (member) {
-                                                auto parsed = Uuid::from_hex((*member).utf8());
-                                                if (!parsed)
-                                                    return std::unexpected(
-                                                        std::move(parsed.error()));
-                                                target = *parsed;
-                                            }
-                                            return mainInterface.travel(operation, target);
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r =
-            callbacks
-                .register_callback("portraitEntity",
-                                   [&mainInterface, lifetime](LuaEngine& engine,
-                                                              std::optional<EntityId> id)
-                                       -> std::expected<std::optional<LuaUserData>, StarException> {
-                                       if (lifetime.stop_requested())
-                                           return std::unexpected(
-                                               GuiException("Interface is detached"));
-                                       auto entity = mainInterface.portrait_entity(id);
-                                       if (!entity)
-                                           return std::optional<LuaUserData>{};
-                                       auto handle = engine.create_userdata(std::move(entity));
-                                       if (!handle)
-                                           return std::unexpected(std::move(handle.error()));
-                                       return std::optional<LuaUserData>(std::move(*handle));
-                                   });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_callback("cursorView",
-                                             [&mainInterface,
-                                              lifetime]() -> std::expected<Json, StarException> {
-                                                 if (lifetime.stop_requested())
-                                                     return std::unexpected(
-                                                         GuiException("Interface is detached"));
-                                                 return mainInterface.cursor_view();
-                                             });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_callback("inventoryChanged",
-                                             [&mainInterface,
-                                              lifetime]() -> std::expected<bool, StarException> {
-                                                 if (lifetime.stop_requested())
-                                                     return std::unexpected(
-                                                         GuiException("Interface is detached"));
-                                                 return mainInterface.inventory_changed();
-                                             });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_callback("togglePane",
-                                             [&mainInterface, lifetime](String const& id)
-                                                 -> std::expected<void, StarException> {
-                                                 if (lifetime.stop_requested())
-                                                     return std::unexpected(
-                                                         GuiException("Interface is detached"));
-                                                 return mainInterface.toggle_pane(id);
-                                             });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r =
-            callbacks.register_callback("bindRegisteredPane",
-                                        [&mainInterface, lifetime](String const& name)
-                                            -> std::expected<std::optional<LuaCallbacks>,
-                                                             StarException> {
-                                            if (lifetime.stop_requested())
-                                                return std::unexpected(
-                                                    GuiException("Interface is detached"));
-                                            auto pane = mainInterface.find_registered_pane(name);
-                                            if (!pane)
-                                                return std::unexpected(std::move(pane.error()));
-                                            if (!*pane)
-                                                return std::optional<LuaCallbacks>{};
-                                            auto bound = (*pane)->make_pane_callbacks();
-                                            if (!bound)
-                                                return std::unexpected(std::move(bound.error()));
-                                            return std::optional<LuaCallbacks>(std::move(*bound));
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_callback("displayRegisteredPane",
-                                             [&mainInterface, lifetime](String const& name)
-                                                 -> std::expected<void, StarException> {
-                                                 if (lifetime.stop_requested())
-                                                     return std::unexpected(
-                                                         GuiException("Interface is detached"));
-                                                 return mainInterface.display_registered_pane(name);
-                                             });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r = callbacks.register_callback("scale",
-                                             [&mainInterface,
-                                              lifetime]() -> std::expected<float, StarException> {
-                                                 if (lifetime.stop_requested())
-                                                     return std::unexpected(
-                                                         GuiException("Interface is detached"));
-                                                 return mainInterface.context().interface_scale();
-                                             });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r =
-            callbacks.register_callback("queueMessage",
-                                        [&mainInterface, lifetime](String const& message,
-                                                                   std::optional<float> cooldown,
-                                                                   std::optional<float> spring)
-                                            -> std::expected<void, StarException> {
-                                            if (lifetime.stop_requested())
-                                                return std::unexpected(
-                                                    GuiException("Interface is detached"));
-                                            return mainInterface.queue_message(message, cooldown,
-                                                                               spring.value_or(0));
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
+    auto hudBindings = callbacks.register_all(
+
+        bind_interface(lifetime, "hudVisible",
+                       [&mainInterface]() -> std::expected<bool, StarException> {
+                           return mainInterface.hud_visible();
+                       }),
+        bind_interface(lifetime, "setHudVisible",
+                       [&mainInterface](bool visible) -> std::expected<void, StarException> {
+                           mainInterface.set_hud_visible(visible);
+                           return {};
+                       }),
+        bind_interface(lifetime, "returnToTitle",
+                       [&mainInterface]() -> std::expected<void, StarException> {
+                           mainInterface.return_to_title();
+                           return {};
+                       }),
+        bind_interface(lifetime, "itemTooltip",
+                       [&mainInterface](
+                           LuaUserData const& handle) -> std::expected<LuaUserData, StarException> {
+                           auto item = handle.get<std::shared_ptr<Item>>();
+                           if (!item)
+                               return std::unexpected(std::move(item.error()));
+                           auto tooltip = mainInterface.item_tooltip(item->get());
+                           if (!tooltip)
+                               return std::unexpected(std::move(tooltip.error()));
+                           return handle.engine().create_userdata(std::move(*tooltip));
+                       }),
+        bind_interface(lifetime, "playCinematic",
+                       [&mainInterface](Json const& config) -> std::expected<void, StarException> {
+                           return mainInterface.play_cinematic(config);
+                       }),
+        bind_callback("bindCanvas",
+                      [&mainInterface, lifetime](LuaEngine& engine, String const& name,
+                                                 std::optional<bool> ignoreScale)
+                          -> std::expected<std::optional<LuaCanvas>, StarException> {
+                          if (lifetime.stop_requested())
+                              return std::unexpected(GuiException("Interface is detached"));
+                          auto canvas =
+                              mainInterface.fetch_canvas(name, ignoreScale.value_or(false));
+                          if (!canvas)
+                              return std::unexpected(std::move(canvas.error()));
+                          if (*canvas)
+                              return std::optional<LuaCanvas>(
+                                  LuaCanvas{.canvas = std::move(*canvas),
+                                            .lifetime = engine.promise_lifetime(),
+                                            .hostLifetime = lifetime,
+                                            .owner = {}});
+                          return std::optional<LuaCanvas>{};
+                      }));
+    if (!hudBindings)
+        return std::unexpected(std::move(hudBindings.error()));
+
+    auto paneBindings = callbacks.register_all(
+
+        bind_interface(lifetime, "callPane",
+                       [&mainInterface](String const& id, String const& method,
+                                        std::optional<JsonArray> arguments)
+                           -> std::expected<std::optional<Json>, StarException> {
+                           return mainInterface.call_pane(id, method,
+                                                          arguments.value_or(JsonArray{}));
+                       }),
+        bind_interface(lifetime, "sendPaneEvent",
+                       [&mainInterface](String const& id, String const& event,
+                                        Json payload) -> std::expected<void, StarException> {
+                           return mainInterface.send_pane_event(id, event, std::move(payload));
+                       }),
+        bind_interface(lifetime, "createPane",
+                       [&mainInterface](String const& id, Json config,
+                                        String const& layer) -> std::expected<void, StarException> {
+                           return mainInterface.create_pane(id, std::move(config), layer);
+                       }),
+        bind_interface(lifetime, "destroyPane",
+                       [&mainInterface](String const& id) -> std::expected<void, StarException> {
+                           return mainInterface.destroy_pane(id);
+                       }),
+        bind_interface(lifetime, "session",
+                       [&mainInterface]() -> std::expected<Json, StarException> {
+                           return mainInterface.ui_session();
+                       }),
+        bind_interface(lifetime, "paneIdAvailable",
+                       [](String const& id) -> std::expected<bool, StarException> {
+                           return MainInterface::pane_id_available(id);
+                       }),
+        bind_interface(lifetime, "paneInputTargets",
+                       [&mainInterface]() -> std::expected<JsonArray, StarException> {
+                           return mainInterface.pane_input_targets();
+                       }),
+        bind_interface(lifetime, "paneLayerOccupied",
+                       [&mainInterface](String const& layer) -> std::expected<bool, StarException> {
+                           return mainInterface.pane_layer_occupied(layer);
+                       }));
+    if (!paneBindings)
+        return std::unexpected(std::move(paneBindings.error()));
+
+    auto visibilityBindings = callbacks.register_all(
+
+        bind_interface(lifetime, "paneDisplayed",
+                       [&mainInterface](String const& name) -> std::expected<bool, StarException> {
+                           auto pane = mainInterface.find_registered_pane(name);
+                           if (!pane)
+                               return std::unexpected(std::move(pane.error()));
+                           return *pane && (*pane)->is_displayed();
+                       }),
+        bind_interface(lifetime, "paneVisible",
+                       [&mainInterface](String const& name) -> std::expected<bool, StarException> {
+                           auto pane = mainInterface.find_registered_pane(name);
+                           if (!pane)
+                               return std::unexpected(std::move(pane.error()));
+                           return *pane && (*pane)->is_displayed() && (*pane)->visibility();
+                       }),
+        bind_interface(lifetime, "cinematicActive",
+                       [&mainInterface]() -> std::expected<bool, StarException> {
+                           return mainInterface.cinematic_active();
+                       }),
+        bind_interface(lifetime, "cursorWorldPosition",
+                       [&mainInterface]() -> std::expected<Vec2F, StarException> {
+                           return mainInterface.cursor_world_position();
+                       }));
+    if (!visibilityBindings)
+        return std::unexpected(std::move(visibilityBindings.error()));
+
+    auto travelBindings = callbacks.register_all(
+
+        bind_interface(lifetime, "travelState",
+                       [&mainInterface]() -> std::expected<Json, StarException> {
+                           return mainInterface.travel_state();
+                       }),
+        bind_interface(lifetime, "travel",
+                       [&mainInterface](String const& operation, std::optional<String> member)
+                           -> std::expected<bool, StarException> {
+                           std::optional<Uuid> target;
+                           if (member) {
+                               auto parsed = Uuid::from_hex((*member).utf8());
+                               if (!parsed)
+                                   return std::unexpected(std::move(parsed.error()));
+                               target = *parsed;
+                           }
+                           return mainInterface.travel(operation, target);
+                       }),
+        bind_interface(lifetime, "portraitEntity",
+                       [&mainInterface](LuaEngine& engine, std::optional<EntityId> id)
+                           -> std::expected<std::optional<LuaUserData>, StarException> {
+                           auto entity = mainInterface.portrait_entity(id);
+                           if (!entity)
+                               return std::optional<LuaUserData>{};
+                           auto handle = engine.create_userdata(std::move(entity));
+                           if (!handle)
+                               return std::unexpected(std::move(handle.error()));
+                           return std::optional<LuaUserData>(std::move(*handle));
+                       }),
+        bind_interface(lifetime, "cursorView",
+                       [&mainInterface]() -> std::expected<Json, StarException> {
+                           return mainInterface.cursor_view();
+                       }),
+        bind_interface(lifetime, "inventoryChanged",
+                       [&mainInterface]() -> std::expected<bool, StarException> {
+                           return mainInterface.inventory_changed();
+                       }));
+    if (!travelBindings)
+        return std::unexpected(std::move(travelBindings.error()));
+
+    auto displayBindings = callbacks.register_all(
+
+        bind_interface(lifetime, "togglePane",
+                       [&mainInterface](String const& id) -> std::expected<void, StarException> {
+                           return mainInterface.toggle_pane(id);
+                       }),
+        bind_interface(lifetime, "bindRegisteredPane",
+                       [&mainInterface](String const& name)
+                           -> std::expected<std::optional<LuaCallbacks>, StarException> {
+                           auto pane = mainInterface.find_registered_pane(name);
+                           if (!pane)
+                               return std::unexpected(std::move(pane.error()));
+                           if (!*pane)
+                               return std::optional<LuaCallbacks>{};
+                           auto bound = (*pane)->make_pane_callbacks();
+                           if (!bound)
+                               return std::unexpected(std::move(bound.error()));
+                           return std::optional<LuaCallbacks>(std::move(*bound));
+                       }),
+        bind_interface(lifetime, "displayRegisteredPane",
+                       [&mainInterface](String const& name) -> std::expected<void, StarException> {
+                           return mainInterface.display_registered_pane(name);
+                       }),
+        bind_interface(lifetime, "scale",
+                       [&mainInterface]() -> std::expected<float, StarException> {
+                           return mainInterface.context().interface_scale();
+                       }),
+        bind_interface(lifetime, "queueMessage",
+                       [&mainInterface](String const& message, std::optional<float> cooldown,
+                                        std::optional<float> spring)
+                           -> std::expected<void, StarException> {
+                           return mainInterface.queue_message(message, cooldown,
+                                                              spring.value_or(0));
+                       }));
+    if (!displayBindings)
+        return std::unexpected(std::move(displayBindings.error()));
     return callbacks;
 }
 
@@ -551,165 +404,111 @@ std::expected<LuaCallbacks, StarException>
 lua_bindings::make_chat_callbacks(MainInterface& mainInterface, UniverseClient& client) {
     LuaCallbacks callbacks;
     auto lifetime = mainInterface.callback_stop_token();
-    if (auto r = callbacks.register_callback("send",
-                                             [&client, lifetime](String const& message,
-                                                                 std::optional<String> modeName,
-                                                                 std::optional<bool> speak,
-                                                                 std::optional<JsonObject> data)
-                                                 -> std::expected<void, StarException> {
-                                                 if (lifetime.stop_requested())
-                                                     return std::unexpected(
-                                                         GuiException("Interface is detached"));
-                                                 ChatSendMode mode = ChatSendMode::Broadcast;
-                                                 if (modeName) {
-                                                     auto parsed = enum_value<CHAT_SEND_MODE_NAMES>(
-                                                         *modeName);
-                                                     if (!parsed)
-                                                         return std::unexpected(
-                                                             std::move(parsed.error()));
-                                                     mode = *parsed;
-                                                 }
-                                                 return client.send_chat(message, mode, speak,
-                                                                         std::move(data));
-                                             });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r =
-            callbacks.register_callback("parseArguments",
-                                        [](String const& args)
-                                            -> std::expected<LuaVariadic<Json>, StarException> {
-                                            auto values = Json::parse_sequence(args).and_then(
-                                                &Json::as<JsonArray>);
-                                            if (!values)
-                                                return std::unexpected(std::move(values.error()));
-                                            return LuaVariadic<Json>(std::move(*values));
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r =
-            callbacks.register_callback("command",
-                                        [&mainInterface, lifetime](String const& command)
-                                            -> std::expected<StringList, StarException> {
-                                            if (lifetime.stop_requested())
-                                                return std::unexpected(
-                                                    GuiException("Interface is detached"));
-                                            return mainInterface.execute_client_command(command);
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r =
-            callbacks
-                .register_callback("addMessage",
-                                   [&client, &mainInterface, lifetime](String const& text,
-                                                                       std::optional<Json> config)
-                                       -> std::expected<void, StarException> {
-                                       if (lifetime.stop_requested())
-                                           return std::unexpected(
-                                               GuiException("Interface is detached"));
-                                       ChatReceivedMessage
-                                           message{{MessageContext::Mode::CommandResult},
-                                                   client.client_context()->connection_id(),
-                                                   "",
-                                                   text};
-                                       bool showPane = true;
-                                       if (config) {
-                                           auto mode = config->opt<String>("mode");
-                                           if (!mode)
-                                               return std::unexpected(std::move(mode.error()));
-                                           if (*mode) {
-                                               auto parsed =
-                                                   enum_value<MESSAGE_CONTEXT_MODE_NAMES>(**mode);
-                                               if (!parsed)
-                                                   return std::unexpected(
-                                                       std::move(parsed.error()));
-                                               message.context.mode = *parsed;
-                                           }
-                                           auto channel = config->opt<String>("channelName");
-                                           if (!channel)
-                                               return std::unexpected(std::move(channel.error()));
-                                           if (*channel)
-                                               message.context.channelName = std::move(**channel);
-                                           auto portrait = config->opt<String>("portrait");
-                                           if (!portrait)
-                                               return std::unexpected(std::move(portrait.error()));
-                                           if (*portrait)
-                                               message.portrait = std::move(**portrait);
-                                           auto nickname = config->opt<String>("fromNick");
-                                           if (!nickname)
-                                               return std::unexpected(std::move(nickname.error()));
-                                           if (*nickname)
-                                               message.fromNick = std::move(**nickname);
-                                           auto fromConnection =
-                                               chat_connection_id(*config, message.fromConnection);
-                                           if (!fromConnection)
-                                               return std::unexpected(
-                                                   std::move(fromConnection.error()));
-                                           message.fromConnection = *fromConnection;
-                                           auto show = config->get<bool>("showPane", true);
-                                           if (!show)
-                                               return std::unexpected(std::move(show.error()));
-                                           showPane = *show;
-                                       }
-                                       return mainInterface.add_chat_messages({std::move(message)},
-                                                                              showPane);
-                                   });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r =
-            callbacks.register_callback("input",
-                                        [&mainInterface,
-                                         lifetime]() -> std::expected<String, StarException> {
-                                            if (lifetime.stop_requested())
-                                                return std::unexpected(
-                                                    GuiException("Interface is detached"));
-                                            auto value =
-                                                mainInterface.call_ui("chat", "currentChat", {});
-                                            if (!value)
-                                                return std::unexpected(std::move(value.error()));
-                                            if (!*value)
-                                                return std::unexpected(GuiException(
-                                                    "Chat pane does not export currentChat"));
-                                            return (**value).as<String>();
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r =
-            callbacks.register_callback("setInput",
-                                        [&mainInterface, lifetime](String const& text,
-                                                                   std::optional<bool> moveCursor)
-                                            -> std::expected<bool, StarException> {
-                                            if (lifetime.stop_requested())
-                                                return std::unexpected(
-                                                    GuiException("Interface is detached"));
-                                            auto value =
-                                                mainInterface.call_ui("chat", "setCurrentChat",
-                                                                      {text,
-                                                                       moveCursor.value_or(false)});
-                                            if (!value)
-                                                return std::unexpected(std::move(value.error()));
-                                            if (!*value)
-                                                return std::unexpected(GuiException(
-                                                    "Chat pane does not export setCurrentChat"));
-                                            return (**value).as<bool>();
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
-    if (auto r =
-            callbacks.register_callback("clear",
-                                        [&mainInterface, lifetime](std::optional<std::size_t> count)
-                                            -> std::expected<void, StarException> {
-                                            if (lifetime.stop_requested())
-                                                return std::unexpected(
-                                                    GuiException("Interface is detached"));
-                                            auto value = mainInterface.call_ui("chat", "clear",
-                                                                               {count ? Json(*count)
-                                                                                      : Json()});
-                                            if (!value)
-                                                return std::unexpected(std::move(value.error()));
-                                            return {};
-                                        });
-        !r)
-        return std::unexpected(std::move(r.error()));
+    auto chatBindings = callbacks.register_all(
+
+        bind_interface(lifetime, "send",
+                       [&client](String const& message, std::optional<String> modeName,
+                                 std::optional<bool> speak, std::optional<JsonObject> data)
+                           -> std::expected<void, StarException> {
+                           ChatSendMode mode = ChatSendMode::Broadcast;
+                           if (modeName) {
+                               auto parsed = enum_value<CHAT_SEND_MODE_NAMES>(*modeName);
+                               if (!parsed)
+                                   return std::unexpected(std::move(parsed.error()));
+                               mode = *parsed;
+                           }
+                           return client.send_chat(message, mode, speak, std::move(data));
+                       }),
+        bind_callback("parseArguments",
+                      [](String const& args) -> std::expected<LuaVariadic<Json>, StarException> {
+                          auto values = Json::parse_sequence(args).and_then(&Json::as<JsonArray>);
+                          if (!values)
+                              return std::unexpected(std::move(values.error()));
+                          return LuaVariadic<Json>(std::move(*values));
+                      }),
+        bind_interface(lifetime, "command",
+                       [&mainInterface](
+                           String const& command) -> std::expected<StringList, StarException> {
+                           return mainInterface.execute_client_command(command);
+                       }),
+        bind_interface(lifetime, "addMessage",
+                       [&client, &mainInterface](String const& text, std::optional<Json> config)
+                           -> std::expected<void, StarException> {
+                           ChatReceivedMessage message{{MessageContext::Mode::CommandResult},
+                                                       client.client_context()->connection_id(),
+                                                       "",
+                                                       text};
+                           bool showPane = true;
+                           if (config) {
+                               auto mode = config->opt<String>("mode");
+                               if (!mode)
+                                   return std::unexpected(std::move(mode.error()));
+                               if (*mode) {
+                                   auto parsed = enum_value<MESSAGE_CONTEXT_MODE_NAMES>(**mode);
+                                   if (!parsed)
+                                       return std::unexpected(std::move(parsed.error()));
+                                   message.context.mode = *parsed;
+                               }
+                               auto channel = config->opt<String>("channelName");
+                               if (!channel)
+                                   return std::unexpected(std::move(channel.error()));
+                               if (*channel)
+                                   message.context.channelName = std::move(**channel);
+                               auto portrait = config->opt<String>("portrait");
+                               if (!portrait)
+                                   return std::unexpected(std::move(portrait.error()));
+                               if (*portrait)
+                                   message.portrait = std::move(**portrait);
+                               auto nickname = config->opt<String>("fromNick");
+                               if (!nickname)
+                                   return std::unexpected(std::move(nickname.error()));
+                               if (*nickname)
+                                   message.fromNick = std::move(**nickname);
+                               auto fromConnection =
+                                   chat_connection_id(*config, message.fromConnection);
+                               if (!fromConnection)
+                                   return std::unexpected(std::move(fromConnection.error()));
+                               message.fromConnection = *fromConnection;
+                               auto show = config->get<bool>("showPane", true);
+                               if (!show)
+                                   return std::unexpected(std::move(show.error()));
+                               showPane = *show;
+                           }
+                           return mainInterface.add_chat_messages({std::move(message)}, showPane);
+                       }),
+        bind_interface(lifetime, "input",
+                       [&mainInterface]() -> std::expected<String, StarException> {
+                           auto value = mainInterface.call_ui("chat", "currentChat", {});
+                           if (!value)
+                               return std::unexpected(std::move(value.error()));
+                           if (!*value)
+                               return std::unexpected(
+                                   GuiException("Chat pane does not export currentChat"));
+                           return (**value).as<String>();
+                       }),
+        bind_interface(lifetime, "setInput",
+                       [&mainInterface](String const& text, std::optional<bool> moveCursor)
+                           -> std::expected<bool, StarException> {
+                           auto value = mainInterface.call_ui("chat", "setCurrentChat",
+                                                              {text, moveCursor.value_or(false)});
+                           if (!value)
+                               return std::unexpected(std::move(value.error()));
+                           if (!*value)
+                               return std::unexpected(
+                                   GuiException("Chat pane does not export setCurrentChat"));
+                           return (**value).as<bool>();
+                       }),
+        bind_interface(lifetime, "clear",
+                       [&mainInterface](
+                           std::optional<std::size_t> count) -> std::expected<void, StarException> {
+                           auto value = mainInterface.call_ui("chat", "clear",
+                                                              {count ? Json(*count) : Json()});
+                           if (!value)
+                               return std::unexpected(std::move(value.error()));
+                           return {};
+                       }));
+    if (!chatBindings)
+        return std::unexpected(std::move(chatBindings.error()));
     return callbacks;
 }
 

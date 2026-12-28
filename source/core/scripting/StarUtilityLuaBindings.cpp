@@ -291,301 +291,202 @@ std::expected<std::uint64_t, StarException> hash_lua_values(LuaVariadic<LuaValue
 std::expected<LuaCallbacks, StarException>
 lua_bindings::make_utility_callbacks(RandomService& random, Logger& logger, LogMap& logMap) {
     LuaCallbacks callbacks;
-    if (auto result =
-            callbacks.register_callback("buildInfo",
-                                        []() -> Json {
-                                            return JsonObject{{"version", BASE_GAME_VERSION},
-                                                              {"architecture", TARGET_ARCHITECTURE},
-                                                              {"product", "Asterbound"},
-                                                              {"productVersion", PRODUCT_VERSION},
-                                                              {"assetVersion",
-                                                               BUNDLED_ASSETS_VERSION}};
-                                        });
-        !result)
-        return std::unexpected(std::move(result.error()));
+    auto utilityBindings = callbacks.register_all(
 
-    if (auto result =
-            callbacks.register_callback("nrand",
-                                        [&random](std::optional<double> const& stdev,
-                                                  std::optional<double> const& mean) {
-                                            return random.normal_double(stdev.value_or(1.0),
-                                                                        mean.value_or(0));
-                                        });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback("makeUuid", [&random]() { return Uuid(random).hex(); });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = callbacks.register_callback("logInfo",
-                                                  [&logger](String const& str,
-                                                            LuaVariadic<LuaValue> const& args) {
-                                                      return log_message(logger, LogLevel::Info,
-                                                                         str, args);
-                                                  });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = callbacks.register_callback("logWarn",
-                                                  [&logger](String const& str,
-                                                            LuaVariadic<LuaValue> const& args) {
-                                                      return log_message(logger, LogLevel::Warn,
-                                                                         str, args);
-                                                  });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = callbacks.register_callback("logError",
-                                                  [&logger](String const& str,
-                                                            LuaVariadic<LuaValue> const& args) {
-                                                      return log_message(logger, LogLevel::Error,
-                                                                         str, args);
-                                                  });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = callbacks.register_callback("setLogMap",
-                                                  [&logMap](String const& key, String const& value,
-                                                            LuaVariadic<LuaValue> const& args) {
-                                                      return set_log_map(logMap, key, value, args);
-                                                  });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback("parseJson",
-                                        [](String const& text) { return Json::parse(text); });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = callbacks.register_callback("printJson",
-                                                  [](Json const& value, std::optional<int> pretty) {
-                                                      return value.repr(pretty.value_or(0));
-                                                  });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = callbacks.register_callback("print", print_lua_value); !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = callbacks.register_callback("interpolateSinEase", interpolate_sin_ease);
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback("replaceTags",
-                                        [](String const& text, StringMap<String> const& tags) {
-                                            return text.replace_tags(tags);
-                                        });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback("formatTags",
-                                        [](String const& text, StringMap<String> const& tags)
-                                            -> std::expected<String, StarException> {
-                                            auto formatted = Star::
-                                                format_tags(text.utf8(),
-                                                            [&tags](std::string_view name)
-                                                                -> std::optional<std::string_view> {
-                                                                if (auto found =
-                                                                        tags.find_ref(name))
-                                                                    return found->get().utf8();
-                                                                return {};
-                                                            });
-                                            if (!formatted)
-                                                return std::unexpected(
-                                                    std::move(formatted.error()));
-                                            return String(std::move(*formatted));
-                                        });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = callbacks.register_callback("stripEscapeCodes",
-                                                  [](String const& text) {
-                                                      return text::strip_escape_codes(text);
-                                                  });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = callbacks.register_callback("parseJsonSequence",
-                                                  [](String const& json) {
-                                                      return Json::parse_sequence(json);
-                                                  });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result = callbacks.register_callback("jsonMerge",
-                                                  [](Json const& a, Json const& b) {
-                                                      return json_merge(a, b);
-                                                  });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback("jsonEqual",
-                                        [](Json const& a, Json const& b) { return a == b; });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback("jsonQuery",
-                                        [](Json const& json, String const& path, Json const& def) {
-                                            return json.query(path, def);
-                                        });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback("makeRandomSource",
-                                        [&random](std::optional<std::uint64_t> seed) {
-                                            return LuaRandomSource(random, seed
-                                                                               ? *seed
-                                                                               : random.next_u64());
-                                        });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback("makePerlinSource",
-                                        [](Json const& config) { return PerlinF::create(config); });
-        !result)
-        return std::unexpected(std::move(result.error()));
+        bind_callback("buildInfo",
+                      []() -> Json {
+                          return JsonObject{{"version", BASE_GAME_VERSION},
+                                            {"architecture", TARGET_ARCHITECTURE},
+                                            {"product", "Asterbound"},
+                                            {"productVersion", PRODUCT_VERSION},
+                                            {"assetVersion", BUNDLED_ASSETS_VERSION}};
+                      }),
+        bind_callback("nrand",
+                      [&random](std::optional<double> const& stdev,
+                                std::optional<double> const& mean) {
+                          return random.normal_double(stdev.value_or(1.0), mean.value_or(0));
+                      }),
+        bind_callback("makeUuid", [&random]() { return Uuid(random).hex(); }),
+        bind_callback("logInfo",
+                      [&logger](String const& str, LuaVariadic<LuaValue> const& args) {
+                          return log_message(logger, LogLevel::Info, str, args);
+                      }),
+        bind_callback("logWarn",
+                      [&logger](String const& str, LuaVariadic<LuaValue> const& args) {
+                          return log_message(logger, LogLevel::Warn, str, args);
+                      }),
+        bind_callback("logError",
+                      [&logger](String const& str, LuaVariadic<LuaValue> const& args) {
+                          return log_message(logger, LogLevel::Error, str, args);
+                      }),
+        bind_callback("setLogMap", [&logMap](String const& key, String const& value,
+                                             LuaVariadic<LuaValue> const& args) {
+            return set_log_map(logMap, key, value, args);
+        }));
+    if (!utilityBindings)
+        return std::unexpected(std::move(utilityBindings.error()));
+
+    auto jsonBindings = callbacks.register_all(
+
+        bind_callback("parseJson", [](String const& text) { return Json::parse(text); }),
+        bind_callback("printJson",
+                      [](Json const& value, std::optional<int> pretty) {
+                          return value.repr(pretty.value_or(0));
+                      }),
+        bind_callback("print", print_lua_value),
+        bind_callback("interpolateSinEase", interpolate_sin_ease),
+        bind_callback("replaceTags",
+                      [](String const& text, StringMap<String> const& tags) {
+                          return text.replace_tags(tags);
+                      }),
+        bind_callback("formatTags",
+                      [](String const& text,
+                         StringMap<String> const& tags) -> std::expected<String, StarException> {
+                          auto formatted =
+                              Star::format_tags(text.utf8(),
+                                                [&tags](std::string_view name)
+                                                    -> std::optional<std::string_view> {
+                                                    if (auto found = tags.find_ref(name))
+                                                        return found->get().utf8();
+                                                    return {};
+                                                });
+                          if (!formatted)
+                              return std::unexpected(std::move(formatted.error()));
+                          return String(std::move(*formatted));
+                      }),
+        bind_callback("stripEscapeCodes",
+                      [](String const& text) { return text::strip_escape_codes(text); }));
+    if (!jsonBindings)
+        return std::unexpected(std::move(jsonBindings.error()));
+
+    auto dataBindings = callbacks.register_all(
+
+        bind_callback("parseJsonSequence",
+                      [](String const& json) { return Json::parse_sequence(json); }),
+        bind_callback("jsonMerge", [](Json const& a, Json const& b) { return json_merge(a, b); }),
+        bind_callback("jsonEqual", [](Json const& a, Json const& b) { return a == b; }),
+        bind_callback("jsonQuery", [](Json const& json, String const& path,
+                                      Json const& def) { return json.query(path, def); }),
+        bind_callback("makeRandomSource",
+                      [&random](std::optional<std::uint64_t> seed) {
+                          return LuaRandomSource(random, seed ? *seed : random.next_u64());
+                      }),
+        bind_callback("makePerlinSource",
+                      [](Json const& config) { return PerlinF::create(config); }));
+    if (!dataBindings)
+        return std::unexpected(std::move(dataBindings.error()));
 
     if (auto result = callbacks.copy_callback("parseJson", "jsonFromString"); !result)  // SE compat
         return std::unexpected(std::move(result.error()));
 
-    if (auto result =
-            callbacks.register_callback("staticRandomI32",
-                                        [](LuaVariadic<LuaValue> const& hashValues)
-                                            -> std::expected<std::int32_t, StarException> {
-                                            auto hash = hash_lua_values(hashValues);
-                                            if (!hash)
-                                                return std::unexpected(std::move(hash.error()));
-                                            return (std::int32_t)*hash;
-                                        });
-        !result)
-        return std::unexpected(std::move(result.error()));
+    auto randomBindings = callbacks.register_all(
 
-    if (auto result =
-            callbacks.register_callback("staticRandomI32Range",
-                                        [](std::int32_t min, std::int32_t max,
-                                           LuaVariadic<LuaValue> const& hashValues)
-                                            -> std::expected<std::int32_t, StarException> {
-                                            if (max < min)
-                                                return std::unexpected(LuaException(
-                                                    "Maximum bound in staticRandomI32Range must be "
-                                                    ">= minimum bound!"));
-                                            auto hash = hash_lua_values(hashValues);
-                                            if (!hash)
-                                                return std::unexpected(std::move(hash.error()));
-                                            auto width = static_cast<std::uint32_t>(max) -
-                                                         static_cast<std::uint32_t>(min);
-                                            auto offset = static_random_bounded(*hash, width);
-                                            return std::bit_cast<std::int32_t>(
-                                                static_cast<std::uint32_t>(min) +
-                                                static_cast<std::uint32_t>(offset));
-                                        });
-        !result)
-        return std::unexpected(std::move(result.error()));
+        bind_callback("staticRandomI32",
+                      [](LuaVariadic<LuaValue> const& hashValues)
+                          -> std::expected<std::int32_t, StarException> {
+                          auto hash = hash_lua_values(hashValues);
+                          if (!hash)
+                              return std::unexpected(std::move(hash.error()));
+                          return (std::int32_t)*hash;
+                      }),
+        bind_callback("staticRandomI32Range",
+                      [](std::int32_t min, std::int32_t max,
+                         LuaVariadic<LuaValue> const& hashValues)
+                          -> std::expected<std::int32_t, StarException> {
+                          if (max < min)
+                              return std::unexpected(
+                                  LuaException("Maximum bound in staticRandomI32Range must be "
+                                               ">= minimum bound!"));
+                          auto hash = hash_lua_values(hashValues);
+                          if (!hash)
+                              return std::unexpected(std::move(hash.error()));
+                          auto width =
+                              static_cast<std::uint32_t>(max) - static_cast<std::uint32_t>(min);
+                          auto offset = static_random_bounded(*hash, width);
+                          return std::bit_cast<std::int32_t>(static_cast<std::uint32_t>(min) +
+                                                             static_cast<std::uint32_t>(offset));
+                      }),
+        bind_callback("staticRandomDouble",
+                      [](LuaVariadic<LuaValue> const& hashValues)
+                          -> std::expected<double, StarException> {
+                          auto hash = hash_lua_values(hashValues);
+                          if (!hash)
+                              return std::unexpected(std::move(hash.error()));
+                          return static_random_unit(*hash);
+                      }),
+        bind_callback("staticRandomDoubleRange",
+                      [](double min, double max, LuaVariadic<LuaValue> const& hashValues)
+                          -> std::expected<double, StarException> {
+                          if (max < min)
+                              return std::unexpected(
+                                  LuaException("Maximum bound in staticRandomDoubleRange must "
+                                               "be >= minimum bound!"));
+                          if (!is_finite(min) || !is_finite(max))
+                              return std::unexpected(
+                                  LuaException("Bounds in staticRandomDoubleRange must be "
+                                               "finite!"));
+                          auto hash = hash_lua_values(hashValues);
+                          if (!hash)
+                              return std::unexpected(std::move(hash.error()));
+                          return interpolate_static_random_double(min, max, *hash);
+                      }));
+    if (!randomBindings)
+        return std::unexpected(std::move(randomBindings.error()));
 
-    if (auto result =
-            callbacks.register_callback("staticRandomDouble",
-                                        [](LuaVariadic<LuaValue> const& hashValues)
-                                            -> std::expected<double, StarException> {
-                                            auto hash = hash_lua_values(hashValues);
-                                            if (!hash)
-                                                return std::unexpected(std::move(hash.error()));
-                                            return static_random_unit(*hash);
-                                        });
-        !result)
-        return std::unexpected(std::move(result.error()));
+    auto timeBindings = callbacks.register_all(
 
-    if (auto result =
-            callbacks.register_callback("staticRandomDoubleRange",
-                                        [](double min, double max,
-                                           LuaVariadic<LuaValue> const& hashValues)
-                                            -> std::expected<double, StarException> {
-                                            if (max < min)
-                                                return std::unexpected(LuaException(
-                                                    "Maximum bound in staticRandomDoubleRange must "
-                                                    "be >= minimum bound!"));
-                                            if (!is_finite(min) || !is_finite(max))
-                                                return std::unexpected(LuaException(
-                                                    "Bounds in staticRandomDoubleRange must be "
-                                                    "finite!"));
-                                            auto hash = hash_lua_values(hashValues);
-                                            if (!hash)
-                                                return std::unexpected(std::move(hash.error()));
-                                            return interpolate_static_random_double(min, max,
-                                                                                    *hash);
-                                        });
-        !result)
-        return std::unexpected(std::move(result.error()));
+        bind_callback("millisecondsSinceEpoch", []() { return time::milliseconds_since_epoch(); }),
+        bind_callback("monotonicMilliseconds", []() { return time::monotonic_milliseconds(); }),
+        bind_callback("monotonicTime", []() { return time::monotonic_time(); }),
+        bind_callback("makePromise",
+                      []() -> std::pair<RpcPromise<Json>,
+                                        std::unique_ptr<AutoFailRpcPromiseKeeper<Json>>> {
+                          auto [promise, keeper] = RpcPromise<Json>::make_pair();
+                          return {std::move(promise),
+                                  std::make_unique<AutoFailRpcPromiseKeeper<Json>>(
+                                      std::move(keeper))};
+                      }));
+    if (!timeBindings)
+        return std::unexpected(std::move(timeBindings.error()));
 
-    if (auto result =
-            callbacks.register_callback("millisecondsSinceEpoch",
-                                        []() { return time::milliseconds_since_epoch(); });
-        !result)
-        return std::unexpected(std::move(result.error()));
+    auto embedBindings = callbacks.register_all(
 
-    if (auto result = callbacks.register_callback("monotonicMilliseconds",
-                                                  []() { return time::monotonic_milliseconds(); });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback("monotonicTime", []() { return time::monotonic_time(); });
-        !result)
-        return std::unexpected(std::move(result.error()));
-
-    if (auto result =
-            callbacks
-                .register_callback("makePromise",
-                                   []() -> std::pair<
-                                            RpcPromise<Json>,
-                                            std::unique_ptr<AutoFailRpcPromiseKeeper<Json>>> {
-                                       auto [promise, keeper] = RpcPromise<Json>::make_pair();
-                                       return {std::move(promise),
-                                               std::make_unique<AutoFailRpcPromiseKeeper<Json>>(
-                                                   std::move(keeper))};
-                                   });
-        !result)
-        return std::unexpected(std::move(result.error()));
-
-    if (auto result =
-            callbacks.register_callback("embedData",
-                                        [](String const& data, String const& compression)
-                                            -> std::expected<String, StarException> {
-                                            auto method = embedded_compression_method(compression);
-                                            if (!method)
-                                                return std::unexpected(std::move(method.error()));
-                                            std::string output = "/opensb_data;bin;";
-                                            if (auto encoded =
-                                                    append_embedded_data(output,
-                                                                         std::span(data.utf8()),
-                                                                         *method);
-                                                !encoded)
-                                                return std::unexpected(std::move(encoded.error()));
-                                            return String(std::move(output));
-                                        });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks.register_callback("embedJson",
-                                        [](Json const& data, String const& compression)
-                                            -> std::expected<String, StarException> {
-                                            auto method = embedded_compression_method(compression);
-                                            if (!method)
-                                                return std::unexpected(std::move(method.error()));
-                                            DataStreamBuffer stream;
-                                            if (auto written = stream.write(data); !written)
-                                                return std::unexpected(std::move(written.error()));
-                                            std::string output = "/opensb_data;json;";
-                                            if (auto encoded =
-                                                    append_embedded_data(output, stream.span(),
-                                                                         *method);
-                                                !encoded)
-                                                return std::unexpected(std::move(encoded.error()));
-                                            return String(std::move(output));
-                                        });
-        !result)
-        return std::unexpected(std::move(result.error()));
-    if (auto result =
-            callbacks
-                .register_callback("embedText",
-                                   [](String const& data) -> std::expected<String, StarException> {
-                                       std::string output = "/opensb_data;text;";
-                                       if (auto escaped = append_escaped_text(output, data.utf8());
-                                           !escaped)
-                                           return std::unexpected(std::move(escaped.error()));
-                                       return String(std::move(output));
-                                   });
-        !result)
-        return std::unexpected(std::move(result.error()));
+        bind_callback("embedData",
+                      [](String const& data,
+                         String const& compression) -> std::expected<String, StarException> {
+                          auto method = embedded_compression_method(compression);
+                          if (!method)
+                              return std::unexpected(std::move(method.error()));
+                          std::string output = "/opensb_data;bin;";
+                          if (auto encoded =
+                                  append_embedded_data(output, std::span(data.utf8()), *method);
+                              !encoded)
+                              return std::unexpected(std::move(encoded.error()));
+                          return String(std::move(output));
+                      }),
+        bind_callback("embedJson",
+                      [](Json const& data,
+                         String const& compression) -> std::expected<String, StarException> {
+                          auto method = embedded_compression_method(compression);
+                          if (!method)
+                              return std::unexpected(std::move(method.error()));
+                          DataStreamBuffer stream;
+                          if (auto written = stream.write(data); !written)
+                              return std::unexpected(std::move(written.error()));
+                          std::string output = "/opensb_data;json;";
+                          if (auto encoded = append_embedded_data(output, stream.span(), *method);
+                              !encoded)
+                              return std::unexpected(std::move(encoded.error()));
+                          return String(std::move(output));
+                      }),
+        bind_callback("embedText", [](String const& data) -> std::expected<String, StarException> {
+            std::string output = "/opensb_data;text;";
+            if (auto escaped = append_escaped_text(output, data.utf8()); !escaped)
+                return std::unexpected(std::move(escaped.error()));
+            return String(std::move(output));
+        }));
+    if (!embedBindings)
+        return std::unexpected(std::move(embedBindings.error()));
 
     return callbacks;
 }

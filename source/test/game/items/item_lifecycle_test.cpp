@@ -861,7 +861,7 @@ const GameTestRegistration ITEM_DROP_REENTRANT_CALLBACKS(
         auto replacement =
             GenericItem::create(root,
                                 JsonObject{{"itemName", "replacement-item"}, {"rarity", "common"}},
-                                "/", JsonObject{});
+                                "/", JsonObject{{"fuelAmount", 37}});
         auto engine = LuaEngine::create();
         if (!fixture.check(replacement && engine, "construct replacement and native Lua engine"))
             return;
@@ -881,10 +881,14 @@ const GameTestRegistration ITEM_DROP_REENTRANT_CALLBACKS(
         if (!fixture.check(callbacks && lua->set_callbacks("item", *callbacks),
                            "install the actual live item Lua callbacks"))
             return;
+        auto fuel = lua->get_path<LuaFunction>("item.fuelAmount");
+        ASSERT_TRUE(fuel) << fuel.error().what();
+        EXPECT_EQ(fuel->invoke<Json>(), Json(0));
         auto returned = lua->invoke_path<String>("item.pickupSound");
         fixture.check(returned && *returned == "initial-item:replacement-item",
                       "nested Lua observes the replacement while the outer native call retains the "
                       "original item");
+        EXPECT_EQ(fuel->invoke<Json>(), Json(37));
         fixture.check(original.expired() &&
                           lua->invoke_path<String>("item.name") == String("replacement-item"),
                       "release the old item when the active callback returns without stale "
