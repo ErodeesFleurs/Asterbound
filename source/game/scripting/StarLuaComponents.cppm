@@ -86,6 +86,25 @@ public:
     [[nodiscard]] std::expected<bool, StarException>
     remove_thread_callbacks(String const& groupName);
 
+    // Only periodic hosts opt in. Keep dispatch and teardown private to the host.
+    unsigned update_delta(this auto const& self) requires requires { self.update_; } {
+        return self.update_.update_delta();
+    }
+    float update_dt(this auto const& self, float dt) requires requires { self.update_; } {
+        return self.update_.update_dt(dt);
+    }
+    float update_dt(this auto const& self) requires requires { self.update_; } {
+        return self.update_.update_dt();
+    }
+    void set_update_delta(this auto& self, unsigned delta)
+        requires requires { self.update_.set_update_delta(delta); }
+    {
+        self.update_.set_update_delta(delta);
+    }
+    bool update_ready(this auto const& self) requires requires { self.update_; } {
+        return self.update_.update_ready();
+    }
+
     bool auto_reinit() const;
     void set_auto_reinit(bool enabled);
     [[nodiscard]] std::expected<void, StarException> set_lua_root(std::shared_ptr<LuaRoot> luaRoot);
@@ -250,10 +269,31 @@ public:
     [[nodiscard]] static std::expected<void, StarException>
     finish_shutdown(std::expected<void, StarException> stopped,
                     std::expected<void, StarException> shutdown);
-    [[nodiscard]] std::expected<void, StarException> add_threads_callbacks(LuaCallbacks& callbacks);
+    [[nodiscard]] std::expected<LuaCallbacks, StarException> make_threads_callbacks() {
+        auto callbacks = host_.LuaBaseComponent::make_threads_callbacks();
+        if (!callbacks)
+            return callbacks;
+        if (auto result = add_threads_callbacks_(*callbacks); !result)
+            return std::unexpected(std::move(result.error()));
+        return callbacks;
+    }
+    [[nodiscard]] std::expected<void, StarException> setup_context() {
+        if (auto result = host_.LuaBaseComponent::context_setup(); !result)
+            return result;
+        return context_setup();
+    }
+    [[nodiscard]] std::expected<void, StarException> shutdown_context() {
+        auto stopped = context_shutdown();
+        return finish_shutdown(std::move(stopped), host_.LuaBaseComponent::context_shutdown());
+    }
+    [[nodiscard]] std::expected<void, StarException> shutdown_with_snapshot(LuaScriptStorage& storage) {
+        auto snapshot = storage.read_storage();
+        return storage.finish_shutdown(std::move(snapshot), shutdown_context());
+    }
     // Called by the concrete host's destructor, while all callback targets live.
     void destroy();
 private:
+    [[nodiscard]] std::expected<void, StarException> add_threads_callbacks_(LuaCallbacks& callbacks);
     friend class LuaActorScript;
     friend class LuaStoredEntityScript;
     [[nodiscard]] Turn begin_turn_() {
@@ -517,21 +557,6 @@ public:
     [[nodiscard]] std::expected<void, StarException> set_script_storage(JsonObject storage) {
         return storage_.set_script_storage(std::move(storage));
     }
-    unsigned update_delta() const {
-        return update_.update_delta();
-    }
-    float update_dt(float dt) const {
-        return update_.update_dt(dt);
-    }
-    float update_dt() const {
-        return update_.update_dt();
-    }
-    void set_update_delta(unsigned delta) {
-        update_.set_update_delta(delta);
-    }
-    bool update_ready() const {
-        return update_.update_ready();
-    }
     template <typename Ret = LuaValue, typename... V>
     [[nodiscard]] std::expected<std::optional<Ret>, StarException> update(V&&... args) {
         return update_.template update<Ret>(std::forward<V>(args)...);
@@ -549,23 +574,14 @@ protected:
         return update_.context_setup();
     }
     [[nodiscard]] std::expected<void, StarException> context_shutdown() override {
-        auto storage = storage_.read_storage();
-        auto stopped = update_.context_shutdown();
-        return storage_.finish_shutdown(std::move(storage),
-                                        LuaScriptUpdate::
-                                            finish_shutdown(std::move(stopped),
-                                                            LuaBaseComponent::context_shutdown()));
+        return update_.shutdown_with_snapshot(storage_);
     }
     [[nodiscard]] std::expected<LuaCallbacks, StarException> make_threads_callbacks() override {
-        auto callbacks = LuaBaseComponent::make_threads_callbacks();
-        if (!callbacks)
-            return callbacks;
-        if (auto result = update_.add_threads_callbacks(*callbacks); !result)
-            return std::unexpected(std::move(result.error()));
-        return callbacks;
+        return update_.make_threads_callbacks();
     }
 private:
     LuaScriptStorage storage_;
+    friend class LuaBaseComponent;
     LuaScriptUpdate update_;
 };
 
@@ -578,21 +594,6 @@ public:
           messages_(*this) {}
     ~LuaMessageScript() override {
         update_.destroy();
-    }
-    unsigned update_delta() const {
-        return update_.update_delta();
-    }
-    float update_dt(float dt) const {
-        return update_.update_dt(dt);
-    }
-    float update_dt() const {
-        return update_.update_dt();
-    }
-    void set_update_delta(unsigned delta) {
-        update_.set_update_delta(delta);
-    }
-    bool update_ready() const {
-        return update_.update_ready();
     }
     template <typename Ret = LuaValue, typename... V>
     [[nodiscard]] std::expected<std::optional<Ret>, StarException> update(V&&... args) {
@@ -608,27 +609,19 @@ public:
     }
 protected:
     [[nodiscard]] std::expected<void, StarException> context_setup() override {
-        if (auto result = LuaBaseComponent::context_setup(); !result)
-            return result;
-        if (auto result = update_.context_setup(); !result)
+        if (auto result = update_.setup_context(); !result)
             return result;
         return messages_.context_setup();
     }
     [[nodiscard]] std::expected<void, StarException> context_shutdown() override {
         messages_.context_shutdown();
-        auto stopped = update_.context_shutdown();
-        return LuaScriptUpdate::finish_shutdown(std::move(stopped),
-                                                LuaBaseComponent::context_shutdown());
+        return update_.shutdown_context();
     }
     [[nodiscard]] std::expected<LuaCallbacks, StarException> make_threads_callbacks() override {
-        auto callbacks = LuaBaseComponent::make_threads_callbacks();
-        if (!callbacks)
-            return callbacks;
-        if (auto result = update_.add_threads_callbacks(*callbacks); !result)
-            return std::unexpected(std::move(result.error()));
-        return callbacks;
+        return update_.make_threads_callbacks();
     }
 private:
+    friend class LuaBaseComponent;
     LuaScriptUpdate update_;
     LuaScriptMessages messages_;
 };
@@ -649,21 +642,6 @@ public:
     [[nodiscard]] std::expected<void, StarException> uninit() {
         return world_.uninit();
     }
-    unsigned update_delta() const {
-        return update_.update_delta();
-    }
-    float update_dt(float dt) const {
-        return update_.update_dt(dt);
-    }
-    float update_dt() const {
-        return update_.update_dt();
-    }
-    void set_update_delta(unsigned delta) {
-        update_.set_update_delta(delta);
-    }
-    bool update_ready() const {
-        return update_.update_ready();
-    }
     template <typename Ret = LuaValue, typename... V>
     [[nodiscard]] std::expected<std::optional<Ret>, StarException> update(V&&... args) {
         return update_.template update<Ret>(std::forward<V>(args)...);
@@ -675,25 +653,17 @@ public:
 protected:
     using LuaBaseComponent::set_lua_root;
     [[nodiscard]] std::expected<void, StarException> context_setup() override {
-        if (auto result = LuaBaseComponent::context_setup(); !result)
-            return result;
-        return update_.context_setup();
+        return update_.setup_context();
     }
     [[nodiscard]] std::expected<void, StarException> context_shutdown() override {
-        auto stopped = update_.context_shutdown();
-        return LuaScriptUpdate::finish_shutdown(std::move(stopped),
-                                                LuaBaseComponent::context_shutdown());
+        return update_.shutdown_context();
     }
     [[nodiscard]] std::expected<LuaCallbacks, StarException> make_threads_callbacks() override {
-        auto callbacks = LuaBaseComponent::make_threads_callbacks();
-        if (!callbacks)
-            return callbacks;
-        if (auto result = update_.add_threads_callbacks(*callbacks); !result)
-            return std::unexpected(std::move(result.error()));
-        return callbacks;
+        return update_.make_threads_callbacks();
     }
 private:
     LuaScriptWorld world_;
+    friend class LuaBaseComponent;
     LuaScriptUpdate update_;
 };
 
@@ -714,21 +684,6 @@ public:
     [[nodiscard]] std::expected<void, StarException> uninit() {
         return world_.uninit();
     }
-    unsigned update_delta() const {
-        return update_.update_delta();
-    }
-    float update_dt(float dt) const {
-        return update_.update_dt(dt);
-    }
-    float update_dt() const {
-        return update_.update_dt();
-    }
-    void set_update_delta(unsigned delta) {
-        update_.set_update_delta(delta);
-    }
-    bool update_ready() const {
-        return update_.update_ready();
-    }
     template <typename Ret = LuaValue, typename... V>
     [[nodiscard]] std::expected<std::optional<Ret>, StarException> update(V&&... args) {
         return update_.template update<Ret>(std::forward<V>(args)...);
@@ -744,28 +699,20 @@ public:
 protected:
     using LuaBaseComponent::set_lua_root;
     [[nodiscard]] std::expected<void, StarException> context_setup() override {
-        if (auto result = LuaBaseComponent::context_setup(); !result)
-            return result;
-        if (auto result = update_.context_setup(); !result)
+        if (auto result = update_.setup_context(); !result)
             return result;
         return messages_.context_setup();
     }
     [[nodiscard]] std::expected<void, StarException> context_shutdown() override {
         messages_.context_shutdown();
-        auto stopped = update_.context_shutdown();
-        return LuaScriptUpdate::finish_shutdown(std::move(stopped),
-                                                LuaBaseComponent::context_shutdown());
+        return update_.shutdown_context();
     }
     [[nodiscard]] std::expected<LuaCallbacks, StarException> make_threads_callbacks() override {
-        auto callbacks = LuaBaseComponent::make_threads_callbacks();
-        if (!callbacks)
-            return callbacks;
-        if (auto result = update_.add_threads_callbacks(*callbacks); !result)
-            return std::unexpected(std::move(result.error()));
-        return callbacks;
+        return update_.make_threads_callbacks();
     }
 private:
     LuaScriptWorld world_;
+    friend class LuaBaseComponent;
     LuaScriptUpdate update_;
     LuaScriptMessages messages_;
 };
@@ -788,21 +735,6 @@ public:
     }
     [[nodiscard]] std::expected<void, StarException> uninit() {
         return world_.uninit();
-    }
-    unsigned update_delta() const {
-        return update_.update_delta();
-    }
-    float update_dt(float dt) const {
-        return update_.update_dt(dt);
-    }
-    float update_dt() const {
-        return update_.update_dt();
-    }
-    void set_update_delta(unsigned delta) {
-        update_.set_update_delta(delta);
-    }
-    bool update_ready() const {
-        return update_.update_ready();
     }
     template <typename Ret = LuaValue, typename... V>
     [[nodiscard]] std::expected<std::optional<Ret>, StarException> update(V&&... args) {
@@ -834,9 +766,7 @@ protected:
         return std::move(storage_).take_saved_storage_();
     }
     [[nodiscard]] std::expected<void, StarException> context_setup() override {
-        if (auto result = LuaBaseComponent::context_setup(); !result)
-            return result;
-        if (auto result = update_.context_setup(); !result)
+        if (auto result = update_.setup_context(); !result)
             return result;
         if (auto result = storage_.context_setup(); !result)
             return result;
@@ -844,19 +774,10 @@ protected:
     }
     [[nodiscard]] std::expected<void, StarException> context_shutdown() override {
         messages_.context_shutdown();
-        auto storage = storage_.read_storage();
-        auto stopped = update_.context_shutdown();
-        auto shutdown = LuaScriptUpdate::finish_shutdown(std::move(stopped),
-                                                         LuaBaseComponent::context_shutdown());
-        return storage_.finish_shutdown(std::move(storage), std::move(shutdown));
+        return update_.shutdown_with_snapshot(storage_);
     }
     [[nodiscard]] std::expected<LuaCallbacks, StarException> make_threads_callbacks() override {
-        auto callbacks = LuaBaseComponent::make_threads_callbacks();
-        if (!callbacks)
-            return callbacks;
-        if (auto result = update_.add_threads_callbacks(*callbacks); !result)
-            return std::unexpected(std::move(result.error()));
-        return callbacks;
+        return update_.make_threads_callbacks();
     }
 private:
     // Object mediates every external script call. Other users of init() need
@@ -870,6 +791,7 @@ private:
     }
 
     LuaScriptWorld world_;
+    friend class LuaBaseComponent;
     LuaScriptUpdate update_;
     LuaScriptStorage storage_;
     LuaScriptMessages messages_;

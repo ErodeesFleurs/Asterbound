@@ -891,16 +891,14 @@ LuaScriptUpdate::handle_thread_message_(ThreadMessage const& message) {
 }
 
 [[nodiscard]] std::expected<void, StarException>
-LuaScriptUpdate::add_threads_callbacks(LuaCallbacks& callbacks) {
-    return callbacks.register_callback("setMessageHandler",
-                                       [&self = *this](String message,
-                                                       std::optional<LuaFunction> handler) {
-                                           if (handler)
-                                               self.threadMessageHandlers_.set(std::move(message),
-                                                                               std::move(*handler));
-                                           else
-                                               self.threadMessageHandlers_.remove(message);
-                                       });
+LuaScriptUpdate::add_threads_callbacks_(LuaCallbacks& callbacks) {
+    return callbacks.register_callback(
+        "setMessageHandler", [&self = *this](String message, std::optional<LuaFunction> handler) {
+            if (handler)
+                self.threadMessageHandlers_.set(std::move(message), std::move(*handler));
+            else
+                self.threadMessageHandlers_.remove(message);
+        });
 }
 
 [[nodiscard]] std::expected<void, StarException> LuaScriptUpdate::context_shutdown() {

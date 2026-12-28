@@ -178,6 +178,79 @@ constexpr auto CUSTOM_TERRAIN_SCHEMA = json_schema(
 }  // namespace
 
 std::expected<std::shared_ptr<WorldTemplate>, StarException>
+WorldTemplate::create_from_config(Root& root, Json const& worldConfig) {
+    auto hasSeed = worldConfig.contains("seed");
+    if (!hasSeed)
+        return std::unexpected(std::move(hasSeed.error()));
+    std::uint64_t seed;
+    if (*hasSeed) {
+        auto configured = worldConfig.get<std::uint64_t>("seed");
+        if (!configured)
+            return std::unexpected(std::move(configured.error()));
+        seed = *configured;
+    } else {
+        seed = root.random().next_u64();
+    }
+
+    auto type = worldConfig.get<String>("type");
+    if (!type)
+        return std::unexpected(std::move(type.error()));
+    std::expected<std::shared_ptr<VisitableWorldParameters>, StarException> parameters;
+    if (auto terrestrial = type->equals_ignore_case("Terrestrial"); !terrestrial) {
+        return std::unexpected(std::move(terrestrial.error()));
+    } else if (*terrestrial) {
+        auto planetType = worldConfig.get<String>("planetType");
+        if (!planetType)
+            return std::unexpected(std::move(planetType.error()));
+        auto planetSize = worldConfig.get<String>("planetSize");
+        if (!planetSize)
+            return std::unexpected(std::move(planetSize.error()));
+        parameters = generate_terrestrial_world_parameters(root, *planetType, *planetSize, seed);
+    } else if (auto asteroids = type->equals_ignore_case("Asteroids"); !asteroids) {
+        return std::unexpected(std::move(asteroids.error()));
+    } else if (*asteroids) {
+        parameters = generate_asteroids_world_parameters(root, seed);
+    } else if (auto floating = type->equals_ignore_case("FloatingDungeon"); !floating) {
+        return std::unexpected(std::move(floating.error()));
+    } else if (*floating) {
+        auto dungeon = worldConfig.get<String>("dungeonWorld");
+        if (!dungeon)
+            return std::unexpected(std::move(dungeon.error()));
+        parameters = generate_floating_dungeon_world_parameters(root, *dungeon);
+    } else {
+        return std::unexpected(StarException::format("Unknown world type: '{}'\n", *type));
+    }
+    if (!parameters)
+        return std::unexpected(std::move(parameters.error()));
+
+    auto level = worldConfig.opt<float>("level");
+    if (!level)
+        return std::unexpected(std::move(level.error()));
+    if (*level)
+        (*parameters)->threatLevel = **level;
+    auto beamUpRule = worldConfig.opt<String>("beamUpRule");
+    if (!beamUpRule)
+        return std::unexpected(std::move(beamUpRule.error()));
+    if (*beamUpRule) {
+        auto rule = enum_value<BEAM_UP_RULE_NAMES>(**beamUpRule);
+        if (!rule)
+            return std::unexpected(std::move(rule.error()));
+        (*parameters)->beamUpRule = *rule;
+    }
+    auto disableDeathDrops = worldConfig.get<bool>("disableDeathDrops", false);
+    if (!disableDeathDrops)
+        return std::unexpected(std::move(disableDeathDrops.error()));
+    (*parameters)->disableDeathDrops = *disableDeathDrops;
+    auto skyConfig = worldConfig.get("skyParameters", Json());
+    if (!skyConfig)
+        return std::unexpected(std::move(skyConfig.error()));
+    auto sky = SkyParameters::create(*skyConfig);
+    if (!sky)
+        return std::unexpected(std::move(sky.error()));
+    return create(root, *parameters, *sky, seed);
+}
+
+std::expected<std::shared_ptr<WorldTemplate>, StarException>
 WorldTemplate::create(Root& root, Json const& store) {
     auto result = std::shared_ptr<WorldTemplate>(new WorldTemplate(root));
     if (auto initialized = result->initialize_(); !initialized)

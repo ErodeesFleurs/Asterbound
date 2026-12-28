@@ -452,21 +452,6 @@ public:
     [[nodiscard]] std::expected<void, StarException> uninit() {
         return world_.uninit();
     }
-    unsigned update_delta() const {
-        return update_.update_delta();
-    }
-    float update_dt(float dt) const {
-        return update_.update_dt(dt);
-    }
-    float update_dt() const {
-        return update_.update_dt();
-    }
-    void set_update_delta(unsigned delta) {
-        update_.set_update_delta(delta);
-    }
-    bool update_ready() const {
-        return update_.update_ready();
-    }
     template <typename ResultType = LuaValue, typename... ArgTypes>
     requires lua_movement_update_call<ResultType, ArgTypes...>
     [[nodiscard]] std::expected<std::optional<ResultType>, StarException>
@@ -513,9 +498,7 @@ public:
 protected:
     using LuaBaseComponent::set_lua_root;
     [[nodiscard]] std::expected<void, StarException> context_setup() override {
-        if (auto result = LuaBaseComponent::context_setup(); !result)
-            return result;
-        if (auto result = update_.context_setup(); !result)
+        if (auto result = update_.setup_context(); !result)
             return result;
         if (auto result = storage_.context_setup(); !result)
             return result;
@@ -524,22 +507,14 @@ protected:
     [[nodiscard]] std::expected<void, StarException> context_shutdown() override {
         messages_.context_shutdown();
         movement_.context_shutdown();
-        auto storage = storage_.read_storage();
-        auto stopped = update_.context_shutdown();
-        auto shutdown = LuaScriptUpdate::finish_shutdown(std::move(stopped),
-                                                         LuaBaseComponent::context_shutdown());
-        return storage_.finish_shutdown(std::move(storage), std::move(shutdown));
+        return update_.shutdown_with_snapshot(storage_);
     }
     [[nodiscard]] std::expected<LuaCallbacks, StarException> make_threads_callbacks() override {
-        auto callbacks = LuaBaseComponent::make_threads_callbacks();
-        if (!callbacks)
-            return callbacks;
-        if (auto result = update_.add_threads_callbacks(*callbacks); !result)
-            return std::unexpected(std::move(result.error()));
-        return callbacks;
+        return update_.make_threads_callbacks();
     }
 private:
     LuaScriptWorld world_;
+    friend class LuaBaseComponent;
     LuaScriptUpdate update_;
     LuaScriptStorage storage_;
     LuaScriptMessages messages_;
@@ -567,21 +542,6 @@ public:
     }
     [[nodiscard]] std::expected<void, StarException> uninit() {
         return world_.uninit();
-    }
-    unsigned update_delta() const {
-        return update_.update_delta();
-    }
-    float update_dt(float dt) const {
-        return update_.update_dt(dt);
-    }
-    float update_dt() const {
-        return update_.update_dt();
-    }
-    void set_update_delta(unsigned delta) {
-        update_.set_update_delta(delta);
-    }
-    bool update_ready() const {
-        return update_.update_ready();
     }
     template <typename ResultType = LuaValue, typename... ArgTypes>
     requires lua_movement_update_call<ResultType, ArgTypes...>
@@ -639,15 +599,11 @@ protected:
         return LuaScriptUpdate::finish_shutdown(std::move(stopped), std::move(shutdown));
     }
     [[nodiscard]] std::expected<LuaCallbacks, StarException> make_threads_callbacks() override {
-        auto callbacks = LuaBaseComponent::make_threads_callbacks();
-        if (!callbacks)
-            return callbacks;
-        if (auto result = update_.add_threads_callbacks(*callbacks); !result)
-            return std::unexpected(std::move(result.error()));
-        return callbacks;
+        return update_.make_threads_callbacks();
     }
 private:
     LuaScriptWorld world_;
+    friend class LuaBaseComponent;
     LuaScriptUpdate update_;
     LuaScriptStorage storage_;
     LuaScriptMessages messages_;
@@ -671,21 +627,6 @@ public:
     }
     [[nodiscard]] std::expected<void, StarException> uninit() {
         return world_.uninit();
-    }
-    unsigned update_delta() const {
-        return update_.update_delta();
-    }
-    float update_dt(float dt) const {
-        return update_.update_dt(dt);
-    }
-    float update_dt() const {
-        return update_.update_dt();
-    }
-    void set_update_delta(unsigned delta) {
-        update_.set_update_delta(delta);
-    }
-    bool update_ready() const {
-        return update_.update_ready();
     }
     template <typename ResultType = LuaValue, typename... ArgTypes>
     requires lua_movement_update_call<ResultType, ArgTypes...>
@@ -719,29 +660,21 @@ public:
 protected:
     using LuaBaseComponent::set_lua_root;
     [[nodiscard]] std::expected<void, StarException> context_setup() override {
-        if (auto result = LuaBaseComponent::context_setup(); !result)
-            return result;
-        if (auto result = update_.context_setup(); !result)
+        if (auto result = update_.setup_context(); !result)
             return result;
         return messages_.context_setup();
     }
     [[nodiscard]] std::expected<void, StarException> context_shutdown() override {
         messages_.context_shutdown();
         movement_.context_shutdown();
-        auto stopped = update_.context_shutdown();
-        return LuaScriptUpdate::finish_shutdown(std::move(stopped),
-                                                LuaBaseComponent::context_shutdown());
+        return update_.shutdown_context();
     }
     [[nodiscard]] std::expected<LuaCallbacks, StarException> make_threads_callbacks() override {
-        auto callbacks = LuaBaseComponent::make_threads_callbacks();
-        if (!callbacks)
-            return callbacks;
-        if (auto result = update_.add_threads_callbacks(*callbacks); !result)
-            return std::unexpected(std::move(result.error()));
-        return callbacks;
+        return update_.make_threads_callbacks();
     }
 private:
     LuaScriptWorld world_;
+    friend class LuaBaseComponent;
     LuaScriptUpdate update_;
     LuaScriptMessages messages_;
     LuaScriptMovement movement_;

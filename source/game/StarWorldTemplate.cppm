@@ -283,6 +283,8 @@ public:
     [[nodiscard]] static std::expected<std::shared_ptr<WorldTemplate>, StarException>
     create(Root& root, std::shared_ptr<VisitableWorldParameters const> const& worldParameters,
            SkyParameters const& skyParameters, std::uint64_t seed);
+    [[nodiscard]] static std::expected<std::shared_ptr<WorldTemplate>, StarException>
+    create_from_config(Root& root, Json const& worldConfig);
     // Load a world template from the given stored data.
     [[nodiscard]] static std::expected<std::shared_ptr<WorldTemplate>, StarException>
     create(Root& root, Json const& store);
