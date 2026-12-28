@@ -29,12 +29,38 @@ Checks:
   - bugprone-assert-side-effect
   - bugprone-optional-value-conversion
   - bugprone-unsafe-functions
+  - bugprone-shared-ptr-array-mismatch
+  - bugprone-unique-ptr-array-mismatch
+  - bugprone-narrowing-conversions
+  - bugprone-integer-division
+  - bugprone-implicit-widening-of-multiplication-result
+  - bugprone-too-small-loop-variable
+  - bugprone-misplaced-widening-cast
+  - performance-unnecessary-copy-initialization
+  - performance-unnecessary-value-param
+  - performance-for-range-copy
+  - performance-implicit-conversion-in-loop
+  - clang-diagnostic-pessimizing-move
+  - clang-diagnostic-redundant-move
+  - performance-move-const-arg
+  - performance-no-automatic-move
+  - performance-noexcept-move-constructor
+  - performance-move-constructor-init
+  - performance-use-std-move
+  - performance-inefficient-vector-operation
+  - performance-inefficient-algorithm
+  - performance-inefficient-string-concatenation
+  - performance-prefer-single-char-overloads
+  - performance-string-view-conversions
+  - readability-redundant-smartptr-get
+  - modernize-make-shared
 SystemHeaders: false
 # These filters apply to included files, not explicitly selected translation units.
 HeaderFilterRegex: '(^|[/\\])source[/\\](application|base|benchmark|client|core|frontend|game|json_tool|mod_uploader|platform|rendering|server|test|tools|utility|windowing)[/\\]'
 ExcludeHeaderFilterRegex: '(^|[/\\])source[/\\]application[/\\]discord[/\\]'
 
 CheckOptions:
+  performance-inefficient-vector-operation.VectorLikeClasses: '::std::vector;::Star::List'
   # Explicit discards include aggregate results already handled per future.
   bugprone-unused-return-value.AllowCastToVoid: 'true'
   # Advisory: star_image_math sources honor non-finite values.

@@ -1,0 +1,62 @@
+name: Native diagnostics
+on:
+  schedule:
+    - cron: '37 3 * * 1'
+  pull_request:
+    paths:
+      - 'source/**'
+      - '.clang-tidy'
+      - 'clice.toml'
+      - 'scripts/ide/**'
+      - 'cmake/**'
+      - 'nix/**'
+      - 'flake.*'
+      - 'scripts/ci/smoke-native-diagnostics.py'
+      - '.github/workflows/native-diagnostics.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-diagnostics-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  diagnostics:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          submodules: recursive
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python3 -B scripts/ci/smoke-native-diagnostics.py
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c
+        with:
+          install_url: https://releases.nixos.org/nix/nix-2.35.0/install
+          install_sha256: 78142338c3a78fe1b58f56ebcadbe7bbd22f9a304b954daff53c5d14608771f0
+      - run: nix develop -c bash scripts/ide/configure-clangd.sh
+      - name: Check active native targets
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          args=()
+          if [[ -n "$PR_BASE" ]]; then
+            args+=(--base "$PR_BASE")
+          fi
+          nix develop .#lint -c bash scripts/ide/check-native.sh "${args[@]}"
+      - name: Summarize diagnostics
+        if: always()
+        run: |
+          if [[ -s build/lint.md ]]; then
+            cat build/lint.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'Native analysis incomplete; see the job log.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: native-diagnostics
+          path: |
+            build/lint.json
+            build/lint.md
+          retention-days: 7

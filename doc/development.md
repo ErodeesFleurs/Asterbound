@@ -28,8 +28,13 @@ CLANG_FORMAT=build/source-quality/bin/clang-format scripts/format-source.sh --al
 
 ### Native diagnostics
 
-Generate the IDE database as above, then run
-`bash scripts/ide/lint.sh -j 8 --json > build/lint.json` from the root.
+Generate the IDE database as above, then run the same gate as CI:
+`nix develop .#lint -c bash scripts/ide/check-native.sh`. Set `LINT_JOBS` to
+control parallelism (default 4). The full scan runs weekly and on dispatch.
+PRs use `--base <revision>` against HEAD for changed units, consumers of
+changed module interfaces and the modules they require. Changes outside the
+supported dependency graph fall back to a full scan. Omit `--base` to include
+uncommitted edits in a full local review.
 Use clang-tidy 23.1.7 for configuration validation and clice `1.0.0+g125e55d`
 for module-aware analysis. The latter builds its own modules; do not feed
 it a different toolchain's PCMs. The database includes tests, tools and
@@ -42,11 +47,23 @@ effective flags: `star_image_math` restores NaN and infinity handling,
 while generic stream templates may also accept types beyond float and double.
 Never apply ownership or numeric fixes in bulk.
 
-For the move regression gate, run `nix develop .#lint -c bash scripts/ide/check-moves.sh`
-after generating the IDE database. The gate checks the full report against
-`scripts/ide/moves.baseline`, matching both source and use independently of line
-numbers. Review additions in `build/lint.json`; only after review, refresh with
-`python3 scripts/ide/check-moves.py --update`. Remove resolved entries too.
+Read `build/lint.md` for coverage, severity, changes and review candidates;
+`build/lint.json` contains the locations and notes. Compiler errors, incomplete
+analysis and new error-level findings block the gate. A full scan also blocks
+on stale error entries. Warnings and advice are review queues, not merge
+blockers. Incremental results cannot establish that an issue was resolved.
+
+The shared move gate uses `scripts/ide/moves.baseline`. Other snapshots live
+locally in `build/lint-baselines/<check>.tsv` and are not committed. On clean
+CI runners, checks without a baseline report all findings as new.
+After reviewing a full scan, refresh only the relevant checks:
+`python3 -B scripts/ide/check-native.py --update bugprone-use-after-move`.
+Repeat `--update` for additional checks. Review the resulting baseline diff.
+
+The performance and numeric checks include redundant moves, copying, container
+growth, smart pointers and narrowing. Counts are not timings. For a candidate,
+verify owner lifetime, reentry, wire format and numeric behavior, then compare
+equivalent Release workloads using the [performance guidance](testing.md).
 
 ### Brand artwork
 
