@@ -1010,7 +1010,9 @@ TEST(Matrix3, UncheckedGeometryRetainsLongDoublePrecision) {
     auto offset = Matrix::rotation(0.125L);
     EXPECT_LE(std::fabs(offset.transform_angle(angle) - (angle + 0.125L)), 4 * epsilon);
     if constexpr (std::numeric_limits<long double>::digits > std::numeric_limits<double>::digits) {
-        long double roundedAngle = static_cast<long double>(static_cast<double>(angle));
+        // Force a binary64 store: fast math can elide a cast straight back to long double.
+        volatile double narrowed = static_cast<double>(angle);
+        long double roundedAngle = narrowed;
         EXPECT_GT(std::fabs(rotation[1][0] - std::sin(roundedAngle)), 2 * epsilon);
         EXPECT_GT(std::fabs(identity.transform_angle(angle) - roundedAngle), 4 * epsilon);
     }

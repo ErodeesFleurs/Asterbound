@@ -16,7 +16,15 @@ on:
 
 jobs:
   sanitized:
-    name: ASan + UBSan (NoAssets gate)
+    name: ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - package: sanitized
+            label: ASan + UBSan (NoAssets gate)
+          - package: tsan
+            label: TSan (concurrency and TCP)
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -39,7 +47,7 @@ jobs:
         id: keys
         env:
           INPUTS: ${{ hashFiles('flake.lock', 'flake.nix', 'nix/**', 'cmake/**', 'version.json') }}
-        run: echo "prefix=nix-sanitized-v1-${RUNNER_OS}-${RUNNER_ARCH}-$INPUTS" >> "$GITHUB_OUTPUT"
+        run: echo "prefix=nix-${{ matrix.package }}-v1-${RUNNER_OS}-${RUNNER_ARCH}-$INPUTS" >> "$GITHUB_OUTPUT"
 
       - name: Restore Nix store
         uses: nix-community/cache-nix-action/restore@7df957e333c1e5da7721f60227dbba6d06080569
@@ -47,16 +55,18 @@ jobs:
           primary-key: ${{ steps.keys.outputs.prefix }}-lookup
           restore-prefixes-first-match: |
             ${{ steps.keys.outputs.prefix }}-
-            nix-sanitized-v1-${{ runner.os }}-${{ runner.arch }}-
+            nix-${{ matrix.package }}-v1-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Snapshot restored Nix paths
         id: baseline
         run: python3 scripts/ci/cache-state.py nix-snapshot --output build/ci/nix-before.json
 
-      - name: Build and run ASan + UBSan checks
+      - name: Build and run sanitizer checks
+        env:
+          PACKAGE: ${{ matrix.package }}
         run: |
           set -o pipefail
-          nix build .#sanitized --print-build-logs --out-link result-sanitized 2>&1 | tee build/ci/sanitized.log
+          nix build ".#$PACKAGE" --print-build-logs --out-link "result-$PACKAGE" 2>&1 | tee "build/ci/$PACKAGE.log"
 
       - name: Inspect completed Nix store paths
         id: state
@@ -79,7 +89,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: Sanitizer-Diagnostics
+          name: Sanitizer-Diagnostics-${{ matrix.package }}
           path: build/ci/
           if-no-files-found: ignore
           retention-days: 7

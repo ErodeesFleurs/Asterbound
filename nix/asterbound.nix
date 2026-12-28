@@ -41,6 +41,7 @@
   # for undefined behaviour in the code the tests cover; the game_tests sweep
   # runs through `nix run .#sanitized-tests`.
   sanitizers ? false,
+  threadSanitizer ? false,
   # Build with the project's own assertions live.  RelWithAsserts leaves NDEBUG
   # undefined, so starAssert and the debug_enabled code paths actually execute in
   # the checkPhase and in `nix run .#asserts-tests`; the shipped configurations
@@ -49,8 +50,8 @@
 }:
 
 let
+  mimalloc = if threadSanitizer then dependencies.tsanMimalloc else dependencies.mimalloc;
   inherit (dependencies)
-    mimalloc
     xxhash
     zstd
     curl
@@ -311,8 +312,15 @@ assert lib.assertMsg (
   !discordSupport || validDiscordApplicationId
 ) "Discord support requires your own discordApplicationId (a positive decimal int64 string).";
 
+assert lib.assertMsg (!(threadSanitizer && sanitizers)) "TSan and ASan require separate builds.";
 stdenv.mkDerivation {
-  pname = if sanitizers then "asterbound-sanitized" else "asterbound";
+  pname =
+    if threadSanitizer then
+      "asterbound-tsan"
+    else if sanitizers then
+      "asterbound-sanitized"
+    else
+      "asterbound";
   inherit version src;
   ASTERBOUND_CORE_RPATH = coreRuntimePath;
 
@@ -360,12 +368,19 @@ stdenv.mkDerivation {
   # Append rather than replace the caller's compiler/linker flags. These are
   # compiler-driver options: NIX_LDFLAGS would pass them directly to ld.
   env.XCLANG_ROOT = stdenv.cc.bundledRuntime;
-  preConfigure = lib.optionalString sanitizers ''
-    sanitizerFlags="-fsanitize=address,undefined"
-    export CFLAGS="''${CFLAGS-} $sanitizerFlags"
-    export CXXFLAGS="''${CXXFLAGS-} $sanitizerFlags"
-    export LDFLAGS="''${LDFLAGS-} $sanitizerFlags"
-  '';
+  preConfigure =
+    lib.optionalString (sanitizers || threadSanitizer) ''
+      sanitizerFlags="-fsanitize=${if threadSanitizer then "thread" else "address,undefined"}"
+      export CFLAGS="''${CFLAGS-} $sanitizerFlags"
+      export CXXFLAGS="''${CXXFLAGS-} $sanitizerFlags"
+      export LDFLAGS="''${LDFLAGS-} $sanitizerFlags"
+    ''
+    + lib.optionalString threadSanitizer ''
+      cmakeFlagsArray+=(
+        "-DCMAKE_C_FLAGS_RELWITHDEBINFO=-O1 -DNDEBUG -fno-omit-frame-pointer"
+        "-DCMAKE_CXX_FLAGS_RELWITHDEBINFO=-O1 -DNDEBUG -fno-omit-frame-pointer"
+      )
+    '';
 
   cmakeDir = "../source";
   # RelWithAsserts keeps optimization but omits NDEBUG, so starAssert and
@@ -413,9 +428,10 @@ stdenv.mkDerivation {
     (lib.cmakeFeature "CMAKE_INSTALL_RPATH" (lib.makeLibraryPath runtimeLibraries))
     # Line tables retain file:line diagnostics without enormous test binaries.
     (lib.cmakeFeature "STAR_DEBUG_SYMBOL_LEVEL" (
-      if sanitizers || asserts then "minimal" else "default"
+      if sanitizers || threadSanitizer || asserts then "minimal" else "default"
     ))
   ]
+  ++ lib.optional threadSanitizer (lib.cmakeBool "STAR_ENABLE_THINLTO" false)
   ++ lib.optional withBenchmarks (lib.cmakeBool "STAR_BUILD_BENCHMARKS" true)
   ++ lib.optional (withTests || withBenchmarks) (
     lib.cmakeFeature "STAR_DYNAMIC_LIB_FIXTURE_DIR" "${placeholder "out"}/libexec"
@@ -439,7 +455,21 @@ stdenv.mkDerivation {
   doCheck = withTests;
   checkPhase = ''
     runHook preCheck
-    ${lib.optionalString sanitizers "ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 "}ctest --no-tests=error --output-on-failure -L '^NoAssets$'
+    ${
+      if threadSanitizer then
+        ''
+          export TSAN_OPTIONS="halt_on_error=1:external_symbolizer_path=$XCLANG_ROOT/bin/llvm-symbolizer"
+          export GTEST_FAIL_IF_NO_TEST_SELECTED=1
+          # TSan owns global new/delete, not Star's fail-fast OOM operators.
+          GTEST_FILTER='WorldBudget.*:WorkerPoolTest.*:Thread.*:RpcPromiseTest.*:JsonRpcTest.*:Listener.*:Task.*:SimulationBatches.*:ExecutionScope.*:MemoryTest.*Transfer*:ObserverStreamTest.*' \
+            ctest --no-tests=error -V -R '^core_tests$'
+          ctest --no-tests=error -V -R '^(fixed_scheduler_tests|tcp_loopback_tests)$'
+        ''
+      else
+        ''
+          ${lib.optionalString sanitizers "ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 "}ctest --no-tests=error --output-on-failure -L '^NoAssets$'
+        ''
+    }
     runHook postCheck
   '';
 

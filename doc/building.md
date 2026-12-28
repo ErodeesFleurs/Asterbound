@@ -175,6 +175,7 @@ ASTERBOUND_ASSETS=/path/to/Starbound/assets ./result/bin/asterbound
 | `.#full-tests` | `.#full` plus test executables; x86_64 only |
 | `.#asserts` | Engine assertions enabled |
 | `.#sanitized` | ASan/UBSan instrumentation |
+| `.#tsan` | Headless ThreadSanitizer build with instrumented mimalloc and concurrency checks |
 | `.#benchmarks` / `.#benchmarks-gui` | Opt-in benchmark targets |
 
 Discord is disabled in all default variants. ARM64's default package is SDK-free. See the [testing guide](testing.md) for asset-backed runners and benchmark usage.

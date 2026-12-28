@@ -56,6 +56,7 @@ import star.stagehand;
 import star.string;
 import star.status_controller;
 import star.status_types;
+import star.test_client_world;
 import star.test_universe;
 import star.vector;
 import star.thread;
@@ -2042,20 +2043,10 @@ const GameTestRegistration VEHICLE_ANIMATION_SHUTDOWN(
   )LUA"));
         auto root = create_private_overlay_root(fixture.root_settings(), *directory, overlay);
         ASSERT_TRUE(root) << root.error().what();
-        auto universe = TestUniverse::create(**root, {100, 100});
-        ASSERT_TRUE(universe) << universe.error().what();
-        auto close = make_scope_exit([&] {
-            auto closed = (*universe)->close();
-            EXPECT_TRUE(closed) << closed.error().what();
-        });
-        auto world = (*universe)->world_client();
-        ASSERT_TRUE(world);
-        auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
-        while (!world->in_world()) {
-            ASSERT_LT(std::chrono::steady_clock::now(), deadline);
-            auto updated = (*universe)->update();
-            ASSERT_TRUE(updated) << updated.error().what();
-        }
+        TestClientWorld scene(**root);
+        auto started = scene.start();
+        ASSERT_TRUE(started) << started.error().what();
+        auto const& world = scene.world();
 
         auto vehicles = (*root)->content().get<VehicleDatabase>();
         ASSERT_TRUE(vehicles) << vehicles.error().what();

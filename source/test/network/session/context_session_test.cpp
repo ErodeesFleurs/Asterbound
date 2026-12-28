@@ -454,7 +454,7 @@ const GameTestRegistration RELOAD_PREFLIGHT(
         auto player = client->main_player();
         auto system = client->system_world_client();
         ASSERT_TRUE(system);
-        auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+        auto const deadline = std::chrono::steady_clock::now() + TestUniverse::WORLD_ENTRY_TIMEOUT;
         while (!player->in_world() || player->is_teleporting() ||
                system->current_system().is_null()) {
             ASSERT_LT(std::chrono::steady_clock::now(), deadline);
@@ -1956,8 +1956,9 @@ const GameTestRegistration UNANIMATED_CHARACTER_WARP(
         auto close = make_scope_exit([&] { EXPECT_TRUE((*universe)->close()); });
         auto client = (*universe)->client();
         auto original = client->main_player();
-        auto until = [&](auto ready) -> std::expected<void, StarException> {
-            auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+        auto until = [&](auto ready, std::chrono::seconds timeout = std::chrono::seconds(15))
+            -> std::expected<void, StarException> {
+            auto const deadline = std::chrono::steady_clock::now() + timeout;
             while (!ready()) {
                 if (std::chrono::steady_clock::now() >= deadline)
                     return std::unexpected(
@@ -1967,7 +1968,8 @@ const GameTestRegistration UNANIMATED_CHARACTER_WARP(
             }
             return {};
         };
-        ASSERT_TRUE(until([&] { return original->in_world() && !original->is_teleporting(); }));
+        ASSERT_TRUE(until([&] { return original->in_world() && !original->is_teleporting(); },
+                          TestUniverse::WORLD_ENTRY_TIMEOUT));
         auto uuid = Uuid(fixture.root().random());
         auto save = original->disk_store().and_then(
             [&](Json const& data) { return data.set("uuid", uuid.hex()); });
@@ -1987,10 +1989,12 @@ const GameTestRegistration UNANIMATED_CHARACTER_WARP(
         ASSERT_TRUE(until([&] { return stale.finished() == true; }));
         EXPECT_EQ(stale.succeeded(), false);
         EXPECT_EQ(client->main_player(), original);
-        ASSERT_TRUE(until([&] {
-            return client->player_world() == destination && original->in_world() &&
-                   !original->is_teleporting();
-        }));
+        ASSERT_TRUE(until(
+            [&] {
+                return client->player_world() == destination && original->in_world() &&
+                       !original->is_teleporting();
+            },
+            TestUniverse::WORLD_ENTRY_TIMEOUT));
         auto retry = client->request_character(UniverseClient::CharacterOperation::Control, uuid);
         ASSERT_TRUE(until([&] { return retry.finished() == true; }));
         EXPECT_EQ(retry.succeeded(), true);

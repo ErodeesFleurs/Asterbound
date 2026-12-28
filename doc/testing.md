@@ -179,6 +179,20 @@ comparable engine-speed measurements. Sanitized builds enable mimalloc
 write. LSan checks intercepted system allocations, **not individual mimalloc
 allocations**, so a pass does not prove engine/Lua allocations leak-free.
 
+### ThreadSanitizer
+
+```sh
+nix build .#tsan -L -o result-tsan
+TSAN_OPTIONS=halt_on_error=1 ./result-tsan/bin/tcp_loopback_tests
+```
+
+This independent Linux headless build checks core concurrency and cross-thread
+allocation transfers, the fixed scheduler and main-thread dispatcher, and the
+full TCP loopback suite. It instruments the engine, Lua and static mimalloc
+together. TSan owns global C++ allocation operators, so this is not a check of
+the production out-of-memory policy. Do not mix it with ASan objects or reuse
+a normal mimalloc archive: address reuse can look like a race across threads.
+
 ## Regression coverage and test design
 
 Group [test sources](../source/test/) by subject; put cross-system scenarios

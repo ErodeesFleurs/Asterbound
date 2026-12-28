@@ -88,6 +88,17 @@ let
     })
   );
 
+  # TSan must see cross-thread reuse of engine and Lua allocations. Upstream
+  # expects a shared library for its TSan tests, but we only build the static
+  # archive without malloc interposition. Test that same archive.
+  tsanMimalloc = mimalloc.overrideAttrs (old: {
+    cmakeFlags = old.cmakeFlags ++ [ (lib.cmakeBool "MI_DEBUG_TSAN" true) ];
+    postPatch = old.postPatch + ''
+      substituteInPlace CMakeLists.txt \
+        --replace-fail 'if(MI_BUILD_STATIC AND NOT MI_DEBUG_TSAN)' 'if(MI_BUILD_STATIC)'
+    '';
+  });
+
   # The pinned nixpkgs still uses 0.8.3 and its cmake_unofficial directory.
   xxhash = pkgs.xxhash.overrideAttrs (old: {
     version = "0.8.4";
@@ -331,6 +342,7 @@ in
     stdenv
     instrument
     mimalloc
+    tsanMimalloc
     xxhash
     zstd
     curl

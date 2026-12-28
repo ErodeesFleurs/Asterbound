@@ -58,8 +58,9 @@ using Operation = UniverseClient::CharacterOperation;
 // Tick the actual client while the loopback server and its world thread run.
 template <typename Predicate>
 std::expected<void, StarException> update_until(TestUniverse& universe, char const* observation,
-                                                Predicate ready) {
-    auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+                                                Predicate ready,
+                                                std::chrono::seconds timeout = std::chrono::seconds(15)) {
+    auto const deadline = std::chrono::steady_clock::now() + timeout;
     for (;;) {
         std::expected<bool, StarException> reached = ready();
         if (!reached)
@@ -83,11 +84,14 @@ std::expected<void, StarException> warp_to(TestUniverse& universe, WorldId const
     // result. Waiting for that animation and the destination observes both.
     if (auto sent = client->warp_player(WarpToWorld(destination), true); !sent)
         return sent;
-    return update_until(universe, "the focused player at the warp destination", [&] {
-        auto player = client->main_player();
-        return universe.current_player_world() == destination && player && player->in_world() &&
-               !player->is_teleporting();
-    });
+    return update_until(
+        universe, "the focused player at the warp destination",
+        [&] {
+            auto player = client->main_player();
+            return universe.current_player_world() == destination && player && player->in_world() &&
+                   !player->is_teleporting();
+        },
+        TestUniverse::WORLD_ENTRY_TIMEOUT);
 }
 
 struct CharacterSession {
@@ -109,14 +113,14 @@ struct CharacterSession {
         auto const ship = ClientShipWorldId(universe->client()->client_context()->player_uuid());
         // Login can already target the ship. Do not queue a second warp before
         // the initial server-selected world is known.
-        if (auto arrived = update_until(*universe, "the initial login world",
-                                        [&] {
-                                            auto player = universe->client()->main_player();
-                                            return player && player->in_world() &&
-                                                   !player->is_teleporting() &&
-                                                   !std::holds_alternative<std::monostate>(
-                                                       universe->current_player_world());
-                                        });
+        if (auto arrived = update_until(
+                *universe, "the initial login world",
+                [&] {
+                    auto player = universe->client()->main_player();
+                    return player && player->in_world() && !player->is_teleporting() &&
+                           !std::holds_alternative<std::monostate>(universe->current_player_world());
+                },
+                TestUniverse::WORLD_ENTRY_TIMEOUT);
             !arrived)
             return arrived;
         if (universe->current_player_world() == WorldId(ship))
@@ -583,9 +587,10 @@ const GameTestRegistration CHARACTER_APPEARANCE(
         expectDefault(*original);
         ASSERT_TRUE(original->set_team_name(String("Local only")));
         ASSERT_TRUE(original->set_busy_indicator_hidden(PlayerBusyState::Menu, true));
-        auto arrived = update_until(universe, "login after reconnect", [&] {
-            return original->in_world() && !original->is_teleporting();
-        });
+        auto arrived = update_until(
+            universe, "login after reconnect",
+            [&] { return original->in_world() && !original->is_teleporting(); },
+            TestUniverse::WORLD_ENTRY_TIMEOUT);
         ASSERT_TRUE(arrived) << arrived.error().what();
         auto switched = client->switch_player(*alternate);
         ASSERT_TRUE(switched) << switched.error().what();

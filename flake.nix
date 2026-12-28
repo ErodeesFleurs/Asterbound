@@ -10,7 +10,11 @@
   };
 
   outputs =
-    { self, nixpkgs, clice }:
+    {
+      self,
+      nixpkgs,
+      clice,
+    }:
     let
       systems = [
         "x86_64-linux"
@@ -133,6 +137,10 @@
             sanitizers = true;
             dependencies = sanitizedDependencies;
             stdenv = sanitizedDependencies.stdenv;
+          };
+          tsan = tested.override {
+            guiSupport = false;
+            threadSanitizer = true;
           };
           # RelWithAsserts build: no -DNDEBUG, so the project's own invariants
           # (starAssert) and debug_enabled paths are live while the tests run.

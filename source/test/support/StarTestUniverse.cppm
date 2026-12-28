@@ -33,6 +33,11 @@ class WorldClient;
 
 class TestUniverse {
 public:
+    // A cold login or warp can generate a world. Allow the warp_player budget
+    // under instrumentation, independently of in-world RPC and control deadlines.
+    static constexpr std::chrono::seconds WORLD_ENTRY_TIMEOUT{
+        __has_feature(address_sanitizer) || __has_feature(thread_sanitizer) ? 300 : 15};
+
     struct ReadyWorld {
         List<Drawable> drawables;
         std::uint64_t firstServerStep;
