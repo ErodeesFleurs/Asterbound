@@ -178,7 +178,8 @@ constexpr auto CUSTOM_TERRAIN_SCHEMA = json_schema(
 }  // namespace
 
 std::expected<std::shared_ptr<WorldTemplate>, StarException>
-WorldTemplate::create_from_config(Root& root, Json const& worldConfig) {
+WorldTemplate::create_from_config(Root& root, Json const& worldConfig,
+                                  std::optional<InstanceConfig> instance) {
     auto hasSeed = worldConfig.contains("seed");
     if (!hasSeed)
         return std::unexpected(std::move(hasSeed.error()));
@@ -218,29 +219,45 @@ WorldTemplate::create_from_config(Root& root, Json const& worldConfig) {
             return std::unexpected(std::move(dungeon.error()));
         parameters = generate_floating_dungeon_world_parameters(root, *dungeon);
     } else {
+        if (instance)
+            return std::unexpected(instance->unknownType(*type));
         return std::unexpected(StarException::format("Unknown world type: '{}'\n", *type));
     }
     if (!parameters)
         return std::unexpected(std::move(parameters.error()));
 
-    auto level = worldConfig.opt<float>("level");
-    if (!level)
-        return std::unexpected(std::move(level.error()));
-    if (*level)
-        (*parameters)->threatLevel = **level;
-    auto beamUpRule = worldConfig.opt<String>("beamUpRule");
-    if (!beamUpRule)
-        return std::unexpected(std::move(beamUpRule.error()));
-    if (*beamUpRule) {
-        auto rule = enum_value<BEAM_UP_RULE_NAMES>(**beamUpRule);
-        if (!rule)
-            return std::unexpected(std::move(rule.error()));
-        (*parameters)->beamUpRule = *rule;
+    auto& world = **parameters;
+    if (instance) {
+        if (instance->level)
+            world.threatLevel = *instance->level;
+        // An explicit null beamUpRule is invalid in an instance, absent in Lua.
+        using namespace json_fields;
+        static constexpr auto rules = json_read_schema(
+            read_if_present("beamUpRule", &VisitableWorldParameters::beamUpRule,
+                            enum_codec<BEAM_UP_RULE_NAMES>().decode),
+            read_defaulted("disableDeathDrops", &VisitableWorldParameters::disableDeathDrops, false));
+        if (auto read = rules.read_into(worldConfig, world); !read)
+            return std::unexpected(std::move(read.error()));
+    } else {
+        auto level = worldConfig.opt<float>("level");
+        if (!level)
+            return std::unexpected(std::move(level.error()));
+        if (*level)
+            world.threatLevel = **level;
+        auto beamUpRule = worldConfig.opt<String>("beamUpRule");
+        if (!beamUpRule)
+            return std::unexpected(std::move(beamUpRule.error()));
+        if (*beamUpRule) {
+            auto rule = enum_value<BEAM_UP_RULE_NAMES>(**beamUpRule);
+            if (!rule)
+                return std::unexpected(std::move(rule.error()));
+            world.beamUpRule = *rule;
+        }
+        auto disableDeathDrops = worldConfig.get<bool>("disableDeathDrops", false);
+        if (!disableDeathDrops)
+            return std::unexpected(std::move(disableDeathDrops.error()));
+        world.disableDeathDrops = *disableDeathDrops;
     }
-    auto disableDeathDrops = worldConfig.get<bool>("disableDeathDrops", false);
-    if (!disableDeathDrops)
-        return std::unexpected(std::move(disableDeathDrops.error()));
-    (*parameters)->disableDeathDrops = *disableDeathDrops;
     auto skyConfig = worldConfig.get("skyParameters", Json());
     if (!skyConfig)
         return std::unexpected(std::move(skyConfig.error()));

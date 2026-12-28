@@ -5708,6 +5708,10 @@ UniverseServer::celestial_world_promise_(CelestialWorldId const& id) {
         }));
 }
 
+static StarException unknown_instance_type(String const& type) {
+    return UniverseServerException(Star::format("Unknown world type: '{}'\n", type));
+}
+
 std::expected<std::optional<UniverseServer::WorldServerPromise>, StarException>
 UniverseServer::instance_world_promise_(InstanceWorldId const& id) {
     auto load =
@@ -5725,82 +5729,11 @@ UniverseServer::instance_world_promise_(InstanceWorldId const& id) {
         auto config = instances->get(id.instance);
         if (!config)
             return std::unexpected(std::move(config.error()));
-        auto hasSeed = config->contains("seed");
-        if (!hasSeed)
-            return std::unexpected(std::move(hasSeed.error()));
-        std::uint64_t seed;
-        if (*hasSeed) {
-            auto configuredSeed = config->get<std::uint64_t>("seed");
-            if (!configuredSeed)
-                return std::unexpected(std::move(configuredSeed.error()));
-            seed = *configuredSeed;
-        } else {
-            seed = mRoot.random().next_u64();
-        }
-        auto type = config->get<String>("type");
-        if (!type)
-            return std::unexpected(std::move(type.error()));
-        std::shared_ptr<VisitableWorldParameters> parameters;
-        auto terrestrial = type->equals_ignore_case("Terrestrial");
-        if (!terrestrial)
-            return std::unexpected(std::move(terrestrial.error()));
-        if (*terrestrial) {
-            struct Planet {
-                String type;
-                String size;
-            } planet;
-            static constexpr auto spec = json_read_schema(
-                json_fields::read_required("planetType", &Planet::type),
-                json_fields::read_required("planetSize", &Planet::size));
-            if (auto read = spec.read_into(*config, planet); !read)
-                return std::unexpected(std::move(read.error()));
-            auto generated = generate_terrestrial_world_parameters(mRoot, planet.type, planet.size, seed);
-            if (!generated)
-                return std::unexpected(std::move(generated.error()));
-            parameters = std::move(*generated);
-        } else {
-            auto asteroids = type->equals_ignore_case("Asteroids");
-            if (!asteroids)
-                return std::unexpected(std::move(asteroids.error()));
-            if (*asteroids) {
-                auto generated = generate_asteroids_world_parameters(mRoot, seed);
-                if (!generated)
-                    return std::unexpected(std::move(generated.error()));
-                parameters = std::move(*generated);
-            } else {
-                auto floating = type->equals_ignore_case("FloatingDungeon");
-                if (!floating)
-                    return std::unexpected(std::move(floating.error()));
-                if (!*floating)
-                    return std::unexpected(
-                        UniverseServerException(Star::format("Unknown world type: '{}'\n", *type)));
-                auto dungeon = config->get<String>("dungeonWorld");
-                if (!dungeon)
-                    return std::unexpected(std::move(dungeon.error()));
-                auto generated = generate_floating_dungeon_world_parameters(mRoot, *dungeon);
-                if (!generated)
-                    return std::unexpected(std::move(generated.error()));
-                parameters = std::move(*generated);
-            }
-        }
-        if (id.level)
-            parameters->threatLevel = *id.level;
-        using namespace json_fields;
-        static constexpr auto rules = json_read_schema(
-            read_if_present("beamUpRule", &VisitableWorldParameters::beamUpRule,
-                            enum_codec<BEAM_UP_RULE_NAMES>().decode),
-            read_defaulted("disableDeathDrops", &VisitableWorldParameters::disableDeathDrops, false));
-        if (auto read = rules.read_into(*config, *parameters); !read)
-            return std::unexpected(std::move(read.error()));
-        auto skyJson = config->get("skyParameters", Json());
-        if (!skyJson)
-            return std::unexpected(std::move(skyJson.error()));
-        auto sky = SkyParameters::create(*skyJson);
-        if (!sky)
-            return std::unexpected(std::move(sky.error()));
-        auto worldTemplate = WorldTemplate::create(mRoot, parameters, *sky, seed);
+        auto worldTemplate = WorldTemplate::create_from_config(
+            mRoot, *config, WorldTemplate::InstanceConfig{id.level, unknown_instance_type});
         if (!worldTemplate)
             return std::unexpected(std::move(worldTemplate.error()));
+        using json_fields::read_defaulted;
         struct InstanceSettings {
             JsonObject properties;
             bool spawning;

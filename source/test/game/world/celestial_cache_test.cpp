@@ -42,6 +42,8 @@ import star.versioning_database;
 import star.warping;
 import star.world_server;
 import star.world_server_thread;
+import star.world_parameters;
+import star.world_template;
 
 #include "gtest/gtest.h"
 
@@ -405,6 +407,48 @@ const GameTestRegistration TEMP_WORLD_EXPIRY_FAILURE(
         ASSERT_TRUE(published) << published.error().what();
         Json const remaining = JsonObject{{*blockedKey, expiry}, {*lastKey, expiry}};
         EXPECT_EQ(published->content, remaining);
+    });
+
+const GameTestRegistration WORLD_CONFIG_LEVELS(
+    "WorldConfig", "InstanceLevelOverridesConfigAndLuaTemplateRoundTrips", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        Json config = JsonObject{{"type", "aSTeroids"}, {"seed", 0}, {"level", 7.5},
+                                 {"disableDeathDrops", true}};
+        auto custom = WorldTemplate::create_from_config(root, config);
+        ASSERT_TRUE(custom) << custom.error().what();
+        auto stored = (*custom)->store();
+        ASSERT_TRUE(stored) << stored.error().what();
+        auto restored = WorldTemplate::create(root, *stored);
+        ASSERT_TRUE(restored) << restored.error().what();
+        EXPECT_EQ((*restored)->world_seed(), 0u);
+        EXPECT_EQ((*restored)->world_parameters()->threatLevel, 7.5f);
+        EXPECT_TRUE((*restored)->world_parameters()->disableDeathDrops);
+
+        auto unknownType = [](String const&) -> StarException {
+            return UniverseServerException("Rejected instance type");
+        };
+        auto instance = WorldTemplate::InstanceConfig{2.5f, *+unknownType};
+        auto world = WorldTemplate::create_from_config(root, config, instance);
+        ASSERT_TRUE(world) << world.error().what();
+        EXPECT_EQ((*world)->world_parameters()->threatLevel, 2.5f);
+        instance.level.reset();
+        Json badLevel = JsonObject{{"type", "Asteroids"}, {"level", "invalid"}};
+        EXPECT_FALSE(WorldTemplate::create_from_config(root, badLevel));
+        EXPECT_TRUE(WorldTemplate::create_from_config(root, badLevel, instance));
+        Json nullRule = JsonObject{{"type", "Asteroids"}, {"beamUpRule", Json()}};
+        EXPECT_TRUE(WorldTemplate::create_from_config(root, nullRule));
+        EXPECT_FALSE(WorldTemplate::create_from_config(root, nullRule, instance));
+        Json unknown = JsonObject{{"type", "unknown"}};
+        auto rejected = WorldTemplate::create_from_config(root, unknown, instance);
+        ASSERT_FALSE(rejected);
+        EXPECT_TRUE(rejected.error().is<UniverseServerException>());
+        EXPECT_FALSE(WorldTemplate::create_from_config(root, JsonObject{{"type", "FloatingDungeon"}}));
+        EXPECT_FALSE(WorldTemplate::create_from_config(root, JsonObject{{"type", "Terrestrial"}}));
+        auto planet = WorldTemplate::create_from_config(
+            root, JsonObject{{"type", "Terrestrial"}, {"planetType", "garden"},
+                             {"planetSize", "small"}, {"seed", 42}});
+        ASSERT_TRUE(planet) << planet.error().what();
+        EXPECT_EQ((*planet)->world_seed(), 42u);
     });
 
 const GameTestRegistration FLAG_ACTION_DELIVERY(
