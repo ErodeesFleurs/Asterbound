@@ -941,26 +941,13 @@ Monster::destroy(std::optional<std::reference_wrapper<RenderCallback>> renderCal
         }
 
         auto dropped = [&]() -> std::expected<void, StarException> {
-            {
-                auto level = monster_level();
-                if (!level)
-                    return std::unexpected(std::move(level.error()));
-                auto treasure = treasureDatabase->create_treasure(treasurePool, std::move(*level));
-                if (!treasure)
-                    return std::unexpected(std::move(treasure.error()));
-                for (auto const& treasureItem : std::move(*treasure)) {
-                    auto currentWorld = world();
-                    if (!currentWorld)
-                        return std::unexpected(std::move(currentWorld.error()));
-                    auto drop =
-                        ItemDrop::create_randomized_drop(this->root(), treasureItem, position());
-                    if (!drop)
-                        return std::unexpected(std::move(drop.error()));
-                    if (auto added = currentWorld->get().add_entity(std::move(*drop)); !added)
-                        return added;
-                }
-            }
-            return {};
+            auto level = monster_level();
+            if (!level)
+                return std::unexpected(std::move(level.error()));
+            auto treasure = treasureDatabase->create_treasure(treasurePool, *level);
+            if (!treasure)
+                return std::unexpected(std::move(treasure.error()));
+            return ItemDrop::drop_treasure(*this, *treasure);
         }();
         if (!dropped) {
             auto const& e = dropped.error();

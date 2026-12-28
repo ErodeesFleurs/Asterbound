@@ -44,6 +44,7 @@ import star.interactive_entity;
 import star.collision_block;
 import star.tile_entity;
 import star.container_entity;
+import star.content_runtime;
 
 import star.font_texture_group;
 import star.anchor_types;
@@ -69,6 +70,10 @@ class WorldClient;
 class Item;
 class ItemGridWidget;
 class ItemBag;
+class ItemSlotWidget;
+
+[[nodiscard]] std::expected<std::shared_ptr<ItemSlotWidget>, StarException>
+create_container_icon(GuiContext& context, ContentSnapshot const& content, ItemDescriptor descriptor);
 
 class ContainerPane : public Pane {
 public:
@@ -126,5 +131,6 @@ using ::Star::WorldClient;
 using ::Star::Item;
 using ::Star::ItemGridWidget;
 using ::Star::ItemBag;
+using ::Star::create_container_icon;
 using ::Star::ContainerPane;
 }  // namespace Star

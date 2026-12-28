@@ -201,6 +201,20 @@ import star.optional;
 
 namespace Star {
 
+std::expected<std::shared_ptr<ItemSlotWidget>, StarException>
+create_container_icon(GuiContext& context, ContentSnapshot const& content, ItemDescriptor descriptor) {
+    auto database = content.get<ItemDatabase>();
+    if (!database)
+        return std::unexpected(std::move(database.error()));
+    auto item = (*database)->item_shared(std::move(descriptor));
+    if (!item)
+        return std::unexpected(std::move(item.error()));
+    auto icon = ItemSlotWidget::create(context, *item, "/interface/inventory/portrait.png");
+    if (icon)
+        (*icon)->show_rarity(false);
+    return icon;
+}
+
 ContainerPane::ContainerPane(GuiContext& guiContext) : Pane(guiContext), reader_(guiContext) {}
 
 std::expected<std::shared_ptr<ContainerPane>, StarException>
@@ -517,29 +531,16 @@ ContainerPane::initialize_(std::shared_ptr<WorldClient> worldClient, std::shared
     }
 
     {
-        auto hasIcon = container->icon_item();
-        if (!hasIcon)
-            return std::unexpected(std::move(hasIcon.error()));
-        if (std::move(*hasIcon)) {
+        auto descriptor = container->icon_item();
+        if (!descriptor)
+            return std::unexpected(std::move(descriptor.error()));
+        if (*descriptor) {
             auto binding = context().content().pin();
-            auto database = binding.snapshot().get<ItemDatabase>();
-            if (!database)
-                return std::unexpected(std::move(database.error()));
-            auto itemDatabase = std::move(*database);
-            auto iconDescriptor = container->icon_item();
-            if (!iconDescriptor)
-                return std::unexpected(std::move(iconDescriptor.error()));
-            auto iconItemResult = itemDatabase->item_shared(std::move(*iconDescriptor));
-            if (!iconItemResult)
-                return std::unexpected(std::move(iconItemResult.error()));
-            auto iconItem = std::move(*iconItemResult);
-            auto iconSlot =
-                ItemSlotWidget::create(context(), iconItem, "/interface/inventory/portrait.png");
-            if (!iconSlot)
-                return std::unexpected(std::move(iconSlot.error()));
-            auto icon = std::move(*iconSlot);
+            auto slot = create_container_icon(context(), binding.snapshot(), std::move(*descriptor));
+            if (!slot)
+                return std::unexpected(std::move(slot.error()));
+            auto icon = std::move(*slot);
             icon->show_durability(false);
-            icon->show_rarity(false);
             icon->set_backing_image_affinity(true, true);
             auto description = container->container_description();
             if (!description)

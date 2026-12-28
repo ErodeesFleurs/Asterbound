@@ -189,6 +189,7 @@ import star.image_stretch_widget;
 import star.progress_widget;
 import star.animation;
 import star.item_slot_widget;
+import star.container_interface;
 import star.configuration;
 import star.player_log;
 
@@ -430,46 +431,31 @@ CraftingPane::initialize_(std::shared_ptr<WorldClient> worldClient, std::shared_
             auto entity = worldClient_->entity(sourceEntityId);
 
             if (auto container = as<ContainerEntity>(entity)) {
-                {
-                    auto hasIcon = container->icon_item();
-                    if (!hasIcon)
-                        return std::unexpected(std::move(hasIcon.error()));
-                    if (std::move(*hasIcon)) {
-                        auto binding = context().content().pin();
-                        auto database = binding.snapshot().get<ItemDatabase>();
-                        if (!database)
-                            return std::unexpected(std::move(database.error()));
-                        auto itemDatabase = std::move(*database);
-                        auto iconDescriptor = container->icon_item();
-                        if (!iconDescriptor)
-                            return std::unexpected(std::move(iconDescriptor.error()));
-                        auto iconItemResult = itemDatabase->item_shared(std::move(*iconDescriptor));
-                        if (!iconItemResult)
-                            return std::unexpected(std::move(iconItemResult.error()));
-                        auto iconItem = std::move(*iconItemResult);
-                        auto iconSlot = ItemSlotWidget::create(context(), iconItem,
-                                                               "/interface/inventory/portrait.png");
-                        if (!iconSlot)
-                            return std::unexpected(std::move(iconSlot.error()));
-                        auto icon = std::move(*iconSlot);
-                        String title = this->title();
-                        if (title.empty()) {
-                            auto description = container->container_description();
-                            if (!description)
-                                return std::unexpected(std::move(description.error()));
-                            title = std::move(*description);
-                        }
-                        String subTitle = this->sub_title();
-                        if (subTitle.empty()) {
-                            auto subtitle = container->container_sub_title();
-                            if (!subtitle)
-                                return std::unexpected(std::move(subtitle.error()));
-                            subTitle = std::move(*subtitle);
-                        }
-                        icon->show_rarity(false);
-                        if (auto updated = set_title(icon, title, subTitle); !updated)
-                            return updated;
+                auto descriptor = container->icon_item();
+                if (!descriptor)
+                    return std::unexpected(std::move(descriptor.error()));
+                if (*descriptor) {
+                    auto binding = context().content().pin();
+                    auto icon = create_container_icon(context(), binding.snapshot(),
+                                                      std::move(*descriptor));
+                    if (!icon)
+                        return std::unexpected(std::move(icon.error()));
+                    String title = this->title();
+                    if (title.empty()) {
+                        auto description = container->container_description();
+                        if (!description)
+                            return std::unexpected(std::move(description.error()));
+                        title = std::move(*description);
                     }
+                    String subTitle = this->sub_title();
+                    if (subTitle.empty()) {
+                        auto subtitle = container->container_sub_title();
+                        if (!subtitle)
+                            return std::unexpected(std::move(subtitle.error()));
+                        subTitle = std::move(*subtitle);
+                    }
+                    if (auto updated = set_title(*icon, title, subTitle); !updated)
+                        return updated;
                 }
             }
             if (auto portraitEntity = as<PortraitEntity>(entity)) {

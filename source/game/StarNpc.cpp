@@ -848,27 +848,13 @@ Npc::destroy(std::optional<std::reference_wrapper<RenderCallback>> renderCallbac
             return std::unexpected(std::move(treasureDatabaseResult.error()));
         auto treasureDatabase = std::move(*treasureDatabaseResult);
         auto dropped = [&]() -> std::expected<void, StarException> {
-            {
-                auto treasurePool = static_random_from(dropPools_.get(), npcVariant_.seed);
-                if (!treasurePool)
-                    return std::unexpected(std::move(treasurePool.error()));
-                auto treasure =
-                    treasureDatabase->create_treasure(treasurePool->get(), npcVariant_.level);
-                if (!treasure)
-                    return std::unexpected(std::move(treasure.error()));
-                for (auto const& treasureItem : std::move(*treasure)) {
-                    auto currentWorld = world();
-                    if (!currentWorld)
-                        return std::unexpected(std::move(currentWorld.error()));
-                    auto drop =
-                        ItemDrop::create_randomized_drop(this->root(), treasureItem, position());
-                    if (!drop)
-                        return std::unexpected(std::move(drop.error()));
-                    if (auto added = currentWorld->get().add_entity(std::move(*drop)); !added)
-                        return added;
-                }
-            }
-            return {};
+            auto pool = static_random_from(dropPools_.get(), npcVariant_.seed);
+            if (!pool)
+                return std::unexpected(std::move(pool.error()));
+            auto treasure = treasureDatabase->create_treasure(pool->get(), npcVariant_.level);
+            if (!treasure)
+                return std::unexpected(std::move(treasure.error()));
+            return ItemDrop::drop_treasure(*this, *treasure);
         }();
         if (!dropped) {
             auto const& e = dropped.error();

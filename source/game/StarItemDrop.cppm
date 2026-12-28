@@ -51,6 +51,9 @@ public:
         return {.damage = false, .renderEvents = false, .hitTarget = false};
     }
 
+    [[nodiscard]] static std::expected<void, StarException>
+    drop_treasure(Entity const& source, List<std::shared_ptr<Item>> const& treasure);
+
     // Randomizes the creation position and initial velocity using itemdrop.config.
     [[nodiscard]]
     static std::expected<std::shared_ptr<ItemDrop>, StarException>

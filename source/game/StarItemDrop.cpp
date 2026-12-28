@@ -59,6 +59,21 @@ import star.line;
 import star.math_common;
 namespace Star {
 
+std::expected<void, StarException>
+ItemDrop::drop_treasure(Entity const& source, List<std::shared_ptr<Item>> const& treasure) {
+    for (auto const& item : treasure) {
+        auto world = source.world();
+        if (!world)
+            return std::unexpected(std::move(world.error()));
+        auto drop = create_randomized_drop(source.root(), item, source.position());
+        if (!drop)
+            return std::unexpected(std::move(drop.error()));
+        if (auto added = world->get().add_entity(std::move(*drop)); !added)
+            return added;
+    }
+    return {};
+}
+
 std::expected<std::shared_ptr<ItemDrop>, StarException>
 ItemDrop::create_randomized_drop(Root& rootContext, std::shared_ptr<Item> const& item,
                                  Vec2F const& position, bool eternal) {
