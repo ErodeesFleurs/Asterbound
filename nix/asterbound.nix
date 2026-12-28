@@ -42,6 +42,7 @@
   # runs through `nix run .#sanitized-tests`.
   sanitizers ? false,
   threadSanitizer ? false,
+  copyProf ? false,
   # Build with the project's own assertions live.  RelWithAsserts leaves NDEBUG
   # undefined, so starAssert and the debug_enabled code paths actually execute in
   # the checkPhase and in `nix run .#asserts-tests`; the shipped configurations
@@ -221,6 +222,7 @@ let
     "tcp_loopback_tests"
     "game_tests"
   ]
+  ++ lib.optional (withTests && copyProf) "copyprof_test"
   ++ lib.optional (withTests && stdenv.hostPlatform.isLinux) "core_io_fault_tests"
   ++ lib.optionals (withTests && guiSupport) [
     "frontend_logic_tests"
@@ -312,10 +314,18 @@ assert lib.assertMsg (
   !discordSupport || validDiscordApplicationId
 ) "Discord support requires your own discordApplicationId (a positive decimal int64 string).";
 
-assert lib.assertMsg (!(threadSanitizer && sanitizers)) "TSan and ASan require separate builds.";
+assert lib.assertMsg (
+  lib.count lib.id [
+    sanitizers
+    threadSanitizer
+    copyProf
+  ] <= 1
+) "ASan, TSan and CopyProf require separate builds.";
 stdenv.mkDerivation {
   pname =
-    if threadSanitizer then
+    if copyProf then
+      "asterbound-copyprof"
+    else if threadSanitizer then
       "asterbound-tsan"
     else if sanitizers then
       "asterbound-sanitized"
@@ -331,43 +341,45 @@ stdenv.mkDerivation {
     ninja
     pkg-config
   ];
-  buildInputs = [
-    mimalloc
-    zlib-ng
-    libspng
-    zlib # spng.pc requires zlib privately; the Nix package does not propagate it.
-    freetype
-    libogg
-    libvorbis
-    zstd
-    xxhash
-    libsodium
-    re2
-  ]
-  ++ lib.optionals guiSupport [
-    curl
-    imgui
-    libjpeg_turbo
-    libwebp
-    patchedSdl3
-    libopus
-  ]
-  ++ lib.optionals guiSupport [
-    vulkan-headers
-    vulkan-loader
-    vulkan-memory-allocator
-    (lib.getDev dependencies.shaderc)
-    (lib.getOutput "static" dependencies.shaderc)
-    dependencies.glslang
-    dependencies.spirv-tools
-  ]
-  ++ lib.optional (steamSupport || discordSupport) sdks
-  ++ lib.optional withTests dependencies.asterboundGtest
-  ++ lib.optional withBenchmarks dependencies.gbenchmark;
+  buildInputs =
+    lib.optional (!copyProf) mimalloc
+    ++ [
+      zlib-ng
+      libspng
+      zlib # spng.pc requires zlib privately; the Nix package does not propagate it.
+      freetype
+      libogg
+      libvorbis
+      zstd
+      xxhash
+      libsodium
+      re2
+    ]
+    ++ lib.optionals guiSupport [
+      curl
+      imgui
+      libjpeg_turbo
+      libwebp
+      patchedSdl3
+      libopus
+    ]
+    ++ lib.optionals guiSupport [
+      vulkan-headers
+      vulkan-loader
+      vulkan-memory-allocator
+      (lib.getDev dependencies.shaderc)
+      (lib.getOutput "static" dependencies.shaderc)
+      dependencies.glslang
+      dependencies.spirv-tools
+    ]
+    ++ lib.optional (steamSupport || discordSupport) sdks
+    ++ lib.optional withTests dependencies.asterboundGtest
+    ++ lib.optional withBenchmarks dependencies.gbenchmark;
 
   # Append rather than replace the caller's compiler/linker flags. These are
   # compiler-driver options: NIX_LDFLAGS would pass them directly to ld.
   env.XCLANG_ROOT = stdenv.cc.bundledRuntime;
+  dontStrip = copyProf;
   preConfigure =
     lib.optionalString (sanitizers || threadSanitizer) ''
       sanitizerFlags="-fsanitize=${if threadSanitizer then "thread" else "address,undefined"}"
@@ -375,10 +387,10 @@ stdenv.mkDerivation {
       export CXXFLAGS="''${CXXFLAGS-} $sanitizerFlags"
       export LDFLAGS="''${LDFLAGS-} $sanitizerFlags"
     ''
-    + lib.optionalString threadSanitizer ''
+    + lib.optionalString (threadSanitizer || copyProf) ''
       cmakeFlagsArray+=(
-        "-DCMAKE_C_FLAGS_RELWITHDEBINFO=-O1 -DNDEBUG -fno-omit-frame-pointer"
-        "-DCMAKE_CXX_FLAGS_RELWITHDEBINFO=-O1 -DNDEBUG -fno-omit-frame-pointer"
+        "-DCMAKE_C_FLAGS_RELWITHDEBINFO=-O${if copyProf then "2" else "1"} -DNDEBUG -fno-omit-frame-pointer"
+        "-DCMAKE_CXX_FLAGS_RELWITHDEBINFO=-O${if copyProf then "2" else "1"} -DNDEBUG -fno-omit-frame-pointer"
       )
     '';
 
@@ -428,10 +440,11 @@ stdenv.mkDerivation {
     (lib.cmakeFeature "CMAKE_INSTALL_RPATH" (lib.makeLibraryPath runtimeLibraries))
     # Line tables retain file:line diagnostics without enormous test binaries.
     (lib.cmakeFeature "STAR_DEBUG_SYMBOL_LEVEL" (
-      if sanitizers || threadSanitizer || asserts then "minimal" else "default"
+      if sanitizers || threadSanitizer || copyProf || asserts then "minimal" else "default"
     ))
   ]
-  ++ lib.optional threadSanitizer (lib.cmakeBool "STAR_ENABLE_THINLTO" false)
+  ++ lib.optional (threadSanitizer || copyProf) (lib.cmakeBool "STAR_ENABLE_THINLTO" false)
+  ++ lib.optional copyProf (lib.cmakeBool "STAR_COPYPROF" true)
   ++ lib.optional withBenchmarks (lib.cmakeBool "STAR_BUILD_BENCHMARKS" true)
   ++ lib.optional (withTests || withBenchmarks) (
     lib.cmakeFeature "STAR_DYNAMIC_LIB_FIXTURE_DIR" "${placeholder "out"}/libexec"
@@ -456,7 +469,16 @@ stdenv.mkDerivation {
   checkPhase = ''
     runHook preCheck
     ${
-      if threadSanitizer then
+      if copyProf then
+        ''
+          export COPYPROF_OPTIONS="external_symbolizer_path=$XCLANG_ROOT/bin/llvm-symbolizer:must_allocate=true:obj_size_threshold=4095"
+          ctest --no-tests=error -V -R '^copyprof_'
+          # Check buffer ownership and cross-thread frees without inducing OOM
+          # in the diagnostic runtime or collecting a full application profile.
+          GTEST_FAIL_IF_NO_TEST_SELECTED=1 GTEST_FILTER='MemoryTest.*Transfer*:ByteArrayTest.*:LuaTest.GarbageCollection' \
+            ctest --no-tests=error --output-on-failure -R '^core_tests$'
+        ''
+      else if threadSanitizer then
         ''
           export TSAN_OPTIONS="halt_on_error=1:external_symbolizer_path=$XCLANG_ROOT/bin/llvm-symbolizer"
           export GTEST_FAIL_IF_NO_TEST_SELECTED=1
@@ -477,6 +499,9 @@ stdenv.mkDerivation {
     runHook preInstall
     mkdir -p "$out/bin" "$out/libexec" "$out/share/asterbound/assets"
     install -Dm644 ../doc/OPENSOURCE.md "$out/share/doc/asterbound/OPENSOURCE.md"
+    ${lib.optionalString copyProf ''
+      ln -s "$XCLANG_ROOT/bin/llvm-symbolizer" "$out/bin/llvm-symbolizer"
+    ''}
 
     for binary in ${lib.escapeShellArgs distBinaries}; do
       install -m755 "../dist/$binary" "$out/libexec/$binary"

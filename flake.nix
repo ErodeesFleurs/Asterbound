@@ -108,6 +108,13 @@
             inherit sourceIdentifier;
           };
           tested = asterbound.override { withTests = true; };
+          copyprofCompiler = pkgs.callPackage ./nix/compiler.nix {
+            xclang = pkgs.callPackage ./nix/copyprof.nix { inherit (dependencies) stdenv; };
+          };
+          copyprofDependencies = dependencies // {
+            cc = copyprofCompiler;
+            stdenv = pkgs.overrideCC pkgs.stdenv copyprofCompiler;
+          };
         in
         {
           inherit asterbound;
@@ -150,6 +157,15 @@
             withBenchmarks = true;
           };
           benchmarks-gui = asterbound.override { withBenchmarks = true; };
+        }
+        // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isx86_64 {
+          # This LLVM revision implements CopyProf only on Linux x86-64.
+          copyprof-compiler = copyprofCompiler;
+          copyprof = tested.override {
+            copyProf = true;
+            dependencies = copyprofDependencies;
+            inherit (copyprofDependencies) stdenv;
+          };
         };
     in
     {

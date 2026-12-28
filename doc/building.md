@@ -176,6 +176,8 @@ ASTERBOUND_ASSETS=/path/to/Starbound/assets ./result/bin/asterbound
 | `.#asserts` | Engine assertions enabled |
 | `.#sanitized` | ASan/UBSan instrumentation |
 | `.#tsan` | Headless ThreadSanitizer build with instrumented mimalloc and concurrency checks |
+| `.#copyprof-compiler` | Independent Clang 24 snapshot with CopyProf, module scanner and the pinned xclang libc++ SDK; x86_64 Linux only |
+| `.#copyprof` | [Copy profiling](testing.md#copyprof) client, server, tools and tests; x86_64 Linux only |
 | `.#benchmarks` / `.#benchmarks-gui` | Opt-in benchmark targets |
 
 Discord is disabled in all default variants. ARM64's default package is SDK-free. See the [testing guide](testing.md) for asset-backed runners and benchmark usage.

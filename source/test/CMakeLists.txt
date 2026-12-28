@@ -221,6 +221,20 @@ add_test(
   COMMAND core_tests
 )
 
+if(STAR_COPYPROF)
+  add_executable(copyprof_test core/toolchain/copyprof_test.cpp)
+  target_link_libraries(copyprof_test PRIVATE star_modules star_build_config)
+  set_target_properties(copyprof_test PROPERTIES CXX_SCAN_FOR_MODULES ON)
+  foreach(buffer vector bytes)
+    add_test(NAME copyprof_${buffer}_readonly COMMAND copyprof_test ${buffer} readonly)
+    add_test(NAME copyprof_${buffer}_modified COMMAND copyprof_test ${buffer} modified)
+    set_tests_properties(copyprof_${buffer}_readonly PROPERTIES
+                         PASS_REGULAR_EXPRESSION "\\[copyprof\\] Destroyed unnecessary copy")
+    set_tests_properties(copyprof_${buffer}_modified PROPERTIES
+                         FAIL_REGULAR_EXPRESSION "\\[copyprof\\] Destroyed unnecessary copy")
+  endforeach()
+endif()
+
 # Exercise scheduling and main-thread dispatch without SDL,
 # a renderer, or assets.
 # The standalone module provider keeps the tests available in headless builds.

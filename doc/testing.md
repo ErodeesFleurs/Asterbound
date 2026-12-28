@@ -193,6 +193,35 @@ together. TSan owns global C++ allocation operators, so this is not a check of
 the production out-of-memory policy. Do not mix it with ASan objects or reuse
 a normal mimalloc archive: address reuse can look like a race across threads.
 
+### CopyProf
+
+On x86_64 Linux, the first build compiles a pinned LLVM snapshot from source.
+It uses the usual xclang libc++ SDK but builds its own C++26 modules. Keep the
+build tree separate from release, ASan and TSan. No proprietary assets are
+needed for the compiler or allocator checks.
+
+```sh
+nix build .#copyprof-compiler -o result-copyprof-compiler
+nix build .#copyprof -L -o result-copyprof
+export COPYPROF_OPTIONS="external_symbolizer_path=$PWD/result-copyprof/bin/llvm-symbolizer:must_allocate=true:obj_size_threshold=4095"
+./result-copyprof/bin/copyprof_test bytes readonly
+./result-copyprof/bin/copyprof_test bytes modified
+```
+
+CopyProf reports the destruction stack of a copy that remained unmodified.
+The example requests copies with heap allocations and more than 4095 total
+bytes, including owned allocations. Only `readonly` should report. Substitute
+`vector` for `bytes` to check global C++ allocation instead of `ByteArray`.
+Lower the threshold for smaller objects.
+For asset-backed tests use `result-copyprof/bin/run-game-tests` with the same
+environment and inspect the per-run `output.log` files.
+
+Only this diagnostic build routes global C++ allocation, engine buffers and
+Lua storage through the profiler instead of mimalloc. It does not measure
+production allocator performance or test its out-of-memory policy. External
+libraries are not instrumented. A report is a lead, not a failed test: review
+ownership, thread handoffs and snapshot lifetimes before removing a copy.
+
 ## Regression coverage and test design
 
 Group [test sources](../source/test/) by subject; put cross-system scenarios

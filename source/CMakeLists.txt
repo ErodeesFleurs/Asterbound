@@ -169,11 +169,24 @@ if(NOT DEFINED STAR_SYSTEM_FAMILY)
   endif()
 endif()
 
-string(
-  CONCAT star_clang_version_pattern
-  "^clang version 23\\.1\\.7 [(]https://github[.]com/llvm/llvm-project "
-  "6532c21545b74e8dbc62183785d397da73e2442e[)]"
-)
+option(STAR_COPYPROF "Build with the pinned Linux x86-64 CopyProf compiler" OFF)
+if(STAR_COPYPROF)
+  if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT CMAKE_SYSTEM_PROCESSOR
+     STREQUAL "x86_64")
+    message(FATAL_ERROR "CopyProf requires Linux x86-64.")
+  endif()
+  set(star_clang_version_pattern
+      "^clang version 24\\.0\\.0git [(]https://github[.]com/llvm/llvm-project b4c67281fdd8ab60aad4ed19894e3ed5b6ae0c68[)]")
+  add_compile_options(-fcopyprof)
+  add_link_options(-fcopyprof)
+  add_compile_definitions(STAR_COPYPROF)
+else()
+  string(
+    CONCAT star_clang_version_pattern
+    "^clang version 23\\.1\\.7 [(]https://github[.]com/llvm/llvm-project "
+    "6532c21545b74e8dbc62183785d397da73e2442e[)]"
+  )
+endif()
 foreach(language C CXX)
   if(NOT CMAKE_${language}_COMPILER_ID STREQUAL "Clang")
     message(FATAL_ERROR "Asterbound requires xclang for both C and C++.")
@@ -189,8 +202,8 @@ foreach(language C CXX)
   )
     message(
       FATAL_ERROR
-      "The ${language} compiler does not match the pinned xclang LLVM "
-      "revision; install the pinned toolchain or use nix develop."
+      "The ${language} compiler does not match the pinned LLVM revision "
+      "for this build. Use nix develop or the matching Nix diagnostic package."
     )
   endif()
 endforeach()
@@ -316,7 +329,11 @@ if(DEFINED STAR_ENABLE_DISCORD_INTEGRATION)
 endif()
 
 message(STATUS "Using Lua API checks: ${STAR_LUA_APICHECK}")
-message(STATUS "Allocator: mimalloc (static)")
+if(STAR_COPYPROF)
+  message(STATUS "Allocator: CopyProf runtime (diagnostic only)")
+else()
+  message(STATUS "Allocator: mimalloc (static)")
+endif()
 
 # Set C defines and cmake variables based on the build settings we have now
 # determined...
@@ -435,8 +452,10 @@ elseif(STAR_SYSTEM_HAIKU)
 endif()
 target_link_libraries(star_module_dependencies INTERFACE ${CMAKE_DL_LIBS})
 
-find_package(mimalloc CONFIG REQUIRED)
-target_link_libraries(star_core_dependencies INTERFACE mimalloc-static)
+if(NOT STAR_COPYPROF)
+  find_package(mimalloc CONFIG REQUIRED)
+  target_link_libraries(star_core_dependencies INTERFACE mimalloc-static)
+endif()
 
 # Only the headers are used: the engine and direct benchmark consumer inline
 # xxHash, including streaming state, without linking the package's library.

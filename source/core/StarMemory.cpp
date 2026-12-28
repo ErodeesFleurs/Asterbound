@@ -1,4 +1,6 @@
+#ifndef STAR_COPYPROF
 #include <mimalloc.h>
+#endif
 
 import std;
 import star.memory;
@@ -11,15 +13,29 @@ static inline void count_allocation() noexcept {
         ++performance::gAllocations;
 }
 
+// CopyProf attributes owned bytes at intercepted allocation and free calls.
+// Direct mimalloc calls would hide both the bytes and writes to copied storage.
 static void* reallocate(void* ptr, std::size_t size) noexcept {
     count_allocation();
+#ifdef STAR_COPYPROF
+    return std::realloc(ptr, size);
+#else
     // A migrated allocation may be this thread's first allocator operation.
     auto heap = mi_theap_get_default();
     return heap ? mi_theap_realloc(heap, ptr, size) : nullptr;
+#endif
+}
+
+static void free_storage(void* ptr, [[maybe_unused]] std::size_t size) noexcept {
+#ifdef STAR_COPYPROF
+    std::free(ptr);
+#else
+    mi_free_size(ptr, size);
+#endif
 }
 
 void MemoryAllocation::SizedFree::operator()(char* allocation) const noexcept {
-    mi_free_size(allocation, capacity);
+    free_storage(allocation, capacity);
 }
 
 bool MemoryAllocation::resize(std::size_t size) noexcept {
@@ -31,9 +47,13 @@ bool MemoryAllocation::resize(std::size_t size) noexcept {
         return true;
     }
     auto previous = bytes_.release();
+#ifdef STAR_COPYPROF
+    auto allocated = reallocate(previous, size);
+#else
     if (!previous)
         count_allocation();
     auto allocated = previous ? reallocate(previous, size) : mi_malloc(size);
+#endif
     if (!allocated) {
         bytes_.reset(previous);
         return false;
@@ -46,15 +66,14 @@ bool MemoryAllocation::resize(std::size_t size) noexcept {
 void* reallocate_lua_storage(void*, void* ptr, std::size_t oldSize, std::size_t newSize) noexcept {
     if (newSize != 0)
         return reallocate(ptr, newSize);
-    mi_free_size(ptr, oldSize);
+    free_storage(ptr, oldSize);
     return nullptr;
 }
 
 }  // namespace Star
 
-// Clang's TSan runtime defines strong new/delete interceptors. Keep explicit
-// engine and Lua allocations above, but let TSan own C++ allocation lifetimes.
-#if !__has_feature(thread_sanitizer)
+// These diagnostic runtimes need their own C++ allocation interceptors.
+#if !__has_feature(thread_sanitizer) && !defined(STAR_COPYPROF)
 namespace {
 
 // Keep the engine's fail-fast policy without relying on mi_new's exception or

@@ -39,7 +39,7 @@ in
     substituteInPlace "$out/bin/clang++" \
       --replace-fail '-[cSEM] | -MM)' '-[cSEM] | -MM | --precompile)'
     # The official Linux driver runs on musl; target Nix glibc explicitly.
-    echo '--no-default-config --target=${triple} -resource-dir=${toolchain}/lib/clang/23' >> "$out/nix-support/cc-cflags"
+    echo '--no-default-config --target=${triple} -resource-dir=${toolchain}/lib/clang/${lib.versions.major toolchain.version}' >> "$out/nix-support/cc-cflags"
     # cc-wrapper also supplies C++ defaults when clang is used as a C driver.
     # Driver configuration keeps these includes C++-only, as in xclang's own
     # target configs, without unused C++ command-line arguments in C probes.
