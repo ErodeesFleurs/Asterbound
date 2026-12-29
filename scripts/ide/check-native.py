@@ -10,6 +10,7 @@ import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from lint_artifact import compatible_inputs
 from lint_report import compare, refresh, validate
 from lint_scope import select_units
 
@@ -57,6 +58,7 @@ def analyze(database, selected, workspace):
 def main():
     os.chdir(ROOT)
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--ci', action='store_true', help='compare against the downloaded Actions inventory')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--base', help='PR base revision; omit for a full scan')
     mode.add_argument('--update', metavar='CHECK', action='append', help='reviewed rule (repeatable)')
@@ -103,7 +105,9 @@ def main():
     validate(report, len(scope))
     if inputs != inputs_digest(scope):
         raise SystemExit('Inputs changed during analysis; rerun before comparing diagnostics')
-    compare(report, len(required), SUMMARY)
+    compare(report, len(required), SUMMARY,
+            ci_inputs=compatible_inputs() if args.ci else None,
+            publish=os.environ.get('GITHUB_EVENT_NAME') in ('schedule', 'workflow_dispatch'))
 
 
 if __name__ == '__main__':

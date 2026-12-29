@@ -6,6 +6,8 @@ from collections import Counter, defaultdict
 from functools import cache
 from pathlib import Path
 
+import lint_artifact
+
 ROOT = Path(__file__).resolve().parents[2]
 BASELINES = ROOT / 'build/lint-baselines'
 MOVE_CHECK = 'bugprone-use-after-move'
@@ -137,15 +139,28 @@ def subsystem(path):
     return path.split('/')[1].capitalize()
 
 
-def compare(report, total, summary):
+def compare(report, total, summary, *, ci_inputs=None, publish=False):
+    ci = ci_inputs is not None
     counts, locations = groups(report)
     known = {check: Counter(path.read_text().splitlines())
-             for check, path in baseline_files().items()}
+             for check, path in baseline_files().items() if not ci or check == MOVE_CHECK}
+    unavailable = False
+    status = 'Local snapshots'
+    if ci:
+        inventory, detail = lint_artifact.load(ci_inputs)
+        unavailable = inventory is None
+        status = f'Actions baseline: {detail}'
+        if unavailable:
+            status += '. Comparison unavailable for warnings and advice (—).'
+        else:
+            known.update((k, v) for k, v in inventory.items() if severity(k) != 'error')
+        status += ' Blocking checks use the repository policy.'
     scope = 'Full' if report['full'] else 'Incremental'
     levels = {'error': 0, 'warning': 1, 'advice': 2}
     output = [f'## {scope} native diagnostics', '',
               f"{len(report['units'])}/{total} first-party C++ units; "
               f"{report['checkedTus']} units analyzed by clice.", '',
+              status, '',
               '| Check | Level | Found | New | Resolved |', '|---|---|---:|---:|---:|']
     changes = []
     candidates = Counter()
@@ -154,14 +169,15 @@ def compare(report, total, summary):
     for check in sorted(known.keys() | counts.keys()):
         current = counts[check]
         baseline = known.get(check, Counter())
-        added = current - baseline
+        level = severity(check)
+        comparable = not unavailable or level == 'error'
+        added = current - baseline if comparable else Counter()
         # Template instantiations can be absent on a partial scan. Never infer
         # removals or allow baseline refresh from that sample.
-        resolved = (baseline - current).total() if report['full'] else None
-        level = severity(check)
+        resolved = (baseline - current).total() if report['full'] and comparable else None
         if level == 'error' and (added or resolved):
             blocked = True
-        output.append(f'| `{check}` | {level} | {current.total()} | {added.total()} | '
+        output.append(f"| `{check}` | {level} | {current.total()} | {added.total() if comparable else '—'} | "
                       f"{resolved if resolved is not None else '—'} |")
         for key, count in current.items():
             item = locations[check, key]
@@ -195,3 +211,5 @@ def compare(report, total, summary):
     print(text)
     if blocked:
         raise SystemExit('Review blocking diagnostic changes; see doc/development.md')
+    if ci and publish and report['full']:
+        lint_artifact.publish({k: v for k, v in counts.items() if severity(k) != 'error'}, ci_inputs)

@@ -54,11 +54,17 @@ on stale error entries. Warnings and advice are review queues, not merge
 blockers. Incremental results cannot establish that an issue was resolved.
 
 The shared move gate uses `scripts/ide/moves.baseline`. Other snapshots live
-locally in `build/lint-baselines/<check>.tsv` and are not committed. On clean
-CI runners, checks without a baseline report all findings as new.
+locally in `build/lint-baselines/<check>.tsv` and are not committed.
+Successful weekly and manual full scans of the default branch publish a
+30-day Actions baseline for warnings and advice. CI compares with a successful
+default-branch ancestor of the PR base, not an artifact from a PR. The summary
+identifies the run and revision. Missing artifacts or mismatched provenance,
+compiler, clice, clang-tidy or configuration show `—` instead of new/resolved
+counts. Blocking checks stay independent of the artifact. Dispatch a full
+scan on the default branch to seed or replace the baseline.
 After reviewing a full scan, refresh only the relevant checks:
 `python3 -B scripts/ide/check-native.py --update bugprone-use-after-move`.
-Repeat `--update` for additional checks. Review the resulting baseline diff.
+Repeat `--update` for additional local checks. Review changes to the shared move baseline.
 
 The performance and numeric checks include redundant moves, copying, container
 growth, smart pointers and narrowing. Counts are not timings. For a candidate,

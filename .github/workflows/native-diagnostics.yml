@@ -16,6 +16,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: native-diagnostics-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -35,15 +36,29 @@ jobs:
           install_url: https://releases.nixos.org/nix/nix-2.35.0/install
           install_sha256: 78142338c3a78fe1b58f56ebcadbe7bbd22f9a304b954daff53c5d14608771f0
       - run: nix develop -c bash scripts/ide/configure-clangd.sh
+      - name: Fetch default-branch diagnostic baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: python3 -B scripts/ide/lint_artifact.py
       - name: Check active native targets
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          args=()
+          args=(--ci)
           if [[ -n "$PR_BASE" ]]; then
             args+=(--base "$PR_BASE")
           fi
           nix develop .#lint -c bash scripts/ide/check-native.sh "${args[@]}"
+      - name: Publish full default-branch baseline
+        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: native-baseline-${{ github.run_attempt }}
+          path: build/lint-export/baseline.json
+          if-no-files-found: error
+          retention-days: 30
       - name: Summarize diagnostics
         if: always()
         run: |
