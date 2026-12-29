@@ -302,16 +302,15 @@ NetworkedAnimator::Sample::state_frames(String const& stateType,
 std::expected<Json, StarException>
 NetworkedAnimator::state_property(String const& stateType, String const& propertyName,
                                   std::optional<String> state, std::optional<int> frame) const {
-    return query_state_property_(stateType, propertyName, std::move(state), std::move(frame),
-                                 std::nullopt);
+    return query_state_property_(stateType, propertyName, std::move(state), frame, std::nullopt);
 }
 
 std::expected<Json, StarException>
 NetworkedAnimator::Sample::state_property(String const& stateType, String const& propertyName,
                                           std::optional<String> state,
                                           std::optional<int> frame) const {
-    return animator_.query_state_property_(stateType, propertyName, std::move(state),
-                                           std::move(frame), std::cref(*this));
+    return animator_.query_state_property_(stateType, propertyName, std::move(state), frame,
+                                           std::cref(*this));
 }
 
 std::expected<Json, StarException>
@@ -330,14 +329,14 @@ NetworkedAnimator::part_property(String const& partName, String const& propertyN
                                  std::optional<String> stateType, std::optional<String> state,
                                  std::optional<int> frame) const {
     return query_part_property_(partName, propertyName, std::move(stateType), std::move(state),
-                                std::move(frame), std::nullopt);
+                                frame, std::nullopt);
 }
 
 std::expected<Json, StarException> NetworkedAnimator::Sample::part_property(
     String const& partName, String const& propertyName, std::optional<String> stateType,
     std::optional<String> state, std::optional<int> frame) const {
     return animator_.query_part_property_(partName, propertyName, std::move(stateType),
-                                          std::move(state), std::move(frame), std::cref(*this));
+                                          std::move(state), frame, std::cref(*this));
 }
 
 std::expected<Json, StarException>
@@ -487,8 +486,8 @@ std::expected<bool, StarException> NetworkedAnimator::Sample::set_local_state(St
 
 void NetworkedAnimator::Sample::set_local_tag(String name, std::optional<String> value,
                                               AssetRenderPartPtr source) {
-    presentation_.get().tags.set(
-        std::move(name), {true, std::move(value), std::move(source), ImageScriptScope::current()});
+    presentation_.get().tags.set(std::move(name), {true, std::move(value), std::move(source),
+                                                   ImageScriptScope::current()});
 }
 
 void NetworkedAnimator::Sample::set_part_drawables(
@@ -737,9 +736,11 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
         return std::unexpected(std::move(rotationGroupsEntries.error()));
     for (auto const& pair : *rotationGroupsEntries) {
         auto& rotationGroup = rotationGroups_[pair.first];
-        constexpr auto rotationFields = json_read_schema(
-            read_defaulted("angularVelocity", &RotationGroup::angularVelocity, 0.0f),
-            read_default_if_missing("rotationCenter", &RotationGroup::rotationCenter, {}));
+        constexpr auto rotationFields =
+            json_read_schema(read_defaulted("angularVelocity", &RotationGroup::angularVelocity,
+                                            0.0f),
+                             read_default_if_missing("rotationCenter",
+                                                     &RotationGroup::rotationCenter, {}));
         if (auto parsed = rotationFields.read_into(pair.second, rotationGroup); !parsed)
             return parsed;
     }
@@ -750,11 +751,11 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
     if (!particleEmittersEntries)
         return std::unexpected(std::move(particleEmittersEntries.error()));
     constexpr auto attachmentFields = []<typename T>() {
-        return json_read_schema(
-            read_optional("anchorPart", &T::anchorPart),
-            read_default_if_missing("transformationGroups", &T::transformationGroups, {}),
-            read_optional("rotationGroup", &T::rotationGroup),
-            read_optional("rotationCenter", &T::rotationCenter));
+        return json_read_schema(read_optional("anchorPart", &T::anchorPart),
+                                read_default_if_missing("transformationGroups",
+                                                        &T::transformationGroups, {}),
+                                read_optional("rotationGroup", &T::rotationGroup),
+                                read_optional("rotationCenter", &T::rotationCenter));
     };
     auto configureEmitter = [&](ParticleEmitter& emitter, Json const& particleEmitterConfig)
         -> std::expected<std::shared_ptr<JsonArray const>, StarException> {
@@ -792,8 +793,8 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
         if (!burstCount)
             return std::unexpected(std::move(burstCount.error()));
         emitter.burstCount.set(*burstCount);
-        auto randomCount = particleEmitterConfig.get<std::uint64_t>("randomSelectCount",
-                                                                    (**particles).size());
+        auto randomCount =
+            particleEmitterConfig.get<std::uint64_t>("randomSelectCount", (**particles).size());
         if (!randomCount)
             return std::unexpected(std::move(randomCount.error()));
         emitter.randomSelectCount.set(*randomCount);
@@ -822,9 +823,11 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
         auto& emitter = particleEmitters_[name];
         auto particles = configureEmitter(emitter, emitterConfig);
         if (!particles) {
-            if (auto result = recover_event_error<NetworkedAnimatorException>(
-                    root.logger(), "Configuring animator particle emitter",
-                    std::move(particles.error())); !result)
+            if (auto result = recover_event_error<
+                    NetworkedAnimatorException>(root.logger(),
+                                                "Configuring animator particle emitter",
+                                                std::move(particles.error()));
+                !result)
                 return result;
             emitter.invalidConfig = true;
             continue;
@@ -849,9 +852,9 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
                 return std::unexpected(NetworkedAnimatorException("Particle count overflow"));
             using ParticleConfig = ParticleEmitter::ParticleConfig;
             ParticleConfig result{std::move(*creator), static_cast<unsigned>(*count), {}, false};
-            constexpr auto placement = json_read_schema(
-                read_defaulted("offset", &ParticleConfig::offset, {}),
-                read_defaulted("flip", &ParticleConfig::flip, false));
+            constexpr auto placement =
+                json_read_schema(read_defaulted("offset", &ParticleConfig::offset, {}),
+                                 read_defaulted("flip", &ParticleConfig::flip, false));
             if (auto parsed = placement.read_into(particleConfig, result); !parsed)
                 return std::unexpected(std::move(parsed.error()));
             return result;
@@ -859,8 +862,9 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
         for (auto const& particleConfig : **particles) {
             auto particle = readParticle(particleConfig);
             if (!particle) {
-                if (auto result = recover_event_error<NetworkedAnimatorException>(
-                        root.logger(), "Preparing animator particle", std::move(particle.error()));
+                if (auto result = recover_event_error<
+                        NetworkedAnimatorException>(root.logger(), "Preparing animator particle",
+                                                    std::move(particle.error()));
                     !result)
                     return result;
                 continue;
@@ -914,33 +918,36 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
             struct Flicker {
                 float period, minimum, maximum, periodVariance, intensityVariance;
             } settings;
-            constexpr auto flickerFields = json_read_schema(
-                read_required("flickerPeriod", &Flicker::period),
-                read_defaulted("flickerMinIntensity", &Flicker::minimum, 0.0f),
-                read_defaulted("flickerMaxIntensity", &Flicker::maximum, 0.0f),
-                read_defaulted("flickerPeriodVariance", &Flicker::periodVariance, 0.0f),
-                read_defaulted("flickerIntensityVariance", &Flicker::intensityVariance, 0.0f));
+            constexpr auto flickerFields =
+                json_read_schema(read_required("flickerPeriod", &Flicker::period),
+                                 read_defaulted("flickerMinIntensity", &Flicker::minimum, 0.0f),
+                                 read_defaulted("flickerMaxIntensity", &Flicker::maximum, 0.0f),
+                                 read_defaulted("flickerPeriodVariance", &Flicker::periodVariance,
+                                                0.0f),
+                                 read_defaulted("flickerIntensityVariance",
+                                                &Flicker::intensityVariance, 0.0f));
             if (auto parsed = flickerFields.read_into(lightConfig, settings); !parsed)
                 return parsed;
-            auto flicker = PeriodicFunction<float>::create(
-                root.random(), settings.period, settings.minimum, settings.maximum,
-                settings.periodVariance, settings.intensityVariance);
+            auto flicker =
+                PeriodicFunction<float>::create(root.random(), settings.period, settings.minimum,
+                                                settings.maximum, settings.periodVariance,
+                                                settings.intensityVariance);
             if (!flicker)
                 return std::unexpected(
                     NetworkedAnimatorException(Star::format("Invalid flicker settings for animator "
                                                             "light '{}'",
                                                             pair.first),
-                                               std::move(flicker.error())));
-            light.flicker = std::move(*flicker);
+                                               flicker.error()));
+            light.flicker = *flicker;
         }
         auto angle = lightConfig.get<float>("pointAngle", 0.0f);
         if (!angle)
             return std::unexpected(std::move(angle.error()));
         light.pointAngle.set(*angle * constants::DEGREES_TO_RADIANS);
-        constexpr auto beamFields = json_read_schema(
-            read_defaulted("pointLight", &Light::pointLight, false),
-            read_defaulted("pointBeam", &Light::pointBeam, 0.0f),
-            read_defaulted("beamAmbience", &Light::beamAmbience, 0.0f));
+        constexpr auto beamFields =
+            json_read_schema(read_defaulted("pointLight", &Light::pointLight, false),
+                             read_defaulted("pointBeam", &Light::pointBeam, 0.0f),
+                             read_defaulted("beamAmbience", &Light::beamAmbience, 0.0f));
         if (auto parsed = beamFields.read_into(lightConfig, light); !parsed)
             return parsed;
     }
@@ -962,7 +969,7 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
             auto range = soundConfig.get<float>("rangeMultiplier", 1.0f);
             if (!range)
                 return std::unexpected(std::move(range.error()));
-            sound.rangeMultiplier = std::move(*range);
+            sound.rangeMultiplier = *range;
             Vec2F soundPosition{};
             auto position = soundConfig.opt("position");
             if (!position)
@@ -1002,7 +1009,8 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
         auto pool = configureSound(sound, soundConfig);
         if (!pool) {
             if (auto result = recover_event_error(root.logger(), "Configuring animator sound",
-                                                   std::move(pool.error())); !result)
+                                                  std::move(pool.error()));
+                !result)
                 return result;
             continue;
         }
@@ -1012,13 +1020,14 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
             auto path = value.string_ref();
             if (!path) {
                 if (auto result = recover_event_error(root.logger(), "Reading animator sound pool",
-                                                       std::move(path.error())); !result)
+                                                      std::move(path.error()));
+                    !result)
                     return result;
                 continue;
             }
             paths.push_back(AssetPath::relative_to(relativePath_, path->get()));
         }
-        sound.soundPool.set(std::move(paths));
+        sound.soundPool.set(paths);
     }
     auto effectsConfig = config.get("effects", JsonObject());
     if (!effectsConfig)
@@ -1028,11 +1037,15 @@ std::expected<void, StarException> NetworkedAnimator::load_config_(Json config,
         return std::unexpected(std::move(effectsEntries.error()));
     for (auto const& pair : *effectsEntries) {
         auto& effect = effects_[pair.first];
-        constexpr auto effectFields = json_read_schema(
-            read_required("type", &Effect::type), read_defaulted("time", &Effect::time, 0.0f),
-            read_required("directives", &Effect::directives, [](Json const& value) {
-                return value.as<String>().transform([](String text) { return Directives(std::move(text)); });
-            }));
+        constexpr auto effectFields =
+            json_read_schema(read_required("type", &Effect::type),
+                             read_defaulted("time", &Effect::time, 0.0f),
+                             read_required("directives", &Effect::directives,
+                                           [](Json const& value) {
+                                               return value.as<String>().transform([](String text) {
+                                                   return Directives(std::move(text));
+                                               });
+                                           }));
         if (auto parsed = effectFields.read_into(pair.second, effect); !parsed)
             return parsed;
     }
@@ -2042,7 +2055,7 @@ std::expected<void, StarException> NetworkedAnimator::set_sound_pool(String cons
     auto entry = sounds_.get(soundName);
     if (!entry)
         return std::unexpected(std::move(entry.error()));
-    entry->get().soundPool.set(std::move(soundPool));
+    entry->get().soundPool.set(soundPool);
     return {};
 }
 
@@ -2369,8 +2382,9 @@ std::expected<void, StarException> NetworkedAnimator::collect_drawables_(
         auto const& state = active.activeState;
         PartTagContext context(*tags, partTags->get(), globalTags_,
                                state ? std::optional<unsigned>{state->frame} : std::nullopt);
-        auto processing = [&](JsonObject const& properties, AssetRenderPartPtr& source)
-            -> std::expected<Directives, StarException> {
+        auto processing =
+            [&](JsonObject const& properties,
+                AssetRenderPartPtr& source) -> std::expected<Directives, StarException> {
             auto property = properties.find_ref("processingDirectives");
             if (!property || property->get().is_null())
                 return Directives{};
@@ -2544,7 +2558,8 @@ std::expected<void, StarException> NetworkedAnimator::collect_drawables_(
         for (auto& layer : entry.layers) {
             if (auto drawn = drawImage(layer.image, std::ref(layer)); !drawn)
                 return std::unexpected(drawn.error().with_context(
-                    Star::format("Drawing imageParts: Part '{}', layer '{}'", name, layer.name.get())));
+                    Star::format("Drawing imageParts: Part '{}', layer '{}'", name,
+                                 layer.name.get())));
         }
         for (auto const& attached : entry.attachments)
             emit(attached, transform, entry.z);
@@ -2571,14 +2586,13 @@ NetworkedAnimator::prepare_transform_(TransformCircuit& fault, SampleView sample
                    fault.frames.size() != animatedParts_.stateTypes_.size()) {
             return false;
         }
-        auto parts = sample.transform([](auto view) {
-            return std::ref(view.get().presentation_.get().parts);
-        });
+        auto parts = sample.transform(
+            [](auto view) { return std::ref(view.get().presentation_.get().parts); });
         std::size_t i = 0;
         for (auto const& [name, type] : animatedParts_.stateTypes_) {
             auto active = animatedParts_.resolve_state_(type, parts);
             if (!active)
-                return false; // Unknown input: run the actual query rather than skip it.
+                return false;  // Unknown input: run the actual query rather than skip it.
             auto const& state = parts ? parts->get().states[type.presentationIndex].propertyState
                                       : type.activeStateReference;
             auto const& cursor = active->get();
@@ -2606,7 +2620,8 @@ NetworkedAnimator::prepare_transform_(TransformCircuit& fault, SampleView sample
     auto& error = prepared.error();
     if (animatedParts_.mutablePartsExposed_) {
         if (auto result = recover_event_error<NetworkedAnimatorException>(logger, operation,
-                                                                          std::move(error)); !result)
+                                                                          std::move(error));
+            !result)
             return std::unexpected(std::move(result.error()));
         return false;
     }
@@ -2706,7 +2721,8 @@ NetworkedAnimator::load_sound_(String const& path) const {
         [](auto const& audio) { return AudioInstance::create(*audio); });
     if (!voice) {
         if (auto result = recover_event_error(root_.get().logger(), "Loading animator sound",
-                                               std::move(voice.error())); !result)
+                                              std::move(voice.error()));
+            !result)
             return std::unexpected(std::move(result.error()));
         return {};
     }
@@ -2719,8 +2735,8 @@ std::expected<void, StarException> NetworkedAnimator::update_state_sounds_(
     // Sample even unchanged pools to preserve the RNG stream, but only decode and load
     // a new identity. A rejected event is consumed just like a successful play.
     using Playback = DynamicTarget::PersistentSound;
-    auto prepare = [&](Json const& sound, bool changed, bool loop)
-        -> std::expected<Playback, StarException> {
+    auto prepare = [&](Json const& sound, bool changed,
+                       bool loop) -> std::expected<Playback, StarException> {
         std::reference_wrapper<Json const> selected = sound;
         if (sound.is_type(Json::Type::Array)) {
             auto pool = sound.array_ref();
@@ -2740,7 +2756,7 @@ std::expected<void, StarException> NetworkedAnimator::update_state_sounds_(
 
         auto rejected = [&](StarException error) -> std::expected<Playback, StarException> {
             if (auto result = recover_event_error(root_.get().logger(),
-                                                   "Reading animator state sound", std::move(error));
+                                                  "Reading animator state sound", std::move(error));
                 !result)
                 return std::unexpected(std::move(result.error()));
             return Playback{{sound, state.stateName}, {}};
@@ -2750,8 +2766,8 @@ std::expected<void, StarException> NetworkedAnimator::update_state_sounds_(
             return rejected(std::move(file.error()));
         if (file->get().empty())
             return {};
-        std::string_view rangeKey = loop ? "persistentSoundRangeMultiplier"
-                                         : "immediateSoundRangeMultiplier";
+        std::string_view rangeKey =
+            loop ? "persistentSoundRangeMultiplier" : "immediateSoundRangeMultiplier";
         auto range = state.properties.value(rangeKey, 1.f).as<float>();
         if (!range)
             return rejected(std::move(range.error()));
@@ -2810,7 +2826,7 @@ std::expected<void, StarException> NetworkedAnimator::update_state_sounds_(
         return std::unexpected(std::move(once.error()));
     if (play)
         target.stateImmediateSounds_[name] = {immediate->get(),
-                                               std::move(once->identity.rejectedState)};
+                                              std::move(once->identity.rejectedState)};
     return {};
 }
 

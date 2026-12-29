@@ -50,7 +50,7 @@ std::expected<std::reference_wrapper<DataStream>, StarException> operator>>(Data
     auto result = ds.read<Uuid>();
     if (!result)
         return std::unexpected(std::move(result.error()));
-    uuid = std::move(*result);
+    uuid = *result;
     return std::ref(ds);
 }
 

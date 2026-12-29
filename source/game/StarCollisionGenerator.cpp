@@ -43,7 +43,7 @@ void for_cells(RectI const& region, std::size_t first, std::size_t last, Functio
 
 void CollisionGenerator::init(CollisionKindAccessor accessor, SimulationBatches batches) {
     accessor_ = std::move(accessor);
-    batches_ = std::move(batches);
+    batches_ = batches;
 }
 
 std::expected<List<CollisionBlock>, StarException>

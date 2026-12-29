@@ -511,13 +511,13 @@ std::expected<void, StarException> ClientApplication::application_init() {
         bool controllerInput;
     } startup;
     using namespace json_fields;
-    static constexpr auto spec = json_read_schema(
-        read_required("windowedResolution", &Startup::windowedSize),
-        read_required("fullscreenResolution", &Startup::fullscreenSize),
-        read_required("fullscreen", &Startup::fullscreen),
-        read_required("borderless", &Startup::borderless),
-        read_required("maximized", &Startup::maximized),
-        read_defaulted("controllerInput", &Startup::controllerInput, false));
+    static constexpr auto spec =
+        json_read_schema(read_required("windowedResolution", &Startup::windowedSize),
+                         read_required("fullscreenResolution", &Startup::fullscreenSize),
+                         read_required("fullscreen", &Startup::fullscreen),
+                         read_required("borderless", &Startup::borderless),
+                         read_required("maximized", &Startup::maximized),
+                         read_defaulted("controllerInput", &Startup::controllerInput, false));
     if (auto read = spec.read_into(settings, startup); !read)
         return read;
     controllerInput_ = startup.controllerInput;
@@ -527,7 +527,7 @@ std::expected<void, StarException> ClientApplication::application_init() {
         return std::unexpected(std::move(workaround.error()));
     appController->set_borderless_workaround(*workaround);
 #endif
-    auto mode = startup.fullscreen ? WindowMode::Fullscreen
+    auto mode = startup.fullscreen   ? WindowMode::Fullscreen
                 : startup.borderless ? WindowMode::Borderless
                 : startup.maximized  ? WindowMode::Maximized
                                      : WindowMode::Normal;
@@ -1095,11 +1095,12 @@ std::expected<void, StarException> ClientApplication::render() {
         std::shared_ptr<WorldClient> worldClient = universeClient_->world_client();
         bool const interpolate = guiContext_->render_preferences().worldInterpolation &&
                                  !universeClient_->paused() && root_->timing().time_scale() != 0.0f;
-        PresentationContext const presentation(
-            interpolate ? app_controller()->render_interpolation() : 1.0f,
-            app_controller()->render_epoch());
-        auto const timing = renderTimeline_.sample(presentation.interpolation(),
-                                                   std::chrono::steady_clock::now());
+        PresentationContext const presentation(interpolate
+                                                   ? app_controller()->render_interpolation()
+                                                   : 1.0f,
+                                               app_controller()->render_epoch());
+        auto const timing =
+            renderTimeline_.sample(presentation.interpolation(), std::chrono::steady_clock::now());
         auto& camera = worldPainter_->camera();
         auto playerEpoch = player_ ? player_->presentation_epoch() : 0;
         if (worldClient) {
@@ -1121,7 +1122,8 @@ std::expected<void, StarException> ClientApplication::render() {
             camera.set_screen_size(renderer->screen_size());
             camera.set_render_interpolation(presentation.interpolation());
         }
-        WorldFrameView const view{camera.render_transform(), presentation, timing.time, timing.delta};
+        WorldFrameView const view{camera.render_transform(), presentation, timing.time,
+                                  timing.delta};
         lua_bindings::RenderFrameScope renderScope(view, worldClient, player_);
         if (worldClient) {
             auto totalStart = std::chrono::time_point_cast<std::chrono::microseconds>(
@@ -1307,11 +1309,11 @@ ClientApplication::surface_effects_(Json const& settings) {
         bool bounce;
     } toggles;
     using json_fields::read_defaulted;
-    static constexpr auto spec = json_read_schema(
-        read_defaulted("waterEffects", &Toggles::water, false),
-        read_defaulted("enhancedLighting", &Toggles::enhanced, false),
-        read_defaulted("terrainShadows", &Toggles::shadows, true),
-        read_defaulted("terrainBounce", &Toggles::bounce, true));
+    static constexpr auto spec =
+        json_read_schema(read_defaulted("waterEffects", &Toggles::water, false),
+                         read_defaulted("enhancedLighting", &Toggles::enhanced, false),
+                         read_defaulted("terrainShadows", &Toggles::shadows, true),
+                         read_defaulted("terrainBounce", &Toggles::bounce, true));
     if (auto read = spec.read_into(settings, toggles); !read)
         return std::unexpected(std::move(read.error()));
     // Only the active target participates in reload decisions.
@@ -1729,7 +1731,7 @@ ClientApplication::install_lua_callbacks_(String const& name,
                                           std::expected<LuaCallbacks, StarException> callbacks) {
     if (!callbacks)
         return std::unexpected(std::move(callbacks.error()));
-    return universeClient_->set_lua_callbacks(name, std::move(*callbacks));
+    return universeClient_->set_lua_callbacks(name, *callbacks);
 }
 
 std::expected<void, StarException> ClientApplication::prepare_title_services_() {
@@ -3048,18 +3050,20 @@ ClientApplication::camera_smoothing_settings_() {
         return cameraSmoothingCache_->settings;
 
     using json_fields::read_required;
-    static constexpr auto spec = json_read_schema(
-        read_required("cameraSmoothRadius", &CameraSmoothingSettings::radius),
-        read_required("cameraSmoothFactor", &CameraSmoothingSettings::factor),
-        read_required("cameraSmoothDeadzone", &CameraSmoothingSettings::deadzone));
+    static constexpr auto spec =
+        json_read_schema(read_required("cameraSmoothRadius", &CameraSmoothingSettings::radius),
+                         read_required("cameraSmoothFactor", &CameraSmoothingSettings::factor),
+                         read_required("cameraSmoothDeadzone", &CameraSmoothingSettings::deadzone));
     CameraSmoothingSettings settings;
     static String const path = "/interface.config";
-    auto document = assets->read_json(path, [&](Json const& config)
-        -> std::expected<std::shared_ptr<JsonObject const>, StarException> {
-        if (auto read = spec.read_into(config, settings); !read)
-            return std::unexpected(std::move(read.error()));
-        return config.object_ptr();
-    });
+    auto document =
+        assets->read_json(path,
+                          [&](Json const& config)
+                              -> std::expected<std::shared_ptr<JsonObject const>, StarException> {
+                              if (auto read = spec.read_into(config, settings); !read)
+                                  return std::unexpected(std::move(read.error()));
+                              return config.object_ptr();
+                          });
     if (!document)
         return std::unexpected(std::move(document.error()));
     cameraSmoothingCache_.emplace(assets, *document, epoch, settings);

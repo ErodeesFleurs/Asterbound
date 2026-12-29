@@ -79,7 +79,7 @@ simple_tooltip_builder::build_tooltip(GuiContext& context, String const& text) {
     auto layout = (*assets)->json("/interface/tooltips/simpletooltip.tooltip");
     if (!layout)
         return std::unexpected(std::move(layout.error()));
-    if (auto built = reader.construct(std::move(*layout), *tooltip); !built)
+    if (auto built = reader.construct(*layout, *tooltip); !built)
         return std::unexpected(std::move(built.error()));
     if (auto updated = tooltip->set_label("contentLabel", text); !updated)
         return std::unexpected(std::move(updated.error()));

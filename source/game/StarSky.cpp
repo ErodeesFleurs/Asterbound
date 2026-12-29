@@ -466,8 +466,8 @@ std::expected<List<std::shared_ptr<AudioInstance>>, StarException> Sky::pull_sou
                         });
     if (instance)
         res.push_back(std::move(*instance));
-    else if (auto logged = root_.logger().warn_exception(
-                 Star::format("Skipping sky cue '{}'", cue), instance.error());
+    else if (auto logged = root_.logger().warn_exception(Star::format("Skipping sky cue '{}'", cue),
+                                                         instance.error());
              !logged)
         return std::unexpected(std::move(logged.error()));
     return res;
@@ -863,9 +863,9 @@ Sky::prepare_flight_path_(SkyRenderDefinition const& definition, NumericSettings
                              ? (space ? String("spaceDisembarkPath") : String("disembarkPath"))
                              : (space ? String("spaceArrivalPath") : String("arrivalPath"));
     auto parsePose = [](Json const& value) -> std::expected<PathPose, StarException> {
-        constexpr auto schema = json_read_schema(
-            json_fields::read_required("offset", &PathPose::offset),
-            json_fields::read_required("rotation", &PathPose::rotation));
+        constexpr auto schema =
+            json_read_schema(json_fields::read_required("offset", &PathPose::offset),
+                             json_fields::read_required("rotation", &PathPose::rotation));
         PathPose pose;
         if (auto read = schema.read_into(value, pose); !read)
             return std::unexpected(std::move(read.error()));
@@ -1007,25 +1007,29 @@ std::expected<Sky::PreparedSky, StarException> Sky::prepare_sky_(SkyParameters p
 
     NumericSettings numeric{};
     constexpr auto number = [](std::string_view key, float NumericSettings::* member) {
-        return json_fields::read_required(key, member, json_fields::checked_value<float>(
-            [key](float const& value) -> std::expected<void, StarException> {
-                if (!is_finite(value))
-                    return std::unexpected(SkyException::format("Sky setting '{}' must be finite", key));
-                return {};
-            }));
+        return json_fields::
+            read_required(key, member,
+                          json_fields::checked_value<float>(
+                              [key](float const& value) -> std::expected<void, StarException> {
+                                  if (!is_finite(value))
+                                      return std::unexpected(
+                                          SkyException::format("Sky setting '{}' must be finite",
+                                                               key));
+                                  return {};
+                              }));
     };
-    constexpr auto schema = json_read_schema(
-        number("flyMaxVelocity", &NumericSettings::flyMaxVelocity),
-        number("starVelocityFactor", &NumericSettings::starVelocityFactor),
-        number("correctionPower", &NumericSettings::correctionPower),
-        number("flyingTimer", &NumericSettings::flyingTimer),
-        number("dayTransitionTime", &NumericSettings::dayTransitionTime),
-        number("skyLevelExponent", &NumericSettings::skyLevelExponent),
-        number("flashTimer", &NumericSettings::flashTimer),
-        number("hyperspaceSpeedupTime", &NumericSettings::hyperspaceSpeedupTime),
-        number("speedupTime", &NumericSettings::speedupTime),
-        number("hyperspaceSlowdownTime", &NumericSettings::hyperspaceSlowdownTime),
-        number("slowdownTime", &NumericSettings::slowdownTime));
+    constexpr auto schema =
+        json_read_schema(number("flyMaxVelocity", &NumericSettings::flyMaxVelocity),
+                         number("starVelocityFactor", &NumericSettings::starVelocityFactor),
+                         number("correctionPower", &NumericSettings::correctionPower),
+                         number("flyingTimer", &NumericSettings::flyingTimer),
+                         number("dayTransitionTime", &NumericSettings::dayTransitionTime),
+                         number("skyLevelExponent", &NumericSettings::skyLevelExponent),
+                         number("flashTimer", &NumericSettings::flashTimer),
+                         number("hyperspaceSpeedupTime", &NumericSettings::hyperspaceSpeedupTime),
+                         number("speedupTime", &NumericSettings::speedupTime),
+                         number("hyperspaceSlowdownTime", &NumericSettings::hyperspaceSlowdownTime),
+                         number("slowdownTime", &NumericSettings::slowdownTime));
     if (auto read = schema.read_into(settings, numeric); !read)
         return std::unexpected(std::move(read.error()));
     if (numeric.flyingTimer < 0 || numeric.flashTimer < 0 || numeric.dayTransitionTime < 0 ||
@@ -1070,17 +1074,18 @@ std::expected<Sky::PreparedSky, StarException> Sky::prepare_sky_(SkyParameters p
                           std::numeric_limits<std::size_t>::max() / starFrames)
         return std::unexpected(SkyException("Sky star texture count is out of range"));
 
-    auto audioLeadIn = [&](String const& key, std::optional<float>& target)
-        -> std::expected<void, StarException> {
+    auto audioLeadIn = [&](String const& key,
+                           std::optional<float>& target) -> std::expected<void, StarException> {
         auto lead = settings.get<float>(key);
         if (lead && is_finite(*lead)) {
             target = *lead;
             return {};
         }
         target.reset();
-        return root_.logger().warn_exception(
-            Star::format("Skipping sky cue with invalid '{}'", key),
-            lead ? StarException("non-finite lead-in", false) : std::move(lead.error()));
+        return root_.logger().warn_exception(Star::format("Skipping sky cue with invalid '{}'",
+                                                          key),
+                                             lead ? StarException("non-finite lead-in", false)
+                                                  : lead.error());
     };
     if (auto result = audioLeadIn("enterHyperspaceAudioLeadIn", numeric.enterHyperspaceAudioLeadIn);
         !result)

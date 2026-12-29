@@ -115,45 +115,60 @@ std::expected<WorldRegion, StarException> read_world_region(Json const& store, B
         TerrainSelectorIndex selector;
     } limits{maxBiome, maxSelector};
 
-    constexpr auto catalogIndex = []<typename Index>(std::string_view key, Index WorldRegion::* field,
+    constexpr auto catalogIndex = []<typename Index>(std::string_view key,
+                                                     Index WorldRegion::* field,
                                                      Index Catalog::* limit) {
         return read_required(key, field, [key, limit](Json const& value, Catalog const& catalog) {
             return layout_integer<Index>(value, key, std::numeric_limits<Index>::min(),
                                          catalog.*limit);
         });
     };
-    constexpr auto liquidInteger = []<typename Integer>(std::string_view key,
-                                                        Integer WorldRegionLiquids::* field) consteval {
-        return read_required(key, member_path(&WorldRegion::regionLiquids, field),
-                             [key](Json const& value) { return layout_integer<Integer>(value, key); });
-    };
-    constexpr auto selectors = [](std::string_view key, List<TerrainSelectorIndex> WorldRegion::* field) {
+    constexpr auto liquidInteger =
+        []<typename Integer>(std::string_view key, Integer WorldRegionLiquids::* field) consteval {
+            return read_required(key, member_path(&WorldRegion::regionLiquids, field),
+                                 [key](Json const& value) {
+                                     return layout_integer<Integer>(value, key);
+                                 });
+        };
+    constexpr auto selectors = [](std::string_view key,
+                                  List<TerrainSelectorIndex> WorldRegion::* field) {
         return read_required(key, field, [key](Json const& value, Catalog const& catalog) {
             return json_to_list<TerrainSelectorIndex>(value, [&](Json const& entry) {
                 return layout_integer(entry, key, NULL_TERRAIN_SELECTOR_INDEX, catalog.selector);
             });
         });
     };
-    constexpr auto fields = json_read_schema(
-        catalogIndex("terrainSelectorIndex", &WorldRegion::terrainSelectorIndex, &Catalog::selector),
-        catalogIndex("foregroundCaveSelectorIndex", &WorldRegion::foregroundCaveSelectorIndex,
-                     &Catalog::selector),
-        catalogIndex("backgroundCaveSelectorIndex", &WorldRegion::backgroundCaveSelectorIndex,
-                     &Catalog::selector),
-        catalogIndex("blockBiomeIndex", &WorldRegion::blockBiomeIndex, &Catalog::biome),
-        catalogIndex("environmentBiomeIndex", &WorldRegion::environmentBiomeIndex, &Catalog::biome),
-        liquidInteger("caveLiquid", &WorldRegionLiquids::caveLiquid),
-        read_required("caveLiquidSeedDensity", member_path(&WorldRegion::regionLiquids,
-                                                          &WorldRegionLiquids::caveLiquidSeedDensity)),
-        liquidInteger("oceanLiquid", &WorldRegionLiquids::oceanLiquid),
-        liquidInteger("oceanLiquidLevel", &WorldRegionLiquids::oceanLiquidLevel),
-        read_required("encloseLiquids",
-                      member_path(&WorldRegion::regionLiquids, &WorldRegionLiquids::encloseLiquids)),
-        read_required("fillMicrodungeons",
-                      member_path(&WorldRegion::regionLiquids, &WorldRegionLiquids::fillMicrodungeons)),
-        selectors("subBlockSelectorIndexes", &WorldRegion::subBlockSelectorIndexes),
-        selectors("foregroundOreSelectorIndexes", &WorldRegion::foregroundOreSelectorIndexes),
-        selectors("backgroundOreSelectorIndexes", &WorldRegion::backgroundOreSelectorIndexes));
+    constexpr auto fields =
+        json_read_schema(catalogIndex("terrainSelectorIndex", &WorldRegion::terrainSelectorIndex,
+                                      &Catalog::selector),
+                         catalogIndex("foregroundCaveSelectorIndex",
+                                      &WorldRegion::foregroundCaveSelectorIndex,
+                                      &Catalog::selector),
+                         catalogIndex("backgroundCaveSelectorIndex",
+                                      &WorldRegion::backgroundCaveSelectorIndex,
+                                      &Catalog::selector),
+                         catalogIndex("blockBiomeIndex", &WorldRegion::blockBiomeIndex,
+                                      &Catalog::biome),
+                         catalogIndex("environmentBiomeIndex", &WorldRegion::environmentBiomeIndex,
+                                      &Catalog::biome),
+                         liquidInteger("caveLiquid", &WorldRegionLiquids::caveLiquid),
+                         read_required("caveLiquidSeedDensity",
+                                       member_path(&WorldRegion::regionLiquids,
+                                                   &WorldRegionLiquids::caveLiquidSeedDensity)),
+                         liquidInteger("oceanLiquid", &WorldRegionLiquids::oceanLiquid),
+                         liquidInteger("oceanLiquidLevel", &WorldRegionLiquids::oceanLiquidLevel),
+                         read_required("encloseLiquids",
+                                       member_path(&WorldRegion::regionLiquids,
+                                                   &WorldRegionLiquids::encloseLiquids)),
+                         read_required("fillMicrodungeons",
+                                       member_path(&WorldRegion::regionLiquids,
+                                                   &WorldRegionLiquids::fillMicrodungeons)),
+                         selectors("subBlockSelectorIndexes",
+                                   &WorldRegion::subBlockSelectorIndexes),
+                         selectors("foregroundOreSelectorIndexes",
+                                   &WorldRegion::foregroundOreSelectorIndexes),
+                         selectors("backgroundOreSelectorIndexes",
+                                   &WorldRegion::backgroundOreSelectorIndexes));
     WorldRegion result;
     if (auto read = fields.read_into(store, result, limits); !read)
         return std::unexpected(std::move(read.error()));
@@ -216,8 +231,9 @@ WorldLayout::BlockNoise::build(Json const& config, std::uint64_t seed) {
 
 namespace {
 using Noise = WorldLayout::BlockNoise;
-constexpr auto PERLIN_CODEC = json_fields::converted(
-    [](Json const& value) { return PerlinF::create(value); }, &PerlinF::to_json);
+constexpr auto PERLIN_CODEC =
+    json_fields::converted([](Json const& value) { return PerlinF::create(value); },
+                           &PerlinF::to_json);
 constexpr auto BLOCK_NOISE_SCHEMA =
     json_schema(json_fields::required("horizontalNoise", &Noise::horizontalNoise, PERLIN_CODEC),
                 json_fields::required("verticalNoise", &Noise::verticalNoise, PERLIN_CODEC),
@@ -280,9 +296,9 @@ std::expected<Vec2I, StarException> WorldLayout::BlockNoise::apply(Vec2I const& 
         [&] { return verticalNoise.get(projection[0], projection[1]); });
 }
 
-std::expected<Vec2I, StarException>
-WorldLayout::SamplingWindow::apply(BlockNoise const& noise, Vec2I const& input,
-                                   Vec2U const& worldSize) {
+std::expected<Vec2I, StarException> WorldLayout::SamplingWindow::apply(BlockNoise const& noise,
+                                                                       Vec2I const& input,
+                                                                       Vec2U const& worldSize) {
     auto& column = vertical_[static_cast<unsigned>(input[0]) % RUN];
     bool reuseColumn = column && column->x == input[0];
     auto projection = reuseColumn ? column->projection : noise_projection(input[0], worldSize[0]);
@@ -394,12 +410,12 @@ WorldLayout::build_asteroids_layout(Root& root, AsteroidsWorldParameters const& 
         struct Selectors {
             String terrain, fgCave, bgCave, ore, subBlock;
         } selectors;
-        constexpr auto spec = json_read_schema(
-            read_required("terrainSelector", &Selectors::terrain),
-            read_required("caveSelector", &Selectors::fgCave),
-            read_required("bgCaveSelector", &Selectors::bgCave),
-            read_required("oreSelector", &Selectors::ore),
-            read_required("subBlockSelector", &Selectors::subBlock));
+        constexpr auto spec =
+            json_read_schema(read_required("terrainSelector", &Selectors::terrain),
+                             read_required("caveSelector", &Selectors::fgCave),
+                             read_required("bgCaveSelector", &Selectors::bgCave),
+                             read_required("oreSelector", &Selectors::ore),
+                             read_required("subBlockSelector", &Selectors::subBlock));
         if (auto fields = spec.read_into(terrain, selectors); !fields)
             return std::unexpected(std::move(fields.error()));
         return RegionParams{.baseHeight = static_cast<int>(asteroidParameters.worldSize[1]) / 2,
@@ -602,11 +618,15 @@ std::expected<std::shared_ptr<WorldLayout>, StarException> WorldLayout::create(R
             layer.cells.push_back(layer.cells[0]);
         result->layers_.push_back(std::move(layer));
     }
-    constexpr auto fields = json_read_schema(
-        json_fields::read_required("regionBlending", &WorldLayout::regionBlending_),
-        json_fields::read_optional("blockNoise", &WorldLayout::blockNoise_, BlockNoise::create),
-        json_fields::read_optional("blendNoise", &WorldLayout::blendNoise_, PERLIN_CODEC.decode),
-        json_fields::read_required("playerStartSearchRegions", &WorldLayout::playerStartSearchRegions_));
+    constexpr auto fields =
+        json_read_schema(json_fields::read_required("regionBlending",
+                                                    &WorldLayout::regionBlending_),
+                         json_fields::read_optional("blockNoise", &WorldLayout::blockNoise_,
+                                                    BlockNoise::create),
+                         json_fields::read_optional("blendNoise", &WorldLayout::blendNoise_,
+                                                    PERLIN_CODEC.decode),
+                         json_fields::read_required("playerStartSearchRegions",
+                                                    &WorldLayout::playerStartSearchRegions_));
     if (auto read = fields.read_into(store, *result); !read)
         return std::unexpected(std::move(read.error()));
     return result;
@@ -758,8 +778,8 @@ WorldLayout::WeightingColumn WorldLayout::weighting_column_(std::size_t layerInd
 }
 
 template <typename Lookup>
-WorldLayout::RegionWeightings
-WorldLayout::combine_weightings_(WeightingRow const& row, Lookup&& column) const {
+WorldLayout::RegionWeightings WorldLayout::combine_weightings_(WeightingRow const& row,
+                                                               Lookup&& column) const {
     RegionWeightings weighting;
     auto addLayer = [&](std::size_t index, float weightFactor) {
         auto const& weights = column(index);
@@ -771,8 +791,8 @@ WorldLayout::combine_weightings_(WeightingRow const& row, Lookup&& column) const
         float left = weights.left * scale;
         float right = weights.right * scale;
         if (inner > 0.0f)
-            weighting.push_back(RegionWeighting{inner, weights.wrappedX,
-                                                std::cref(*layer.cells[weights.cell])});
+            weighting.push_back(
+                RegionWeighting{inner, weights.wrappedX, std::cref(*layer.cells[weights.cell])});
         if (left > 0.0f) {
             auto [cell, x] = left_cell_(layer, weights.cell, weights.wrappedX);
             weighting.push_back(RegionWeighting{left, x, std::cref(*layer.cells[cell])});
@@ -796,13 +816,12 @@ WorldLayout::combine_weightings_(WeightingRow const& row, Lookup&& column) const
 }
 
 WorldLayout::RegionWeightings WorldLayout::get_weighting(int x, int y) const {
-    return combine_weightings_(weighting_row_(y), [&](std::size_t index) {
-        return weighting_column_(index, x);
-    });
+    return combine_weightings_(weighting_row_(y),
+                               [&](std::size_t index) { return weighting_column_(index, x); });
 }
 
-WorldLayout::RegionWeightings
-WorldLayout::SamplingWindow::get_weighting(WorldLayout const& layout, int x, int y) {
+WorldLayout::RegionWeightings WorldLayout::SamplingWindow::get_weighting(WorldLayout const& layout,
+                                                                         int x, int y) {
     ++weightingCalls;
     auto& row = rows_[static_cast<unsigned>(y) % rows_.size()];
     bool hit = row && row->y == y;
@@ -1406,8 +1425,8 @@ WorldLayout::add_layer_(std::uint64_t seed, TerrestrialWorldParameters const& pa
     int i = 0;
     int lastBoundary = 0;
     for (auto const& region : layer.cells) {
-        int nextBoundary = std::move(
-            i < static_cast<int>(layer.boundaries.size()) ? layer.boundaries[i] : worldSize_[0]);
+        int nextBoundary =
+            i < static_cast<int>(layer.boundaries.size()) ? layer.boundaries[i] : worldSize_[0];
         if (spawnBiomeIndexes.contains(region->blockBiomeIndex))
             playerStartSearchRegions_.push_back(
                 RectI(lastBoundary, std::max(0, yBase - yRange), nextBoundary,

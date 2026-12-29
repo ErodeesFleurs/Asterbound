@@ -64,8 +64,9 @@ private:
         explicit ConstructionKey() = default;
     };
 public:
-    PlayerConfig(ConstructionKey, Humanoid::HumanoidTiming&& timing, DeploymentConfig&& deployment)
-        : humanoidTiming(std::move(timing)),
+    PlayerConfig(ConstructionKey, Humanoid::HumanoidTiming const& timing,
+                 DeploymentConfig&& deployment)
+        : humanoidTiming(timing),
           deploymentConfig(std::move(deployment)) {}
 
     [[nodiscard]] static std::expected<std::shared_ptr<PlayerConfig const>, StarException>

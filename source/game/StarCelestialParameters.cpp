@@ -52,7 +52,7 @@ std::expected<CelestialParameters, StarException>
 CelestialParameters::create(Root& root, CelestialCoordinate coordinate, std::uint64_t seed,
                             String name, Json parameters) {
     CelestialParameters result;
-    result.coordinate_ = std::move(coordinate);
+    result.coordinate_ = coordinate;
     result.seed_ = seed;
     result.name_ = std::move(name);
     result.parameters_ = std::move(parameters);
@@ -127,16 +127,16 @@ std::expected<CelestialParameters, StarException> CelestialParameters::create(By
 
 constexpr auto CelestialParameters::disk_schema_() {
     using P = CelestialParameters;
-    return json_schema(
-        json_fields::required("coordinate", &P::coordinate_,
-                              json_fields::converted(CelestialCoordinate::create,
-                                                     &CelestialCoordinate::to_json)),
-        json_fields::required("seed", &P::seed_),
-        json_fields::required("name", &P::name_),
-        json_fields::required("parameters", &P::parameters_),
-        json_fields::required("visitableParameters", &P::visitableParameters_,
-                              json_fields::converted(disk_load_visitable_world_parameters,
-                                                     disk_store_visitable_world_parameters)));
+    return json_schema(json_fields::required("coordinate", &P::coordinate_,
+                                             json_fields::converted(CelestialCoordinate::create,
+                                                                    &CelestialCoordinate::to_json)),
+                       json_fields::required("seed", &P::seed_),
+                       json_fields::required("name", &P::name_),
+                       json_fields::required("parameters", &P::parameters_),
+                       json_fields::
+                           required("visitableParameters", &P::visitableParameters_,
+                                    json_fields::converted(disk_load_visitable_world_parameters,
+                                                           disk_store_visitable_world_parameters)));
 }
 
 std::expected<CelestialParameters, StarException> CelestialParameters::create(Json const& variant) {

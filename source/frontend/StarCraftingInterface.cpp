@@ -241,7 +241,7 @@ CraftingPane::initialize_(std::shared_ptr<WorldClient> worldClient, std::shared_
     auto configResult = assets->fetch_json(baseConfig);
     if (!configResult)
         return std::unexpected(std::move(configResult.error()));
-    settings_ = json_merge(std::move(*defaults), json_merge(std::move(*configResult), settings));
+    settings_ = json_merge(*defaults, json_merge(*configResult, settings));
 
     auto filters = settings_.get("filter", JsonArray());
     if (!filters)
@@ -330,7 +330,7 @@ CraftingPane::initialize_(std::shared_ptr<WorldClient> worldClient, std::shared_
     auto layoutOverride = settings_.get("paneLayoutOverride", {});
     if (!layoutOverride)
         return std::unexpected(std::move(layoutOverride.error()));
-    paneLayout = json_merge(paneLayout, std::move(*layoutOverride));
+    paneLayout = json_merge(paneLayout, *layoutOverride);
     if (auto built = reader.construct(paneLayout, *this); !built)
         return built;
 
@@ -357,8 +357,7 @@ CraftingPane::initialize_(std::shared_ptr<WorldClient> worldClient, std::shared_
                     if (!ingredientCount)
                         return std::unexpected(std::move(ingredientCount.error()));
                     auto ingredientDescriptor =
-                        ItemDescriptor::create(std::move(*ingredientName),
-                                               std::move(*ingredientCount), {});
+                        ItemDescriptor::create(std::move(*ingredientName), *ingredientCount, {});
                     if (!ingredientDescriptor)
                         return std::unexpected(std::move(ingredientDescriptor.error()));
                     upgradeRecipe_->inputs.push_back(std::move(*ingredientDescriptor));
@@ -537,7 +536,7 @@ CraftingPane::unlock_configured_recipes_(StringList const& itemNames) {
         auto descriptor = ItemDescriptor::create(itemName);
         if (!descriptor)
             return std::unexpected(std::move(descriptor.error()));
-        if (auto result = player_->add_blueprint(std::move(*descriptor)); !result)
+        if (auto result = player_->add_blueprint(*descriptor); !result)
             return std::unexpected(std::move(result.error()));
     }
     return {};
@@ -691,11 +690,10 @@ CraftingPane::update_craft_buttons_(RecipeInventory const& inventory, bool selec
     if (!upgradeButton)
         return std::unexpected(std::move(upgradeButton.error()));
     if (*upgradeButton) {
-        bool canUpgrade =
-            upgradeRecipe_ &&
-            (inventory.admin ||
-             ItemDatabase::max_affordable_batches(inventory.stock, inventory.balances,
-                                                  *upgradeRecipe_) != 0);
+        bool canUpgrade = upgradeRecipe_ &&
+                          (inventory.admin ||
+                           ItemDatabase::max_affordable_batches(inventory.stock, inventory.balances,
+                                                                *upgradeRecipe_) != 0);
         (*upgradeButton)->set_enabled(canUpgrade);
     }
     return {};
@@ -868,7 +866,7 @@ CraftingPane::setup_tooltip_(ItemRecipe const& recipe) {
     if (!config)
         return std::unexpected(std::move(config.error()));
     GuiReader reader(context());
-    if (auto result = reader.construct(std::move(*config), **tooltip); !result)
+    if (auto result = reader.construct(*config, **tooltip); !result)
         return std::unexpected(std::move(result.error()));
 
     auto listWidget = (*tooltip)->fetch_child<ListWidget>("itemList");

@@ -136,7 +136,9 @@ FontTextureGroup::named_font_(std::string_view name) const {
     auto found = fonts_.find_(name);
     if (!found)
         return found;
-    return *found ? std::move(*found) : defaultFont_;
+    if (*found)
+        return found;
+    return defaultFont_;
 }
 
 std::expected<void, StarException> FontTextureGroup::select_font(String const& name) {

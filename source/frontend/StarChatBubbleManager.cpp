@@ -232,25 +232,25 @@ std::expected<void, StarException> ChatBubbleManager::initialize_() {
         auto value = config->get<float>("maxAge");
         if (!value)
             return std::unexpected(std::move(value.error()));
-        maxAge_ = std::move(*value);
+        maxAge_ = *value;
     }
     {
         auto value = config->get<float>("portraitMaxAge");
         if (!value)
             return std::unexpected(std::move(value.error()));
-        portraitMaxAge_ = std::move(*value);
+        portraitMaxAge_ = *value;
     }
     {
         auto value = config->get<float>("interBubbleMargin");
         if (!value)
             return std::unexpected(std::move(value.error()));
-        interBubbleMargin_ = std::move(*value);
+        interBubbleMargin_ = *value;
     }
     {
         auto value = config->get<std::int64_t>("maxMessagePerEntity");
         if (!value)
             return std::unexpected(std::move(value.error()));
-        maxMessagePerEntity_ = std::move(*value);
+        maxMessagePerEntity_ = *value;
     }
     {
         auto value = config->get<String>("portraitBackgroundImage");
@@ -268,25 +268,25 @@ std::expected<void, StarException> ChatBubbleManager::initialize_() {
         auto value = config->get<std::uint64_t>("portraitTextWidth");
         if (!value)
             return std::unexpected(std::move(value.error()));
-        portraitTextWidth_ = std::move(*value);
+        portraitTextWidth_ = *value;
     }
     {
         auto value = config->get<float>("portraitChatterFramerate");
         if (!value)
             return std::unexpected(std::move(value.error()));
-        portraitChatterFramerate_ = std::move(*value);
+        portraitChatterFramerate_ = *value;
     }
     {
         auto value = config->get<float>("portraitChatterDuration");
         if (!value)
             return std::unexpected(std::move(value.error()));
-        portraitChatterDuration_ = std::move(*value);
+        portraitChatterDuration_ = *value;
     }
     {
         auto value = config->get<float>("furthestTextDistance");
         if (!value)
             return std::unexpected(std::move(value.error()));
-        furthestVisibleTextDistance_ = std::move(*value);
+        furthestVisibleTextDistance_ = *value;
     }
     auto wrap = config->get<std::uint64_t>("textWrapWidth");
     if (!wrap)
@@ -487,42 +487,43 @@ std::expected<void, StarException> ChatBubbleManager::render(WorldClient const& 
     auto binding = guiContext_.get().content().pin();
     float pixelRatio = guiContext_.get().interface_scale();
 
-    if (auto rendered = bubbles_.for_each([this, &world, &camera, presentation,
-                                           pixelRatio](BubbleState<Bubble> const& state,
-                                                       Bubble const& bubble)
-                                              -> std::expected<void, StarException> {
-            if (bubble.onscreen) {
-                auto entity = world.entity(bubble.entity);
-                if (!entity || !bubble.instance || bubble.instance->lock() != entity)
-                    return {};
-                auto origin = camera_.screen_to_world(state.idealDestination);
-                origin += world.sample_entity(*entity, presentation).offset;
-                auto screenPosition =
-                    camera.world_to_screen(origin) +
-                    state.sample_offset(bubble.presentationEpoch == entity->presentation_epoch()
-                                            ? presentation.interpolation()
-                                            : 1.0f);
-                auto fade = calc_distance_fade_alpha_(screenPosition, *bubbleFadeFunction_, camera);
-                if (!fade)
-                    return std::unexpected(std::move(fade.error()));
-                int alpha = *fade;
-                if (alpha) {
-                    for (auto const& bubbleImage : bubble.backgroundImages) {
-                        if (auto drawn =
-                                draw_bubble_image_(screenPosition, bubbleImage, pixelRatio, alpha);
-                            !drawn)
-                            return drawn;
-                    }
-                    for (auto const& bubbleText : bubble.bubbleText) {
-                        if (auto drawn = draw_bubble_text_(screenPosition, bubbleText, pixelRatio,
-                                                           alpha, false);
-                            !drawn)
-                            return drawn;
+    if (auto rendered = bubbles_.for_each(
+            [this, &world, &camera, presentation,
+             pixelRatio](BubbleState<Bubble> const& state,
+                         Bubble const& bubble) -> std::expected<void, StarException> {
+                if (bubble.onscreen) {
+                    auto entity = world.entity(bubble.entity);
+                    if (!entity || !bubble.instance || bubble.instance->lock() != entity)
+                        return {};
+                    auto origin = camera_.screen_to_world(state.idealDestination);
+                    origin += world.sample_entity(*entity, presentation).offset;
+                    auto screenPosition =
+                        camera.world_to_screen(origin) +
+                        state.sample_offset(bubble.presentationEpoch == entity->presentation_epoch()
+                                                ? presentation.interpolation()
+                                                : 1.0f);
+                    auto fade =
+                        calc_distance_fade_alpha_(screenPosition, *bubbleFadeFunction_, camera);
+                    if (!fade)
+                        return std::unexpected(std::move(fade.error()));
+                    int alpha = *fade;
+                    if (alpha) {
+                        for (auto const& bubbleImage : bubble.backgroundImages) {
+                            if (auto drawn = draw_bubble_image_(screenPosition, bubbleImage,
+                                                                pixelRatio, alpha);
+                                !drawn)
+                                return drawn;
+                        }
+                        for (auto const& bubbleText : bubble.bubbleText) {
+                            if (auto drawn = draw_bubble_text_(screenPosition, bubbleText,
+                                                               pixelRatio, alpha, false);
+                                !drawn)
+                                return drawn;
+                        }
                     }
                 }
-            }
-            return {};
-        });
+                return {};
+            });
         !rendered)
         return rendered;
 

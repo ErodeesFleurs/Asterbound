@@ -3573,7 +3573,7 @@ UniverseServer::next_starter_world_() {
         auto coordinate = CelestialCoordinate::create(*defaultCoordinate);
         if (!coordinate)
             return std::unexpected(std::move(coordinate.error()));
-        return std::optional<CelestialCoordinate>(std::move(*coordinate));
+        return std::optional<CelestialCoordinate>(*coordinate);
     }
     if (nextRandomizedStarterWorld_ && nextRandomizedStarterWorld_->done()) {
         auto completed = std::exchange(nextRandomizedStarterWorld_, {});
@@ -3988,7 +3988,7 @@ UniverseServer::add_celestial_requests_(ContentSnapshot const& content, Connecti
     lock_with_diagnostics(locker);
     for (auto& request : requests) {
         pendingCelestialRequests_[clientId].push_back(workerPool_.add_producer<CelestialResponse>(
-            [database = celestialDatabase_, content, request = std::move(request)]() {
+            [database = celestialDatabase_, content, request = request]() {
                 auto binding = content.bind();
                 auto response = database->respond_to_request(request);
                 if (!response)

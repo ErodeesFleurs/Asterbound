@@ -193,11 +193,11 @@ ToolUser::ToolUser(Root& root)
         float outer;
     };
     using namespace json_fields;
-    constexpr auto spec = json_read_schema(
-        read_required("initialBeamGunRadius", &Preview::radius),
-        read_required("previewGlowBorder", &Preview::border),
-        read_required("objectPreviewInnerAlpha", &Preview::inner),
-        read_required("objectPreviewOuterAlpha", &Preview::outer));
+    constexpr auto spec =
+        json_read_schema(read_required("initialBeamGunRadius", &Preview::radius),
+                         read_required("previewGlowBorder", &Preview::border),
+                         read_required("objectPreviewInnerAlpha", &Preview::inner),
+                         read_required("objectPreviewOuterAlpha", &Preview::outer));
     Preview preview;
     if (auto read = spec.read_into(*config, preview); !read)
         return read;
@@ -324,7 +324,7 @@ std::expected<void, StarException> ToolUser::append_light_sources(
             auto sources = item->effect_sources();
             if (!sources)
                 return std::unexpected(std::move(sources.error()));
-            emitter.add_effect_sources(entry.first, std::move(*sources));
+            emitter.add_effect_sources(entry.first, *sources);
         }
     }
     return {};
@@ -871,9 +871,7 @@ ToolUser::render(RenderCallback& renderCallback, bool shifting, EntityRenderLaye
         if (auto added = renderCallback.add_tile_previews(std::move(*tiles)); !added)
             return added;
     }
-    auto snapshot = [](NetItem const& slot) {
-        return std::pair{slot.get(), slot.render_part()};
-    };
+    auto snapshot = [](NetItem const& slot) { return std::pair{slot.get(), slot.render_part()}; };
     for (auto const& [item, part] : {snapshot(primaryHandItem_), snapshot(altHandItem_)}) {
         if (auto renderable = as<RenderableItem>(item)) {
             AssetRenderScope scope(part);

@@ -188,7 +188,7 @@ std::expected<void, StarException> ArmorWearer::effects(EffectEmitter& effectEmi
     // Do not emit a partial tick if a later item's virtual query fails.
     for (std::size_t i = 0; i != groups.size(); ++i)
         if (!groups[i].empty())
-            effectEmitter.add_effect_sources(POSITIONS[i], std::move(groups[i]));
+            effectEmitter.add_effect_sources(POSITIONS[i], groups[i]);
     return {};
 }
 
@@ -290,8 +290,8 @@ bool ArmorWearer::set_item(std::size_t slot, std::shared_ptr<ArmorItem> item, bo
     ++equipmentRevision_;
     // Follow instance replacement even for an equivalent descriptor. A refresh
     // with that same instance must not keep reopening a broken visual every tick.
-    bool const appearanceChanged =
-        armor.visible != visible || !Item::items_equal(optional_ref(armor.item), optional_ref(item));
+    bool const appearanceChanged = armor.visible != visible ||
+                                   !Item::items_equal(optional_ref(armor.item), optional_ref(item));
     armor.item = std::move(item);
     if (!appearanceChanged)
         return false;

@@ -96,8 +96,8 @@ PlayerConfig::create(Root& root, Json const& json, std::shared_ptr<AssetOrigin c
     auto deployment = DeploymentConfig::parse(std::move(*deploymentRaw));
     if (!deployment)
         return std::unexpected(std::move(deployment.error()));
-    auto config = std::make_shared<PlayerConfig>(ConstructionKey{}, std::move(*timing),
-                                                 std::move(*deployment));
+    auto config =
+        std::make_shared<PlayerConfig>(ConstructionKey{}, *timing, std::move(*deployment));
     config->publication = root.content().publication();
     config->origin = std::move(origin);
     auto identityConfig = json.get("defaultHumanoidIdentity", {});
@@ -119,30 +119,33 @@ PlayerConfig::create(Root& root, Json const& json, std::shared_ptr<AssetOrigin c
             return std::unexpected(std::move(blueprints.error()));
     }
     using namespace json_fields;
-    constexpr auto physical = json_read_schema(
-        read_required("metaBoundBox", &PlayerConfig::metaBoundBox),
-        read_required("movementParameters", &PlayerConfig::movementParameters));
+    constexpr auto physical =
+        json_read_schema(read_required("metaBoundBox", &PlayerConfig::metaBoundBox),
+                         read_required("movementParameters", &PlayerConfig::movementParameters));
     if (auto parsed = physical.read_into(json, *config); !parsed)
         return std::unexpected(std::move(parsed.error()));
     auto zeroGConfig = json.get("zeroGMovementParameters");
     if (!zeroGConfig)
         return std::unexpected(std::move(zeroGConfig.error()));
-    constexpr auto presentation = json_read_schema(
-        read_required("statusControllerSettings", &PlayerConfig::statusControllerSettings),
-        read_required("companionsConfig", &PlayerConfig::companionsConfig),
-        read_required("footstepTiming", &PlayerConfig::footstepTiming),
-        read_required("underwaterMinWaterLevel", &PlayerConfig::underwaterMinWaterLevel),
-        read_required("teleportInTime", &PlayerConfig::teleportInTime),
-        read_required("teleportOutTime", &PlayerConfig::teleportOutTime),
-        read_required("deployInTime", &PlayerConfig::deployInTime),
-        read_required("deployOutTime", &PlayerConfig::deployOutTime),
-        read_required("footstepSensor", &PlayerConfig::footstepSensor),
-        read_required("underwaterSensor", &PlayerConfig::underwaterSensor),
-        read_required("splashConfig", &PlayerConfig::splashConfig, [](Json const& value, Root& owner) {
-            return EntitySplashConfig::create(owner, value);
-        }),
-        read_required("effectsAnimator", &PlayerConfig::effectsAnimator),
-        read_required("bodyMaterialKind", &PlayerConfig::bodyMaterialKind));
+    constexpr auto presentation =
+        json_read_schema(read_required("statusControllerSettings",
+                                       &PlayerConfig::statusControllerSettings),
+                         read_required("companionsConfig", &PlayerConfig::companionsConfig),
+                         read_required("footstepTiming", &PlayerConfig::footstepTiming),
+                         read_required("underwaterMinWaterLevel",
+                                       &PlayerConfig::underwaterMinWaterLevel),
+                         read_required("teleportInTime", &PlayerConfig::teleportInTime),
+                         read_required("teleportOutTime", &PlayerConfig::teleportOutTime),
+                         read_required("deployInTime", &PlayerConfig::deployInTime),
+                         read_required("deployOutTime", &PlayerConfig::deployOutTime),
+                         read_required("footstepSensor", &PlayerConfig::footstepSensor),
+                         read_required("underwaterSensor", &PlayerConfig::underwaterSensor),
+                         read_required("splashConfig", &PlayerConfig::splashConfig,
+                                       [](Json const& value, Root& owner) {
+                                           return EntitySplashConfig::create(owner, value);
+                                       }),
+                         read_required("effectsAnimator", &PlayerConfig::effectsAnimator),
+                         read_required("bodyMaterialKind", &PlayerConfig::bodyMaterialKind));
     if (auto parsed = presentation.read_into(json, *config, root); !parsed)
         return std::unexpected(std::move(parsed.error()));
     auto contextConfig = json.get("genericScriptContexts");

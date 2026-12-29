@@ -173,7 +173,7 @@ FarmableObject::create(Root& rootContext, std::shared_ptr<ObjectConfig const> co
     auto startingStageResult = startingStageConfigResult->as<std::int64_t>();
     if (!startingStageResult)
         return std::unexpected(std::move(startingStageResult.error()));
-    object->stage_ = std::move(*startingStageResult);
+    object->stage_ = *startingStageResult;
     auto minImmersion = object->config_value("minImmersion", 0).and_then(&Json::as<float>);
     if (!minImmersion)
         return std::unexpected(std::move(minImmersion.error()));
@@ -190,7 +190,7 @@ FarmableObject::create(Root& rootContext, std::shared_ptr<ObjectConfig const> co
     auto consumeSoilMoistureResult = consumeSoilMoistureConfigResult->as<bool>();
     if (!consumeSoilMoistureResult)
         return std::unexpected(std::move(consumeSoilMoistureResult.error()));
-    object->consumeSoilMoisture_ = std::move(*consumeSoilMoistureResult);
+    object->consumeSoilMoisture_ = *consumeSoilMoistureResult;
     auto assets = rootContext.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
@@ -223,7 +223,7 @@ std::expected<void, StarException> FarmableObject::update(float dt, std::uint64_
         auto currentWorldResult = world();
         if (!currentWorldResult)
             return std::unexpected(std::move(currentWorldResult.error()));
-        auto currentWorld = std::move(*currentWorldResult);
+        auto currentWorld = *currentWorldResult;
         if (nextStageTime_ == 0) {
             nextStageTime_ = currentWorld.get().epoch_time();
             if (auto result = enter_stage_(stage_); !result)
@@ -256,7 +256,7 @@ std::expected<bool, StarException> FarmableObject::damage_tiles(List<Vec2I> cons
     auto harvestedResult = harvest();
     if (!harvestedResult)
         return harvestedResult;
-    auto harvested = std::move(*harvestedResult);
+    auto harvested = *harvestedResult;
     if (!harvested)
         return Object::damage_tiles(position, sourcePosition, tileDamage);
     return false;
@@ -275,13 +275,13 @@ std::expected<bool, StarException> FarmableObject::harvest() {
     auto harvestableResult = stage.contains("harvestPool");
     if (!harvestableResult)
         return harvestableResult;
-    auto harvestable = std::move(*harvestableResult);
+    auto harvestable = *harvestableResult;
     if (!harvestable)
         return false;
     auto currentWorldResult = world();
     if (!currentWorldResult)
         return std::unexpected(std::move(currentWorldResult.error()));
-    auto currentWorld = std::move(*currentWorldResult);
+    auto currentWorld = *currentWorldResult;
     // Interaction can harvest without a tile damage request. Check before
     // granting any loot, consuming the crop or resetting its growth stage.
     if (!currentWorld.get().has_world_permission(WorldPermissionType::Build))
@@ -355,7 +355,7 @@ std::expected<void, StarException> FarmableObject::enter_stage_(int newStage) {
     auto currentWorldResult = world();
     if (!currentWorldResult)
         return std::unexpected(std::move(currentWorldResult.error()));
-    auto currentWorld = std::move(*currentWorldResult);
+    auto currentWorld = *currentWorldResult;
     if (consumeSoilMoisture_ && newStage > stage_) {
         if (auto orientation = current_orientation()) {
             auto assetsResult = root().assets();
@@ -398,11 +398,11 @@ std::expected<void, StarException> FarmableObject::enter_stage_(int newStage) {
                     auto durationResult = durationConfigResult->as<Vec2F>();
                     if (!durationResult)
                         return std::unexpected(std::move(durationResult.error()));
-                    auto duration = std::move(*durationResult);
+                    auto duration = *durationResult;
                     auto intervalResult = root().random().uniform_float(duration[0], duration[1]);
                     if (!intervalResult)
                         return std::unexpected(std::move(intervalResult.error()));
-                    auto interval = std::move(*intervalResult);
+                    auto interval = *intervalResult;
                     nextStageTime_ = currentWorld.get().epoch_time() + interval;
                     return {};
                 }
@@ -445,7 +445,7 @@ std::expected<void, StarException> FarmableObject::enter_stage_(int newStage) {
         auto occupiedResult = any_spaces_occupied(plant->spaces());
         if (!occupiedResult)
             return std::unexpected(std::move(occupiedResult.error()));
-        auto occupied = std::move(*occupiedResult);
+        auto occupied = *occupiedResult;
         bool rooted = false;
         if (!occupied) {
             auto rootsOccupiedResult = all_spaces_occupied(plant->roots());
@@ -476,7 +476,7 @@ std::expected<void, StarException> FarmableObject::enter_stage_(int newStage) {
         auto durationResult = durationConfigResult->as<Vec2F>();
         if (!durationResult)
             return std::unexpected(std::move(durationResult.error()));
-        auto duration = std::move(*durationResult);
+        auto duration = *durationResult;
         auto intervalResult = root().random().uniform_float(duration[0], duration[1]);
         if (!intervalResult)
             return std::unexpected(std::move(intervalResult.error()));
@@ -492,7 +492,7 @@ std::expected<void, StarException> FarmableObject::enter_stage_(int newStage) {
         auto nextAltsResult = stage.get<std::int64_t>("alts", 1);
         if (!nextAltsResult)
             return std::unexpected(std::move(nextAltsResult.error()));
-        auto nextAlts = std::move(*nextAltsResult);
+        auto nextAlts = *nextAltsResult;
         auto previousStage = stages_.get(stage_);
         auto previousAltsResult = previousStage.get<std::int64_t>("alts", 1);
         if (!previousAltsResult)
@@ -503,7 +503,7 @@ std::expected<void, StarException> FarmableObject::enter_stage_(int newStage) {
         auto altsResult = stage.get<std::int64_t>("alts", 1);
         if (!altsResult)
             return std::unexpected(std::move(altsResult.error()));
-        auto alts = std::move(*altsResult);
+        auto alts = *altsResult;
         auto alt = root().random().uniform_int(alts - 1);
         if (!alt)
             return std::unexpected(std::move(alt.error()));
@@ -517,7 +517,8 @@ std::expected<void, StarException> FarmableObject::enter_stage_(int newStage) {
 
 constexpr auto FarmableObject::disk_growth_() {
     using namespace json_fields;
-    constexpr auto stage = converted(json_decode<std::int64_t>, [](int value) { return Json(value); });
+    constexpr auto stage =
+        converted(json_decode<std::int64_t>, [](int value) { return Json(value); });
     return json_schema(required("stage", &FarmableObject::stage_, stage),
                        required("stageAlt", &FarmableObject::stageAlt_, stage),
                        required("stageEnterTime", &FarmableObject::stageEnterTime_),

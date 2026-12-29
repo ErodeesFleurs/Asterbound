@@ -900,8 +900,7 @@ EnvironmentPainter::prepare_debris_cache_(SkyRenderData const& sky) {
             }
         }
     }
-    debrisCache_.emplace(
-        DebrisCache{sky.definition, std::move(allowedTypes), std::move(*fieldConfigs), {}});
+    debrisCache_.emplace(DebrisCache{sky.definition, allowedTypes, std::move(*fieldConfigs), {}});
     return {};
 }
 

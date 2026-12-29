@@ -133,11 +133,15 @@ parse_personality(Personality& personality, Json const& config) {
         personality.armIdle = std::move(**armIdle);
 
     using namespace json_fields;
-    constexpr auto offsetFields = json_read_schema(
-        read_defaulted("headOffset", &Personality::headOffset,
-                       [](Personality const& current) { return current.headOffset; }),
-        read_defaulted("armOffset", &Personality::armOffset,
-                       [](Personality const& current) { return current.armOffset; }));
+    constexpr auto offsetFields =
+        json_read_schema(read_defaulted("headOffset", &Personality::headOffset,
+                                        [](Personality const& current) {
+                                            return current.headOffset;
+                                        }),
+                         read_defaulted("armOffset", &Personality::armOffset,
+                                        [](Personality const& current) {
+                                            return current.armOffset;
+                                        }));
     if (auto offsets = offsetFields.read_into(config, personality); !offsets)
         return std::unexpected(std::move(offsets.error()));
     return std::ref(personality);
@@ -201,39 +205,44 @@ void HumanoidIdentity::record_image_changes(HumanoidIdentity const& previous) {
 
 namespace {
 using namespace json_fields;
-constexpr auto IDENTITY_DIRECTIVES = converted(json_decode<String>, [](Directives const& value) {
-    return Json(value.string());
-});
-constexpr auto IDENTITY_APPEARANCE = json_schema(
-    defaulted("name", &HumanoidIdentity::name, std::string_view("Humanoid")),
-    defaulted("species", &HumanoidIdentity::species, std::string_view("human")),
-    defaulted("gender", &HumanoidIdentity::gender, Gender::Male, enum_codec<GENDER_NAMES>()),
-    defaulted("hairGroup", &HumanoidIdentity::hairGroup, std::string_view("hair")),
-    defaulted("hairType", &HumanoidIdentity::hairType, std::string_view("male1")),
-    defaulted("hairDirectives", &HumanoidIdentity::hairDirectives, {}, IDENTITY_DIRECTIVES),
-    defaulted("bodyDirectives", &HumanoidIdentity::bodyDirectives, {}, IDENTITY_DIRECTIVES));
-constexpr auto IDENTITY_FACE = json_schema(
-    defaulted("facialHairGroup", &HumanoidIdentity::facialHairGroup),
-    defaulted("facialHairType", &HumanoidIdentity::facialHairType),
-    defaulted("facialHairDirectives", &HumanoidIdentity::facialHairDirectives, {},
-              IDENTITY_DIRECTIVES),
-    defaulted("facialMaskGroup", &HumanoidIdentity::facialMaskGroup),
-    defaulted("facialMaskType", &HumanoidIdentity::facialMaskType),
-    defaulted("facialMaskDirectives", &HumanoidIdentity::facialMaskDirectives, {},
-              IDENTITY_DIRECTIVES));
-constexpr auto IDENTITY_PERSONALITY = json_schema(
-    defaulted("personalityIdle", &Personality::idle, std::string_view("idle.1")),
-    defaulted("personalityArmIdle", &Personality::armIdle, std::string_view("idle.1")),
-    if_present("personalityHeadOffset", &Personality::headOffset),
-    if_present("personalityArmOffset", &Personality::armOffset));
-constexpr auto IDENTITY_IMAGE = json_schema(
-    if_present("color", &HumanoidIdentity::color,
-               converted([](Json const& value) {
-                   return value.as<Color>().transform([](Color const& color) {
-                       return color.to_rgba();
-                   });
-               }, [](Vec4B const& value) { return json_from_color(Color::rgba(value)); })),
-    optional_omit("imagePath", &HumanoidIdentity::imagePath));
+constexpr auto IDENTITY_DIRECTIVES =
+    converted(json_decode<String>, [](Directives const& value) { return Json(value.string()); });
+constexpr auto IDENTITY_APPEARANCE =
+    json_schema(defaulted("name", &HumanoidIdentity::name, std::string_view("Humanoid")),
+                defaulted("species", &HumanoidIdentity::species, std::string_view("human")),
+                defaulted("gender", &HumanoidIdentity::gender, Gender::Male,
+                          enum_codec<GENDER_NAMES>()),
+                defaulted("hairGroup", &HumanoidIdentity::hairGroup, std::string_view("hair")),
+                defaulted("hairType", &HumanoidIdentity::hairType, std::string_view("male1")),
+                defaulted("hairDirectives", &HumanoidIdentity::hairDirectives, {},
+                          IDENTITY_DIRECTIVES),
+                defaulted("bodyDirectives", &HumanoidIdentity::bodyDirectives, {},
+                          IDENTITY_DIRECTIVES));
+constexpr auto IDENTITY_FACE =
+    json_schema(defaulted("facialHairGroup", &HumanoidIdentity::facialHairGroup),
+                defaulted("facialHairType", &HumanoidIdentity::facialHairType),
+                defaulted("facialHairDirectives", &HumanoidIdentity::facialHairDirectives, {},
+                          IDENTITY_DIRECTIVES),
+                defaulted("facialMaskGroup", &HumanoidIdentity::facialMaskGroup),
+                defaulted("facialMaskType", &HumanoidIdentity::facialMaskType),
+                defaulted("facialMaskDirectives", &HumanoidIdentity::facialMaskDirectives, {},
+                          IDENTITY_DIRECTIVES));
+constexpr auto IDENTITY_PERSONALITY =
+    json_schema(defaulted("personalityIdle", &Personality::idle, std::string_view("idle.1")),
+                defaulted("personalityArmIdle", &Personality::armIdle, std::string_view("idle.1")),
+                if_present("personalityHeadOffset", &Personality::headOffset),
+                if_present("personalityArmOffset", &Personality::armOffset));
+constexpr auto IDENTITY_IMAGE =
+    json_schema(if_present("color", &HumanoidIdentity::color,
+                           converted(
+                               [](Json const& value) {
+                                   return value.as<Color>().transform(
+                                       [](Color const& color) { return color.to_rgba(); });
+                               },
+                               [](Vec4B const& value) {
+                                   return json_from_color(Color::rgba(value));
+                               })),
+                optional_omit("imagePath", &HumanoidIdentity::imagePath));
 }  // namespace
 
 std::expected<HumanoidIdentity, StarException> HumanoidIdentity::create(Json config) {
@@ -245,7 +254,8 @@ std::expected<HumanoidIdentity, StarException> HumanoidIdentity::create(Json con
 
     // Missing and null inherit the decoded body; an explicit empty string overrides it.
     std::optional<String> emote;
-    if (auto read = json_fields::read_fields(config, json_fields::optional("emoteDirectives", emote));
+    if (auto read =
+            json_fields::read_fields(config, json_fields::optional("emoteDirectives", emote));
         !read)
         return std::unexpected(std::move(read.error()));
     if (emote)
@@ -316,16 +326,16 @@ Humanoid::HumanoidTiming::create(Root& root, Json config) {
 
     using namespace json_fields;
     // Require both emote tables before decoding either one.
-    constexpr auto states = json_read_schema(
-        read_if_present("stateCycle", &HumanoidTiming::stateCycle),
-        read_if_present("stateFrames", &HumanoidTiming::stateFrames));
+    constexpr auto states =
+        json_read_schema(read_if_present("stateCycle", &HumanoidTiming::stateCycle),
+                         read_if_present("stateFrames", &HumanoidTiming::stateFrames));
     if (auto fields = states.read_into(config, timing); !fields)
         return std::unexpected(std::move(fields.error()));
     struct EmoteTables {
         Json cycles, frames;
     } tables;
     constexpr auto emotes = json_read_schema(read_required("emoteCycle", &EmoteTables::cycles),
-                                              read_required("emoteFrames", &EmoteTables::frames));
+                                             read_required("emoteFrames", &EmoteTables::frames));
     if (auto fields = emotes.read_into(config, tables); !fields)
         return std::unexpected(std::move(fields.error()));
     auto const& [cycles, frames] = tables;
@@ -432,7 +442,7 @@ std::expected<std::shared_ptr<Humanoid>, StarException> Humanoid::create(Root& r
     auto timing = HumanoidTiming::create(root, {});
     if (!timing)
         return std::unexpected(std::move(timing.error()));
-    humanoid->config_.timing = std::move(*timing);
+    humanoid->config_.timing = *timing;
     auto animator = NetworkedAnimator::create(root);
     if (!animator)
         return std::unexpected(std::move(animator.error()));
@@ -553,7 +563,9 @@ std::expected<void, StarException> Humanoid::resolve_identity_(HumanoidIdentity 
         });
         if (!valid)
             return String{};
-        return resolved ? std::move(*resolved) : text;
+        if (resolved)
+            return std::move(*resolved);
+        return text;
     };
     auto absolute = [&](String value) {
         if (value.empty() || value.utf8().front() == '/')
@@ -743,7 +755,8 @@ std::expected<bool, StarException> Humanoid::load_config(Json merger,
 
 std::expected<bool, StarException> Humanoid::apply_config_(Json const& config) {
     using namespace json_fields;
-    constexpr auto timing = [](Json const& value, Root& root) -> std::expected<HumanoidTiming, StarException> {
+    constexpr auto timing = [](Json const& value,
+                               Root& root) -> std::expected<HumanoidTiming, StarException> {
         // Reject non-objects here instead of falling back to root assets.
         if (auto object = value.object_ref(); !object)
             return std::unexpected(std::move(object.error()));
@@ -756,60 +769,72 @@ std::expected<bool, StarException> Humanoid::apply_config_(Json const& config) {
         return value.as<double>().transform(
             [](double pixels) { return static_cast<float>(pixels / TILE_PIXELS); });
     };
-    constexpr auto pixelsList = [scalar](Json const& value) { return json_to_list<float>(value, scalar); };
+    constexpr auto pixelsList = [scalar](Json const& value) {
+        return json_to_list<float>(value, scalar);
+    };
 
     Config next;
-    constexpr auto layout = json_read_schema(
-        read_required("humanoidTiming", &Config::timing, timing),
-        read_required("globalOffset", &Config::globalOffset, pixelVector),
-        read_required("headRunOffset", &Config::headRunOffset, pixelVector),
-        read_required("headSwimOffset", &Config::headSwimOffset, pixelVector),
-        read_required("runFallOffset", &Config::runFallOffset, scalar),
-        read_required("duckOffset", &Config::duckOffset, scalar),
-        read_required("headDuckOffset", &Config::headDuckOffset, pixelVector),
-        read_required("sitOffset", &Config::sitOffset, scalar),
-        read_required("layOffset", &Config::layOffset, scalar),
-        read_required("headSitOffset", &Config::headSitOffset, pixelVector),
-        read_required("headLayOffset", &Config::headLayOffset, pixelVector),
-        read_required("recoilOffset", &Config::recoilOffset, pixelVector),
-        read_required("mouthOffset", &Config::mouthOffset, pixelVector),
-        read_required("feetOffset", &Config::feetOffset, pixelVector),
-        read_defaulted("bodyFullbright", &Config::bodyFullbright, false),
-        read_defaulted("useBodyMask", &Config::useBodyMask, false),
-        read_defaulted("useBodyHeadMask", &Config::useBodyHeadMask, false),
-        read_required("headArmorOffset", &Config::headArmorOffset, pixelVector),
-        read_required("chestArmorOffset", &Config::chestArmorOffset, pixelVector),
-        read_required("legsArmorOffset", &Config::legsArmorOffset, pixelVector),
-        read_required("backArmorOffset", &Config::backArmorOffset, pixelVector),
-        read_defaulted("bodyHidden", &Config::bodyHidden, false),
-        read_required("armWalkSeq", &Config::armWalkSeq),
-        read_required("armRunSeq", &Config::armRunSeq),
-        read_required("walkBob", &Config::walkBob, pixelsList),
-        read_required("runBob", &Config::runBob, pixelsList),
-        read_required("swimBob", &Config::swimBob, pixelsList),
-        read_required("jumpBob", &Config::jumpBob, scalar),
-        read_required("frontArmRotationCenter", &Config::frontArmRotationCenter, pixelVector),
-        read_required("backArmRotationCenter", &Config::backArmRotationCenter, pixelVector),
-        read_required("frontHandPosition", &Config::frontHandPosition, pixelVector),
-        read_required("backArmOffset", &Config::backArmOffset, pixelVector),
-        read_required("vaporTrailFrames", &Config::vaporTrailFrames, [](Json const& value) {
-            return value.as<std::int64_t>().transform([](auto count) { return static_cast<unsigned>(count); });
-        }),
-        read_required("vaporTrailCycle", &Config::vaporTrailCycle),
-        read_required("deathParticles", &Config::defaultDeathParticles),
-        read_required("particleEmitters", &Config::particleEmitters),
-        read_required("movementParameters", &Config::defaultMovementParameters),
-        read_optional("playerMovementParameters", &Config::playerMovementParameters),
-        read_defaulted("headRotationCenter", &Config::headRotationCenter,
-                       [](Config const&) { return Vec2F(0, -2) / TILE_PIXELS; }, pixelVector));
+    constexpr auto layout =
+        json_read_schema(read_required("humanoidTiming", &Config::timing, timing),
+                         read_required("globalOffset", &Config::globalOffset, pixelVector),
+                         read_required("headRunOffset", &Config::headRunOffset, pixelVector),
+                         read_required("headSwimOffset", &Config::headSwimOffset, pixelVector),
+                         read_required("runFallOffset", &Config::runFallOffset, scalar),
+                         read_required("duckOffset", &Config::duckOffset, scalar),
+                         read_required("headDuckOffset", &Config::headDuckOffset, pixelVector),
+                         read_required("sitOffset", &Config::sitOffset, scalar),
+                         read_required("layOffset", &Config::layOffset, scalar),
+                         read_required("headSitOffset", &Config::headSitOffset, pixelVector),
+                         read_required("headLayOffset", &Config::headLayOffset, pixelVector),
+                         read_required("recoilOffset", &Config::recoilOffset, pixelVector),
+                         read_required("mouthOffset", &Config::mouthOffset, pixelVector),
+                         read_required("feetOffset", &Config::feetOffset, pixelVector),
+                         read_defaulted("bodyFullbright", &Config::bodyFullbright, false),
+                         read_defaulted("useBodyMask", &Config::useBodyMask, false),
+                         read_defaulted("useBodyHeadMask", &Config::useBodyHeadMask, false),
+                         read_required("headArmorOffset", &Config::headArmorOffset, pixelVector),
+                         read_required("chestArmorOffset", &Config::chestArmorOffset, pixelVector),
+                         read_required("legsArmorOffset", &Config::legsArmorOffset, pixelVector),
+                         read_required("backArmorOffset", &Config::backArmorOffset, pixelVector),
+                         read_defaulted("bodyHidden", &Config::bodyHidden, false),
+                         read_required("armWalkSeq", &Config::armWalkSeq),
+                         read_required("armRunSeq", &Config::armRunSeq),
+                         read_required("walkBob", &Config::walkBob, pixelsList),
+                         read_required("runBob", &Config::runBob, pixelsList),
+                         read_required("swimBob", &Config::swimBob, pixelsList),
+                         read_required("jumpBob", &Config::jumpBob, scalar),
+                         read_required("frontArmRotationCenter", &Config::frontArmRotationCenter,
+                                       pixelVector),
+                         read_required("backArmRotationCenter", &Config::backArmRotationCenter,
+                                       pixelVector),
+                         read_required("frontHandPosition", &Config::frontHandPosition,
+                                       pixelVector),
+                         read_required("backArmOffset", &Config::backArmOffset, pixelVector),
+                         read_required("vaporTrailFrames", &Config::vaporTrailFrames,
+                                       [](Json const& value) {
+                                           return value.as<std::int64_t>().transform(
+                                               [](auto count) {
+                                                   return static_cast<unsigned>(count);
+                                               });
+                                       }),
+                         read_required("vaporTrailCycle", &Config::vaporTrailCycle),
+                         read_required("deathParticles", &Config::defaultDeathParticles),
+                         read_required("particleEmitters", &Config::particleEmitters),
+                         read_required("movementParameters", &Config::defaultMovementParameters),
+                         read_optional("playerMovementParameters",
+                                       &Config::playerMovementParameters),
+                         read_defaulted(
+                             "headRotationCenter", &Config::headRotationCenter,
+                             [](Config const&) { return Vec2F(0, -2) / TILE_PIXELS; },
+                             pixelVector));
     auto fields = layout.read_into(config, next, root_);
     if (!fields)
         return std::unexpected(std::move(fields.error()));
 
     IdentityTemplates templates;
-    constexpr auto identityFields = json_read_schema(
-        read_defaulted("identityTags", &IdentityTemplates::tags, {}),
-        read_defaulted("identityFramesetTags", &IdentityTemplates::framesets, {}));
+    constexpr auto identityFields =
+        json_read_schema(read_defaulted("identityTags", &IdentityTemplates::tags, {}),
+                         read_defaulted("identityFramesetTags", &IdentityTemplates::framesets, {}));
     if (auto parsed = identityFields.read_into(config, templates); !parsed)
         return std::unexpected(std::move(parsed.error()));
     if (templates.tags != templates_.tags || templates.framesets != templates_.framesets) {
@@ -874,9 +899,11 @@ std::expected<void, StarException> Humanoid::load_animation() {
     animationDirectory_ = std::move(animationPath);
     networkedAnimator_->set_flipped(facingDirection_ == Direction::Left);
 
-    constexpr auto handFields = json_read_schema(
-        read_defaulted("frontHandItemPart", &Humanoid::frontItemPart_, std::string_view("frontHandItem")),
-        read_defaulted("backHandItemPart", &Humanoid::backItemPart_, std::string_view("backHandItem")));
+    constexpr auto handFields =
+        json_read_schema(read_defaulted("frontHandItemPart", &Humanoid::frontItemPart_,
+                                        std::string_view("frontHandItem")),
+                         read_defaulted("backHandItemPart", &Humanoid::backItemPart_,
+                                        std::string_view("backHandItem")));
     if (auto hands = handFields.read_into(baseConfig_, *this); !hands)
         return hands;
 
@@ -1090,8 +1117,9 @@ Humanoid::set_wearable_from_head(std::uint8_t slot, HeadArmor const& head, Gende
     if (std::holds_alternative<WornHead>(current)) {
         auto const& previous = std::get<WornHead>(current);
         auto const& mask = head.mask_directives();
-        fashion.helmetMasksChanged |= previous.maskDirectives != mask ||
-                                      previous.maskDirectives.script_source() != mask.script_source();
+        fashion.helmetMasksChanged |=
+            previous.maskDirectives != mask ||
+            previous.maskDirectives.script_source() != mask.script_source();
         // Replacing a slot in place also replaces the local tag writer.
         fashion.wornHeadsChanged |= useAnimation_;
     } else {
@@ -1108,8 +1136,8 @@ Humanoid::set_wearable_from_head(std::uint8_t slot, HeadArmor const& head, Gende
     wornHead.animationTags.set(Star::format("headCosmetic{}Frameset", slot + 1), wornHead.frameset);
     wornHead.animationTags.set(Star::format("headCosmetic{}Directives", slot + 1),
                                {wornHead.directives.string(), wornHead.directives.script_source()});
-    return load_wearable_tags(wornHead, head, slot, *networkedAnimator_, headArmorOffsetPoint_.first,
-                              "headArmor");
+    return load_wearable_tags(wornHead, head, slot, *networkedAnimator_,
+                              headArmorOffsetPoint_.first, "headArmor");
 }
 
 std::expected<void, StarException>
@@ -1139,7 +1167,8 @@ Humanoid::set_wearable_from_chest(std::uint8_t slot, ChestArmor const& chest, Ge
     wornChest.animationTags.set(Star::format("backSleeve{}Frameset", slot + 1),
                                 wornChest.backSleeveFrameset);
     wornChest.animationTags.set(Star::format("chestCosmetic{}Directives", slot + 1),
-                                {wornChest.directives.string(), wornChest.directives.script_source()});
+                                {wornChest.directives.string(),
+                                 wornChest.directives.script_source()});
     auto loaded = load_wearable_tags(wornChest, chest, slot, *networkedAnimator_,
                                      chestArmorOffsetPoint_.first, "chestArmor");
     if (!loaded || useAnimation_)
@@ -1173,8 +1202,8 @@ Humanoid::set_wearable_from_legs(std::uint8_t slot, LegsArmor const& legs, Gende
     wornLegs.animationTags.set(Star::format("legsCosmetic{}Frameset", slot + 1), wornLegs.frameset);
     wornLegs.animationTags.set(Star::format("legsCosmetic{}Directives", slot + 1),
                                {wornLegs.directives.string(), wornLegs.directives.script_source()});
-    return load_wearable_tags(wornLegs, legs, slot, *networkedAnimator_, legsArmorOffsetPoint_.first,
-                              "legsArmor");
+    return load_wearable_tags(wornLegs, legs, slot, *networkedAnimator_,
+                              legsArmorOffsetPoint_.first, "legsArmor");
 }
 
 std::expected<void, StarException>
@@ -1205,8 +1234,8 @@ Humanoid::set_wearable_from_back(std::uint8_t slot, BackArmor const& back, Gende
     wornBack.animationTags.set(Star::format("backCosmetic{}Frameset", slot + 1), wornBack.frameset);
     wornBack.animationTags.set(Star::format("backCosmetic{}Directives", slot + 1),
                                {wornBack.directives.string(), wornBack.directives.script_source()});
-    return load_wearable_tags(wornBack, back, slot, *networkedAnimator_, backArmorOffsetPoint_.first,
-                              "backArmor");
+    return load_wearable_tags(wornBack, back, slot, *networkedAnimator_,
+                              backArmorOffsetPoint_.first, "backArmor");
 }
 
 static constexpr std::array<std::uint8_t, 21> CHEST_LEGS_SORT_ORDER{255, 14, 8,  2,  0,  15, 9,
@@ -2166,7 +2195,8 @@ Humanoid::render_pose_(bool withItems, bool withRotationAndScale, float interpol
             auto const& sleeve = front ? chest.frontSleeveFrameset : chest.backSleeveFrameset;
             if (!sleeve.empty()) {
                 auto const& part = front ? chest.frontSleevePart : chest.backSleevePart;
-                if (auto placed = armLayer(part, sleeve, chest.directives, chest.fullbright); !placed)
+                if (auto placed = armLayer(part, sleeve, chest.directives, chest.fullbright);
+                    !placed)
                     return placed;
             }
         }
@@ -2217,7 +2247,8 @@ Humanoid::render_pose_(bool withItems, bool withRotationAndScale, float interpol
                                     {directives}, fashion.helmetMaskDirectivesGroup),
                         fullbright, true);
     };
-    if (auto placed = maskedFace(HAIR_PART, paths.hair, get_hair_directives_(), config_.bodyFullbright);
+    if (auto placed =
+            maskedFace(HAIR_PART, paths.hair, get_hair_directives_(), config_.bodyFullbright);
         !placed)
         return std::unexpected(std::move(placed.error()));
 
@@ -2292,8 +2323,8 @@ Humanoid::render_pose_(bool withItems, bool withRotationAndScale, float interpol
                                  config_.bodyFullbright);
         !placed)
         return std::unexpected(std::move(placed.error()));
-    if (auto placed = maskedFace(FACIAL_MASK_PART, paths.facialMask, get_facial_mask_directives_(),
-                                 false);
+    if (auto placed =
+            maskedFace(FACIAL_MASK_PART, paths.facialMask, get_facial_mask_directives_(), false);
         !placed)
         return std::unexpected(std::move(placed.error()));
     for (std::uint8_t i : fashion.wornHeads) {
@@ -2636,15 +2667,18 @@ std::expected<std::shared_ptr<Humanoid>, StarException> Humanoid::make_dummy(Roo
                 ->read_json("/humanoid/any/dummy.config",
                             [&](Json const& dummy) {
                                 using namespace json_fields;
-                                constexpr auto paths = json_read_schema(
-                                    read_required("head", &Framesets::head),
-                                    read_required("body", &Framesets::body),
-                                    read_required("frontArm", &Framesets::frontArm),
-                                    read_required("backArm", &Framesets::backArm));
-                                if (auto parsed = paths.read_into(dummy, (*humanoid)->framesets_); !parsed)
+                                constexpr auto paths =
+                                    json_read_schema(read_required("head", &Framesets::head),
+                                                     read_required("body", &Framesets::body),
+                                                     read_required("frontArm",
+                                                                   &Framesets::frontArm),
+                                                     read_required("backArm", &Framesets::backArm));
+                                if (auto parsed = paths.read_into(dummy, (*humanoid)->framesets_);
+                                    !parsed)
                                     return parsed;
-                                return read_fields(dummy, required("direction", direction,
-                                                                   enum_codec<DIRECTION_NAMES>().decode));
+                                return read_fields(dummy,
+                                                   required("direction", direction,
+                                                            enum_codec<DIRECTION_NAMES>().decode));
                             });
         !fields)
         return std::unexpected(std::move(fields.error()));
@@ -2990,7 +3024,7 @@ std::expected<Vec2F, StarException> Humanoid::arm_adjustment() const {
     auto bobOffset = bob_y_offset(1.f);
     if (!bobOffset)
         return std::unexpected(std::move(bobOffset.error()));
-    return Vec2F(0, std::move(*bobOffset));
+    return Vec2F(0, *bobOffset);
 }
 
 std::expected<Vec2F, StarException> Humanoid::mouth_offset(bool ignoreAdjustments) const {
@@ -3008,7 +3042,7 @@ std::expected<Vec2F, StarException> Humanoid::mouth_offset(bool ignoreAdjustment
         auto bobOffset = bob_y_offset(1.f);
         if (!bobOffset)
             return std::unexpected(std::move(bobOffset.error()));
-        Vec2F headPosition(0, std::move(*bobOffset));
+        Vec2F headPosition(0, *bobOffset);
         headPosition += base_head_offset_();
 
         return (config_.mouthOffset + headPosition).rotate(rotation_);
@@ -3047,7 +3081,7 @@ std::expected<Vec2F, StarException> Humanoid::head_armor_offset() const {
     auto bobOffset = bob_y_offset(1.f);
     if (!bobOffset)
         return std::unexpected(std::move(bobOffset.error()));
-    Vec2F headPosition(0, std::move(*bobOffset));
+    Vec2F headPosition(0, *bobOffset);
     headPosition += base_head_offset_();
 
     return (config_.headArmorOffset + headPosition).rotate(rotation_);
@@ -3061,7 +3095,7 @@ std::expected<Vec2F, StarException> Humanoid::chest_armor_offset() const {
     auto bobOffset = bob_y_offset(1.f);
     if (!bobOffset)
         return std::unexpected(std::move(bobOffset.error()));
-    Vec2F position(0, std::move(*bobOffset));
+    Vec2F position(0, *bobOffset);
     return (config_.chestArmorOffset + position).rotate(rotation_);
 }
 
@@ -3079,7 +3113,7 @@ std::expected<Vec2F, StarException> Humanoid::back_armor_offset() const {
     auto bobOffset = bob_y_offset(1.f);
     if (!bobOffset)
         return std::unexpected(std::move(bobOffset.error()));
-    Vec2F position(0, std::move(*bobOffset));
+    Vec2F position(0, *bobOffset);
     return (config_.backArmorOffset + position).rotate(rotation_);
 }
 

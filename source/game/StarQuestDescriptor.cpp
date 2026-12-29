@@ -116,30 +116,28 @@ std::expected<Json, StarException> write_record(QuestCodec& codec, std::string_v
     return versioned->to_json();
 }
 
-constexpr auto ENTITY = json_schema(
-    json_fields::optional("uniqueId", &QuestEntity::uniqueId),
-    json_fields::optional("species", &QuestEntity::species),
-    json_fields::optional("gender", &QuestEntity::gender, json_fields::enum_codec<GENDER_NAMES>()));
-constexpr auto LOCATION = json_schema(
-    json_fields::optional("uniqueId", &QuestLocation::uniqueId),
-    json_fields::required("region", &QuestLocation::region));
-constexpr auto MONSTER_TYPE = json_schema(
-    json_fields::required("typeName", &QuestMonsterType::typeName),
-    json_fields::defaulted("parameters", &QuestMonsterType::parameters));
-constexpr auto NPC_TYPE = json_schema(
-    json_fields::required("species", &QuestNpcType::species),
-    json_fields::required("typeName", &QuestNpcType::typeName),
-    json_fields::defaulted("parameters", &QuestNpcType::parameters),
-    json_fields::optional("seed", &QuestNpcType::seed));
-constexpr auto PARAM = json_schema(
-    json_fields::optional("name", &QuestParam::name),
-    json_fields::optional("portrait", &QuestParam::portrait),
-    json_fields::optional("indicator", &QuestParam::indicator));
-constexpr auto QUEST_IDS = json_schema(
-    json_fields::required("questId", &QuestDescriptor::questId),
-    json_fields::required("templateId", &QuestDescriptor::templateId));
-constexpr auto ARC = json_schema(
-    json_fields::optional("stagehandUniqueId", &QuestArcDescriptor::stagehandUniqueId));
+constexpr auto ENTITY = json_schema(json_fields::optional("uniqueId", &QuestEntity::uniqueId),
+                                    json_fields::optional("species", &QuestEntity::species),
+                                    json_fields::optional("gender", &QuestEntity::gender,
+                                                          json_fields::enum_codec<GENDER_NAMES>()));
+constexpr auto LOCATION = json_schema(json_fields::optional("uniqueId", &QuestLocation::uniqueId),
+                                      json_fields::required("region", &QuestLocation::region));
+constexpr auto MONSTER_TYPE =
+    json_schema(json_fields::required("typeName", &QuestMonsterType::typeName),
+                json_fields::defaulted("parameters", &QuestMonsterType::parameters));
+constexpr auto NPC_TYPE =
+    json_schema(json_fields::required("species", &QuestNpcType::species),
+                json_fields::required("typeName", &QuestNpcType::typeName),
+                json_fields::defaulted("parameters", &QuestNpcType::parameters),
+                json_fields::optional("seed", &QuestNpcType::seed));
+constexpr auto PARAM = json_schema(json_fields::optional("name", &QuestParam::name),
+                                   json_fields::optional("portrait", &QuestParam::portrait),
+                                   json_fields::optional("indicator", &QuestParam::indicator));
+constexpr auto QUEST_IDS =
+    json_schema(json_fields::required("questId", &QuestDescriptor::questId),
+                json_fields::required("templateId", &QuestDescriptor::templateId));
+constexpr auto ARC =
+    json_schema(json_fields::optional("stagehandUniqueId", &QuestArcDescriptor::stagehandUniqueId));
 
 template <typename T>
 std::expected<QuestParamDetail, StarException> read_detail(Json const& json, auto const& schema) {
@@ -150,7 +148,7 @@ std::expected<QuestParamDetail, StarException> read_detail(Json const& json, aut
 }
 
 std::expected<JsonObject, StarException> write_detail(String const& type, auto const& value,
-                                                       auto const& schema) {
+                                                      auto const& schema) {
     JsonObject fields{{"type", type}};
     if (auto write = schema.encode_into(fields, value); !write)
         return std::unexpected(std::move(write.error()));
@@ -210,7 +208,7 @@ std::expected<QuestParamDetail, StarException> read_param_detail(Json const& jso
         auto coordinate = CelestialCoordinate::create(*spec);
         if (!coordinate)
             return std::unexpected(std::move(coordinate.error()));
-        return QuestParamDetail(QuestCoordinate{std::move(*coordinate)});
+        return QuestParamDetail(QuestCoordinate{*coordinate});
     } else if (*type == "json") {
         return QuestParamDetail(json);
     } else if (*type == "noDetail") {

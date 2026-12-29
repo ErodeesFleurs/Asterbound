@@ -371,7 +371,7 @@ WorldClient::WorldPresentation::visible_sample(WorldGeometry const& geometry,
 
 std::expected<void, StarException>
 WorldClient::VisibleSample::fail(WorldClient& client, EntityHandle handle,
-                                 FaultCircuit VisualFaults::*pass, std::uint64_t revision,
+                                 FaultCircuit VisualFaults::* pass, std::uint64_t revision,
                                  StarException const& error) {
     auto& logger = client.services().logger;
     if (!faults) {
@@ -389,8 +389,8 @@ WorldClient::VisibleSample::fail(WorldClient& client, EntityHandle handle,
         // Initialize the first attempt's revision without allocating on a healthy frame.
         (void)((*faults).*pass).blocked(logger, revision);
     }
-    return ((*faults).*pass).failure(logger, ENTITY_FAILURE, ExceptionDiagnostic(error),
-                                    LogLevel::Error);
+    return ((*faults).*pass)
+        .failure(logger, ENTITY_FAILURE, ExceptionDiagnostic(error), LogLevel::Error);
 }
 
 void WorldClient::WorldPresentation::reset(std::shared_ptr<Sky> const& sky) {
@@ -527,8 +527,7 @@ void WorldClient::WorldPresentation::publish_events(
         samples.append_range(std::move(events.audios));
 }
 
-std::expected<void, StarException>
-WorldClient::report_entity_failure_(StarException const& error) {
+std::expected<void, StarException> WorldClient::report_entity_failure_(StarException const& error) {
     return services().logger.error_exception(ENTITY_FAILURE, ExceptionDiagnostic(error));
 }
 
@@ -591,7 +590,8 @@ std::expected<void, StarException> WorldClient::collect_detached_plant_effects_(
         if (!collected)
             result = report_entity_failure_(
                 with_entity_context(std::move(collected.error()), events.source->entity_type(),
-                                    "collectRenderEvents", {std::ref(*this), events.id, events.mode}));
+                                    "collectRenderEvents",
+                                    {std::ref(*this), events.id, events.mode}));
         return !has_pending_plant_effects(events.source);
     });
     return result;
@@ -805,8 +805,9 @@ WorldClient::handle_damage_notifications_(ContentSnapshot const& content) {
             return std::unexpected(std::move(sounds.error()));
         presentation_.samples.append_range(std::move(*sounds));
 
-        auto particles = particles_from_definition(root(), effect->get().particles,
-                                                   notification.position, EffectEntryPolicy::SkipInvalid);
+        auto particles =
+            particles_from_definition(root(), effect->get().particles, notification.position,
+                                      EffectEntryPolicy::SkipInvalid);
         if (!particles)
             return std::unexpected(std::move(particles.error()));
         if (auto directive = select_directive(directive_parameters_(), notification.targetEntityId))
@@ -939,16 +940,17 @@ std::expected<void, StarException> WorldClient::WorldPresentation::update_audio(
             } else {
                 activeSpaceSound_ = std::move(*skyAmbientNoise);
                 if (!activeSpaceSound_.empty()) {
-                    auto instance = assets.audio(activeSpaceSound_).and_then(
-                        [](auto const& audio) { return AudioInstance::create(*audio); });
+                    auto instance = assets.audio(activeSpaceSound_).and_then([](auto const& audio) {
+                        return AudioInstance::create(*audio);
+                    });
                     if (instance) {
                         spaceSound_ = std::move(*instance);
                         samples.push_back(spaceSound_);
                     } else {
                         // Keep the rejected path active until the scene changes.
-                        auto skipped = recover_event_error(player->root().logger(),
-                                                           "Skipping space ambience",
-                                                           std::move(instance.error()));
+                        auto skipped =
+                            recover_event_error(player->root().logger(), "Skipping space ambience",
+                                                std::move(instance.error()));
                         if (!skipped) {
                             activeSpaceSound_ = "";
                             return skipped;
@@ -1294,9 +1296,8 @@ WorldClient::render(WorldRenderData& renderData, unsigned bufferTiles,
     renderData.tileMinPosition = tileRange.min();
 
     if (!presentation_.fullBright) {
-        if (auto prepared =
-                presentation_.prepare_lighting(*this, content, window, tileDrawer, presentation,
-                                               renderData);
+        if (auto prepared = presentation_.prepare_lighting(*this, content, window, tileDrawer,
+                                                           presentation, renderData);
             !prepared)
             return prepared;
     }
@@ -1500,7 +1501,7 @@ WorldClient::render(WorldRenderData& renderData, unsigned bufferTiles,
                             } else {
                                 if (faults)
                                     faults->highlight.success();
-                                ed.highlightEffect = std::move(*effect);
+                                ed.highlightEffect = *effect;
                                 ed.highlightEffect.level *=
                                     self.presentation_.inspectionFlickerMultiplier;
                             }
@@ -1929,7 +1930,8 @@ std::expected<void, StarException> WorldClient::WorldPresentation::prepare_light
         lightingCallback.lightPoses.resize(posesBefore);
         bool const skip =
             recoverable_content_error<NetworkedAnimatorException, MapException>(rendered.error());
-        auto error = with_entity_context(std::move(rendered.error()), *entity, "renderLightSources");
+        auto error =
+            with_entity_context(std::move(rendered.error()), *entity, "renderLightSources");
         if (!skip)
             return std::unexpected(std::move(error));
         return sampled->fail(client, handle, &VisualFaults::lights, revision, error);
@@ -2226,7 +2228,7 @@ std::expected<void, StarException>
 WorldClient::ClientRenderCallback::add_light_source(LightSource lightSource) {
     if (positionOffset != Vec2F())
         lightSource.translate(positionOffset);
-    lightSources.push_back(std::move(lightSource));
+    lightSources.push_back(lightSource);
     return {};
 }
 
@@ -2254,7 +2256,7 @@ WorldClient::ClientRenderCallback::add_audio(std::shared_ptr<AudioInstance> audi
 
 std::expected<void, StarException>
 WorldClient::ClientRenderCallback::add_tile_preview(PreviewTile preview) {
-    previewTiles.push_back(std::move(preview));
+    previewTiles.push_back(preview);
     return {};
 }
 

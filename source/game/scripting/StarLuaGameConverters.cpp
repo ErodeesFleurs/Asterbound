@@ -177,7 +177,7 @@ std::expected<void, StarException> LuaConverter<CollisionSet>::from(LuaStack sta
     auto created = stack.create_table(static_cast<int>(COLLISION_KIND_NAMES.size()), 0);
     if (!created)
         return std::unexpected(std::move(created.error()));
-    auto table = std::move(*created);
+    auto table = *created;
     int i = 1;
     for (auto const& value : COLLISION_KIND_NAMES) {
         if (s.contains(value.first)) {
@@ -224,7 +224,7 @@ LuaConverter<platformer_a_star::Path>::from(LuaStack stack, platformer_a_star::P
     auto created = stack.create_table(static_cast<int>(path.size()), 0);
     if (!created)
         return std::unexpected(std::move(created.error()));
-    auto pathTable = std::move(*created);
+    auto pathTable = *created;
     LuaInt index = 0;
     for (auto const& edge : path) {
         auto action = platformer_a_star::action_name(edge.action);
@@ -655,7 +655,7 @@ std::expected<void, StarException> LuaConverter<Drawable>::from(LuaStack stack, 
         stack.create_table(0, std::holds_alternative<Drawable::PolyPart>(v.part) ? 4 : 5);
     if (!created)
         return std::unexpected(std::move(created.error()));
-    auto table = std::move(*created);
+    auto table = *created;
     if (std::holds_alternative<Drawable::LinePart>(v.part)) {
         auto const& line = std::get<Drawable::LinePart>(v.part);
         if (auto result = set_fields(table, "line", line.line, "width", line.width); !result)
@@ -699,8 +699,7 @@ std::expected<std::optional<Drawable>, StarException> LuaConverter<Drawable>::to
             return std::unexpected(std::move(readWidth.error()));
         if (!*readWidth)
             return std::nullopt;
-        drawable =
-            Drawable::make_line(std::move(*line), width, color.value_or(Color::PALETTE_WHITE));
+        drawable = Drawable::make_line(*line, width, color.value_or(Color::PALETTE_WHITE));
     } else {
         std::optional<PolyF> poly;
         auto readPoly = read_fields(table, "poly", poly);
@@ -729,7 +728,7 @@ std::expected<std::optional<Drawable>, StarException> LuaConverter<Drawable>::to
             auto metadata = content->get().get<ImageMetadataDatabase>();
             if (!metadata)
                 return std::unexpected(std::move(metadata.error()));
-            auto converted = Drawable::make_image(**metadata, std::move(*image), 1.0f,
+            auto converted = Drawable::make_image(**metadata, *image, 1.0f,
                                                   !transformation && centered.value_or(true),
                                                   Vec2F(), color.value_or(Color::PALETTE_WHITE));
             if (!converted)

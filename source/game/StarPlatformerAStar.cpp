@@ -83,7 +83,7 @@ PathFinder::PathFinder(ConstructionKey, World& world, Vec2F searchFrom, Vec2F se
       searchFrom_(searchFrom),
       searchTo_(searchTo),
       movementParams_(movementParameters),
-      searchParams_(std::move(searchParameters)) {
+      searchParams_(searchParameters) {
     if (!searchParams_.boundBox && !movementParams_.standingBounds)
         return;
 
@@ -110,7 +110,7 @@ PathFinder::create(World& world, Vec2F searchFrom, Vec2F searchTo,
     // The frontier allocates its node arena at start(). Don't build it for
     // requests that are cancelled, coalesced or solved as a flight corridor.
     return std::make_shared<PathFinder>(ConstructionKey{}, world, searchFrom, searchTo,
-                                        movementParameters, std::move(searchParameters));
+                                        movementParameters, searchParameters);
 }
 
 void PathFinder::begin_slice_() {
@@ -523,7 +523,7 @@ PathFinder::get_swimming_neighbors_(Node const& node, List<Edge>& neighbors,
             it->action = Action::Swim;
         it->cost *= swimCost;
         if (kept != it)
-            *kept = std::move(*it);
+            *kept = *it;
         ++kept;
     }
     neighbors.erase(kept, neighbors.end());

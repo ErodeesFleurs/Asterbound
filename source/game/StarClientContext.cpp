@@ -91,8 +91,8 @@ void merge_chunks(WorldChunks& pending, WorldChunks&& decoded) {
 
 ClientContext::ClientContext(ConstructionKey, Logger& logger, Uuid serverUuid, Uuid playerUuid,
                              ConnectionId connectionId, NetCompatibilityRules rules)
-    : serverUuid_(std::move(serverUuid)),
-      playerUuid_(std::move(playerUuid)),
+    : serverUuid_(serverUuid),
+      playerUuid_(playerUuid),
       connectionId_(connectionId),
       netCompatibilityRules_(rules),
       rpc_(std::make_shared<JsonRpc>(logger)) {}
@@ -100,8 +100,8 @@ ClientContext::ClientContext(ConstructionKey, Logger& logger, Uuid serverUuid, U
 std::expected<std::shared_ptr<ClientContext>, StarException>
 ClientContext::create(Logger& logger, Uuid serverUuid, Uuid playerUuid, ConnectionId connectionId,
                       NetCompatibilityRules rules) {
-    auto context = std::make_shared<ClientContext>(ConstructionKey{}, logger, std::move(serverUuid),
-                                                   std::move(playerUuid), connectionId, rules);
+    auto context = std::make_shared<ClientContext>(ConstructionKey{}, logger, serverUuid,
+                                                   playerUuid, connectionId, rules);
     if (auto initialized = context->stagedState_.initialize(); !initialized)
         return std::unexpected(std::move(initialized.error()));
     return context;

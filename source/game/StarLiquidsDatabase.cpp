@@ -110,18 +110,26 @@ LiquidsDatabase::create(Assets const& assets, MaterialDatabase const& materialDa
             return std::unexpected(std::move(engine.error()));
         using namespace json_fields;
         using Params = LiquidCellEngineParameters;
-        constexpr auto fields = json_read_schema(
-            read_required("lateralMoveFactor", &Params::lateralMoveFactor),
-            read_required("spreadOverfillUpFactor", &Params::spreadOverfillUpFactor),
-            read_required("spreadOverfillLateralFactor", &Params::spreadOverfillLateralFactor),
-            read_required("spreadOverfillDownFactor", &Params::spreadOverfillDownFactor),
-            read_required("pressureEqualizeFactor", &Params::pressureEqualizeFactor),
-            read_required("pressureMoveFactor", &Params::pressureMoveFactor),
-            read_required("maximumPressureLevelImbalance", &Params::maximumPressureLevelImbalance),
-            read_required("minimumLivenPressureChange", &Params::minimumLivenPressureChange),
-            read_required("minimumLivenLevelChange", &Params::minimumLivenLevelChange),
-            read_required("minimumLiquidLevel", &Params::minimumLiquidLevel),
-            read_required("interactTransformationLevel", &Params::interactTransformationLevel));
+        constexpr auto fields =
+            json_read_schema(read_required("lateralMoveFactor", &Params::lateralMoveFactor),
+                             read_required("spreadOverfillUpFactor",
+                                           &Params::spreadOverfillUpFactor),
+                             read_required("spreadOverfillLateralFactor",
+                                           &Params::spreadOverfillLateralFactor),
+                             read_required("spreadOverfillDownFactor",
+                                           &Params::spreadOverfillDownFactor),
+                             read_required("pressureEqualizeFactor",
+                                           &Params::pressureEqualizeFactor),
+                             read_required("pressureMoveFactor", &Params::pressureMoveFactor),
+                             read_required("maximumPressureLevelImbalance",
+                                           &Params::maximumPressureLevelImbalance),
+                             read_required("minimumLivenPressureChange",
+                                           &Params::minimumLivenPressureChange),
+                             read_required("minimumLivenLevelChange",
+                                           &Params::minimumLivenLevelChange),
+                             read_required("minimumLiquidLevel", &Params::minimumLiquidLevel),
+                             read_required("interactTransformationLevel",
+                                           &Params::interactTransformationLevel));
         if (auto read = fields.read_into(*engine, result->liquidEngineParameters_); !read)
             return read;
         auto backgroundDrain = config->get<float>("backgroundDrain");
@@ -150,21 +158,29 @@ LiquidsDatabase::create(Assets const& assets, MaterialDatabase const& materialDa
             if (!config)
                 return std::unexpected(std::move(config.error()));
             using namespace json_fields;
-            constexpr auto definition = json_read_schema(
-                read_required("liquidId", &LiquidSettings::id, [](Json const& value) {
-                    return checked_unsigned<LiquidId>(value.as<std::uint64_t>(), "liquidId");
-                }),
-                read_required("name", &LiquidSettings::name),
-                read_defaulted("description", &LiquidSettings::description, {}),
-                read_required("tickDelta", &LiquidSettings::tickDelta, [](Json const& value) {
-                    return checked_unsigned<unsigned>(value.as<std::uint64_t>(), "tickDelta");
-                }),
-                read_required("color", &LiquidSettings::liquidColor),
-                read_defaulted("radiantLight", &LiquidSettings::radiantLightLevel, {},
-                               [](Json const& value) {
-                                   return json_decode<Vec3B>(value).transform(
-                                       [](Vec3B light) { return Color::rgb(light).to_rgb_f(); });
-                               }));
+            constexpr auto definition =
+                json_read_schema(read_required("liquidId", &LiquidSettings::id,
+                                               [](Json const& value) {
+                                                   return checked_unsigned<
+                                                       LiquidId>(value.as<std::uint64_t>(),
+                                                                 "liquidId");
+                                               }),
+                                 read_required("name", &LiquidSettings::name),
+                                 read_defaulted("description", &LiquidSettings::description, {}),
+                                 read_required("tickDelta", &LiquidSettings::tickDelta,
+                                               [](Json const& value) {
+                                                   return checked_unsigned<
+                                                       unsigned>(value.as<std::uint64_t>(),
+                                                                 "tickDelta");
+                                               }),
+                                 read_required("color", &LiquidSettings::liquidColor),
+                                 read_defaulted("radiantLight", &LiquidSettings::radiantLightLevel,
+                                                {}, [](Json const& value) {
+                                                    return json_decode<Vec3B>(value).transform(
+                                                        [](Vec3B light) {
+                                                            return Color::rgb(light).to_rgb_f();
+                                                        });
+                                                }));
             auto& entry = result->settings_.emplace_back();
             if (auto read = definition.read_into(*config, entry); !read)
                 return read;
@@ -222,7 +238,7 @@ LiquidsDatabase::create(Assets const& assets, MaterialDatabase const& materialDa
                 assets
                     .with_asset_context(LiquidException(Star::format("Error loading liquid file {}",
                                                                      file),
-                                                        std::move(loaded.error())),
+                                                        loaded.error()),
                                         file, "Loading liquid"));
     }
 

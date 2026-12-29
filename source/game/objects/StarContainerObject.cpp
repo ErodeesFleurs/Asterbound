@@ -238,14 +238,14 @@ std::expected<void, StarException> ContainerObject::init(World& world, EntityId 
             auto levelResult = world.threat_level();
             if (!levelResult)
                 return std::unexpected(std::move(levelResult.error()));
-            auto level = std::move(*levelResult);
+            auto level = *levelResult;
             auto seedConfigResult = config_value("treasureSeed", root().random().next_u64());
             if (!seedConfigResult)
                 return std::unexpected(std::move(seedConfigResult.error()));
             auto seedResult = seedConfigResult->as<std::uint64_t>();
             if (!seedResult)
                 return std::unexpected(std::move(seedResult.error()));
-            auto seed = std::move(*seedResult);
+            auto seed = *seedResult;
             auto levelConfigResult = config_value("level", level);
             if (!levelConfigResult)
                 return std::unexpected(std::move(levelConfigResult.error()));
@@ -326,7 +326,7 @@ std::expected<void, StarException> ContainerObject::update(float dt, std::uint64
         auto currentWorldResult = world();
         if (!currentWorldResult)
             return std::unexpected(std::move(currentWorldResult.error()));
-        auto currentWorld = std::move(*currentWorldResult);
+        auto currentWorld = *currentWorldResult;
         for (auto const& item : std::exchange(lostItems_, {})) {
             auto dropResult = ItemDrop::create_randomized_drop(root(), item, position());
             if (!dropResult)
@@ -413,9 +413,11 @@ ContainerObject::collect_render_events(RenderCallback& renderCallback) {
                 auto assets = root().assets();
                 if (!assets)
                     return std::unexpected(std::move(assets.error()));
-                auto sound = choice->get().as<String>()
-                                 .and_then([&](String const& path) { return (*assets)->audio(path); })
-                                 .and_then([](auto const& audio) { return AudioInstance::create(*audio); });
+                auto sound =
+                    choice->get()
+                        .as<String>()
+                        .and_then([&](String const& path) { return (*assets)->audio(path); })
+                        .and_then([](auto const& audio) { return AudioInstance::create(*audio); });
                 if (!sound)
                     return recover_event_error(root().logger(), "Skipping container sound",
                                                std::move(sound.error()).with_context(key.utf8()));
@@ -423,8 +425,9 @@ ContainerObject::collect_render_events(RenderCallback& renderCallback) {
                 (*sound)->set_range_multiplier(config()->soundEffectRangeMultiplier);
                 return renderCallback.add_audio(std::move(*sound));
             };
-            auto openFrame = config_value("openFrameIndex", 2).and_then(
-                [](Json const& frame) { return frame.as<std::int64_t>(); });
+            auto openFrame = config_value("openFrameIndex", 2).and_then([](Json const& frame) {
+                return frame.as<std::int64_t>();
+            });
             if (!openFrame)
                 return std::unexpected(std::move(openFrame.error()));
             if (currentState_ == 0) {
@@ -460,7 +463,7 @@ ContainerObject::destroy(std::optional<std::reference_wrapper<RenderCallback>> r
         auto currentWorldResult = world();
         if (!currentWorldResult)
             return std::unexpected(std::move(currentWorldResult.error()));
-        auto currentWorld = std::move(*currentWorldResult);
+        auto currentWorld = *currentWorldResult;
         for (auto const& item : items_->items()) {
             auto dropResult = ItemDrop::create_randomized_drop(root(), item, position());
             if (!dropResult)
@@ -1318,7 +1321,7 @@ ContainerObject::do_apply_augment_(std::size_t slot, std::shared_ptr<Item> const
         auto slotItemResult = items_->at(slot);
         if (!slotItemResult)
             return std::unexpected(std::move(slotItemResult.error()));
-        auto slotItem = std::move(*slotItemResult);
+        auto slotItem = *slotItemResult;
         if (slotItem.get()) {
             auto resultResult = augment->get().apply_to(slotItem.get());
             if (!resultResult)

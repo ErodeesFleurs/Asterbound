@@ -209,11 +209,13 @@ std::expected<void, StarException> MaterialProfileCompiler::compile_settings_(Js
     constexpr auto transparentDefault = [](MaterialRenderProfile const&, bool value) {
         return value;
     };
-    constexpr auto transparency = json_read_schema(
-        read_defaulted("foregroundLightTransparent",
-                       &MaterialRenderProfile::foregroundLightTransparent, transparentDefault),
-        read_defaulted("backgroundLightTransparent",
-                       &MaterialRenderProfile::backgroundLightTransparent, transparentDefault));
+    constexpr auto transparency =
+        json_read_schema(read_defaulted("foregroundLightTransparent",
+                                        &MaterialRenderProfile::foregroundLightTransparent,
+                                        transparentDefault),
+                         read_defaulted("backgroundLightTransparent",
+                                        &MaterialRenderProfile::backgroundLightTransparent,
+                                        transparentDefault));
     if (auto read = transparency.read_into(spec, profile_, *transparent); !read)
         return read;
 
@@ -247,11 +249,14 @@ std::expected<void, StarException> MaterialProfileCompiler::compile_settings_(Js
     }
 
     // The storage width is independent of the renderer's mod-layer sort bit.
-    constexpr auto layers = json_read_schema(
-        read_defaulted("occludesBelow", &MaterialRenderProfile::occludesBehind, true),
-        read_defaulted("zLevel", &MaterialRenderProfile::zLevel, 0u, [](Json const& value) {
-            return checked_unsigned<std::uint32_t>(value.as<std::uint64_t>(), "zLevel");
-        }));
+    constexpr auto layers =
+        json_read_schema(read_defaulted("occludesBelow", &MaterialRenderProfile::occludesBehind,
+                                        true),
+                         read_defaulted("zLevel", &MaterialRenderProfile::zLevel, 0u,
+                                        [](Json const& value) {
+                                            return checked_unsigned<
+                                                std::uint32_t>(value.as<std::uint64_t>(), "zLevel");
+                                        }));
     if (auto read = layers.read_into(spec, profile_); !read)
         return read;
 
@@ -287,21 +292,24 @@ std::expected<void, StarException> MaterialProfileCompiler::compile_settings_(Js
                     return std::unexpected(std::move(number.error()));
                 float const narrowed = static_cast<float>(*number);
                 if (!is_finite(narrowed) || narrowed < 0.0f || narrowed > 1.0f)
-                    return std::unexpected(MaterialRenderProfileException(Star::format(
-                        "opticalProperties {} must be finite and in [0, 1]", name)));
+                    return std::unexpected(MaterialRenderProfileException(
+                        Star::format("opticalProperties {} must be finite and in [0, 1]", name)));
                 return narrowed;
             };
         };
-        constexpr auto fields = json_read_schema(
-            read_required("absorption", &Optics::absorption, absorption),
-            read_defaulted("reflectivity", &Optics::reflectivity, 0.5f, unit("reflectivity")),
-            read_defaulted("specularity", &Optics::specularity, 0.25f, unit("specularity")),
-            read_defaulted("chromaticTransmission", &Optics::chromaticTransmission, false));
+        constexpr auto fields =
+            json_read_schema(read_required("absorption", &Optics::absorption, absorption),
+                             read_defaulted("reflectivity", &Optics::reflectivity, 0.5f,
+                                            unit("reflectivity")),
+                             read_defaulted("specularity", &Optics::specularity, 0.25f,
+                                            unit("specularity")),
+                             read_defaulted("chromaticTransmission", &Optics::chromaticTransmission,
+                                            false));
         Optics optical;
         if (auto read = fields.read_into(optConfig, optical); !read)
             return read;
 
-        profile_.opticalProperties = std::move(optical);
+        profile_.opticalProperties = optical;
     }
 
     auto representative = spec.get<String>("representativePiece");
@@ -520,10 +528,11 @@ MaterialProfileCompiler::compile_match_(Json const& config) {
         match.requiredLayer = *value;
     }
     using namespace json_fields;
-    constexpr auto flags = json_read_schema(
-        read_defaulted("haltOnMatch", &MaterialRenderMatch::haltOnMatch, false),
-        read_defaulted("haltOnSubMatch", &MaterialRenderMatch::haltOnSubMatch, false),
-        read_optional("occlude", &MaterialRenderMatch::occlude));
+    constexpr auto flags =
+        json_read_schema(read_defaulted("haltOnMatch", &MaterialRenderMatch::haltOnMatch, false),
+                         read_defaulted("haltOnSubMatch", &MaterialRenderMatch::haltOnSubMatch,
+                                        false),
+                         read_optional("occlude", &MaterialRenderMatch::occlude));
     if (auto read = flags.read_into(config, match); !read)
         return std::unexpected(std::move(read.error()));
     return match;
@@ -542,7 +551,7 @@ MaterialProfileCompiler::compile_match_list_(Json const& spec) {
         auto match = compile_match_(config);
         if (!match)
             return std::unexpected(std::move(match.error()));
-        profile_.compiledMatches_[index++] = std::move(*match);
+        profile_.compiledMatches_[index++] = *match;
     }
     return range;
 }

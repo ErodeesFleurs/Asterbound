@@ -1728,7 +1728,7 @@ WorldClient::initialize_world_(ContentSnapshot const& content,
             worldState_.worldTemplate->weather_layer_at(Vec2I::floor(startPacket.playerStart));
         if (!weatherLayer)
             return std::unexpected(std::move(weatherLayer.error()));
-        if (auto layer = (std::move(*weatherLayer))) {
+        if (auto layer = (*weatherLayer)) {
             weatherDomain_ = layer->get().domain;
         }
     }
@@ -1755,8 +1755,7 @@ WorldClient::initialize_world_(ContentSnapshot const& content,
     auto intensityResult = assets->json("/lighting.config:intensity");
     if (!intensityResult)
         return std::unexpected(std::move(intensityResult.error()));
-    if (auto configured = lightIntensityCalculator_.set_parameters((std::move(*intensityResult)));
-        !configured)
+    if (auto configured = lightIntensityCalculator_.set_parameters((*intensityResult)); !configured)
         return configured;
 
     inWorld_ = true;
@@ -1788,15 +1787,16 @@ WorldClient::initialize_world_(ContentSnapshot const& content,
         // changes position.
         center_client_window_on_player();
     }
-    auto install = [&](std::string_view key, bool checkDuplicates)
-        -> std::expected<void, StarException> {
+    auto install = [&](std::string_view key,
+                       bool checkDuplicates) -> std::expected<void, StarException> {
         auto contexts = clientConfig_.get<JsonObject>(key);
         if (!contexts)
             return std::unexpected(std::move(contexts.error()));
         for (auto const& [name, scripts] : *contexts) {
             if (checkDuplicates && scripts_.contexts.contains(name)) {
-                if (auto logged = services().logger.error("World script context {} is already defined!",
-                                                          name);
+                if (auto logged =
+                        services().logger.error("World script context {} is already defined!",
+                                                name);
                     !logged)
                     return logged;
                 continue;

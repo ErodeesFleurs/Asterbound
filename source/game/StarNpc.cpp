@@ -141,12 +141,12 @@ std::expected<void, StarException> Npc::initialize_() {
     auto blinkInterval = assets->json_as<Vec2F>("/npcs/npc.config:blinkInterval");
     if (!blinkInterval)
         return std::unexpected(std::move(blinkInterval.error()));
-    blinkInterval_ = std::move(*blinkInterval);
+    blinkInterval_ = *blinkInterval;
 
     auto indicatorOffset = assets->json_as<Vec2F>("/quests/quests.config:defaultIndicatorOffset");
     if (!indicatorOffset)
         return std::unexpected(std::move(indicatorOffset.error()));
-    questIndicatorOffset_ = std::move(*indicatorOffset);
+    questIndicatorOffset_ = *indicatorOffset;
 
     if (npcVariant.overrides) {
         auto modeName = npcVariant.overrides.get<String>("clientEntityMode", "ClientSlaveOnly");
@@ -266,19 +266,19 @@ std::expected<void, StarException> Npc::load_state_(Json const& diskStore) {
     auto movementState = diskStore.get("movementController");
     if (!movementState)
         return std::unexpected(std::move(movementState.error()));
-    if (auto loaded = movementController_->load_state(std::move(*movementState)); !loaded)
+    if (auto loaded = movementController_->load_state(*movementState); !loaded)
         return loaded;
 
     auto statusState = diskStore.get("statusController");
     if (!statusState)
         return std::unexpected(std::move(statusState.error()));
-    if (auto loaded = statusController_->disk_load(std::move(*statusState)); !loaded)
+    if (auto loaded = statusController_->disk_load(*statusState); !loaded)
         return loaded;
 
     auto aim = diskStore.get<Vec2F>("aimPosition");
     if (!aim)
         return std::unexpected(std::move(aim.error()));
-    auto aimPosition = std::move(*aim);
+    auto aimPosition = *aim;
     xAimPosition_.set(aimPosition[0]);
     yAimPosition_.set(aimPosition[1]);
     auto statePose = humanoid();
@@ -308,37 +308,37 @@ std::expected<void, StarException> Npc::load_state_(Json const& diskStore) {
     auto interactive = diskStore.get<bool>("isInteractive");
     if (!interactive)
         return std::unexpected(std::move(interactive.error()));
-    isInteractive_.set(std::move(*interactive));
+    isInteractive_.set(*interactive);
     auto shiftingResult = diskStore.get<bool>("shifting");
     if (!shiftingResult)
         return std::unexpected(std::move(shiftingResult.error()));
-    shifting_.set(std::move(*shiftingResult));
+    shifting_.set(*shiftingResult);
     auto damageOnTouchResult = diskStore.get<bool>("damageOnTouch", false);
     if (!damageOnTouchResult)
         return std::unexpected(std::move(damageOnTouchResult.error()));
-    damageOnTouch_.set(std::move(*damageOnTouchResult));
+    damageOnTouch_.set(*damageOnTouchResult);
 
     auto emitterState = diskStore.get("effectEmitter");
     if (!emitterState)
         return std::unexpected(std::move(emitterState.error()));
-    if (auto loaded = effectEmitter_->from_json(std::move(*emitterState)); !loaded)
+    if (auto loaded = effectEmitter_->from_json(*emitterState); !loaded)
         return loaded;
 
     auto armorState = diskStore.get("armor");
     if (!armorState)
         return std::unexpected(std::move(armorState.error()));
-    if (auto loaded = armor_->disk_load(std::move(*armorState)); !loaded)
+    if (auto loaded = armor_->disk_load(*armorState); !loaded)
         return loaded;
     auto toolState = diskStore.get("tools");
     if (!toolState)
         return std::unexpected(std::move(toolState.error()));
-    if (auto loaded = tools_->disk_load(std::move(*toolState)); !loaded)
+    if (auto loaded = tools_->disk_load(*toolState); !loaded)
         return loaded;
 
     auto disableArmor = diskStore.get<bool>("disableWornArmor");
     if (!disableArmor)
         return std::unexpected(std::move(disableArmor.error()));
-    disableWornArmor_.set(std::move(*disableArmor));
+    disableWornArmor_.set(*disableArmor);
 
     auto scriptStorageResult = diskStore.get<JsonObject>("scriptStorage");
     if (!scriptStorageResult)
@@ -355,33 +355,33 @@ std::expected<void, StarException> Npc::load_state_(Json const& diskStore) {
         auto hasTeam = diskStore.contains("team");
         if (!hasTeam)
             return std::unexpected(std::move(hasTeam.error()));
-        if (std::move(*hasTeam)) {
+        if (*hasTeam) {
             auto teamData = diskStore.get("team");
             if (!teamData)
                 return std::unexpected(std::move(teamData.error()));
-            auto teamResult = EntityDamageTeam::create(std::move(*teamData));
+            auto teamResult = EntityDamageTeam::create(*teamData);
             if (!teamResult)
                 return std::unexpected(std::move(teamResult.error()));
-            set_team(std::move(*teamResult));
+            set_team(*teamResult);
         }
     }
 
     auto particleBurst = diskStore.opt<String>("deathParticleBurst");
     if (!particleBurst)
         return std::unexpected(std::move(particleBurst.error()));
-    deathParticleBurst_.set(std::move(*particleBurst));
+    deathParticleBurst_.set(*particleBurst);
 
     auto dropPools = diskStore.get<StringList>("dropPools");
     if (!dropPools)
         return std::unexpected(std::move(dropPools.error()));
-    dropPools_.set(std::move(*dropPools));
+    dropPools_.set(*dropPools);
 
     blinkCooldownTimer_ = GameTimer();
 
     auto aggressiveResult = diskStore.get<bool>("aggressive");
     if (!aggressiveResult)
         return std::unexpected(std::move(aggressiveResult.error()));
-    aggressive_.set(std::move(*aggressiveResult));
+    aggressive_.set(*aggressiveResult);
     return {};
 }
 
@@ -726,7 +726,7 @@ Npc::write_net_state(std::uint64_t fromVersion, NetCompatibilityRules rules) {
             auto overrideNetPolyResult = npcVariant_.overrides.get<bool>("overrideNetPoly", false);
             if (!overrideNetPolyResult)
                 return std::unexpected(std::move(overrideNetPolyResult.error()));
-            useNetworkPoly = static_cast<bool>(std::move(*overrideNetPolyResult));
+            useNetworkPoly = static_cast<bool>(*overrideNetPolyResult);
         }
         if (useNetworkPoly) {
             if (auto mode = entity_mode()) {
@@ -780,7 +780,7 @@ Npc::query_hit(DamageSource const& source) const {
         auto shieldHit = tools_->query_shield_hit(source);
         if (!shieldHit)
             return std::unexpected(std::move(shieldHit.error()));
-        if (std::move(*shieldHit))
+        if (*shieldHit)
             return HitType::ShieldHit;
     }
 
@@ -792,7 +792,7 @@ Npc::query_hit(DamageSource const& source) const {
                                                       movementController_->collision_body());
         if (!intersects)
             return std::unexpected(std::move(intersects.error()));
-        if (std::move(*intersects))
+        if (*intersects)
             return HitType::Hit;
     }
 
@@ -1607,10 +1607,12 @@ std::expected<LuaCallbacks, StarException> Npc::make_npc_callbacks_() {
         !registered)
         return std::unexpected(std::move(registered.error()));
 
-    if (auto registered = register_speech_callbacks(
-            callbacks, [this](String const& line, Json const& config, String const& portrait) {
-                return add_chat_message_(line, config, portrait);
-            });
+    if (auto registered = register_speech_callbacks(callbacks,
+                                                    [this](String const& line, Json const& config,
+                                                           String const& portrait) {
+                                                        return add_chat_message_(line, config,
+                                                                                 portrait);
+                                                    });
         !registered)
         return std::unexpected(std::move(registered.error()));
 
@@ -1775,7 +1777,7 @@ std::expected<LuaCallbacks, StarException> Npc::make_npc_callbacks_() {
                                                maybe_enum_value<EQUIPMENT_SLOT_NAMES>(entry);
                                            if (!slot)
                                                return std::unexpected(std::move(slot.error()));
-                                           if (auto equipmentSlot = std::move(*slot)) {
+                                           if (auto equipmentSlot = *slot) {
                                                return armor_
                                                    ->item_descriptor(
                                                        static_cast<std::uint8_t>(*equipmentSlot))
@@ -1785,7 +1787,7 @@ std::expected<LuaCallbacks, StarException> Npc::make_npc_callbacks_() {
                                                if (!isPrimary)
                                                    return std::unexpected(
                                                        std::move(isPrimary.error()));
-                                               if (std::move(*isPrimary))
+                                               if (*isPrimary)
                                                    return tools_->primary_hand_item_descriptor()
                                                        .to_json();
                                                else {
@@ -1793,7 +1795,7 @@ std::expected<LuaCallbacks, StarException> Npc::make_npc_callbacks_() {
                                                    if (!isAlt)
                                                        return std::unexpected(
                                                            std::move(isAlt.error()));
-                                                   if (std::move(*isAlt))
+                                                   if (*isAlt)
                                                        return tools_->alt_hand_item_descriptor()
                                                            .to_json();
                                                    else if (npcVariant_.items.contains(entry)) {
@@ -1852,7 +1854,7 @@ std::expected<LuaCallbacks, StarException> Npc::make_npc_callbacks_() {
                                             auto aim = aim_position();
                                             if (!aim)
                                                 return std::unexpected(std::move(aim.error()));
-                                            return json_from_vec2f(std::move(*aim));
+                                            return json_from_vec2f(*aim);
                                         });
         !registered)
         return std::unexpected(std::move(registered.error()));
@@ -1912,7 +1914,7 @@ std::expected<LuaCallbacks, StarException> Npc::make_npc_callbacks_() {
                                        auto damageTeam = EntityDamageTeam::create(team);
                                        if (!damageTeam)
                                            return std::unexpected(std::move(damageTeam.error()));
-                                       set_team(std::move(*damageTeam));
+                                       set_team(*damageTeam);
                                        return {};
                                    });
         !registered)
@@ -2072,14 +2074,14 @@ std::expected<void, StarException> Npc::get_net_states_(bool initial) {
             auto mouth = mouth_position();
             if (!mouth)
                 return std::unexpected(std::move(mouth.error()));
-            pendingChatActions_.push_back(SayChatAction{entity_id(), chatMessage_.get(),
-                                                        std::move(*mouth), chatConfig_.get()});
+            pendingChatActions_.push_back(
+                SayChatAction{entity_id(), chatMessage_.get(), *mouth, chatConfig_.get()});
         } else {
             auto mouth = mouth_position();
             if (!mouth)
                 return std::unexpected(std::move(mouth.error()));
             pendingChatActions_.push_back(PortraitChatAction{entity_id(), chatPortrait_.get(),
-                                                             chatMessage_.get(), std::move(*mouth),
+                                                             chatMessage_.get(), *mouth,
                                                              chatConfig_.get()});
         }
     }
@@ -2090,14 +2092,14 @@ std::expected<Vec2F, StarException> Npc::mouth_position() const {
     auto offset = mouth_offset(true);
     if (!offset)
         return offset;
-    return std::move(*offset) + position();
+    return *offset + position();
 }
 
 std::expected<Vec2F, StarException> Npc::mouth_position(bool ignoreAdjustments) const {
     auto offset = mouth_offset(ignoreAdjustments);
     if (!offset)
         return offset;
-    return std::move(*offset) + position();
+    return *offset + position();
 }
 
 List<ChatAction> Npc::pull_pending_chat_actions() {
@@ -2117,14 +2119,13 @@ std::expected<void, StarException> Npc::add_chat_message_(String const& message,
         auto mouth = mouth_position();
         if (!mouth)
             return std::unexpected(std::move(mouth.error()));
-        pendingChatActions_.push_back(
-            SayChatAction{entity_id(), message, std::move(*mouth), config});
+        pendingChatActions_.push_back(SayChatAction{entity_id(), message, *mouth, config});
     } else {
         auto mouth = mouth_position();
         if (!mouth)
             return std::unexpected(std::move(mouth.error()));
         pendingChatActions_.push_back(
-            PortraitChatAction{entity_id(), portrait, message, std::move(*mouth), config});
+            PortraitChatAction{entity_id(), portrait, message, *mouth, config});
     }
     return {};
 }
@@ -2199,13 +2200,13 @@ std::expected<bool, StarException> Npc::set_item_slot_(String const& slot,
         auto equipmentSlotResult = maybe_enum_value<EQUIPMENT_SLOT_NAMES>(slot);
         if (!equipmentSlotResult)
             return std::unexpected(std::move(equipmentSlotResult.error()));
-        if (auto equipmentSlot = std::move(*equipmentSlotResult)) {
+        if (auto equipmentSlot = *equipmentSlotResult) {
             armor_->set_item(static_cast<std::uint8_t>(*equipmentSlot), as<ArmorItem>(item));
         } else {
             auto isPrimary = slot.equals_ignore_case("primary");
             if (!isPrimary)
                 return isPrimary;
-            if (std::move(*isPrimary)) {
+            if (*isPrimary) {
                 if (auto updated = tools_->set_items(item, tools_->alt_hand_item()); !updated)
                     return std::unexpected(std::move(updated.error()));
 
@@ -2213,7 +2214,7 @@ std::expected<bool, StarException> Npc::set_item_slot_(String const& slot,
                 auto isAlt = slot.equals_ignore_case("alt");
                 if (!isAlt)
                     return isAlt;
-                if (std::move(*isAlt)) {
+                if (*isAlt) {
                     if (auto updated = tools_->set_items(tools_->primary_hand_item(), item);
                         !updated)
                         return std::unexpected(std::move(updated.error()));
@@ -2231,7 +2232,7 @@ std::expected<bool, StarException> Npc::can_use_tool_() const {
     auto destroyed = should_destroy();
     if (!destroyed)
         return destroyed;
-    bool canUse = !std::move(*destroyed) && !statusController_->tool_usage_suppressed();
+    bool canUse = !*destroyed && !statusController_->tool_usage_suppressed();
     if (canUse) {
         auto anchor = movementController_->entity_anchor();
         if (auto loungeAnchor = anchor ? as_ref<LoungeAnchor>(*anchor) : std::nullopt)
@@ -2427,11 +2428,11 @@ std::expected<void, StarException> Npc::instrument_equipped(String const& instru
         auto canUseTool = can_use_tool_();
         if (!canUseTool)
             return std::unexpected(std::move(canUseTool.error()));
-        if (std::move(*canUseTool)) {
+        if (*canUseTool) {
             auto mouth = mouth_position();
             if (!mouth)
                 return std::unexpected(std::move(mouth.error()));
-            songbook_->keep_alive(instrumentKind, std::move(*mouth));
+            songbook_->keep_alive(instrumentKind, *mouth);
         }
     }
     return {};

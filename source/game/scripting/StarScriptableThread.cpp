@@ -376,8 +376,7 @@ std::expected<LuaCallbacks, StarException> ScriptableThread::make_thread_callbac
                                                         LuaVariadic<Json> args) {
                                             return self.parent_.get()
                                                 .thread_pass_message(self.name_, message,
-                                                                     JsonArray::from(
-                                                                         std::move(args)));
+                                                                     JsonArray::from(args));
                                         });
         !result)
         return std::unexpected(std::move(result.error()));

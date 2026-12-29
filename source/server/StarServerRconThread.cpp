@@ -322,19 +322,27 @@ ServerRconThread::create(UniverseServer& universe, HostAddressWithPort const& ad
         bool passwordEmpty;
     } settings;
     using json_fields::read_required;
-    static constexpr auto spec = json_read_schema(
-        read_required("rconServerTimeout", &ListenerSettings::timeout,
-                      [](Json const& value) -> std::expected<std::chrono::milliseconds, StarException> {
-                          auto timeout = value.exact_int();
-                          if (!timeout || !std::in_range<unsigned>(*timeout))
-                              return std::unexpected(StarException::format(
-                                  "rconServerTimeout must be a whole number of milliseconds between 0 and {}",
-                                  std::numeric_limits<unsigned>::max()));
-                          return std::chrono::milliseconds(*timeout);
-                      }),
-        read_required("rconServerPassword", &ListenerSettings::passwordEmpty, [](Json const& value) {
-            return value.string_ref().transform([](auto text) { return text.get().empty(); });
-        }));
+    static constexpr auto spec =
+        json_read_schema(read_required("rconServerTimeout", &ListenerSettings::timeout,
+                                       [](Json const& value)
+                                           -> std::expected<std::chrono::milliseconds,
+                                                            StarException> {
+                                           auto timeout = value.exact_int();
+                                           if (!timeout || !std::in_range<unsigned>(*timeout))
+                                               return std::unexpected(
+                                                   StarException::
+                                                       format("rconServerTimeout must be a whole "
+                                                              "number of milliseconds between 0 "
+                                                              "and {}",
+                                                              std::numeric_limits<
+                                                                  unsigned>::max()));
+                                           return std::chrono::milliseconds(*timeout);
+                                       }),
+                         read_required("rconServerPassword", &ListenerSettings::passwordEmpty,
+                                       [](Json const& value) {
+                                           return value.string_ref().transform(
+                                               [](auto text) { return text.get().empty(); });
+                                       }));
     if (auto read = spec.read_into((*configuration)->current_configuration(), settings); !read)
         return std::unexpected(std::move(read.error()));
     if (settings.passwordEmpty) {
@@ -440,7 +448,7 @@ std::expected<void, StarException> ServerRconThread::run() {
             if (auto started = (*rconClient)->start(); !started)
                 return started;
             // A displaced client stays in the local owner until after unlock.
-            clients_[std::move(remoteAddress)].swap(*rconClient);
+            clients_[remoteAddress].swap(*rconClient);
         }
         return {};
     };

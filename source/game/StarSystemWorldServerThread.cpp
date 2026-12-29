@@ -185,7 +185,7 @@ SystemWorldServerThread::add_client(ConnectionId clientId, Uuid const& uuid, flo
     if (!warp)
         return rollback(std::move(warp.error()));
     clients_.add(clientId);
-    clientShipLocations_.set(clientId, {std::move(*shipLocation), std::move(*sky)});
+    clientShipLocations_.set(clientId, {*shipLocation, std::move(*sky)});
     if (*warp)
         clientWarpActions_.set(clientId, std::move(**warp));
     auto& outbox = clientOutboxes_.set(clientId, {});
@@ -363,7 +363,7 @@ std::expected<bool, StarException> SystemWorldServerThread::update_(bool readSto
             auto sky = systemWorld_->client_sky_parameters(clientId);
             if (!sky)
                 return std::unexpected(std::move(sky.error()));
-            stored = {std::move(*location), std::move(*sky)};
+            stored = {*location, std::move(*sky)};
         }
         if (warp)
             clientWarpActions_.set(clientId, std::move(*warp));
@@ -444,7 +444,7 @@ void SystemWorldServerThread::set_update_action(
 void SystemWorldServerThread::push_incoming_packet(ConnectionId clientId,
                                                    std::shared_ptr<Packet> packet) {
     std::unique_lock locker(queueMutex_);
-    incomingPacketQueue_.push_back({std::move(clientId), std::move(packet)});
+    incomingPacketQueue_.push_back({clientId, std::move(packet)});
 }
 
 List<std::shared_ptr<Packet>>

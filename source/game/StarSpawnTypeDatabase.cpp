@@ -187,7 +187,7 @@ read_spawn_type(Json const& config, JsonObject const& object, std::uint64_t& aut
                      parameters ? parameters->get() : emptyParameters,
                      *size,
                      static_cast<float>(*chance),
-                     std::move(*spawn),
+                     *spawn,
                      mix};
 }
 

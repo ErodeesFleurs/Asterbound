@@ -293,7 +293,7 @@ std::expected<void, StarException> RadioMessageDatabase::parse_radio_message_(
 
     if (output) {
         output->get().payload = RadioMessage{
-            .messageId = messageId ? messageId->get() : std::move(*configuredId),
+            .messageId = messageId ? String(messageId->get()) : std::move(*configuredId),
             .type = messageType,
             .unique = *unique,
             .important = *important,

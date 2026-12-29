@@ -270,8 +270,7 @@ InventoryPane::initialize_(std::shared_ptr<Player> player,
                         auto withdrawnItem = inventory->take_slot(inventorySlot);
                         if (!withdrawnItem)
                             return std::unexpected(std::move(withdrawnItem.error()));
-                        auto merchantRemainder =
-                            activeMerchantPane->add_items(std::move(*withdrawnItem));
+                        auto merchantRemainder = activeMerchantPane->add_items(*withdrawnItem);
                         if (!merchantRemainder)
                             return std::unexpected(std::move(merchantRemainder.error()));
                         auto remainder = std::move(*merchantRemainder);
@@ -294,8 +293,7 @@ InventoryPane::initialize_(std::shared_ptr<Player> player,
                             auto itemsToTransfer = inventory->items_at(inventorySlot);
                             if (!itemsToTransfer)
                                 return std::unexpected(std::move(itemsToTransfer.error()));
-                            auto transfer =
-                                pane->shift_item_from_inventory(std::move(*itemsToTransfer));
+                            auto transfer = pane->shift_item_from_inventory(*itemsToTransfer);
                             if (!transfer)
                                 return std::unexpected(std::move(transfer.error()));
                             auto remainder = std::move(*transfer);
@@ -373,16 +371,14 @@ InventoryPane::initialize_(std::shared_ptr<Player> player,
                         auto consumed = swapSlot->take(1);
                         if (!consumed)
                             return std::unexpected(std::move(consumed.error()));
-                        if (auto equippedItem = inventory->set_item(slot, std::move(*consumed));
-                            !equippedItem)
+                        if (auto equippedItem = inventory->set_item(slot, *consumed); !equippedItem)
                             return std::unexpected(std::move(equippedItem.error()));
                     }
                 } else if (std::holds_alternative<TrashSlot>(slot)) {
                     auto consumed = swapSlot->take(1);
                     if (!consumed)
                         return std::unexpected(std::move(consumed.error()));
-                    if (auto trashedItem = inventory->set_item(slot, std::move(*consumed));
-                        !trashedItem)
+                    if (auto trashedItem = inventory->set_item(slot, *consumed); !trashedItem)
                         return std::unexpected(std::move(trashedItem.error()));
                 } else if (std::holds_alternative<BagSlot>(slot)) {
                     {
@@ -391,12 +387,11 @@ InventoryPane::initialize_(std::shared_ptr<Player> player,
                                                            std::get<BagSlot>(slot).bagName);
                         if (!bagAcceptsItem)
                             return std::unexpected(std::move(bagAcceptsItem.error()));
-                        if (std::move(*bagAcceptsItem)) {
+                        if (*bagAcceptsItem) {
                             auto consumed = swapSlot->take(1);
                             if (!consumed)
                                 return std::unexpected(std::move(consumed.error()));
-                            if (auto storedBagItem =
-                                    inventory->set_item(slot, std::move(*consumed));
+                            if (auto storedBagItem = inventory->set_item(slot, *consumed);
                                 !storedBagItem)
                                 return std::unexpected(std::move(storedBagItem.error()));
                         }
@@ -608,7 +603,7 @@ InventoryPane::initialize_(std::shared_ptr<Player> player,
     auto layout = config.get("paneLayout");
     if (!layout)
         return std::unexpected(std::move(layout.error()));
-    if (auto built = invWindowReader.construct(std::move(*layout), *this); !built)
+    if (auto built = invWindowReader.construct(*layout, *this); !built)
         return built;
 
     for (std::size_t i = 0; i < techIcons_.size(); ++i)
@@ -621,7 +616,7 @@ InventoryPane::initialize_(std::shared_ptr<Player> player,
     auto burnDuration = config.get("trashBurnTimeout").and_then(&Json::as<float>);
     if (!burnDuration)
         return std::unexpected(std::move(burnDuration.error()));
-    trashBurn_ = GameTimer(std::move(*burnDuration));
+    trashBurn_ = GameTimer(*burnDuration);
 
     auto headOverlay = fetch_child<ImageWidget>("techHeadDisabled");
     if (!headOverlay)
@@ -646,7 +641,7 @@ InventoryPane::initialize_(std::shared_ptr<Player> player,
                     auto equippedItem = player_->inventory()->items_at(p.first);
                     if (!equippedItem)
                         return std::unexpected(std::move(equippedItem.error()));
-                    itemSlot->set_item(std::move(*equippedItem));
+                    itemSlot->set_item(*equippedItem);
                     {
                         auto hiddenMarker = itemSlot->find_child<ImageWidget>("hidden");
                         if (!hiddenMarker)
@@ -675,7 +670,7 @@ InventoryPane::initialize_(std::shared_ptr<Player> player,
         auto gridName = itemTab.get<String>("itemGrid");
         if (!gridName)
             return std::unexpected(std::move(gridName.error()));
-        auto gridWidget = fetch_child<ItemGridWidget>(std::move(*gridName));
+        auto gridWidget = fetch_child<ItemGridWidget>(*gridName);
         if (!gridWidget)
             return std::unexpected(std::move(gridWidget.error()));
         if (auto bagSet = (*gridWidget)->set_item_bag(player_->inventory()->bag_contents(name));
@@ -685,7 +680,7 @@ InventoryPane::initialize_(std::shared_ptr<Player> player,
         auto markerName = itemTab.get<String>("newItemMarker");
         if (!markerName)
             return std::unexpected(std::move(markerName.error()));
-        auto markerWidget = fetch_child<Widget>(std::move(*markerName));
+        auto markerWidget = fetch_child<Widget>(*markerName);
         if (!markerWidget)
             return std::unexpected(std::move(markerWidget.error()));
         newItemMarkers_[name] = std::move(*markerWidget);
@@ -713,16 +708,14 @@ InventoryPane::initialize_(std::shared_ptr<Player> player,
     auto subtitleResult = config.get<String>("subtitle");
     if (!subtitleResult)
         return std::unexpected(std::move(subtitleResult.error()));
-    if (auto updated =
-            set_title(std::move(*portrait), std::move(*playerName), std::move(*subtitleResult));
-        !updated)
+    if (auto updated = set_title(std::move(*portrait), *playerName, *subtitleResult); !updated)
         return updated;
 
     {
         auto showCosmetics = config.get<bool>("alwaysDisplayCosmetics", false);
         if (!showCosmetics)
             return std::unexpected(std::move(showCosmetics.error()));
-        if ((displayingCosmetics_ = alwaysDisplayCosmetics_ = std::move(*showCosmetics))) {
+        if ((displayingCosmetics_ = alwaysDisplayCosmetics_ = *showCosmetics)) {
             {
                 for (auto const& p : EQUIPMENT_SLOT_NAMES) {
                     if (p.first >= EquipmentSlot::Cosmetic1) {
@@ -1196,7 +1189,7 @@ std::expected<void, StarException> InventoryPane::update(float dt) {
     auto trashContents = inventory->items_at(TrashSlot());
     if (!trashContents)
         return std::unexpected(std::move(trashContents.error()));
-    trashSlot_->set_item(std::move(*trashContents));
+    trashSlot_->set_item(*trashContents);
     trashSlot_->show_link_indicator(customBarItems.contains(trashSlot_->item()));
     if (auto trashItem = trashSlot_->item()) {
         if (trashBurn_.tick(dt) && trashItem->count() > 0) {
@@ -1223,7 +1216,7 @@ std::expected<void, StarException> InventoryPane::update(float dt) {
                     auto slotContents = inventory->items_at(p.first);
                     if (!slotContents)
                         return std::unexpected(std::move(slotContents.error()));
-                    itemSlot->set_item(std::move(*slotContents));
+                    itemSlot->set_item(*slotContents);
                     itemSlot->show_link_indicator(customBarItems.contains(itemSlot->item()));
                     {
                         auto hiddenMarker = itemSlot->find_child<ImageWidget>("hidden");
@@ -1249,7 +1242,7 @@ std::expected<void, StarException> InventoryPane::update(float dt) {
             auto selectedBagAcceptsItem = inventory->item_allowed_in_bag(swapSlot, selectedTab_);
             if (!selectedBagAcceptsItem)
                 return std::unexpected(std::move(selectedBagAcceptsItem.error()));
-            if (!std::move(*selectedBagAcceptsItem)) {
+            if (!*selectedBagAcceptsItem) {
                 for (auto& pair : itemGrids_) {
                     {
                         bool canSelectBag = static_cast<bool>(pair.first != selectedTab_);
@@ -1258,7 +1251,7 @@ std::expected<void, StarException> InventoryPane::update(float dt) {
                                 inventory->item_allowed_in_bag(swapSlot, pair.first);
                             if (!candidateBagAcceptsItem)
                                 return std::unexpected(std::move(candidateBagAcceptsItem.error()));
-                            canSelectBag = static_cast<bool>(std::move(*candidateBagAcceptsItem));
+                            canSelectBag = static_cast<bool>(*candidateBagAcceptsItem);
                         }
                         if (canSelectBag) {
                             if (auto selected = select_tab(pair.first); !selected)

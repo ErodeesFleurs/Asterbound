@@ -1189,7 +1189,7 @@ private:
         // A queued N+1 getter must never flush past a newly published frame.
         std::unique_lock boundary(pipelineMutex_);
         if (pendingFrame_) {
-            auto frame = std::move(*pendingFrame_);
+            auto frame = *pendingFrame_;
             pendingFrame_.reset();
             boundary.unlock();
             consume_frame_(frame);
@@ -1369,7 +1369,7 @@ private:
                                          (prepared - renderStart).count()};
                     {
                         std::lock_guard lock(pipelineMutex_);
-                        pendingFrame_.emplace(std::move(frame));
+                        pendingFrame_.emplace(frame);
                     }
                     dispatcher_.wake();
                 }
@@ -1519,9 +1519,9 @@ private:
         }
 
         std::optional<std::string> get_clipboard_audio_bytes() override {
-            return read_clipboard_media_({"audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave",
-                                          "audio/ogg", "audio/x-ogg", "audio/x-vorbis+ogg",
-                                          "application/ogg"});
+            return read_clipboard_media_({"audio/wav", "audio/x-wav", "audio/wave",
+                                          "audio/vnd.wave", "audio/ogg", "audio/x-ogg",
+                                          "audio/x-vorbis+ogg", "application/ogg"});
         }
 
         std::optional<std::string> read_clipboard_media_(std::initializer_list<char const*> types) {

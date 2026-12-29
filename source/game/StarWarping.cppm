@@ -85,15 +85,12 @@ struct CelestialWorldId : CelestialCoordinate {
     using CelestialCoordinate::CelestialCoordinate;
     CelestialWorldId() = default;
     explicit CelestialWorldId(CelestialCoordinate const& value) : CelestialCoordinate(value) {}
-    explicit CelestialWorldId(CelestialCoordinate&& value)
-        : CelestialCoordinate(std::move(value)) {}
     friend void write_text(TextBuffer& output, CelestialWorldId const& value);
 };
 
 struct ClientShipWorldId : Uuid {
     using Uuid::Uuid;
     explicit ClientShipWorldId(Uuid const& value) : Uuid(value) {}
-    explicit ClientShipWorldId(Uuid&& value) : Uuid(std::move(value)) {}
     friend void write_text(TextBuffer& output, ClientShipWorldId const& value);
 };
 
@@ -130,7 +127,6 @@ struct SpawnTargetPosition : Vec2F {
     using Vec2F::Vec2F;
     SpawnTargetPosition() = default;
     explicit SpawnTargetPosition(Vec2F const& value) : Vec2F(value) {}
-    explicit SpawnTargetPosition(Vec2F&& value) : Vec2F(std::move(value)) {}
 };
 struct SpawnTargetXTag {
     friend std::expected<std::reference_wrapper<DataStream>, StarException>
@@ -173,7 +169,6 @@ struct WarpToWorld {
 struct WarpToPlayer : Uuid {
     using Uuid::Uuid;
     explicit WarpToPlayer(Uuid const& value) : Uuid(value) {}
-    explicit WarpToPlayer(Uuid&& value) : Uuid(std::move(value)) {}
 };
 
 enum class WarpAlias { Return, OrbitedWorld, OwnShip };

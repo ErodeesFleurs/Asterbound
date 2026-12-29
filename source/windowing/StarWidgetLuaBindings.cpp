@@ -461,7 +461,7 @@ std::expected<LuaMethods<LuaCanvas>, StarException> LuaUserDataMethods<LuaCanvas
     };
     auto drawText = textMethod([](CanvasWidget& canvas, String&& text, TextPositioning&& position,
                                   TextStyle&& style) -> std::expected<void, StarException> {
-        canvas.draw_text(std::move(text), std::move(position), std::move(style));
+        canvas.draw_text(std::move(text), position, std::move(style));
         return {};
     });
     if (auto registered = registerCanvasMethod("drawText", drawText); !registered)
@@ -1079,7 +1079,7 @@ make_widget_callbacks(GuiContext& context, Widget& widget, std::shared_ptr<GuiRe
                           auto position = TextPositioning::create(field->get());
                           if (!position)
                               return std::unexpected(std::move(position.error()));
-                          slot.set_count_position(std::move(*position));
+                          slot.set_count_position(*position);
                       }
                       for (std::size_t i = 0; i < FIELDS.size(); ++i)
                           if (flags[i])

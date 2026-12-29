@@ -70,7 +70,7 @@ public:
     WorldState(ConnectionId connection = SERVER_CONNECTION_ID, WorldGeometry geometry = {},
                std::uint64_t currentStep = 0)
         : connection_(connection),
-          geometry_(std::move(geometry)),
+          geometry_(geometry),
           currentStep_(currentStep) {}
 
     void set_connection(ConnectionId connection) noexcept {
@@ -78,7 +78,7 @@ public:
     }
 
     void set_geometry(WorldGeometry geometry) noexcept {
-        geometry_ = std::move(geometry);
+        geometry_ = geometry;
     }
 
     void reset_clock(std::uint64_t step = 0, double elapsed = 0) noexcept {

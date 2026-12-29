@@ -872,7 +872,7 @@ DungeonGeneratorWorld::set_foreground_material(Vec2I const& position, MaterialId
     auto tileResult = worldServer_.modify_server_tile(position);
     if (!tileResult)
         return std::unexpected(std::move(tileResult.error()));
-    if (auto tile = std::move((*tileResult))) {
+    if (auto tile = *tileResult) {
         {
             if (auto operationResult = worldServer_.modify_liquid(position, EMPTY_LIQUID_ID, 0);
                 !operationResult)
@@ -900,7 +900,7 @@ DungeonGeneratorWorld::set_background_material(Vec2I const& position, MaterialId
     auto tileResult = worldServer_.modify_server_tile(position);
     if (!tileResult)
         return std::unexpected(std::move(tileResult.error()));
-    if (auto tile = std::move((*tileResult))) {
+    if (auto tile = *tileResult) {
         {
             if (auto operationResult = worldServer_.modify_liquid(position, EMPTY_LIQUID_ID, 0);
                 !operationResult)
@@ -1336,7 +1336,7 @@ std::expected<void, StarException> DungeonGeneratorWorld::spawn_npc(Vec2F const&
         auto seedResult = parameters.get<std::uint64_t>("seed", services.random.next_u64());
         if (!seedResult)
             return std::unexpected(std::move(seedResult.error()));
-        std::uint64_t seed = std::move((*seedResult));
+        std::uint64_t seed = *seedResult;
         auto speciesResult = parameters.get<String>("species");
         if (!speciesResult)
             return std::unexpected(std::move(speciesResult.error()));
@@ -1526,7 +1526,7 @@ std::expected<void, StarException> DungeonGeneratorWorld::set_liquid(Vec2I const
     auto tileResult = worldServer_.modify_server_tile(pos);
     if (!tileResult)
         return std::unexpected(std::move(tileResult.error()));
-    auto tile = std::move((*tileResult));
+    auto tile = *tileResult;
     if constexpr (Star::DEBUG_ENABLED) {
         Star::star_assert_failed((tile));
     }
@@ -1688,7 +1688,7 @@ DungeonGeneratorWorld::get_dungeon_id_at(Vec2I const& position) {
     auto tileResult = worldServer_.get_server_tile(position);
     if (!tileResult)
         return std::unexpected(std::move(tileResult.error()));
-    auto dungeonId = std::move(tileResult->get().dungeonId);
+    auto dungeonId = tileResult->get().dungeonId;
 
     return dungeonId;
 }
@@ -1698,7 +1698,7 @@ std::expected<void, StarException> DungeonGeneratorWorld::set_dungeon_id_at(Vec2
     auto tileResult = worldServer_.modify_server_tile(position);
     if (!tileResult)
         return std::unexpected(std::move(tileResult.error()));
-    if (auto tile = std::move((*tileResult)))
+    if (auto tile = *tileResult)
         tile->get().dungeonId = dungeonId;
 
     return {};
@@ -2410,7 +2410,7 @@ finalize_sector_tiles(WorldTemplate const& worldTemplate, MaterialDatabase const
                                 resolvedBelow =
                                     TileNeighborFields{patch->foreground, patch->background};
                                 haveResolvedBelow = true;
-                                output.push_back(std::move(*patch));
+                                output.push_back(*patch);
                             }
                             return {};
                         });
@@ -2501,7 +2501,8 @@ struct alignas(64) BaseSlice {
 
 std::expected<void, StarException> sample_base(BaseInput const& input, WorldTemplate const& planet,
                                                MaterialDatabase const& materials, bool candidates,
-                                               BaseSlice& output, std::stop_token const& stop = {}) {
+                                               BaseSlice& output,
+                                               std::stop_token const& stop = {}) {
     static ServerTile const pristine;
     auto const& range = input.range;
     WorldTemplate::BlockSampler samples(input.batch);
@@ -2549,7 +2550,7 @@ std::expected<void, StarException> sample_base(BaseInput const& input, WorldTemp
             auto prepared = prepare_base_tile(planet, block, materials, tile, position);
             if (!prepared)
                 return std::unexpected(std::move(prepared.error()));
-            output.runs.push_back(std::move(*prepared));
+            output.runs.push_back(*prepared);
             extending = plain || solid;
         }
         // A speculative neighbor or rule can fail on a site later painted over.
@@ -2981,7 +2982,7 @@ WorldGenerator::BasePlan WorldGenerator::consume_plan(WorldStorage& storage, Sec
             auto repaired = prepare_base_tile(*state.snapshot, *block, *state.materials, tile, pos);
             if (!repaired)
                 return fallback();
-            repairs.emplace_back(x * WORLD_SECTOR_SIZE + y, std::move(*repaired));
+            repairs.emplace_back(x * WORLD_SECTOR_SIZE + y, *repaired);
         }
     }
     auto& output = job.output;
@@ -4077,7 +4078,7 @@ WorldGenerator::reapply_biome_(ContentSnapshot const& content, WorldStorage& wor
             auto tileResult = worldServer_.modify_server_tile(position);
             if (!tileResult)
                 return std::unexpected(std::move(tileResult.error()));
-            auto tile = std::move((*tileResult));
+            auto tile = *tileResult;
             if constexpr (Star::DEBUG_ENABLED) {
                 Star::star_assert_failed((tile));
             }
@@ -4086,7 +4087,7 @@ WorldGenerator::reapply_biome_(ContentSnapshot const& content, WorldStorage& wor
             auto blockResult = planet->block_biome_info(position[0], position[1]);
             if (!blockResult)
                 return std::unexpected(std::move(blockResult.error()));
-            auto blockInfo = std::move((*blockResult));
+            auto blockInfo = *blockResult;
             if (blockInfo.blockBiomeIndex != tile->get().blockBiomeIndex) {
                 auto newResult = planet->biome(blockInfo.blockBiomeIndex);
                 if (!newResult)

@@ -517,7 +517,7 @@ PcP2PNetworkingService::queue_invitation_(std::string_view command) {
             return state_->logger.warn_exception("Ignoring invalid platform invitation address",
                                                  ExceptionDiagnostic(address.error()));
         std::lock_guard serviceLocker(mutex_);
-        pendingJoin_ = std::move(*address);
+        pendingJoin_ = *address;
     } else {
         std::lock_guard serviceLocker(mutex_);
         if (auto parsed = parse_peer_(target); !parsed)

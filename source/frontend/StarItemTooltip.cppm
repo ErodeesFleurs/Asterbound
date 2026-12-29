@@ -174,7 +174,7 @@ item_tooltip_builder::build_item_tooltip(GuiContext& context, std::shared_ptr<It
             auto isTooltip = tooltipKind.ends_with(".tooltip");
             if (!isTooltip)
                 return std::unexpected(std::move(isTooltip.error()));
-            if (!std::move(*isTooltip))
+            if (!*isTooltip)
                 tooltipKind = "/interface/tooltips/" + tooltipKind + ".tooltip";
         }
 
@@ -208,7 +208,7 @@ item_tooltip_builder::build_item_description(GuiContext& context,
         auto isDescription = tooltipKind.ends_with(".itemdescription");
         if (!isDescription)
             return std::unexpected(std::move(isDescription.error()));
-        if (!std::move(*isDescription))
+        if (!*isDescription)
             tooltipKind = "/interface/itemdescriptions/" + tooltipKind + ".itemdescription";
     }
 
@@ -348,14 +348,14 @@ std::expected<void, StarException> item_tooltip_builder::build_item_description_
     auto tooltipLayout = assets->json(tooltipKind);
     if (!tooltipLayout)
         return std::unexpected(std::move(tooltipLayout.error()));
-    if (auto built = reader.construct(std::move(*tooltipLayout), *container); !built)
+    if (auto built = reader.construct(*tooltipLayout, *container); !built)
         return built;
 
     {
         auto hasIcon = container->contains_child("icon");
         if (!hasIcon)
             return std::unexpected(std::move(hasIcon.error()));
-        if (std::move(*hasIcon)) {
+        if (*hasIcon) {
             auto iconSlot = container->fetch_child<ItemSlotWidget>("icon");
             if (!iconSlot)
                 return std::unexpected(std::move(iconSlot.error()));
@@ -374,8 +374,7 @@ std::expected<void, StarException> item_tooltip_builder::build_item_description_
     auto rarityTitle = String(*rarityName).title_case();
     if (!rarityTitle)
         return std::unexpected(std::move(rarityTitle.error()));
-    if (auto rarityLabel = container->set_label("rarityLabel", std::move(*rarityTitle));
-        !rarityLabel)
+    if (auto rarityLabel = container->set_label("rarityLabel", *rarityTitle); !rarityLabel)
         return std::unexpected(std::move(rarityLabel.error()));
 
     if (item->two_handed()) {
@@ -394,8 +393,7 @@ std::expected<void, StarException> item_tooltip_builder::build_item_description_
     if (!fuelAmountResult)
         return std::unexpected(std::move(fuelAmountResult.error()));
     if (auto updated =
-            container->set_label("countLabel",
-                                 Star::to_string(std::move(*fuelAmountResult) * item->count()));
+            container->set_label("countLabel", Star::to_string(*fuelAmountResult * item->count()));
         !updated)
         return std::unexpected(std::move(updated.error()));
     if (auto priceLabelUpdated =
@@ -423,7 +421,7 @@ std::expected<void, StarException> item_tooltip_builder::build_item_description_
                 auto hasObjectImage = container->contains_child("objectImage");
                 if (!hasObjectImage)
                     return std::unexpected(std::move(hasObjectImage.error()));
-                if (std::move(*hasObjectImage)) {
+                if (*hasObjectImage) {
                     auto drawables = object->cursor_hint_drawables();
                     if (!drawables)
                         return std::unexpected(std::move(drawables.error()));
@@ -478,7 +476,7 @@ std::expected<void, StarException> item_tooltip_builder::build_item_description_
             auto hasObjectImage = container->contains_child("objectImage");
             if (!hasObjectImage)
                 return std::unexpected(std::move(hasObjectImage.error()));
-            if (std::move(*hasObjectImage)) {
+            if (*hasObjectImage) {
                 auto objectImageResult = container->fetch_child<ImageWidget>("objectImage");
                 if (!objectImageResult)
                     return std::unexpected(std::move(objectImageResult.error()));
@@ -533,7 +531,7 @@ std::expected<void, StarException> item_tooltip_builder::build_item_description_
                 auto isSubtitle = pair.first.equals_ignore_case("subtitle");
                 if (!isSubtitle)
                     return std::unexpected(std::move(isSubtitle.error()));
-                if (std::move(*isSubtitle)) {
+                if (*isSubtitle) {
                     auto subtitle = pair.second.as<String>();
                     if (!subtitle)
                         return std::unexpected(std::move(subtitle.error()));
@@ -544,7 +542,7 @@ std::expected<void, StarException> item_tooltip_builder::build_item_description_
                 auto isLabel = pair.first.ends_with("Label");
                 if (!isLabel)
                     return std::unexpected(std::move(isLabel.error()));
-                if (std::move(*isLabel)) {
+                if (*isLabel) {
                     std::optional<String> conditional827;
                     if (pair.second.type() == Json::Type::String) {
                         auto labelText = pair.second.as<String>();
@@ -557,8 +555,7 @@ std::expected<void, StarException> item_tooltip_builder::build_item_description_
                             return std::unexpected(std::move(representation.error()));
                         conditional827.emplace(std::move(*representation));
                     }
-                    if (auto updated = container->set_label(pair.first, std::move(*conditional827));
-                        !updated)
+                    if (auto updated = container->set_label(pair.first, *conditional827); !updated)
                         return std::unexpected(std::move(updated.error()));
                 }
             }
@@ -616,7 +613,7 @@ std::expected<void, StarException> item_tooltip_builder::build_item_description_
         auto hasLargeImage = container->contains_child("largeImage");
         if (!hasLargeImage)
             return std::unexpected(std::move(hasLargeImage.error()));
-        if (std::move(*hasLargeImage)) {
+        if (*hasLargeImage) {
             auto largeImageResult = container->fetch_child<ImageWidget>("largeImage");
             if (!largeImageResult)
                 return std::unexpected(std::move(largeImageResult.error()));
@@ -671,8 +668,8 @@ std::expected<void, StarException> item_tooltip_builder::build_item_description_
                                 currentAugment.get<String>("displayName", "???");
                             if (!displayNameResult)
                                 return std::unexpected(std::move(displayNameResult.error()));
-                            if (auto updated = container->set_label("augmentNameLabel",
-                                                                    std::move(*displayNameResult));
+                            if (auto updated =
+                                    container->set_label("augmentNameLabel", *displayNameResult);
                                 !updated)
                                 return std::unexpected(std::move(updated.error()));
                             {
@@ -727,7 +724,7 @@ std::expected<void, StarException> item_tooltip_builder::build_item_description_
         auto hasTitleIcon = container->contains_child("titleIcon");
         if (!hasTitleIcon)
             return std::unexpected(std::move(hasTitleIcon.error()));
-        if (std::move(*hasTitleIcon)) {
+        if (*hasTitleIcon) {
             auto titleIconResult = container->fetch_child<ItemSlotWidget>("titleIcon");
             if (!titleIconResult)
                 return std::unexpected(std::move(titleIconResult.error()));

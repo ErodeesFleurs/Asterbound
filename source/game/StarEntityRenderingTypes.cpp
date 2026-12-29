@@ -132,7 +132,7 @@ std::expected<OverheadBar, StarException> OverheadBar::create(Json const& json) 
     auto color = json.get<Color>("color");
     if (!color)
         return std::unexpected(std::move(color.error()));
-    bar.color = std::move(*color);
+    bar.color = *color;
     auto detailOnly = json.get<bool>("detailOnly", false);
     if (!detailOnly)
         return std::unexpected(std::move(detailOnly.error()));
@@ -143,7 +143,7 @@ std::expected<OverheadBar, StarException> OverheadBar::create(Json const& json) 
 OverheadBar::OverheadBar(std::optional<String> icon, float percentage, Color color, bool detailOnly)
     : icon(std::move(icon)),
       percentage(percentage),
-      color(std::move(color)),
+      color(color),
       detailOnly(detailOnly) {}
 
 }  // namespace Star

@@ -55,9 +55,8 @@ public:
     template <typename ResultType, typename... ArgTypes>
     [[nodiscard]] std::expected<std::optional<ResultType>, StarException>
     dispatch(LuaScriptUpdate& clock, ArgTypes&&... args) {
-        return update(clock.update_ready(), [&] {
-            return clock.update<ResultType>(std::forward<ArgTypes>(args)...);
-        });
+        return update(clock.update_ready(),
+                      [&] { return clock.update<ResultType>(std::forward<ArgTypes>(args)...); });
     }
     // Sample readiness before dispatch. Thread messages can change the
     // current period; they must still drain on a non-decision frame.
@@ -370,7 +369,7 @@ LuaScriptMovement::add_actor_movement_callbacks(ActorMovementController& control
                                             return self.intent_
                                                 .request_path(self.movementController_->get(),
                                                               position, run.value_or(false),
-                                                              std::move(parameters));
+                                                              parameters);
                                         });
         !result)
         return result;

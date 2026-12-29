@@ -219,7 +219,7 @@ std::expected<VersionedJson, StarException> VersionedJson::from_json(Json const&
     if (!legacyVersion)
         return std::unexpected(std::move(legacyVersion.error()));
     if (!*version)
-        *version = std::move(*legacyVersion);
+        *version = *legacyVersion;
     auto content = source.opt("content");
     if (!content)
         return std::unexpected(std::move(content.error()));
@@ -625,7 +625,7 @@ std::expected<VersionedJson, StarException> VersioningDatabase::update_versioned
                                                          "'{}'",
                                                          input.identifier, result.version,
                                                          script.script),
-                                            std::move(content.error())));
+                                            content.error()));
         if (!*content)
             return std::unexpected(
                 VersioningDatabaseException::

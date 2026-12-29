@@ -39,7 +39,7 @@ struct ActorIntent {
 
     [[nodiscard]] std::expected<std::optional<bool>, StarException>
     request_path(ActorMovementController& controller, Vec2F const& position, bool run,
-                 std::optional<platformer_a_star::Parameters>&& policy) {
+                 std::optional<platformer_a_star::Parameters> const& policy) {
         auto& path = overrides_().path;
         path.request.reset();
         if (auto completed = std::exchange(path.result, {});
@@ -49,7 +49,7 @@ struct ActorIntent {
         auto result = controller.path_move(position, policy);
         if (result && !result->has_value()) {
             path.request.emplace(position, run);
-            path.policy = std::move(policy);
+            path.policy = policy;
         }
         return result;
     }

@@ -38,7 +38,7 @@ CelestialCoordinate::CelestialCoordinate() : planetaryOrbitNumber_(0), satellite
 
 CelestialCoordinate::CelestialCoordinate(Vec3I location, int planetaryOrbitNumber,
                                          int satelliteOrbitNumber)
-    : location_(std::move(location)),
+    : location_(location),
       planetaryOrbitNumber_(planetaryOrbitNumber),
       satelliteOrbitNumber_(satelliteOrbitNumber) {}
 
@@ -84,12 +84,16 @@ std::expected<CelestialCoordinate, StarException> parse_coordinate(String const&
 }  // namespace
 
 constexpr auto CelestialCoordinate::disk_schema_() {
-    constexpr auto orbit = json_fields::converted(celestial_integer<>, [](int n) { return Json(n); });
-    return json_schema(
-        json_fields::required("location", &CelestialCoordinate::location_,
-                              json_fields::converted(celestial_integer_vector<3>, json_from_vec3i)),
-        json_fields::defaulted("planet", &CelestialCoordinate::planetaryOrbitNumber_, 0, orbit),
-        json_fields::defaulted("satellite", &CelestialCoordinate::satelliteOrbitNumber_, 0, orbit));
+    constexpr auto orbit =
+        json_fields::converted(celestial_integer<>, [](int n) { return Json(n); });
+    return json_schema(json_fields::required("location", &CelestialCoordinate::location_,
+                                             json_fields::converted(celestial_integer_vector<3>,
+                                                                    json_from_vec3i)),
+                       json_fields::defaulted("planet", &CelestialCoordinate::planetaryOrbitNumber_,
+                                              0, orbit),
+                       json_fields::defaulted("satellite",
+                                              &CelestialCoordinate::satelliteOrbitNumber_, 0,
+                                              orbit));
 }
 
 std::expected<CelestialCoordinate, StarException> CelestialCoordinate::create(Json const& value) {
@@ -252,7 +256,7 @@ operator>>(DataStream& ds, CelestialCoordinate& coordinate) {
     if (!valid_orbits(decoded.planetaryOrbitNumber_, decoded.satelliteOrbitNumber_))
         return std::unexpected(
             CelestialException("Invalid celestial coordinate hierarchy in stream"));
-    coordinate = std::move(decoded);
+    coordinate = decoded;
     return std::ref(ds);
 }
 

@@ -164,11 +164,11 @@ CollectionDatabase::resolve_(Collection const& collection, LazyEntries const& en
             error = CollectionDatabaseException(Star::format("Collectable '{}' not found in "
                                                              "collection '{}'",
                                                              id, collection.name),
-                                                std::move(error));
+                                                error);
         return std::unexpected(
             CollectionDatabaseException(Star::format("Resolving collectable '{}' from '{}'", id,
                                                      entries.source),
-                                        std::move(error)));
+                                        error));
     }
     std::lock_guard lock(entries.mutex);
     if (!slot.published) {

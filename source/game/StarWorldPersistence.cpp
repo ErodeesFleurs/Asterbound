@@ -105,31 +105,33 @@ WorldServer::WorldPersistence::read_chunks(WorldServer const& world,
 
 namespace {
 template <typename State>
-constexpr auto SPAWN_SCHEMA = json_schema(
-    json_fields::required("playerStart", &State::playerStart),
-    json_fields::required("respawnInWorld", &State::respawnInWorld),
-    json_fields::required("adjustPlayerStart", &State::adjustPlayerStart));
+constexpr auto SPAWN_SCHEMA =
+    json_schema(json_fields::required("playerStart", &State::playerStart),
+                json_fields::required("respawnInWorld", &State::respawnInWorld),
+                json_fields::required("adjustPlayerStart", &State::adjustPlayerStart));
 
 template <typename State>
-constexpr auto STRUCTURE_SCHEMA = json_schema(
-    json_fields::required("centralStructure", &State::centralStructure,
-                          json_fields::converted(
-                              [](Json const& value) { return WorldStructure::create(value); },
-                              &WorldStructure::store)),
-    json_fields::required("protectedDungeonIds", &State::protectedDungeonIds,
-                          json_fields::converted(
-                              [](Json const& value) {
-                                  return json_to_set<StableHashSet<DungeonId>>(
-                                      value, json_decode<std::uint64_t>);
-                              },
-                              [](auto const& ids) { return json_from_set(ids); })),
-    json_fields::required("worldProperties", &State::worldProperties));
+constexpr auto STRUCTURE_SCHEMA =
+    json_schema(json_fields::
+                    required("centralStructure", &State::centralStructure,
+                             json_fields::
+                                 converted([](Json const&
+                                                  value) { return WorldStructure::create(value); },
+                                           &WorldStructure::store)),
+                json_fields::required("protectedDungeonIds", &State::protectedDungeonIds,
+                                      json_fields::converted(
+                                          [](Json const& value) {
+                                              return json_to_set<StableHashSet<
+                                                  DungeonId>>(value, json_decode<std::uint64_t>);
+                                          },
+                                          [](auto const& ids) { return json_from_set(ids); })),
+                json_fields::required("worldProperties", &State::worldProperties));
 
 template <typename Actor>
-constexpr auto DUNGEON_ACTOR_SCHEMA = json_schema(
-    json_fields::required("position", &Actor::position),
-    json_fields::required("npc", &Actor::npc),
-    json_fields::required("variant", &Actor::variant));
+constexpr auto DUNGEON_ACTOR_SCHEMA =
+    json_schema(json_fields::required("position", &Actor::position),
+                json_fields::required("npc", &Actor::npc),
+                json_fields::required("variant", &Actor::variant));
 }  // namespace
 
 JsonArray WorldServer::Metadata::stored_actors() const {
@@ -151,7 +153,7 @@ std::expected<void, StarException> WorldServer::WorldPersistence::read_metadata(
     auto stored = storage->world_metadata();
     if (!stored)
         return std::unexpected(std::move(stored.error()));
-    auto metadata = versioningDatabase.load_versioned_json(std::move(*stored), "WorldMetadata");
+    auto metadata = versioningDatabase.load_versioned_json(*stored, "WorldMetadata");
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
 
@@ -264,7 +266,7 @@ WorldServer::WorldPersistence::write_metadata(ContentSnapshot const& content, Me
 
 std::expected<bool, StarException>
 WorldServer::WorldPersistence::signal_region(RectI const& region, bool generatingDungeon,
-                                              WorldStorage::Interest interest) {
+                                             WorldStorage::Interest interest) {
     auto sectorsResult = storage->sectors_for_region(region);
     if (!sectorsResult)
         return std::unexpected(std::move(sectorsResult.error()));
@@ -317,7 +319,7 @@ WorldServer::WorldPersistence::region_active(RectI const& region) {
 }
 
 void WorldServer::WorldPersistence::observe_tick(std::chrono::steady_clock::duration elapsed,
-                                                  std::chrono::duration<double> interval) {
+                                                 std::chrono::duration<double> interval) {
     if (!adaptive_generation())
         return;
     // Charge the whole turn, including replication. Back off by a quarter on a
@@ -375,9 +377,9 @@ WorldServer::WorldPersistence::update(WorldServer& world,
     auto deadline = now + allowance;
     if (generation::gProfile)
         generation::gProfile->asyncBudgetUs =
-            adaptive_generation() ? std::chrono::duration_cast<std::chrono::microseconds>(allowance)
-                                        .count()
-                                  : 0;
+            adaptive_generation()
+                ? std::chrono::duration_cast<std::chrono::microseconds>(allowance).count()
+                : 0;
     bool spare = live && deadline > now + std::chrono::microseconds(500) &&
                  (!world.replication_.clients.empty() || storage->pending_arrival(now)) &&
                  storage->spare_capacity();
@@ -429,14 +431,15 @@ WorldServer::WorldPersistence::update(WorldServer& world,
                     auto direction = view.lead / vmag(view.lead);
                     auto reach = std::min(float(WORLD_SECTOR_SIZE * 2),
                                           std::max(view.halfSize[0], view.halfSize[1]));
-                    auto edge = adaptive_generation()
-                                    ? view.player + direction * (reach + std::min(
-                                          vmag(view.lead), float(WORLD_SECTOR_SIZE)))
-                                    : target + direction * reach;
+                    auto edge =
+                        adaptive_generation()
+                            ? view.player + direction * (reach + std::min(vmag(view.lead),
+                                                                          float(WORLD_SECTOR_SIZE)))
+                            : target + direction * reach;
                     if (auto sector = storage->sector_for_position(Vec2I(edge.floor()));
                         sector && !ready(*sector))
-                        if (auto queued = storage->queue_sector_activation(*sector,
-                                                                           Interest::Forecast);
+                        if (auto queued =
+                                storage->queue_sector_activation(*sector, Interest::Forecast);
                             !queued)
                             return queued;
                 }
@@ -457,8 +460,9 @@ WorldServer::WorldPersistence::update(WorldServer& world,
                 }
             }
             if (next)
-                if (auto queued = storage->queue_sector_activation(
-                        *next, live ? Interest::Forecast : Interest::Required);
+                if (auto queued =
+                        storage->queue_sector_activation(*next, live ? Interest::Forecast
+                                                                     : Interest::Required);
                     !queued)
                     return queued;
         }

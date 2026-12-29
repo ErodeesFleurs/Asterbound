@@ -236,7 +236,7 @@ std::expected<void, StarException> Socket::bind(Logger& logger,
         auto local = address_from_native(storage, length, native_address_family(networkMode));
         if (!local)
             return std::unexpected(std::move(local.error()));
-        localAddress = std::move(*local);
+        localAddress = *local;
     } else {
         localAddress = addressWithPort;
     }

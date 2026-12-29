@@ -187,8 +187,7 @@ void CanvasWidget::draw_triangles(TriangleList triangles, Vec4B const& color) {
 }
 
 void CanvasWidget::draw_text(String s, TextPositioning position, TextStyle style) {
-    renderOps_.emplace_back(std::in_place_type<TextOp>, std::move(s), std::move(position),
-                            std::move(style));
+    renderOps_.emplace_back(std::in_place_type<TextOp>, std::move(s), position, std::move(style));
 }
 
 namespace {

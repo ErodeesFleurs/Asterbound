@@ -61,18 +61,22 @@ import star.math_common;
 namespace Star {
 
 namespace {
-constexpr auto ORBIT_SCHEMA = json_schema(
-    json_fields::required("target", &CelestialOrbit::target,
-                          json_fields::converted(CelestialCoordinate::create,
-                                                 &CelestialCoordinate::to_json)),
-    json_fields::required("direction", &CelestialOrbit::direction,
-                          json_fields::converted([](Json const& value) {
-                              return value.as<std::int64_t>().transform(
-                                  [](auto direction) { return static_cast<int>(direction); });
-                          }, [](int direction) { return Json(direction); })),
-    json_fields::required("enterTime", &CelestialOrbit::enterTime),
-    json_fields::required("enterPosition", &CelestialOrbit::enterPosition,
-                          json_fields::converted(&Json::as<Vec2F>, json_from_vec2f)));
+constexpr auto ORBIT_SCHEMA =
+    json_schema(json_fields::required("target", &CelestialOrbit::target,
+                                      json_fields::converted(CelestialCoordinate::create,
+                                                             &CelestialCoordinate::to_json)),
+                json_fields::required("direction", &CelestialOrbit::direction,
+                                      json_fields::converted(
+                                          [](Json const& value) {
+                                              return value.as<std::int64_t>().transform(
+                                                  [](auto direction) {
+                                                      return static_cast<int>(direction);
+                                                  });
+                                          },
+                                          [](int direction) { return Json(direction); })),
+                json_fields::required("enterTime", &CelestialOrbit::enterTime),
+                json_fields::required("enterPosition", &CelestialOrbit::enterPosition,
+                                      json_fields::converted(&Json::as<Vec2F>, json_from_vec2f)));
 }  // namespace
 
 std::expected<CelestialOrbit, StarException> CelestialOrbit::from_json(Json const& json) {
@@ -147,12 +151,12 @@ std::expected<SystemLocation, StarException> json_to_system_location(Json const&
                 auto coordinate = CelestialCoordinate::create(*value);
                 if (!coordinate)
                     return std::unexpected(std::move(coordinate.error()));
-                return SystemLocation(std::move(*coordinate));
+                return SystemLocation(*coordinate);
             } else if (*type == "orbit") {
                 auto orbit = CelestialOrbit::from_json(*value);
                 if (!orbit)
                     return std::unexpected(std::move(orbit.error()));
-                return SystemLocation(std::move(*orbit));
+                return SystemLocation(*orbit);
             }
             auto uuidString = value->as<String>();
             if (!uuidString)
@@ -160,7 +164,7 @@ std::expected<SystemLocation, StarException> json_to_system_location(Json const&
             auto uuid = Uuid::from_hex((*uuidString).utf8());
             if (!uuid)
                 return std::unexpected(std::move(uuid.error()));
-            return SystemLocation(std::move(*uuid));
+            return SystemLocation(*uuid);
         }
     } else {
         auto position = location.opt<Vec2F>();
@@ -188,7 +192,8 @@ Json json_from_system_location(SystemLocation const& location) {
 std::expected<SystemWorldConfig, StarException> SystemWorldConfig::from_json(Json const& json) {
     using C = SystemWorldConfig;
     using json_fields::read_required;
-    constexpr auto sizes = [](Json const& value) -> std::expected<Map<unsigned, float>, StarException> {
+    constexpr auto sizes =
+        [](Json const& value) -> std::expected<Map<unsigned, float>, StarException> {
         auto entries = value.array_ref();
         if (!entries)
             return std::unexpected(std::move(entries.error()));
@@ -204,25 +209,28 @@ std::expected<SystemWorldConfig, StarException> SystemWorldConfig::from_json(Jso
         }
         return result;
     };
-    constexpr auto schema = json_read_schema(
-        read_required("starGravitationalConstant", &C::starGravitationalConstant),
-        read_required("planetGravitationalConstant", &C::planetGravitationalConstant),
-        read_required("planetSizes", &C::planetSizes, sizes),
-        read_required("emptyOrbitSize", &C::emptyOrbitSize),
-        read_required("unvisitablePlanetSize", &C::unvisitablePlanetSize),
-        read_required("floatingDungeonWorldSizes", &C::floatingDungeonWorldSizes),
-        read_required("starSize", &C::starSize),
-        read_required("planetaryOrbitPadding", &C::planetaryOrbitPadding),
-        read_required("satelliteOrbitPadding", &C::satelliteOrbitPadding),
-        read_required("arrivalRange", &C::arrivalRange),
-        read_required("objectSpawnPadding", &C::objectSpawnPadding),
-        read_required("clientObjectSpawnPadding", &C::clientObjectSpawnPadding),
-        read_required("objectSpawnInterval", &C::objectSpawnInterval),
-        read_required("objectSpawnCycle", &C::objectSpawnCycle),
-        read_required("minObjectOrbitTime", &C::minObjectOrbitTime),
-        read_required("asteroidBeamDistance", &C::asteroidBeamDistance),
-        read_required("emptySkyParameters", &C::emptySkyParameters,
-                      [](Json const& value) { return SkyParameters::create(value); }));
+    constexpr auto schema =
+        json_read_schema(read_required("starGravitationalConstant", &C::starGravitationalConstant),
+                         read_required("planetGravitationalConstant",
+                                       &C::planetGravitationalConstant),
+                         read_required("planetSizes", &C::planetSizes, sizes),
+                         read_required("emptyOrbitSize", &C::emptyOrbitSize),
+                         read_required("unvisitablePlanetSize", &C::unvisitablePlanetSize),
+                         read_required("floatingDungeonWorldSizes", &C::floatingDungeonWorldSizes),
+                         read_required("starSize", &C::starSize),
+                         read_required("planetaryOrbitPadding", &C::planetaryOrbitPadding),
+                         read_required("satelliteOrbitPadding", &C::satelliteOrbitPadding),
+                         read_required("arrivalRange", &C::arrivalRange),
+                         read_required("objectSpawnPadding", &C::objectSpawnPadding),
+                         read_required("clientObjectSpawnPadding", &C::clientObjectSpawnPadding),
+                         read_required("objectSpawnInterval", &C::objectSpawnInterval),
+                         read_required("objectSpawnCycle", &C::objectSpawnCycle),
+                         read_required("minObjectOrbitTime", &C::minObjectOrbitTime),
+                         read_required("asteroidBeamDistance", &C::asteroidBeamDistance),
+                         read_required("emptySkyParameters", &C::emptySkyParameters,
+                                       [](Json const& value) {
+                                           return SkyParameters::create(value);
+                                       }));
     SystemWorldConfig config;
     if (auto read = schema.read_into(json, config); !read)
         return std::unexpected(std::move(read.error()));
@@ -476,8 +484,8 @@ SystemWorld::system_object_config(String const& name, Uuid const&) const {
         return std::unexpected(std::move(read.error()));
     SystemObjectConfig object;
     object.name = name;
-    constexpr auto motion = json_read_schema(read_required("moving", &C::moving),
-                                             read_required("speed", &C::speed));
+    constexpr auto motion =
+        json_read_schema(read_required("moving", &C::moving), read_required("speed", &C::speed));
     if (auto read = motion.read_into(*config, object); !read)
         return std::unexpected(std::move(read.error()));
     auto orbitDistance = root().random().uniform_float(ranges.orbit[0], ranges.orbit[1]);
@@ -488,16 +496,22 @@ SystemWorld::system_object_config(String const& name, Uuid const&) const {
     if (!lifeTime)
         return std::unexpected(std::move(lifeTime.error()));
     object.lifeTime = *lifeTime;
-    constexpr auto details = json_read_schema(
-        json_fields::read_defaulted("permanent", &C::permanent, false),
-        read_required("warpAction", &C::warpAction, [](Json const& value) {
-            return value.string_ref().and_then([](auto text) { return parse_warp_action(text.get()); });
-        }),
-        json_fields::read_optional("threatLevel", &C::threatLevel),
-        read_required("skyParameters", &C::skyParameters,
-                      [](Json const& value) { return SkyParameters::create(value); }),
-        read_required("parameters", &C::parameters),
-        json_fields::read_if_present("generatedParameters", &C::generatedParameters));
+    constexpr auto details =
+        json_read_schema(json_fields::read_defaulted("permanent", &C::permanent, false),
+                         read_required("warpAction", &C::warpAction,
+                                       [](Json const& value) {
+                                           return value.string_ref().and_then([](auto text) {
+                                               return parse_warp_action(text.get());
+                                           });
+                                       }),
+                         json_fields::read_optional("threatLevel", &C::threatLevel),
+                         read_required("skyParameters", &C::skyParameters,
+                                       [](Json const& value) {
+                                           return SkyParameters::create(value);
+                                       }),
+                         read_required("parameters", &C::parameters),
+                         json_fields::read_if_present("generatedParameters",
+                                                      &C::generatedParameters));
     if (auto read = details.read_into(*config, object); !read)
         return std::unexpected(std::move(read.error()));
     return object;
@@ -569,11 +583,12 @@ SystemWorld::object_warp_action(Uuid const& uuid) const {
     return std::optional<WarpAction>(std::move(warpAction));
 }
 
-SystemObject::SystemObject(ConstructionKey, Root& root, SystemObjectConfig&& config, Uuid&& uuid,
-                           Vec2F const& position, double spawnTime, JsonObject&& parameters)
+SystemObject::SystemObject(ConstructionKey, Root& root, SystemObjectConfig&& config,
+                           Uuid const& uuid, Vec2F const& position, double spawnTime,
+                           JsonObject&& parameters)
     : root_(root),
       config_(std::move(config)),
-      uuid_(std::move(uuid)),
+      uuid_(uuid),
       spawnTime_(spawnTime),
       parameters_(std::move(parameters)) {
     set_position_(position);
@@ -582,9 +597,8 @@ SystemObject::SystemObject(ConstructionKey, Root& root, SystemObjectConfig&& con
 std::expected<std::shared_ptr<SystemObject>, StarException>
 SystemObject::create(Root& root, SystemObjectConfig config, Uuid uuid, Vec2F const& position,
                      JsonObject parameters) {
-    auto object =
-        std::make_shared<SystemObject>(ConstructionKey{}, root, std::move(config), std::move(uuid),
-                                       position, 0.0, std::move(parameters));
+    auto object = std::make_shared<SystemObject>(ConstructionKey{}, root, std::move(config), uuid,
+                                                 position, 0.0, std::move(parameters));
     if (auto initialized = object->init_(); !initialized)
         return std::unexpected(std::move(initialized.error()));
     return object;
@@ -593,9 +607,8 @@ SystemObject::create(Root& root, SystemObjectConfig config, Uuid uuid, Vec2F con
 std::expected<std::shared_ptr<SystemObject>, StarException>
 SystemObject::create(Root& root, SystemObjectConfig config, Uuid uuid, Vec2F const& position,
                      double spawnTime, JsonObject parameters) {
-    auto object =
-        std::make_shared<SystemObject>(ConstructionKey{}, root, std::move(config), std::move(uuid),
-                                       position, spawnTime, std::move(parameters));
+    auto object = std::make_shared<SystemObject>(ConstructionKey{}, root, std::move(config), uuid,
+                                                 position, spawnTime, std::move(parameters));
     for (auto const& entry : object->config_.generatedParameters) {
         if (!object->parameters_.contains(entry.first)) {
             auto generator = root.content().get<PatternedNameGenerator>();
@@ -621,16 +634,19 @@ SystemObject::create(Root& root, SystemWorld& system, Json const& diskStore) {
         Uuid uuid = Uuid::nil();
         String name;
     } identity;
-    constexpr auto header = json_read_schema(
-        json_fields::read_required("uuid", &Identity::uuid, [](Json const& value) {
-            return value.string_ref().and_then([](auto text) {
-                return Uuid::from_hex(text.get().utf8());
-            });
-        }),
-        json_fields::read_required("name", &Identity::name));
+    constexpr auto header =
+        json_read_schema(json_fields::read_required("uuid", &Identity::uuid,
+                                                    [](Json const& value) {
+                                                        return value.string_ref().and_then(
+                                                            [](auto text) {
+                                                                return Uuid::from_hex(
+                                                                    text.get().utf8());
+                                                            });
+                                                    }),
+                         json_fields::read_required("name", &Identity::name));
     if (auto read = header.read_into(diskStore, identity); !read)
         return std::unexpected(std::move(read.error()));
-    object->uuid_ = std::move(identity.uuid);
+    object->uuid_ = identity.uuid;
     auto config = system.system_object_config(identity.name, object->uuid_);
     if (!config)
         return std::unexpected(std::move(config.error()));
@@ -642,17 +658,20 @@ SystemObject::create(Root& root, SystemWorld& system, Json const& diskStore) {
         double spawnTime;
         Vec2F position;
     } state;
-    constexpr auto body = json_read_schema(
-        json_fields::read_defaulted("parameters", &State::parameters),
-        json_fields::read_required("orbit", &State::orbit, [](Json const& value) {
-            return json_to_optional<CelestialOrbit>(value, CelestialOrbit::from_json);
-        }),
-        json_fields::read_required("spawnTime", &State::spawnTime),
-        json_fields::read_required("position", &State::position));
+    constexpr auto body =
+        json_read_schema(json_fields::read_defaulted("parameters", &State::parameters),
+                         json_fields::read_required("orbit", &State::orbit,
+                                                    [](Json const& value) {
+                                                        return json_to_optional<
+                                                            CelestialOrbit>(value, CelestialOrbit::
+                                                                                       from_json);
+                                                    }),
+                         json_fields::read_required("spawnTime", &State::spawnTime),
+                         json_fields::read_required("position", &State::position));
     if (auto read = body.read_into(diskStore, state); !read)
         return std::unexpected(std::move(read.error()));
     object->parameters_ = std::move(state.parameters);
-    object->orbit_.set(std::move(state.orbit));
+    object->orbit_.set(state.orbit);
     object->spawnTime_ = state.spawnTime;
     object->set_position_(state.position);
     if (auto initialized = object->init_(); !initialized)
@@ -829,15 +848,15 @@ void SystemObject::set_position_(Vec2F const& position) {
     yPosition_.set(position[1]);
 }
 
-SystemClientShip::SystemClientShip(ConstructionKey, Uuid&& uuid)
-    : uuid_(std::move(uuid)),
+SystemClientShip::SystemClientShip(ConstructionKey, Uuid const& uuid)
+    : uuid_(uuid),
       departTimer_(0),
       speed_(0) {}
 
 std::expected<std::shared_ptr<SystemClientShip>, StarException>
 SystemClientShip::create(SystemWorld& system, Uuid uuid, float speed,
                          SystemLocation const& location) {
-    auto ship = std::make_shared<SystemClientShip>(ConstructionKey{}, std::move(uuid));
+    auto ship = std::make_shared<SystemClientShip>(ConstructionKey{}, uuid);
     if (auto initialized = ship->initialize_(system, speed, location); !initialized)
         return std::unexpected(std::move(initialized.error()));
     return ship;
@@ -845,7 +864,7 @@ SystemClientShip::create(SystemWorld& system, Uuid uuid, float speed,
 
 std::expected<std::shared_ptr<SystemClientShip>, StarException>
 SystemClientShip::create(SystemWorld& system, Uuid uuid, SystemLocation const& location) {
-    return create(system, std::move(uuid), 0.0f, location);
+    return create(system, uuid, 0.0f, location);
 }
 
 std::expected<void, StarException> SystemClientShip::initialize_(SystemWorld& system, float speed,
@@ -858,12 +877,15 @@ std::expected<void, StarException> SystemClientShip::initialize_(SystemWorld& sy
     auto assets = system.root().assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    constexpr auto ship = json_read_schema(
-        json_fields::read_required("orbitDistance", &ClientShipConfig::orbitDistance),
-        json_fields::read_required("departTime", &ClientShipConfig::departTime),
-        json_fields::read_required("spaceDepartTime", &ClientShipConfig::spaceDepartTime));
-    if (auto read = (*assets)->read_json("/systemworld.config:clientShip",
-                                         [&](Json const& input) { return ship.read_into(input, config_); });
+    constexpr auto ship =
+        json_read_schema(json_fields::read_required("orbitDistance",
+                                                    &ClientShipConfig::orbitDistance),
+                         json_fields::read_required("departTime", &ClientShipConfig::departTime),
+                         json_fields::read_required("spaceDepartTime",
+                                                    &ClientShipConfig::spaceDepartTime));
+    if (auto read =
+            (*assets)->read_json("/systemworld.config:clientShip",
+                                 [&](Json const& input) { return ship.read_into(input, config_); });
         !read)
         return read;
     speed_ = speed;
@@ -939,7 +961,7 @@ std::expected<void, StarException> SystemClientShip::server_update(SystemWorld& 
             auto orbit = nearPlanetOrbit(coordinate);
             if (!orbit)
                 return std::unexpected(std::move(orbit.error()));
-            orbit_ = std::move(*orbit);
+            orbit_ = *orbit;
         }
     } else if (std::holds_alternative<std::monostate>(systemLocation_.get())) {
         departTimer_ = std::max(0.0f, departTimer_ - dt);
@@ -951,7 +973,7 @@ std::expected<void, StarException> SystemClientShip::server_update(SystemWorld& 
                 auto orbit = nearPlanetOrbit(coordinate);
                 if (!orbit)
                     return std::unexpected(std::move(orbit.error()));
-                orbit_ = std::move(*orbit);
+                orbit_ = *orbit;
             }
         } else {
             orbit_.reset();

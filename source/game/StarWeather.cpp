@@ -141,7 +141,7 @@ ServerWeather::write_update(std::uint64_t fromVersion, NetCompatibilityRules rul
         auto bytes = DataStreamBuffer::serialize_container(weatherPool_.items());
         if (!bytes)
             return std::unexpected(std::move(bytes.error()));
-        net_.pool.set(std::move(*bytes));
+        net_.pool.set(*bytes);
         poolNeedsSync_ = false;
     }
     sync_scalar_states_();

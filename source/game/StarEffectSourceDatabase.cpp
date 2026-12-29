@@ -53,9 +53,9 @@ EffectSourceDatabase::create(ResourceInputs<EffectSourceDatabase> const& inputs,
             auto key = canonical_kind_(spelling->get());
             if (!key)
                 return std::unexpected(std::move(key.error()));
-            auto inserted = result->sourceConfigs_.try_emplace(std::move(key->value),
-                                                               std::move(*json),
-                                                               assets.origin(file.string()));
+            auto inserted =
+                result->sourceConfigs_.try_emplace(std::move(key->value), std::move(*json),
+                                                   assets.origin(file.string()));
             if (!inserted.second)
                 return std::unexpected(StarException(
                     Star::format("Duplicate effect source asset kind Name {}. configfile {}",
@@ -117,10 +117,11 @@ EffectSource::create(Root& root, String const& suggestedSpawnLocation, Json defi
         float variance;
         bool loops;
     } timing;
-    static constexpr auto spec = json_read_schema(
-        read_defaulted("duration", &Timing::duration, 0.0f),
-        read_defaulted("durationVariance", &Timing::variance, 0.0f),
-        read_defaulted("loops", &Timing::loops, [](Timing const& t) { return t.duration != 0; }));
+    static constexpr auto spec =
+        json_read_schema(read_defaulted("duration", &Timing::duration, 0.0f),
+                         read_defaulted("durationVariance", &Timing::variance, 0.0f),
+                         read_defaulted("loops", &Timing::loops,
+                                        [](Timing const& t) { return t.duration != 0; }));
     if (auto read = spec.read_into(definition, timing); !read)
         return std::unexpected(std::move(read.error()));
     // The timer draw historically precedes validation of the spawn location.
@@ -128,12 +129,11 @@ EffectSource::create(Root& root, String const& suggestedSpawnLocation, Json defi
     auto location = definition.get<String>("location", "normal");
     if (!location)
         return std::unexpected(std::move(location.error()));
-    auto spawnLocation = *location == "normal" && !suggestedSpawnLocation.empty()
-                             ? suggestedSpawnLocation
-                             : std::move(*location);
+    if (*location == "normal" && !suggestedSpawnLocation.empty())
+        *location = suggestedSpawnLocation;
     return std::make_unique<EffectSource>(ConstructionKey{}, root, std::move(definition),
                                           timing.loops, timing.duration, timing.variance, timer,
-                                          std::move(spawnLocation));
+                                          std::move(*location));
 }
 
 EffectSource::~EffectSource() {
@@ -321,12 +321,12 @@ prepare_sound(Root& root, Assets const& assets, Json const& entry, Vec2F const& 
             float variability;
             float range;
         } sound;
-        static constexpr auto spec = json_read_schema(
-            read_defaulted("loops", &Sound::loops, 0),
-            read_defaulted("volume", &Sound::volume, 1.0f),
-            read_defaulted("pitch", &Sound::pitch, 1.0f),
-            read_defaulted("pitchVariability", &Sound::variability, 0.0f),
-            read_defaulted("audioRangeMultiplier", &Sound::range, 1.0f));
+        static constexpr auto spec =
+            json_read_schema(read_defaulted("loops", &Sound::loops, 0),
+                             read_defaulted("volume", &Sound::volume, 1.0f),
+                             read_defaulted("pitch", &Sound::pitch, 1.0f),
+                             read_defaulted("pitchVariability", &Sound::variability, 0.0f),
+                             read_defaulted("audioRangeMultiplier", &Sound::range, 1.0f));
         if (auto read = spec.read_into(entry, sound); !read)
             return std::unexpected(std::move(read.error()));
         (*sample)->set_loops(sound.loops);
@@ -343,9 +343,10 @@ prepare_sound(Root& root, Assets const& assets, Json const& entry, Vec2F const& 
 }
 }  // namespace
 
-std::expected<List<Particle>, StarException>
-particles_from_definition(Root& root, Json const& config, Vec2F const& position,
-                          EffectEntryPolicy policy) {
+std::expected<List<Particle>, StarException> particles_from_definition(Root& root,
+                                                                       Json const& config,
+                                                                       Vec2F const& position,
+                                                                       EffectEntryPolicy policy) {
     auto selected = select_payload(root, config);
     if (!selected)
         return std::unexpected(std::move(selected.error()));
@@ -414,8 +415,9 @@ std::expected<void, StarException> EffectSource::prepare_sounds_(Stages const& s
                 return std::unexpected(std::move(config.error()));
             auto sounds = config->get().find("sounds");
             if (!sounds) {
-                if (auto skipped = recover_event_error(root_.logger(), "Skipping effect sound stage",
-                                                       std::move(sounds.error()));
+                if (auto skipped =
+                        recover_event_error(root_.logger(), "Skipping effect sound stage",
+                                            std::move(sounds.error()));
                     !skipped)
                     return skipped;
                 continue;

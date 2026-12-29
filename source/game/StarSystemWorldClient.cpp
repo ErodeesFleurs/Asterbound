@@ -257,9 +257,9 @@ std::shared_ptr<SystemClientShip> SystemWorldClient::get_ship(Uuid const& uuid) 
 Uuid SystemWorldClient::spawn_object(String typeName, std::optional<Vec2F> position,
                                      std::optional<Uuid> const& uuid, JsonObject overrides) {
     Uuid objectUuid = uuid.value_or(Uuid(this->root().random()));
-    outgoingPackets_.push_back(
-        std::make_shared<SystemObjectSpawnPacket>(std::move(typeName), objectUuid,
-                                                  std::move(position), std::move(overrides)));
+    outgoingPackets_.push_back(std::make_shared<SystemObjectSpawnPacket>(std::move(typeName),
+                                                                         objectUuid, position,
+                                                                         std::move(overrides)));
     return objectUuid;
 }
 
@@ -380,7 +380,7 @@ SystemWorldClient::load_object_store_(std::span<char const> netStore) {
         SystemObject::create(root(), std::move(*config), *uuid, *position, std::move(*parameters));
     if (!object)
         return std::unexpected(std::move(object.error()));
-    objects_.set(std::move(*uuid), std::move(*object));
+    objects_.set(*uuid, std::move(*object));
     return {};
 }
 
@@ -396,7 +396,7 @@ SystemWorldClient::load_ship_store_(std::span<char const> netStore) {
     auto ship = SystemClientShip::create(*this, *uuid, *location);
     if (!ship)
         return std::unexpected(std::move(ship.error()));
-    clientShips_.set(std::move(*uuid), std::move(*ship));
+    clientShips_.set(*uuid, std::move(*ship));
     return {};
 }
 

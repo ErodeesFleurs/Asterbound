@@ -25,7 +25,7 @@ struct LuaConverter<std::pair<T1, T2>> {
         auto created = stack.create_table(2, 0);
         if (!created)
             return std::unexpected(std::move(created.error()));
-        auto t = std::move(*created);
+        auto t = *created;
         // Reference members stay lvalues even when the pair is an rvalue.
         using First = decltype((std::declval<Pair>().first));
         using Second = decltype((std::declval<Pair>().second));
@@ -97,7 +97,7 @@ struct LuaConverter<Matrix3<T>> {
         auto created = stack.create_table(3, 0);
         if (!created)
             return std::unexpected(std::move(created.error()));
-        auto table = std::move(*created);
+        auto table = *created;
         for (std::size_t i = 0; i < 3; ++i) {
             auto result = table.set(i + 1, m[i]);
             if (!result)

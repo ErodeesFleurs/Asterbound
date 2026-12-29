@@ -306,7 +306,7 @@ std::expected<void, StarException> Object::initialize(std::shared_ptr<ObjectConf
     auto turnInResult = turnInConfigResult->as<StringSet>();
     if (!turnInResult)
         return std::unexpected(std::move(turnInResult.error()));
-    turnInQuests_.set(std::move(*turnInResult));
+    turnInQuests_.set(*turnInResult);
     if (offeredQuests_.get() || !turnInQuests_.get().empty())
         interactive.set(true);
     auto colorConfigResult = config_value("color", "default");
@@ -582,7 +582,7 @@ std::expected<void, StarException> Object::init(World& world, EntityId entityId,
         auto animationPositionResult = animationPositionConfigResult->as<Vec2F>();
         if (!animationPositionResult)
             return std::unexpected(std::move(animationPositionResult.error()));
-        auto animationPosition = std::move(*animationPositionResult);
+        auto animationPosition = *animationPositionResult;
         animationPosition_ = animationPosition / TILE_PIXELS;
         networkedAnimator_->set_flipped(false);
         auto imageMetadataResult = root().content().get<ImageMetadataDatabase>();
@@ -1106,7 +1106,7 @@ std::expected<bool, StarException> Object::check_broken() {
             auto validResult = orientation->anchors_valid(currentWorld, tile_position());
             if (!validResult)
                 return validResult;
-            auto valid = std::move(*validResult);
+            auto valid = *validResult;
             if (!valid)
                 broken_ = true;
         } else {
@@ -1288,9 +1288,9 @@ Object::destroy(std::optional<std::reference_wrapper<RenderCallback>> renderCall
         };
         for (auto const& config : config_->smashParticles) {
             if (auto burst = appendBurst(config); !burst) {
-                if (auto recovered = recover_event_error(root().logger(),
-                                                         "Skipping object smash particle",
-                                                         std::move(burst.error()));
+                if (auto recovered =
+                        recover_event_error(root().logger(), "Skipping object smash particle",
+                                            std::move(burst.error()));
                     !recovered)
                     return recovered;
             }
@@ -1397,7 +1397,7 @@ std::expected<List<Drawable>, StarException> Object::cursor_hint_drawables() con
         auto imagePositionResult = positionConfigResult->as<Vec2F>();
         if (!imagePositionResult)
             return std::unexpected(std::move(imagePositionResult.error()));
-        auto imagePosition = std::move(*imagePositionResult);
+        auto imagePosition = *imagePositionResult;
         auto const& parameters = parameters_.base_map();
         auto entry = parameters.find("placementImage");
         auto orientation = current_orientation();
@@ -1441,7 +1441,7 @@ std::expected<void, StarException> Object::get_net_states(bool initial) {
         auto mouthResult = mouth_position();
         if (!mouthResult)
             return std::unexpected(std::move(mouthResult.error()));
-        auto mouth = std::move(*mouthResult);
+        auto mouth = *mouthResult;
         if (chatPortrait_.get().empty())
             pendingChatActions_.push_back(SayChatAction{entity_id(), chatMessage_.get(), mouth});
         else
@@ -1484,7 +1484,7 @@ std::expected<Vec2F, StarException> Object::quest_indicator_position() const {
             auto offsetResult = configPosition.as<Vec2F>();
             if (!offsetResult)
                 return offsetResult;
-            auto offset = std::move(*offsetResult);
+            auto offset = *offsetResult;
             if (direction_.get() == Direction::Left)
                 offset[0] = -offset[0];
             pos += offset;
@@ -1544,7 +1544,7 @@ std::expected<void, StarException> Object::read_stored_data(Json const& diskStor
     auto positionResult = positionConfigResult->as<Vec2I>();
     if (!positionResult)
         return std::unexpected(std::move(positionResult.error()));
-    auto position = std::move(*positionResult);
+    auto position = *positionResult;
     if (auto updated = set_tile_position(position); !updated)
         return updated;
     auto orientationConfigResult = diskStore.get("orientationIndex");
@@ -1563,7 +1563,7 @@ std::expected<void, StarException> Object::read_stored_data(Json const& diskStor
     auto directionValueResult = enum_value<DIRECTION_NAMES>(direction);
     if (!directionValueResult)
         return std::unexpected(std::move(directionValueResult.error()));
-    auto directionValue = std::move(*directionValueResult);
+    auto directionValue = *directionValueResult;
     direction_.set(directionValue);
     auto actionResult = config_value("interactAction", Json());
     if (!actionResult)
@@ -1602,7 +1602,7 @@ std::expected<void, StarException> Object::read_stored_data(Json const& diskStor
                                    .nodeIndex = static_cast<std::size_t>(*nodeIndex)});
             }
             auto& entry = entries[i];
-            entry.connections.set(std::move(connections));
+            entry.connections.set(connections);
             auto state = (*storedNodes)[i].get<bool>("state");
             if (!state)
                 return std::unexpected(std::move(state.error()));
@@ -1993,7 +1993,7 @@ std::expected<LuaCallbacks, StarException> Object::make_object_callbacks_() {
                                             if (!levelResult)
                                                 return std::unexpected(
                                                     std::move(levelResult.error()));
-                                            auto level = std::move(*levelResult);
+                                            auto level = *levelResult;
                                             return config_value("level", level);
                                         });
         !registered)
@@ -2003,10 +2003,12 @@ std::expected<LuaCallbacks, StarException> Object::make_object_callbacks_() {
                                         [this](Vec2F const& p) { return p + position(); });
         !registered)
         return std::unexpected(std::move(registered.error()));
-    if (auto registered = register_speech_callbacks(
-            callbacks, [this](String const& line, Json const& config, String const& portrait) {
-                return add_chat_message_(line, config, portrait);
-            });
+    if (auto registered = register_speech_callbacks(callbacks,
+                                                    [this](String const& line, Json const& config,
+                                                           String const& portrait) {
+                                                        return add_chat_message_(line, config,
+                                                                                 portrait);
+                                                    });
         !registered)
         return std::unexpected(std::move(registered.error()));
     if (auto registered =
@@ -2147,7 +2149,7 @@ std::expected<LuaCallbacks, StarException> Object::make_object_callbacks_() {
                                                 if (!positionResult)
                                                     return std::unexpected(
                                                         std::move(positionResult.error()));
-                                                auto position = std::move(*positionResult);
+                                                auto position = *positionResult;
                                                 auto nameResult = space.get<String>(1);
                                                 if (!nameResult)
                                                     return std::unexpected(
@@ -2157,7 +2159,7 @@ std::expected<LuaCallbacks, StarException> Object::make_object_callbacks_() {
                                                 if (!materialResult)
                                                     return std::unexpected(
                                                         std::move(materialResult.error()));
-                                                auto material = std::move(*materialResult);
+                                                auto material = *materialResult;
                                                 spaces.push_back({position, material});
                                             }
                                             set_material_spaces_(spaces);
@@ -2178,7 +2180,7 @@ std::expected<LuaCallbacks, StarException> Object::make_object_callbacks_() {
                                                         std::move(sourceResult.error()));
                                                 sources.push_back(std::move(*sourceResult));
                                             }
-                                            damageSources_.set(std::move(sources));
+                                            damageSources_.set(sources);
                                             refresh_damage_emitter_();
                                             return {};
                                         });
@@ -2380,7 +2382,7 @@ std::expected<Vec2F, StarException> Object::mouth_position() const {
             auto offsetResult = configPosition.as<Vec2F>();
             if (!offsetResult)
                 return offsetResult;
-            auto offset = std::move(*offsetResult);
+            auto offset = *offsetResult;
             if (direction_.get() == Direction::Left)
                 offset[0] = -offset[0];
             pos += offset;
@@ -2405,7 +2407,7 @@ Object::add_chat_message_(String const& message, Json const& config, String cons
     auto mouthResult = mouth_position();
     if (!mouthResult)
         return std::unexpected(std::move(mouthResult.error()));
-    auto mouth = std::move(*mouthResult);
+    auto mouth = *mouthResult;
     chatMessage_.set(message);
     chatPortrait_.set(portrait);
     chatConfig_.set(config);
@@ -2660,7 +2662,7 @@ std::expected<Vec2F, StarException> Object::compute_damage_shake_() const {
         auto xResult = root().random().uniform_float(-1, 1);
         if (!xResult)
             return std::unexpected(std::move(xResult.error()));
-        auto x = std::move(*xResult);
+        auto x = *xResult;
         auto yResult = root().random().uniform_float(-1, 1);
         if (!yResult)
             return std::unexpected(std::move(yResult.error()));

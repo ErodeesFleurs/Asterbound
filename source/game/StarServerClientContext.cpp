@@ -94,9 +94,9 @@ ServerClientContext::ServerClientContext(ConstructionToken, Root& root, Connecti
                                          String account)
     : root_(root),
       clientId_(clientId),
-      remoteAddress_(std::move(remoteAddress)),
+      remoteAddress_(remoteAddress),
       netRules_(netRules),
-      playerUuid_(std::move(playerUuid)),
+      playerUuid_(playerUuid),
       playerName_(std::move(playerName)),
       account_(std::move(account)),
       shipSpecies_(std::move(shipSpecies)),
@@ -112,9 +112,8 @@ ServerClientContext::create(Root& root, ConnectionId clientId,
                             String shipSpecies, bool canBecomeAdmin, WorldChunks initialShipChunks,
                             StringSet validShipSpecies, String account) {
     auto context =
-        std::make_shared<ServerClientContext>(ConstructionToken{}, root, clientId,
-                                              std::move(remoteAddress), netRules,
-                                              std::move(playerUuid), std::move(playerName),
+        std::make_shared<ServerClientContext>(ConstructionToken{}, root, clientId, remoteAddress,
+                                              netRules, playerUuid, std::move(playerName),
                                               std::move(shipSpecies), canBecomeAdmin,
                                               std::move(initialShipChunks),
                                               std::move(validShipSpecies), std::move(account));
@@ -215,8 +214,8 @@ std::expected<void, StarException> ServerClientContext::initialize_() {
                                                               if (!item)
                                                                   return std::unexpected(
                                                                       std::move(item.error()));
-                                                              auto added = container->add_items(
-                                                                  std::move(*item));
+                                                              auto added =
+                                                                  container->add_items(*item);
                                                               if (!added)
                                                                   return std::unexpected(
                                                                       std::move(added.error()));
@@ -335,7 +334,7 @@ SystemLocation ServerClientContext::ship_location() const {
 void ServerClientContext::set_ship_location(SystemLocation location) {
     std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
-    shipSystemLocation_ = std::move(location);
+    shipSystemLocation_ = location;
 }
 
 std::optional<std::pair<WarpAction, WarpMode>> ServerClientContext::orbit_warp_action() const {
@@ -835,20 +834,24 @@ std::expected<void, StarException> ServerClientContext::load_server_data(Json co
         WarpToWorld revive;
         WarpToWorld returnWarp;
     } saved;
-    constexpr auto schema = json_read_schema(
-        json_fields::read_required("shipCoordinate", &Saved::coordinate, CelestialCoordinate::create),
-        json_fields::read_required("systemLocation", &Saved::location, json_to_system_location),
-        json_fields::read_required("isAdmin", &Saved::admin),
-        json_fields::read_required("team", &Saved::team, EntityDamageTeam::create),
-        json_fields::read_required("reviveWarp", &Saved::revive, WarpToWorld::create),
-        json_fields::read_required("returnWarp", &Saved::returnWarp, WarpToWorld::create));
+    constexpr auto schema =
+        json_read_schema(json_fields::read_required("shipCoordinate", &Saved::coordinate,
+                                                    CelestialCoordinate::create),
+                         json_fields::read_required("systemLocation", &Saved::location,
+                                                    json_to_system_location),
+                         json_fields::read_required("isAdmin", &Saved::admin),
+                         json_fields::read_required("team", &Saved::team, EntityDamageTeam::create),
+                         json_fields::read_required("reviveWarp", &Saved::revive,
+                                                    WarpToWorld::create),
+                         json_fields::read_required("returnWarp", &Saved::returnWarp,
+                                                    WarpToWorld::create));
     if (auto read = schema.read_into(store, saved); !read)
         return read;
 
     std::unique_lock locker(mutex_, std::defer_lock);
     lock_with_diagnostics(locker);
     netState_.shipCoordinate.set(saved.coordinate);
-    shipSystemLocation_ = std::move(saved.location);
+    shipSystemLocation_ = saved.location;
     netState_.isAdmin.set(saved.admin);
     netState_.team.set(saved.team);
     reviveWarp_ = std::move(saved.revive);

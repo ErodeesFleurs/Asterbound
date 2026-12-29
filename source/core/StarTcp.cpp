@@ -77,7 +77,7 @@ std::expected<std::unique_ptr<TcpSocket>, StarException> TcpSocket::accept(Logge
         return std::unexpected(std::move(status.error()));
 
     socket->localAddress = localAddress;
-    socket->remoteAddress_ = std::move(*remote);
+    socket->remoteAddress_ = *remote;
     if (auto status =
             logger.debug("accept from {} ({})", socket->remoteAddress_, socket->impl->socketDesc);
         !status)

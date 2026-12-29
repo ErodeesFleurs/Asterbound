@@ -170,7 +170,7 @@ read_embedded(String const& path, bool allowed, DecodeMode mode = DecodeMode::As
             AssetException("Embedded assets are disabled by safe.allowRemoteAssets"));
     auto data = decode_embedded_data(path, mode);
     if (!data)
-        return std::unexpected(AssetException("Invalid embedded asset", std::move(data.error())));
+        return std::unexpected(AssetException("Invalid embedded asset", data.error()));
     return data;
 }
 
@@ -2208,8 +2208,8 @@ std::expected<void, StarException> Assets::initialize_(RandomService& random, Lo
                         auto [it, inserted] = rawBlobs_.try_emplace(owner, size);
                         if (inserted)
                             indexStats_.rawBytes += size;
-                        if (!inserted || (sources.previous &&
-                                          sources.previous->rawBlobs_.contains(it->first))) {
+                        if (!inserted ||
+                            (sources.previous && sources.previous->rawBlobs_.contains(it->first))) {
                             ++indexStats_.reusedBlobs;
                             indexStats_.reusedBytes += size;
                         }
@@ -4148,9 +4148,9 @@ std::expected<Json, StarException> Assets::read_json_(String const& path) const 
     return std::move(*patched);
 }
 
-std::expected<Json, StarException>
-Assets::apply_json_patches_(Json const& input, String const& path,
-                            PatchSources const& patches) const {
+std::expected<Json, StarException> Assets::apply_json_patches_(Json const& input,
+                                                               String const& path,
+                                                               PatchSources const& patches) const {
     json_patching::Builder builder(input);
     for (auto const& pair : patches) {
         auto patchAssetPath = AssetPath::split(pair.first);
@@ -4490,7 +4490,9 @@ Assets::load_image_(AssetPath const& path, MediaLog& messages, MediaReport& trac
             if (referencePaths.empty())
                 continue;
             auto site = groups[group].script_source();
-            ImageScriptScope script(site ? std::move(site) : ImageScriptScope::current());
+            if (!site)
+                site = ImageScriptScope::current();
+            ImageScriptScope script(std::move(site));
             auto failed = [group](StarException error) {
                 auto summary = *error.diagnostic_summary();
                 summary.directiveGroup = group;

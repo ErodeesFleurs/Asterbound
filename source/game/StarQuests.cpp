@@ -74,68 +74,104 @@ struct Quest::DiskFields {
     using Location = std::pair<Vec3I, SystemLocation>;
     using Timestamp = decltype(Quest::lastUpdatedOn_);
 
-    static constexpr auto LOCATION = json_schema(
-        json_fields::required("system", &Location::first),
-        json_fields::required("location", &Location::second,
-            json_fields::converted(json_to_system_location, json_from_system_location)));
+    static constexpr auto LOCATION =
+        json_schema(json_fields::required("system", &Location::first),
+                    json_fields::required("location", &Location::second,
+                                          json_fields::converted(json_to_system_location,
+                                                                 json_from_system_location)));
 
-    static constexpr auto DESTINATION = json_schema(
-        json_fields::optional("worldId", &Quest::worldId_, json_fields::converted(
-            [](Json const& value) { return value.as<String>().and_then(parse_world_id); },
-            print_world_id)),
-        json_fields::optional("location", &Quest::location_, json_fields::converted(
-            [](Json const& value) -> std::expected<Location, StarException> {
-                Location location;
-                if (auto read = LOCATION.read_into(value, location); !read)
-                    return std::unexpected(std::move(read.error()));
-                return location;
-            },
-            [](Location const& location) { return LOCATION.encode(location); })),
-        json_fields::optional("serverUuid", &Quest::serverUuid_, json_fields::converted(
-            [](Json const& value) {
-                return value.as<String>().and_then([](String const& text) {
-                    return Uuid::from_hex(text.utf8());
-                });
-            },
-            [](Uuid const& uuid) -> Json { return uuid.hex(); })));
+    static constexpr auto DESTINATION =
+        json_schema(json_fields::optional("worldId", &Quest::worldId_,
+                                          json_fields::converted(
+                                              [](Json const& value) {
+                                                  return value.as<String>().and_then(
+                                                      parse_world_id);
+                                              },
+                                              print_world_id)),
+                    json_fields::optional("location", &Quest::location_,
+                                          json_fields::converted(
+                                              [](Json const& value)
+                                                  -> std::expected<Location, StarException> {
+                                                  Location location;
+                                                  if (auto read =
+                                                          LOCATION.read_into(value, location);
+                                                      !read)
+                                                      return std::unexpected(
+                                                          std::move(read.error()));
+                                                  return location;
+                                              },
+                                              [](Location const& location) {
+                                                  return LOCATION.encode(location);
+                                              })),
+                    json_fields::optional("serverUuid", &Quest::serverUuid_,
+                                          json_fields::converted(
+                                              [](Json const& value) {
+                                                  return value.as<String>().and_then(
+                                                      [](String const& text) {
+                                                          return Uuid::from_hex(text.utf8());
+                                                      });
+                                              },
+                                              [](Uuid const& uuid) -> Json {
+                                                  return uuid.hex();
+                                              })));
 
-    static constexpr auto STATUS = json_schema(
-        json_fields::required("lastUpdatedOn", &Quest::lastUpdatedOn_, json_fields::converted(
-            [](Json const& value) {
-                return value.as<std::int64_t>().transform([](std::int64_t count) {
-                    return Timestamp(std::chrono::milliseconds(count));
-                });
-            },
-            [](Timestamp value) -> Json { return value.time_since_epoch().count(); })),
-        json_fields::defaulted("unread", &Quest::unread_, true),
-        json_fields::defaulted("canTurnIn", &Quest::canTurnIn_, false),
-        json_fields::if_present("indicators", &Quest::indicators_));
+    static constexpr auto STATUS =
+        json_schema(json_fields::required("lastUpdatedOn", &Quest::lastUpdatedOn_,
+                                          json_fields::converted(
+                                              [](Json const& value) {
+                                                  return value.as<std::int64_t>().transform(
+                                                      [](std::int64_t count) {
+                                                          return Timestamp(
+                                                              std::chrono::milliseconds(count));
+                                                      });
+                                              },
+                                              [](Timestamp value) -> Json {
+                                                  return value.time_since_epoch().count();
+                                              })),
+                    json_fields::defaulted("unread", &Quest::unread_, true),
+                    json_fields::defaulted("canTurnIn", &Quest::canTurnIn_, false),
+                    json_fields::if_present("indicators", &Quest::indicators_));
 
     static constexpr auto PORTRAITS = json_read_schema(
-        json_fields::read_if_present("portraits", &Quest::portraits_, [](Json const& value, Root& root) {
-            return json_to_map_v<StringMap<List<Drawable>>>(value, [&root](Json const& portrait)
-                -> std::expected<List<Drawable>, StarException> {
-                auto metadata = root.content().get<ImageMetadataDatabase>();
-                if (!metadata)
-                    return std::unexpected(std::move(metadata.error()));
-                auto array = portrait.iterate_array();
-                if (!array)
-                    return std::unexpected(std::move(array.error()));
-                List<Drawable> result;
-                for (auto const& entry : *array) {
-                    auto drawable = Drawable::create(**metadata, entry);
-                    if (!drawable)
-                        return std::unexpected(std::move(drawable.error()));
-                    result.push_back(std::move(*drawable));
-                }
-                return result;
-            });
-        }),
-        json_fields::read_if_present("portraitTitles", &Quest::portraitTitles_, [](Json const& value) {
-            return json_to_map_v<StringMap<String>>(value, [](Json const& title) {
-                return title.as<String>();
-            });
-        }),
+        json_fields::read_if_present("portraits", &Quest::portraits_,
+                                     [](Json const& value, Root& root) {
+                                         return json_to_map_v<StringMap<List<
+                                             Drawable>>>(value,
+                                                         [&root](Json const& portrait)
+                                                             -> std::expected<List<Drawable>,
+                                                                              StarException> {
+                                                             auto metadata =
+                                                                 root.content()
+                                                                     .get<ImageMetadataDatabase>();
+                                                             if (!metadata)
+                                                                 return std::unexpected(
+                                                                     std::move(metadata.error()));
+                                                             auto array = portrait.iterate_array();
+                                                             if (!array)
+                                                                 return std::unexpected(
+                                                                     std::move(array.error()));
+                                                             List<Drawable> result;
+                                                             for (auto const& entry : *array) {
+                                                                 auto drawable =
+                                                                     Drawable::create(**metadata,
+                                                                                      entry);
+                                                                 if (!drawable)
+                                                                     return std::unexpected(
+                                                                         std::move(
+                                                                             drawable.error()));
+                                                                 result.push_back(
+                                                                     std::move(*drawable));
+                                                             }
+                                                             return result;
+                                                         });
+                                     }),
+        json_fields::read_if_present("portraitTitles", &Quest::portraitTitles_,
+                                     [](Json const& value) {
+                                         return json_to_map_v<
+                                             StringMap<String>>(value, [](Json const& title) {
+                                             return title.as<String>();
+                                         });
+                                     }),
         json_fields::read_defaulted("showDialog", &Quest::showDialog_, false));
 
     // Validate the full-width cursors before narrowing or migrating a spilled item.
@@ -147,12 +183,12 @@ struct Quest::DiskFields {
         std::optional<String> blocked;
     };
 
-    static constexpr auto PROGRESS = json_schema(
-        json_fields::required("followupIndex", &Progress::followupIndex),
-        json_fields::required("nextReward", &Progress::nextReward),
-        json_fields::required("moneyDelivered", &Progress::moneyDelivered),
-        json_fields::optional_omit("spill", &Progress::spill),
-        json_fields::optional_omit("blocked", &Progress::blocked));
+    static constexpr auto PROGRESS =
+        json_schema(json_fields::required("followupIndex", &Progress::followupIndex),
+                    json_fields::required("nextReward", &Progress::nextReward),
+                    json_fields::required("moneyDelivered", &Progress::moneyDelivered),
+                    json_fields::optional_omit("spill", &Progress::spill),
+                    json_fields::optional_omit("blocked", &Progress::blocked));
 };
 
 Quest::Quest(ConstructionKey, Root& root)
@@ -435,15 +471,23 @@ Quest::disk_load_(Root& root, Json const& record,
         return std::unexpected(std::move(config.error()));
     auto const& qt = **config;
     quest->displayParameters_ = DisplayParameters::from_template(qt);
-    static constexpr auto TEXT = json_read_schema(
-        json_fields::read_defaulted("title", &Quest::title_,
-            [](Quest const&, QuestTemplate const& value) { return value.title; }),
-        json_fields::read_defaulted("text", &Quest::text_,
-            [](Quest const&, QuestTemplate const& value) { return value.text; }),
-        json_fields::read_defaulted("completionText", &Quest::completionText_,
-            [](Quest const&, QuestTemplate const& value) { return value.completionText; }),
-        json_fields::read_defaulted("failureText", &Quest::failureText_,
-            [](Quest const&, QuestTemplate const& value) { return value.failureText; }));
+    static constexpr auto TEXT =
+        json_read_schema(json_fields::read_defaulted("title", &Quest::title_,
+                                                     [](Quest const&, QuestTemplate const& value) {
+                                                         return value.title;
+                                                     }),
+                         json_fields::read_defaulted("text", &Quest::text_,
+                                                     [](Quest const&, QuestTemplate const& value) {
+                                                         return value.text;
+                                                     }),
+                         json_fields::read_defaulted("completionText", &Quest::completionText_,
+                                                     [](Quest const&, QuestTemplate const& value) {
+                                                         return value.completionText;
+                                                     }),
+                         json_fields::read_defaulted("failureText", &Quest::failureText_,
+                                                     [](Quest const&, QuestTemplate const& value) {
+                                                         return value.failureText;
+                                                     }));
     if (auto read = TEXT.read_into(*store, *quest, qt); !read)
         return std::unexpected(std::move(read.error()));
     if (auto read = DiskFields::PORTRAITS.read_into(*store, *quest, root); !read)
@@ -542,8 +586,11 @@ std::expected<Json, StarException> Quest::disk_store() const {
     result["portraitTitles"] = std::move(*titles);
     result["showDialog"] = showDialog_;
     if (completion_) {
-        DiskFields::Progress progress{completion_->followupIndex, completion_->nextReward,
-                                      completion_->moneyDelivered, {}, completion_->blocked};
+        DiskFields::Progress progress{completion_->followupIndex,
+                                      completion_->nextReward,
+                                      completion_->moneyDelivered,
+                                      {},
+                                      completion_->blocked};
         if (completion_->spill) {
             auto spill = completion_->spill->disk_store(**versions);
             if (!spill)
@@ -1313,7 +1360,7 @@ std::expected<LuaCallbacks, StarException> Quest::make_quest_callbacks_(Player& 
                                             auto uuid = Uuid::from_hex((value).utf8());
                                             if (!uuid)
                                                 return std::unexpected(std::move(uuid.error()));
-                                            quest.set_server_uuid(std::move(*uuid));
+                                            quest.set_server_uuid(*uuid);
                                             return {};
                                         });
         !r)
@@ -1361,8 +1408,7 @@ std::expected<LuaCallbacks, StarException> Quest::make_quest_callbacks_(Player& 
                                            json_to_system_location(locationJson->value_or(Json()));
                                        if (!location)
                                            return std::unexpected(std::move(location.error()));
-                                       quest.set_location(
-                                           std::make_pair(*system, std::move(*location)));
+                                       quest.set_location(std::make_pair(*system, *location));
                                        return {};
                                    });
         !r)

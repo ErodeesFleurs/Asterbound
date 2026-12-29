@@ -240,12 +240,12 @@ MerchantPane::initialize_(std::shared_ptr<WorldClient> worldClient, std::shared_
     auto merchantConfig = assets->fetch_json(baseConfig);
     if (!merchantConfig)
         return std::unexpected(std::move(merchantConfig.error()));
-    settings_ = json_merge(std::move(*merchantConfig), settings);
+    settings_ = json_merge(*merchantConfig, settings);
 
     auto refreshDuration = assets->json_as<float>("/merchant.config:autoRefreshRate");
     if (!refreshDuration)
         return std::unexpected(std::move(refreshDuration.error()));
-    refreshTimer_ = GameTimer(std::move(*refreshDuration));
+    refreshTimer_ = GameTimer(*refreshDuration);
 
     auto defaultBuyFactor = assets->json_as<float>("/merchant.config:defaultBuyFactor");
     if (!defaultBuyFactor)
@@ -253,19 +253,19 @@ MerchantPane::initialize_(std::shared_ptr<WorldClient> worldClient, std::shared_
     auto buyFactor = settings_.get<float>("buyFactor", *defaultBuyFactor);
     if (!buyFactor)
         return std::unexpected(std::move(buyFactor.error()));
-    buyFactor_ = std::move(*buyFactor);
+    buyFactor_ = *buyFactor;
     auto defaultSellFactor = assets->json_as<float>("/merchant.config:defaultSellFactor");
     if (!defaultSellFactor)
         return std::unexpected(std::move(defaultSellFactor.error()));
     auto sellFactor = settings_.get<float>("sellFactor", *defaultSellFactor);
     if (!sellFactor)
         return std::unexpected(std::move(sellFactor.error()));
-    sellFactor_ = std::move(*sellFactor);
+    sellFactor_ = *sellFactor;
 
     auto sellSize = settings_.get<std::uint64_t>("sellContainerSize");
     if (!sellSize)
         return std::unexpected(std::move(sellSize.error()));
-    itemBag_ = std::make_shared<ItemBag>(context().root(), std::move(*sellSize));
+    itemBag_ = std::make_shared<ItemBag>(context().root(), *sellSize);
 
     auto craftingDefaults = assets->json("/interface/windowconfig/crafting.config:default");
     if (!craftingDefaults)
@@ -334,7 +334,7 @@ MerchantPane::initialize_(std::shared_ptr<WorldClient> worldClient, std::shared_
     auto layoutOverride = settings_.get("paneLayoutOverride", {});
     if (!layoutOverride)
         return std::unexpected(std::move(layoutOverride.error()));
-    paneLayout = json_merge(paneLayout, std::move(*layoutOverride));
+    paneLayout = json_merge(paneLayout, *layoutOverride);
     if (auto built = reader.construct(paneLayout, *this); !built)
         return built;
 
@@ -439,7 +439,7 @@ MerchantPane::create_tooltip(Vec2I const& screenPosition) {
                 auto itemData = itemConfig.get("item");
                 if (!itemData)
                     return std::unexpected(std::move(itemData.error()));
-                auto descriptor = ItemDescriptor::create(std::move(*itemData));
+                auto descriptor = ItemDescriptor::create(*itemData);
                 if (!descriptor)
                     return std::unexpected(std::move(descriptor.error()));
                 auto listedItem = (*database)->item_shared(std::move(*descriptor));
@@ -472,7 +472,7 @@ std::expected<void, StarException> MerchantPane::update(float dt) {
             auto reachable = worldClient_->player_can_reach_entity(sourceEntityId_);
             if (!reachable)
                 return std::unexpected(std::move(reachable.error()));
-            outOfReach = static_cast<bool>(!std::move(*reachable));
+            outOfReach = static_cast<bool>(!*reachable);
         }
         if (outOfReach)
             dismiss();
@@ -550,16 +550,14 @@ std::expected<void, StarException> MerchantPane::swap_slot_() {
             auto swapped = itemBag_->swap_items(itemGrid_->selected_index(), heldItem);
             if (!swapped)
                 return std::unexpected(std::move(swapped.error()));
-            if (auto assignedSwapItem = inv->set_swap_slot_item(std::move(*swapped));
-                !assignedSwapItem)
+            if (auto assignedSwapItem = inv->set_swap_slot_item(*swapped); !assignedSwapItem)
                 return assignedSwapItem;
 
         } else {
             auto withdrawnItem = itemBag_->take_items(itemGrid_->selected_index());
             if (!withdrawnItem)
                 return std::unexpected(std::move(withdrawnItem.error()));
-            if (auto assignedSwapItem = inv->set_swap_slot_item(std::move(*withdrawnItem));
-                !assignedSwapItem)
+            if (auto assignedSwapItem = inv->set_swap_slot_item(*withdrawnItem); !assignedSwapItem)
                 return assignedSwapItem;
         }
     }
@@ -586,7 +584,7 @@ std::expected<void, StarException> MerchantPane::build_item_list_() {
                 auto itemData = itemConfig.get("item");
                 if (!itemData)
                     return std::unexpected(std::move(itemData.error()));
-                auto descriptor = ItemDescriptor::create(std::move(*itemData));
+                auto descriptor = ItemDescriptor::create(*itemData);
                 if (!descriptor)
                     return std::unexpected(std::move(descriptor.error()));
                 if (!itemDatabase->has_item(std::move(*descriptor).name()))
@@ -624,7 +622,7 @@ std::expected<void, StarException> MerchantPane::build_item_list_() {
                 auto requiredLevel = itemConfig.opt<std::uint64_t>("prerequisiteShipLevel");
                 if (!requiredLevel)
                     return std::unexpected(std::move(requiredLevel.error()));
-                if (auto prerequisite = std::move(*requiredLevel)) {
+                if (auto prerequisite = *requiredLevel) {
                     if (player_->ship_upgrades().shipLevel < *prerequisite)
                         return false;
                 }
@@ -634,7 +632,7 @@ std::expected<void, StarException> MerchantPane::build_item_list_() {
                 auto maximumLevel = itemConfig.opt<std::uint64_t>("maxShipLevel");
                 if (!maximumLevel)
                     return std::unexpected(std::move(maximumLevel.error()));
-                if (auto maxLevel = std::move(*maximumLevel)) {
+                if (auto maxLevel = *maximumLevel) {
                     if (player_->ship_upgrades().shipLevel > *maxLevel)
                         return false;
                 }
@@ -669,7 +667,7 @@ MerchantPane::setup_widget_(std::shared_ptr<Widget> const& widget, Json const& i
     auto itemData = itemConfig.get("item");
     if (!itemData)
         return std::unexpected(std::move(itemData.error()));
-    auto descriptor = ItemDescriptor::create(std::move(*itemData));
+    auto descriptor = ItemDescriptor::create(*itemData);
     if (!descriptor)
         return std::unexpected(std::move(descriptor.error()));
     auto listedItem = database.item_shared(std::move(*descriptor));
@@ -741,7 +739,7 @@ std::expected<void, StarException> MerchantPane::update_selection_() {
             auto itemData = itemConfig.get("item");
             if (!itemData)
                 return std::unexpected(std::move(itemData.error()));
-            auto descriptor = ItemDescriptor::create(std::move(*itemData));
+            auto descriptor = ItemDescriptor::create(*itemData);
             if (!descriptor)
                 return std::unexpected(std::move(descriptor.error()));
             auto selectedItemResult = (*database)->item_shared(std::move(*descriptor));
@@ -828,7 +826,7 @@ std::expected<void, StarException> MerchantPane::buy_() {
     auto sound = (*assets)->json_as<String>("/merchant.config:buySound");
     if (!sound)
         return std::unexpected(std::move(sound.error()));
-    if (auto played = guiContext.play_audio(std::move(*sound)); !played)
+    if (auto played = guiContext.play_audio(*sound); !played)
         return std::unexpected(std::move(played.error()));
 
     if (auto rebuilt = build_item_list_(); !rebuilt)
@@ -875,7 +873,7 @@ std::expected<void, StarException> MerchantPane::sell_() {
         auto sellSound = (*assets)->json_as<String>("/merchant.config:sellSound");
         if (!sellSound)
             return std::unexpected(std::move(sellSound.error()));
-        auto played = guiContext.play_audio(std::move(*sellSound));
+        auto played = guiContext.play_audio(*sellSound);
         if (!played)
             return std::unexpected(std::move(played.error()));
     }

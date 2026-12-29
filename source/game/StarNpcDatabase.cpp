@@ -122,29 +122,32 @@ import star.net_compatibility;
 namespace Star {
 
 namespace {
-constexpr auto NPC_DISK_HEADER = json_schema(
-    json_fields::required("species", &NpcVariant::species),
-    json_fields::required("typeName", &NpcVariant::typeName),
-    json_fields::required("level", &NpcVariant::level),
-    json_fields::required("seed", &NpcVariant::seed),
-    json_fields::required("overrides", &NpcVariant::overrides));
+constexpr auto NPC_DISK_HEADER =
+    json_schema(json_fields::required("species", &NpcVariant::species),
+                json_fields::required("typeName", &NpcVariant::typeName),
+                json_fields::required("level", &NpcVariant::level),
+                json_fields::required("seed", &NpcVariant::seed),
+                json_fields::required("overrides", &NpcVariant::overrides));
 
-constexpr auto NPC_DISK_FLAGS = json_schema(
-    json_fields::required("persistent", &NpcVariant::persistent),
-    json_fields::required("keepAlive", &NpcVariant::keepAlive),
-    json_fields::required("damageTeam", &NpcVariant::damageTeam,
-                          json_fields::converted(json_decode<std::uint64_t>,
-                                                 [](std::uint8_t team) { return Json(team); })));
+constexpr auto NPC_DISK_FLAGS =
+    json_schema(json_fields::required("persistent", &NpcVariant::persistent),
+                json_fields::required("keepAlive", &NpcVariant::keepAlive),
+                json_fields::required("damageTeam", &NpcVariant::damageTeam,
+                                      json_fields::converted(json_decode<std::uint64_t>,
+                                                             [](std::uint8_t team) {
+                                                                 return Json(team);
+                                                             })));
 
 std::expected<void, StarException> read_script_config(NpcVariant& variant, Json const& config,
                                                       bool generating = false) {
     using namespace json_fields;
     constexpr auto scripts = read_required("scripts", &NpcVariant::scripts);
     constexpr auto settings = read_required("scriptConfig", &NpcVariant::scriptConfig);
-    constexpr auto generation = json_read_schema(
-        scripts, read_defaulted("initialScriptDelta", &NpcVariant::initialScriptDelta, 5u,
-                                json_decode<std::uint64_t>),
-        settings);
+    constexpr auto generation =
+        json_read_schema(scripts,
+                         read_defaulted("initialScriptDelta", &NpcVariant::initialScriptDelta, 5u,
+                                        json_decode<std::uint64_t>),
+                         settings);
     constexpr auto restored = json_read_schema(scripts, settings);
     return generating ? generation.read_into(config, variant) : restored.read_into(config, variant);
 }
@@ -160,11 +163,12 @@ std::expected<void, StarException> read_movement_and_status(ContentSnapshot cons
         Json touchDamage;
     } data;
     constexpr auto movement = read_if_present("movementParameters", &Settings::movement);
-    constexpr auto restored = json_read_schema(
-        movement, read_if_present("statusControllerSettings", &Settings::status));
-    constexpr auto generation = json_read_schema(
-        movement, read_required("statusControllerSettings", &Settings::status));
-    if (auto settings = disk ? restored.read_into(config, data) : generation.read_into(config, data);
+    constexpr auto restored =
+        json_read_schema(movement, read_if_present("statusControllerSettings", &Settings::status));
+    constexpr auto generation =
+        json_read_schema(movement, read_required("statusControllerSettings", &Settings::status));
+    if (auto settings =
+            disk ? restored.read_into(config, data) : generation.read_into(config, data);
         !settings)
         return settings;
     auto functions = content.get<FunctionDatabase>();
@@ -185,11 +189,13 @@ std::expected<void, StarException> read_movement_and_status(ContentSnapshot cons
     auto energy = multiplier("npcLevelEnergyMultiplier");
     if (!energy)
         return std::unexpected(std::move(energy.error()));
-    constexpr auto combat = json_read_schema(
-        read_if_present("innateStatusEffects", &Settings::effects, [](Json const& value) {
-            return json_to_list<PersistentStatusEffect>(value, json_to_persistent_status_effect);
-        }),
-        read_if_present("touchDamage", &Settings::touchDamage));
+    constexpr auto combat =
+        json_read_schema(read_if_present("innateStatusEffects", &Settings::effects,
+                                         [](Json const& value) {
+                                             return json_to_list<PersistentStatusEffect>(
+                                                 value, json_to_persistent_status_effect);
+                                         }),
+                         read_if_present("touchDamage", &Settings::touchDamage));
     if (auto fields = combat.read_into(config, data); !fields)
         return fields;
 
@@ -208,21 +214,24 @@ std::expected<void, StarException> read_movement_and_status(ContentSnapshot cons
 
 std::expected<void, StarException> read_appearance(NpcVariant& variant, Json const& config) {
     using namespace json_fields;
-    constexpr auto appearance = json_read_schema(
-        read_defaulted("disableWornArmor", &NpcVariant::disableWornArmor, true),
-        read_default_if_missing("dropPools", &NpcVariant::dropPools, {}));
+    constexpr auto appearance =
+        json_read_schema(read_defaulted("disableWornArmor", &NpcVariant::disableWornArmor, true),
+                         read_default_if_missing("dropPools", &NpcVariant::dropPools, {}));
     return appearance.read_into(config, variant);
 }
 
 std::expected<void, StarException> read_display(Root& root, NpcVariant& variant,
                                                 Json const& config) {
     using namespace json_fields;
-    constexpr auto display = json_read_schema(
-        read_default_if_missing("nametagColor", &NpcVariant::nametagColor,
-                                [](NpcVariant const&) { return Vec3B{255, 255, 255}; }),
-        read_required("splashConfig", &NpcVariant::splashConfig, [](Json const& value, Root& owner) {
-            return EntitySplashConfig::create(owner, value);
-        }));
+    constexpr auto display =
+        json_read_schema(read_default_if_missing("nametagColor", &NpcVariant::nametagColor,
+                                                 [](NpcVariant const&) {
+                                                     return Vec3B{255, 255, 255};
+                                                 }),
+                         read_required("splashConfig", &NpcVariant::splashConfig,
+                                       [](Json const& value, Root& owner) {
+                                           return EntitySplashConfig::create(owner, value);
+                                       }));
     return display.read_into(config, variant, root);
 }
 
@@ -342,10 +351,10 @@ std::expected<NpcVariant, StarException> NpcDatabase::generate_npc_variant(
         std::optional<String> description;
         Vec2F levelVariance;
     } metadata;
-    constexpr auto header = json_read_schema(
-        read_optional("description", &Metadata::description),
-        read_defaulted("levelVariance", &Metadata::levelVariance,
-                       [](Metadata const&) { return Vec2F{0, 0}; }));
+    constexpr auto header =
+        json_read_schema(read_optional("description", &Metadata::description),
+                         read_defaulted("levelVariance", &Metadata::levelVariance,
+                                        [](Metadata const&) { return Vec2F{0, 0}; }));
     if (auto fields = header.read_into(config, metadata); !fields)
         return std::unexpected(std::move(fields.error()));
     variant.description = std::move(metadata.description);
@@ -521,7 +530,7 @@ std::expected<NpcVariant, StarException> NpcDatabase::generate_npc_variant(
                         auto minimumLevel = levelItemsConfig.get<float>(0);
                         if (!minimumLevel)
                             return std::unexpected(std::move(minimumLevel.error()));
-                        if (variant.level >= std::move(*minimumLevel)) {
+                        if (variant.level >= *minimumLevel) {
                             auto levelItems = levelItemsConfig.get(1);
                             if (!levelItems)
                                 return std::unexpected(std::move(levelItems.error()));
@@ -536,7 +545,7 @@ std::expected<NpcVariant, StarException> NpcDatabase::generate_npc_variant(
                 auto matchColors = config.get<bool>("matchColorIndices", false);
                 if (!matchColors)
                     return std::unexpected(std::move(matchColors.error()));
-                bool matchColorIndices = std::move(*matchColors);
+                bool matchColorIndices = *matchColors;
 
                 {
                     auto choicesResult = highestLevelItemsConfig.array_ptr();
@@ -594,15 +603,18 @@ std::expected<NpcVariant, StarException> NpcDatabase::generate_npc_variant(
     if (auto appearance = read_appearance(variant, config); !appearance)
         return std::unexpected(std::move(appearance.error()));
 
-    constexpr auto team = json_read_schema(
-        read_defaulted("persistent", &NpcVariant::persistent, false),
-        read_defaulted("keepAlive", &NpcVariant::keepAlive, false),
-        read_defaulted("damageTeam", &NpcVariant::damageTeam, 0, json_decode<std::uint64_t>),
-        read_defaulted("damageTeamType", &NpcVariant::damageTeamType, TeamType::Enemy,
-                       [](Json const& value) {
-                           return value.as<String>().and_then(
-                               [](String const& name) { return enum_value<TEAM_TYPE_NAMES>(name); });
-                       }));
+    constexpr auto team =
+        json_read_schema(read_defaulted("persistent", &NpcVariant::persistent, false),
+                         read_defaulted("keepAlive", &NpcVariant::keepAlive, false),
+                         read_defaulted("damageTeam", &NpcVariant::damageTeam, 0,
+                                        json_decode<std::uint64_t>),
+                         read_defaulted("damageTeamType", &NpcVariant::damageTeamType,
+                                        TeamType::Enemy, [](Json const& value) {
+                                            return value.as<String>().and_then(
+                                                [](String const& name) {
+                                                    return enum_value<TEAM_TYPE_NAMES>(name);
+                                                });
+                                        }));
     if (auto fields = team.read_into(config, variant); !fields)
         return std::unexpected(std::move(fields.error()));
 
@@ -668,11 +680,11 @@ NpcDatabase::read_npc_variant(ByteArray const& data, NetCompatibilityRules rules
 
     } else {
         using namespace json_fields;
-        constexpr auto legacy = json_read_schema(
-            read_defaulted("humanoidParameters", &NpcVariant::humanoidParameters, {}),
-            read_optional("description", &NpcVariant::description));
-        if (auto fields = legacy.read_into(config, variant);
-            !fields)
+        constexpr auto legacy =
+            json_read_schema(read_defaulted("humanoidParameters", &NpcVariant::humanoidParameters,
+                                            {}),
+                             read_optional("description", &NpcVariant::description));
+        if (auto fields = legacy.read_into(config, variant); !fields)
             return std::unexpected(std::move(fields.error()));
     }
 
@@ -761,12 +773,14 @@ NpcDatabase::read_npc_variant_from_json(Json const& data) const {
     if (auto scripts = read_script_config(variant, config); !scripts)
         return std::unexpected(std::move(scripts.error()));
 
-    constexpr auto identityFields = json_read_schema(
-        read_required("initialScriptDelta", &NpcVariant::initialScriptDelta,
-                      json_decode<std::int64_t>),
-        read_required("humanoidIdentity", &NpcVariant::humanoidIdentity,
-                      [](Json const& value) { return HumanoidIdentity::create(value); }),
-        read_defaulted("humanoidParameters", &NpcVariant::humanoidParameters));
+    constexpr auto identityFields =
+        json_read_schema(read_required("initialScriptDelta", &NpcVariant::initialScriptDelta,
+                                       json_decode<std::int64_t>),
+                         read_required("humanoidIdentity", &NpcVariant::humanoidIdentity,
+                                       [](Json const& value) {
+                                           return HumanoidIdentity::create(value);
+                                       }),
+                         read_defaulted("humanoidParameters", &NpcVariant::humanoidParameters));
     if (auto identity = identityFields.read_into(data, variant); !identity)
         return std::unexpected(std::move(identity.error()));
 
@@ -788,8 +802,8 @@ NpcDatabase::read_npc_variant_from_json(Json const& data) const {
     if (!itemData)
         return std::unexpected(std::move(itemData.error()));
     auto decodedItems =
-        json_to_map_v<StringMap<ItemDescriptor>>(std::move(*itemData), [&versioningDatabase](
-                                                                           Json const& descriptor) {
+        json_to_map_v<StringMap<ItemDescriptor>>(*itemData, [&versioningDatabase](
+                                                                Json const& descriptor) {
             return ItemDescriptor::load_store(*versioningDatabase, descriptor);
         });
     if (!decodedItems)
@@ -882,7 +896,7 @@ std::expected<List<Drawable>, StarException> NpcDatabase::npc_portrait(
             auto slot = maybe_enum_value<EQUIPMENT_SLOT_NAMES>(item.first);
             if (!slot)
                 return std::unexpected(std::move(slot.error()));
-            if (auto equipmentSlot = std::move(*slot)) {
+            if (auto equipmentSlot = *slot) {
                 auto equipment = makeItem(item.second);
                 if (!equipment)
                     return std::unexpected(std::move(equipment.error()));

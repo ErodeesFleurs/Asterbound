@@ -323,7 +323,7 @@ ContainerPane::initialize_(std::shared_ptr<WorldClient> worldClient, std::shared
         auto scriptDeltaResult = guiConfig.get<std::uint64_t>("scriptDelta", 1);
         if (!scriptDeltaResult)
             return std::unexpected(std::move(scriptDeltaResult.error()));
-        script_->set_update_delta(std::move(*scriptDeltaResult));
+        script_->set_update_delta(*scriptDeltaResult);
     }
 
     auto rightClickCallback = [this](std::size_t index) -> std::expected<void, StarException> {
@@ -494,7 +494,7 @@ ContainerPane::initialize_(std::shared_ptr<WorldClient> worldClient, std::shared
     auto layout = guiConfig.get("gui");
     if (!layout)
         return std::unexpected(std::move(layout.error()));
-    if (auto built = reader_.construct(std::move(*layout), *this); !built)
+    if (auto built = reader_.construct(*layout, *this); !built)
         return built;
 
     {
@@ -550,8 +550,7 @@ ContainerPane::initialize_(std::shared_ptr<WorldClient> worldClient, std::shared
             auto subtitle = container->container_sub_title();
             if (!subtitle)
                 return std::unexpected(std::move(subtitle.error()));
-            if (auto updated = set_title(icon, std::move(*description), std::move(*subtitle));
-                !updated)
+            if (auto updated = set_title(icon, *description, *subtitle); !updated)
                 return updated;
         }
     }
@@ -560,7 +559,7 @@ ContainerPane::initialize_(std::shared_ptr<WorldClient> worldClient, std::shared
         auto hasObjectImage = contains_child("objectImage");
         if (!hasObjectImage)
             return std::unexpected(std::move(hasObjectImage.error()));
-        if (std::move(*hasObjectImage))
+        if (*hasObjectImage)
             if (auto containerObject = as<Object>(container)) {
                 auto objectImageResult = fetch_child<ImageWidget>("objectImage");
                 if (!objectImageResult)
@@ -640,8 +639,7 @@ std::expected<bool, StarException> ContainerPane::give_container_result(Containe
             auto inventoryRemainder = inv->add_items(item);
             if (!inventoryRemainder)
                 return std::unexpected(std::move(inventoryRemainder.error()));
-            if (auto added = containerInteractor_->add_to_container(std::move(*inventoryRemainder));
-                !added)
+            if (auto added = containerInteractor_->add_to_container(*inventoryRemainder); !added)
                 return std::unexpected(std::move(added.error()));
         }
     }
@@ -684,8 +682,7 @@ std::expected<void, StarException> ContainerPane::swap_slot_(ItemGridWidget& gri
                 auto availableCapacity = inv->items_can_fit(containerItem);
                 if (!availableCapacity)
                     return std::unexpected(std::move(availableCapacity.error()));
-                fitsInventory =
-                    static_cast<bool>(std::move(*availableCapacity) >= containerItem->count());
+                fitsInventory = static_cast<bool>(*availableCapacity >= containerItem->count());
             }
             if (fitsInventory) {
                 if (auto swapped =

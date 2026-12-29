@@ -247,7 +247,7 @@ setup_bookmark_entry(Widget& entry, TeleportBookmark const& bookmark) {
     auto data = bookmark.to_json();
     if (!data)
         return std::unexpected(std::move(data.error()));
-    (*editButton)->set_data(std::move(*data));
+    (*editButton)->set_data(*data);
     return {};
 }
 }  // namespace
@@ -259,12 +259,12 @@ TeleportDialog::Request::parse(Json const& config) {
     using json_fields::read_defaulted;
     using json_fields::read_optional;
     using json_fields::read_required;
-    static constexpr auto REQUEST = json_read_schema(
-        read_defaulted("canBookmark", &Request::canBookmark),
-        read_defaulted("canTeleport", &Request::canTeleport, true),
-        read_defaulted("bookmarkName", &Request::bookmarkName),
-        read_defaulted("includePartyMembers", &Request::includeParty),
-        read_defaulted("includePlayerBookmarks", &Request::includeBookmarks));
+    static constexpr auto REQUEST =
+        json_read_schema(read_defaulted("canBookmark", &Request::canBookmark),
+                         read_defaulted("canTeleport", &Request::canTeleport, true),
+                         read_defaulted("bookmarkName", &Request::bookmarkName),
+                         read_defaulted("includePartyMembers", &Request::includeParty),
+                         read_defaulted("includePlayerBookmarks", &Request::includeBookmarks));
     Request result{};
     if (auto read = REQUEST.read_into(config, result); !read)
         return std::unexpected(std::move(read.error()));
@@ -277,16 +277,19 @@ TeleportDialog::Request::parse(Json const& config) {
     if (!destinations)
         return std::unexpected(std::move(destinations.error()));
     result.destinations.reserve((*destinations)->size());
-    static constexpr auto DESTINATION = json_read_schema(
-        read_optional("prerequisiteQuest", &Destination::prerequisite),
-        read_required("warpAction", &Destination::warp, [](Json const& value) {
-            return value.as<String>().and_then([](auto const& text) { return parse_warp_action(text); });
-        }),
-        read_defaulted("deploy", &Destination::deploy),
-        read_defaulted("mission", &Destination::mission),
-        read_required("name", &Destination::name),
-        read_defaulted("planetName", &Destination::planet),
-        read_optional("icon", &Destination::icon));
+    static constexpr auto DESTINATION =
+        json_read_schema(read_optional("prerequisiteQuest", &Destination::prerequisite),
+                         read_required("warpAction", &Destination::warp,
+                                       [](Json const& value) {
+                                           return value.as<String>().and_then([](auto const& text) {
+                                               return parse_warp_action(text);
+                                           });
+                                       }),
+                         read_defaulted("deploy", &Destination::deploy),
+                         read_defaulted("mission", &Destination::mission),
+                         read_required("name", &Destination::name),
+                         read_defaulted("planetName", &Destination::planet),
+                         read_optional("icon", &Destination::icon));
     for (auto const& dest : **destinations) {
         Destination entry{};
         if (auto read = DESTINATION.read_into(dest, entry); !read)

@@ -108,7 +108,7 @@ UdpSocket::receive(std::optional<std::reference_wrapper<HostAddressWithPort>> ad
         auto peer = address_from_native(storage, length, native_address_family(networkMode));
         if (!peer)
             return std::unexpected(std::move(peer.error()));
-        address->get() = std::move(*peer);
+        address->get() = *peer;
     }
 
     return received;

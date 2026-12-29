@@ -41,7 +41,7 @@ std::expected<std::optional<Color>, StarException> LuaConverter<Color>::to(LuaSt
                 return std::nullopt;
             return std::unexpected(std::move(color.error()));
         }
-        return std::move(*color);
+        return *color;
     }
     return std::nullopt;
 }

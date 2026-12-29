@@ -209,7 +209,7 @@ LoungeableObject::set_orientation_index(std::size_t orientationIndex) {
             auto positionResult = positionConfig.as<Vec2F>();
             if (!positionResult)
                 return std::unexpected(std::move(positionResult.error()));
-            auto position = std::move(*positionResult);
+            auto position = *positionResult;
             sitPositions_ = {position / TILE_PIXELS};
         } else {
             auto positionsConfigResult = config_value("sitPositions");
@@ -226,7 +226,7 @@ LoungeableObject::set_orientation_index(std::size_t orientationIndex) {
                     auto positionResult = value.as<Vec2F>();
                     if (!positionResult)
                         return std::unexpected(std::move(positionResult.error()));
-                    auto position = std::move(*positionResult);
+                    auto position = *positionResult;
                     sitPositions_.push_back(position / TILE_PIXELS);
                 }
             }
@@ -237,14 +237,14 @@ LoungeableObject::set_orientation_index(std::size_t orientationIndex) {
         auto sitFlipDirectionResult = sitFlipDirectionConfigResult->as<bool>();
         if (!sitFlipDirectionResult)
             return std::unexpected(std::move(sitFlipDirectionResult.error()));
-        sitFlipDirection_ = std::move(*sitFlipDirectionResult);
+        sitFlipDirection_ = *sitFlipDirectionResult;
         auto sitAngleConfigResult = config_value("sitAngle", 0);
         if (!sitAngleConfigResult)
             return std::unexpected(std::move(sitAngleConfigResult.error()));
         auto sitAngleResult = sitAngleConfigResult->as<float>();
         if (!sitAngleResult)
             return std::unexpected(std::move(sitAngleResult.error()));
-        auto sitAngle = std::move(*sitAngleResult);
+        auto sitAngle = *sitAngleResult;
         sitAngle_ = sitAngle * std::numbers::pi / 180.0f;
         auto sitCoverImageConfigResult = config_value("sitCoverImage", "");
         if (!sitCoverImageConfigResult)
@@ -259,7 +259,7 @@ LoungeableObject::set_orientation_index(std::size_t orientationIndex) {
         auto flipImagesResult = flipImagesConfigResult->as<bool>();
         if (!flipImagesResult)
             return std::unexpected(std::move(flipImagesResult.error()));
-        flipImages_ = std::move(*flipImagesResult);
+        flipImages_ = *flipImagesResult;
         auto sitEmoteConfigResult = config_value("sitEmote");
         if (!sitEmoteConfigResult)
             return std::unexpected(std::move(sitEmoteConfigResult.error()));

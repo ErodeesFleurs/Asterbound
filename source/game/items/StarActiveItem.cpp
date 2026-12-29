@@ -1013,7 +1013,7 @@ std::expected<LuaCallbacks, StarException> ActiveItem::make_active_item_callback
                                                              sources.push_back(std::move(*source));
                                                          }
                                                      }
-                                                     damageSources_.set(std::move(sources));
+                                                     damageSources_.set(sources);
                                                      return {};
                                                  });
         !added)
@@ -1032,7 +1032,7 @@ std::expected<LuaCallbacks, StarException> ActiveItem::make_active_item_callback
                                                              sources.push_back(std::move(*source));
                                                          }
                                                      }
-                                                     itemDamageSources_.set(std::move(sources));
+                                                     itemDamageSources_.set(sources);
                                                      return {};
                                                  });
         !added)
@@ -1066,7 +1066,7 @@ std::expected<LuaCallbacks, StarException> ActiveItem::make_active_item_callback
                                                     regions.push_back(std::move(*region));
                                                 }
                                             }
-                                            forceRegions_.set(std::move(regions));
+                                            forceRegions_.set(regions);
                                             return {};
                                         });
         !added)
@@ -1086,7 +1086,7 @@ std::expected<LuaCallbacks, StarException> ActiveItem::make_active_item_callback
                                                     regions.push_back(std::move(*region));
                                                 }
                                             }
-                                            itemForceRegions_.set(std::move(regions));
+                                            itemForceRegions_.set(regions);
                                             return {};
                                         });
         !added)
@@ -1184,8 +1184,7 @@ std::expected<LuaCallbacks, StarException> ActiveItem::make_active_item_callback
         return std::unexpected(std::move(added.error()));
     if (auto added = callbacks.register_callback("setInstanceValue",
                                                  [this](String name, Json value) {
-                                                     return set_instance_value(std::move(name),
-                                                                               std::move(value));
+                                                     return set_instance_value(name, value);
                                                  });
         !added)
         return std::unexpected(std::move(added.error()));

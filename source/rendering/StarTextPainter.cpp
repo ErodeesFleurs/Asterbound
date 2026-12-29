@@ -40,14 +40,14 @@ constexpr auto TEXT_LIMIT = converted(
         return value.as<std::uint64_t>().transform([](auto n) { return static_cast<unsigned>(n); });
     },
     [](unsigned n) { return Json(n); });
-constexpr auto POSITIONING = json_schema(
-    defaulted("position", &TextPositioning::pos),
-    defaulted("horizontalAnchor", &TextPositioning::hAnchor, HorizontalAnchor::LeftAnchor,
-              enum_codec<HORIZONTAL_ANCHOR_NAMES>()),
-    defaulted("verticalAnchor", &TextPositioning::vAnchor, VerticalAnchor::TopAnchor,
-              enum_codec<VERTICAL_ANCHOR_NAMES>()),
-    optional("wrapWidth", &TextPositioning::wrapWidth, TEXT_LIMIT),
-    optional_omit("charLimit", &TextPositioning::charLimit, TEXT_LIMIT));
+constexpr auto POSITIONING =
+    json_schema(defaulted("position", &TextPositioning::pos),
+                defaulted("horizontalAnchor", &TextPositioning::hAnchor,
+                          HorizontalAnchor::LeftAnchor, enum_codec<HORIZONTAL_ANCHOR_NAMES>()),
+                defaulted("verticalAnchor", &TextPositioning::vAnchor, VerticalAnchor::TopAnchor,
+                          enum_codec<VERTICAL_ANCHOR_NAMES>()),
+                optional("wrapWidth", &TextPositioning::wrapWidth, TEXT_LIMIT),
+                optional_omit("charLimit", &TextPositioning::charLimit, TEXT_LIMIT));
 
 std::string_view next_command(std::string_view& remaining) {
     auto const comma = remaining.find(',');
@@ -487,7 +487,7 @@ void TextPainter::set_mode(FontMode mode) {
 }
 
 void TextPainter::set_font_color(Vec4B color) {
-    renderSettings_.color = std::move(color);
+    renderSettings_.color = color;
 }
 
 std::expected<void, StarException> TextPainter::set_processing_directives(StringView directives,
@@ -542,10 +542,9 @@ std::expected<void, StarException> TextPainter::reload_fonts() {
     struct FontNames {
         String primary, fallback, emoji;
     } names;
-    constexpr auto schema = json_read_schema(
-        read_required("defaultFont", &FontNames::primary),
-        read_required("fallbackFont", &FontNames::fallback),
-        read_required("emojiFont", &FontNames::emoji));
+    constexpr auto schema = json_read_schema(read_required("defaultFont", &FontNames::primary),
+                                             read_required("fallbackFont", &FontNames::fallback),
+                                             read_required("emojiFont", &FontNames::emoji));
     auto config = assets.read_json("/interface.config:font", [&](Json const& source) {
         return schema.read_into(source, names).transform([&] { return source; });
     });
@@ -585,8 +584,8 @@ std::expected<void, StarException> TextPainter::reload_fonts() {
                 return inserted;
         }
     }
-    auto replaced =
-        fontTextureGroup_.replace_fonts(std::move(fonts), names.primary, names.fallback, names.emoji);
+    auto replaced = fontTextureGroup_.replace_fonts(std::move(fonts), names.primary, names.fallback,
+                                                    names.emoji);
     if (replaced) {
         static std::atomic<std::uint64_t> gNextFontRevision{1};
         fontRevision_ = gNextFontRevision.fetch_add(1, std::memory_order_relaxed);

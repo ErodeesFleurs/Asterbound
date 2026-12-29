@@ -280,7 +280,7 @@ std::expected<void, StarException> Cinematic::load_definition_(Json const& defin
         auto textPosition = TextPositioning::create(*textPositionJson);
         if (!textPosition)
             return std::unexpected(std::move(textPosition.error()));
-        panel->textPosition = std::move(*textPosition);
+        panel->textPosition = *textPosition;
         auto textStyleJson = panelDefinition.get("textStyle", Json());
         if (!textStyleJson)
             return std::unexpected(std::move(textStyleJson.error()));
@@ -357,7 +357,7 @@ std::expected<void, StarException> Cinematic::load_definition_(Json const& defin
                     assignIfPresent("textPercentage", keyframe.textPercentage, &Json::as<float>);
                 !decoded)
                 return decoded;
-            panel->keyFrames.push_back(std::move(keyframe));
+            panel->keyFrames.push_back(keyframe);
             float endTimecode = panel->endTime > 0
                                     ? std::min(panel->endTime, panel->startTime + *timecode)
                                     : panel->startTime + *timecode;
@@ -582,17 +582,17 @@ std::expected<void, StarException> Cinematic::render() {
                 auto image = d.get<String>("image");
                 if (!image)
                     return std::unexpected(
-                        CinematicContentError("Invalid panel image", std::move(image.error())));
+                        CinematicContentError("Invalid panel image", image.error()));
                 auto definition =
                     d.set("image", image->replace_tags(StringMap<String>{{"species", playerSpecies},
                                                                          {"frame", frame}}));
                 if (!definition)
                     return std::unexpected(CinematicContentError("Invalid panel image definition",
-                                                                 std::move(definition.error())));
+                                                                 definition.error()));
                 auto drawable = Drawable::create(*metadata, *definition);
                 if (!drawable)
-                    return std::unexpected(CinematicContentError("Invalid panel drawable",
-                                                                 std::move(drawable.error())));
+                    return std::unexpected(
+                        CinematicContentError("Invalid panel drawable", drawable.error()));
                 drawable->translate(offset_);
                 drawable->scale(values.zoom);
                 drawable->translate(values.position);
@@ -604,8 +604,8 @@ std::expected<void, StarException> Cinematic::render() {
             if (!panel->avatar.empty() && player_) {
                 auto portraitMode = enum_value<PORTRAIT_MODE_NAMES>(panel->avatar);
                 if (!portraitMode)
-                    return std::unexpected(CinematicContentError("Invalid panel avatar",
-                                                                 std::move(portraitMode.error())));
+                    return std::unexpected(
+                        CinematicContentError("Invalid panel avatar", portraitMode.error()));
                 auto portrait = player_->portrait(*portraitMode);
                 if (!portrait)
                     return std::unexpected(std::move(portrait.error()));
@@ -638,8 +638,7 @@ std::expected<void, StarException> Cinematic::render() {
                         auto length = text::reveal_length(panel->text);
                         if (!length)
                             return std::unexpected(
-                                CinematicContentError("Invalid panel text",
-                                                      std::move(length.error())));
+                                CinematicContentError("Invalid panel text", length.error()));
                         panel->revealLength = *length;
                     }
                     tp.charLimit = std::floor(*panel->revealLength * values.textPercentage);
@@ -714,8 +713,8 @@ std::expected<void, StarException> Cinematic::draw_drawable_(Drawable const& dra
         auto texture = textureGroup->get().load_texture(imagePart.image);
         if (!texture) {
             if (texture.error().is<AssetException>())
-                return std::unexpected(CinematicContentError("Invalid panel texture asset",
-                                                             std::move(texture.error())));
+                return std::unexpected(
+                    CinematicContentError("Invalid panel texture asset", texture.error()));
             return std::unexpected(std::move(texture.error()));
         }
         auto size = Vec2F((*texture)->size());

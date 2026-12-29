@@ -58,13 +58,21 @@ std::expected<void, StarException> migrate_bindings(Configuration& config) {
     auto active = current->object_ptr();
     auto groups = saved->object_ptr();
     if (!legacy || !active || !groups)
-        return std::unexpected(!legacy ? legacy.error() : !active ? active.error() : groups.error());
+        return std::unexpected(!legacy   ? legacy.error()
+                               : !active ? active.error()
+                                         : groups.error());
     JsonObject remaining = **legacy;
     JsonObject merged = **active;
-    static String const ACTIONS[] = {
-        "zoomIn", "zoomOut", "pushToTalk", "takeAll", "materialCollisionCycle",
-        "buildingRadiusGrow", "buildingRadiusShrink", "blockSwapToggle",
-        "editingCopyItemJson", "editingPasteItemJson"};
+    static String const ACTIONS[] = {"zoomIn",
+                                     "zoomOut",
+                                     "pushToTalk",
+                                     "takeAll",
+                                     "materialCollisionCycle",
+                                     "buildingRadiusGrow",
+                                     "buildingRadiusShrink",
+                                     "blockSwapToggle",
+                                     "editingCopyItemJson",
+                                     "editingPasteItemJson"};
     for (auto const& id : ACTIONS) {
         if (auto it = remaining.find(id); it != remaining.end()) {
             merged.try_emplace(id, it->second);
@@ -266,7 +274,7 @@ std::expected<Input::Bind, StarException> Input::bind_from_json(Json const& json
             return std::unexpected(std::move(parsed.error()));
         keyBind.mods = *parsed;
         keyBind.priority = static_cast<std::uint8_t>(std::popcount(std::to_underlying(*parsed)));
-        bind = std::move(keyBind);
+        bind = keyBind;
     } else if (type == "mouse") {
         MouseBind mouseBind;
         auto button = maybe_enum_value<MOUSE_BUTTON_NAMES>(*text);
@@ -283,7 +291,7 @@ std::expected<Input::Bind, StarException> Input::bind_from_json(Json const& json
             return std::unexpected(std::move(parsed.error()));
         mouseBind.mods = *parsed;
         mouseBind.priority = static_cast<std::uint8_t>(std::popcount(std::to_underlying(*parsed)));
-        bind = std::move(mouseBind);
+        bind = mouseBind;
     } else if (type == "controller") {
         ControllerBind controllerBind;
         auto button = maybe_enum_value<CONTROLLER_BUTTON_NAMES>(*text);
@@ -298,7 +306,7 @@ std::expected<Input::Bind, StarException> Input::bind_from_json(Json const& json
         if (!std::in_range<ControllerId>(*controller))
             return std::unexpected(InputException("Controller identifier is out of range"));
         controllerBind.controller = static_cast<ControllerId>(*controller);
-        bind = std::move(controllerBind);
+        bind = controllerBind;
     }
 
     return bind;
@@ -369,7 +377,7 @@ std::expected<void, StarException> load_bind_list(Root& root, JsonArray const& d
                 !logged)
                 return logged;
         } else {
-            binds.emplace_back(std::move(*bind));
+            binds.emplace_back(*bind);
         }
     }
     return {};
@@ -932,7 +940,7 @@ std::expected<void, StarException> Input::set_binds(String const& categoryId, St
         auto bind = bind_from_json(descriptor);
         if (!bind)
             return std::unexpected(std::move(bind.error()));
-        replacement.emplace_back(std::move(*bind));
+        replacement.emplace_back(*bind);
     }
     return write_binds_(categoryId, bindId, entry->get(), std::move(replacement));
 }

@@ -54,8 +54,9 @@ struct EffectEmitter::PendingEvents {
                 auto selected = source.select_particles_(selectedStages, choice, true);
                 if (selected)
                     definitions[selectedStages] = *selected;
-                else if (auto skipped = recover_event_error(root.logger(), "Skipping particle stage",
-                                                            std::move(selected.error()));
+                else if (auto skipped =
+                             recover_event_error(root.logger(), "Skipping particle stage",
+                                                 std::move(selected.error()));
                          !skipped)
                     return skipped;
                 choice.reset();
@@ -77,8 +78,9 @@ struct EffectEmitter::PendingEvents {
                     }
                     auto config = database->config(names[particleIndex]);
                     if (!config) {
-                        if (auto skipped = recover_event_error(root.logger(), "Skipping effect particle",
-                                                               std::move(config.error()));
+                        if (auto skipped =
+                                recover_event_error(root.logger(), "Skipping effect particle",
+                                                    std::move(config.error()));
                             !skipped)
                             return skipped;
                         continue;
@@ -227,9 +229,11 @@ std::expected<void, StarException> EffectEmitter::reconcile_sources_() {
         if (!source) {
             if (!recoverable_content_error<MapException>(source.error()))
                 return std::unexpected(std::move(source.error()));
-            if (auto logged = root_.logger().warn_exception(
-                    "Skipping effect source", source.error().with_context(Star::format(
-                                                  "Effect '{}' at '{}'", request.spelling, key.first)));
+            if (auto logged =
+                    root_.logger().warn_exception("Skipping effect source",
+                                                  source.error().with_context(
+                                                      Star::format("Effect '{}' at '{}'",
+                                                                   request.spelling, key.first)));
                 !logged)
                 return logged;
         }
@@ -264,8 +268,9 @@ EffectEmitter::collect_render_events(RenderCallback& renderCallback) {
         auto position = positions_.find_ref(location);
         if (!position) {
             if (!running.waitingForPosition) {
-                if (auto logged = root_.logger().warn(
-                        "Deferring effect source at missing position '{}'", location);
+                if (auto logged =
+                        root_.logger().warn("Deferring effect source at missing position '{}'",
+                                            location);
                     !logged)
                     return logged;
                 running.waitingForPosition = true;
@@ -317,7 +322,7 @@ std::expected<void, StarException> EffectEmitter::from_json(Json const& diskStor
                                           });
     if (!sources)
         return std::unexpected(std::move(sources.error()));
-    activeSources_.set(std::move(*sources));
+    activeSources_.set(*sources);
     return {};
 }
 

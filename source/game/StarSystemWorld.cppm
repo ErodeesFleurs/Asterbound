@@ -192,7 +192,7 @@ class SystemObject {
         return root_;
     }
 public:
-    SystemObject(ConstructionKey, Root& root, SystemObjectConfig&& config, Uuid&& uuid,
+    SystemObject(ConstructionKey, Root& root, SystemObjectConfig&& config, Uuid const& uuid,
                  Vec2F const& position, double spawnTime, JsonObject&& parameters);
 
     [[nodiscard]] static std::expected<std::shared_ptr<SystemObject>, StarException>
@@ -269,7 +269,7 @@ class SystemClientShip {
         explicit ConstructionKey() = default;
     };
 public:
-    explicit SystemClientShip(ConstructionKey, Uuid&& uuid);
+    explicit SystemClientShip(ConstructionKey, Uuid const& uuid);
 
     [[nodiscard]] static std::expected<std::shared_ptr<SystemClientShip>, StarException>
     create(SystemWorld& world, Uuid uuid, float speed, SystemLocation const& position);

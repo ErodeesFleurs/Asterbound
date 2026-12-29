@@ -178,7 +178,7 @@ make_image_drawable(ImageMetadataDatabase const& imageMetadata, AssetPath&& imag
     }
 
     Drawable drawable;
-    drawable.part = Drawable::ImagePart{std::move(image), std::move(transformation)};
+    drawable.part = Drawable::ImagePart{std::move(image), transformation};
     drawable.position = position;
     drawable.color = color;
 
@@ -248,18 +248,19 @@ Drawable::Drawable() : color(Color::PALETTE_WHITE), fullbright(false) {}
 
 namespace {
 using namespace json_fields;
-constexpr auto LINE_STYLE = json_schema(
-    required("width", &Drawable::LinePart::width),
-    optional_omit("endColor", &Drawable::LinePart::endColor));
-constexpr auto DRAWABLE_STYLE = json_schema(
-    defaulted("position", &Drawable::position),
-    if_present("color", &Drawable::color,
-               converted([](Json const& value) -> std::expected<Color, StarException> {
-                   if (value.is_null())
-                       return Color::PALETTE_WHITE;
-                   return value.as<Color>();
-               }, json_from_color)),
-    defaulted("fullbright", &Drawable::fullbright, false));
+constexpr auto LINE_STYLE = json_schema(required("width", &Drawable::LinePart::width),
+                                        optional_omit("endColor", &Drawable::LinePart::endColor));
+constexpr auto DRAWABLE_STYLE =
+    json_schema(defaulted("position", &Drawable::position),
+                if_present("color", &Drawable::color,
+                           converted(
+                               [](Json const& value) -> std::expected<Color, StarException> {
+                                   if (value.is_null())
+                                       return Color::PALETTE_WHITE;
+                                   return value.as<Color>();
+                               },
+                               json_from_color)),
+                defaulted("fullbright", &Drawable::fullbright, false));
 }  // namespace
 
 std::expected<Drawable, StarException> Drawable::create(ImageMetadataDatabase const& imageMetadata,
@@ -275,7 +276,7 @@ std::expected<Drawable, StarException> Drawable::create(ImageMetadataDatabase co
         LinePart part{*geometry, {}, {}};
         if (auto read = LINE_STYLE.read_into(json, part); !read)
             return std::unexpected(std::move(read.error()));
-        drawable.part = std::move(part);
+        drawable.part = part;
     } else {
         auto poly = json.opt("poly");
         if (!poly)
@@ -293,7 +294,7 @@ std::expected<Drawable, StarException> Drawable::create(ImageMetadataDatabase co
                 auto imageString = (**image).as<String>();
                 if (!imageString)
                     return std::unexpected(std::move(imageString.error()));
-                AssetPath imagePath(std::move(*imageString));
+                AssetPath imagePath(*imageString);
                 imagePath.referrer = AssetReferenceScope::current();
                 imagePath.render = AssetRenderScope::current();
                 Mat3F transformation = Mat3F::identity();
@@ -331,7 +332,7 @@ std::expected<Drawable, StarException> Drawable::create(ImageMetadataDatabase co
                     if (*scale)
                         transformation.scale(**scale);
                 }
-                drawable.part = ImagePart{std::move(imagePath), std::move(transformation)};
+                drawable.part = ImagePart{std::move(imagePath), transformation};
             }
         }
     }

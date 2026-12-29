@@ -203,7 +203,7 @@ std::expected<void, StarException> Vehicle::initialize_(Root& rootContext, Json 
         auto damageTeam = EntityDamageTeam::create(*teamConfig);
         if (!damageTeam)
             return std::unexpected(std::move(damageTeam.error()));
-        damageTeam_.set(std::move(*damageTeam));
+        damageTeam_.set(*damageTeam);
     } else {
         damageTeam_.set(EntityDamageTeam{});
     }
@@ -408,17 +408,17 @@ std::expected<void, StarException> Vehicle::parse_lounge_positions_() {
         auto emote = config.opt<String>("emote");
         if (!emote)
             return std::unexpected(std::move(emote.error()));
-        position.emote.set(std::move(*emote));
+        position.emote.set(*emote);
 
         auto dance = config.opt<String>("dance");
         if (!dance)
             return std::unexpected(std::move(dance.error()));
-        position.dance.set(std::move(*dance));
+        position.dance.set(*dance);
 
         auto directives = config.opt<String>("directives");
         if (!directives)
             return std::unexpected(std::move(directives.error()));
-        position.directives.set(std::move(*directives));
+        position.directives.set(*directives);
 
         auto statusEffects =
             config.get("statusEffects", JsonArray{}).and_then([](Json const& value) {
@@ -427,7 +427,7 @@ std::expected<void, StarException> Vehicle::parse_lounge_positions_() {
             });
         if (!statusEffects)
             return std::unexpected(std::move(statusEffects.error()));
-        position.statusEffects.set(std::move(*statusEffects));
+        position.statusEffects.set(*statusEffects);
 
         auto suppressTools = config.opt<bool>("suppressTools");
         if (!suppressTools)
@@ -551,7 +551,7 @@ std::expected<void, StarException> Vehicle::disk_load(Json const& diskStore) {
     auto damageTeam = EntityDamageTeam::create(encodedTeam->get());
     if (!damageTeam)
         return std::unexpected(std::move(damageTeam.error()));
-    damageTeam_.set(std::move(*damageTeam));
+    damageTeam_.set(*damageTeam);
     auto persistent = diskStore.get<bool>("persistent");
     if (!persistent)
         return std::unexpected(std::move(persistent.error()));
@@ -595,7 +595,7 @@ Vehicle::query_hit(DamageSource const& source) const {
                                                   movementController_->collision_body());
     if (!intersects)
         return std::unexpected(std::move(intersects.error()));
-    if (std::move(*intersects))
+    if (*intersects)
         return HitType::Hit;
 
     return {};
@@ -1162,7 +1162,7 @@ Vehicle::lounge_anchor(std::size_t positionIndex) const {
     auto transform = networkedAnimator_->final_part_transformation(positionConfig.part);
     if (!transform)
         return std::unexpected(std::move(transform.error()));
-    Mat3F partTransformation = std::move(*transform);
+    Mat3F partTransformation = *transform;
     auto positionProperty =
         networkedAnimator_->part_property(positionConfig.part, positionConfig.partAnchor);
     if (!positionProperty)
@@ -1170,7 +1170,7 @@ Vehicle::lounge_anchor(std::size_t positionIndex) const {
     auto anchorPoint = positionProperty->as<Vec2F>();
     if (!anchorPoint)
         return std::unexpected(std::move(anchorPoint.error()));
-    Vec2F partAnchor = std::move(*anchorPoint);
+    Vec2F partAnchor = *anchorPoint;
 
     auto loungePosition = std::make_shared<LoungeAnchor>();
     loungePosition->position = partTransformation.transform_point(partAnchor) + position();
@@ -1257,7 +1257,7 @@ std::expected<List<DamageSource>, StarException> Vehicle::damage_sources() const
                     networkedAnimator_->final_part_transformation(p.second.attachToPart.value());
                 if (!transform)
                     return std::unexpected(std::move(transform.error()));
-                Mat3F partTransformation = std::move(*transform);
+                Mat3F partTransformation = *transform;
                 std::visit(
                     [partTransformation](auto& da) {
                         if constexpr (!std::is_same_v<std::remove_cvref_t<decltype(da)>,
@@ -1296,7 +1296,7 @@ Vehicle::moving_collision(std::size_t positionIndex) const {
             networkedAnimator_->final_part_transformation(*collisionConfig.attachToPart);
         if (!transform)
             return std::unexpected(std::move(transform.error()));
-        Mat3F partTransformation = std::move(*transform);
+        Mat3F partTransformation = *transform;
 
         Vec2F localTranslation = partTransformation.transform_point(Vec2F());
         collision.position += localTranslation;
@@ -1413,8 +1413,7 @@ std::expected<LuaCallbacks, StarException> Vehicle::make_vehicle_callbacks_() {
                                             if (!loungeIndex)
                                                 return std::unexpected(
                                                     std::move(loungeIndex.error()));
-                                            auto occupants =
-                                                entities_lounging_in(std::move(*loungeIndex));
+                                            auto occupants = entities_lounging_in(*loungeIndex);
                                             if (!occupants)
                                                 return std::unexpected(
                                                     std::move(occupants.error()));
@@ -1469,7 +1468,7 @@ std::expected<LuaCallbacks, StarException> Vehicle::make_vehicle_callbacks_() {
                                             if (!positionEntry)
                                                 return std::unexpected(
                                                     std::move(positionEntry.error()));
-                                            positionEntry->get().emote.set(std::move(emote));
+                                            positionEntry->get().emote.set(emote);
                                             return {};
                                         });
         !registered)
@@ -1483,7 +1482,7 @@ std::expected<LuaCallbacks, StarException> Vehicle::make_vehicle_callbacks_() {
                                             if (!positionEntry)
                                                 return std::unexpected(
                                                     std::move(positionEntry.error()));
-                                            positionEntry->get().dance.set(std::move(dance));
+                                            positionEntry->get().dance.set(dance);
                                             return {};
                                         });
         !registered)
@@ -1519,7 +1518,7 @@ std::expected<LuaCallbacks, StarException> Vehicle::make_vehicle_callbacks_() {
                                                          json_to_persistent_status_effect);
                 if (!effects)
                     return std::unexpected(std::move(effects.error()));
-                positionEntry->get().statusEffects.set(std::move(*effects));
+                positionEntry->get().statusEffects.set(*effects);
                 return {};
             });
         !registered)
@@ -1545,7 +1544,7 @@ std::expected<LuaCallbacks, StarException> Vehicle::make_vehicle_callbacks_() {
                                             auto team = EntityDamageTeam::create(damageTeam);
                                             if (!team)
                                                 return std::unexpected(std::move(team.error()));
-                                            damageTeam_.set(std::move(*team));
+                                            damageTeam_.set(*team);
                                             return {};
                                         });
         !registered)

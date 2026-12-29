@@ -1,17 +1,17 @@
 import std;
 import star.performance;
- import star.algorithm;
- import star.bi_map;
- import star.byte_array;
+import star.algorithm;
+import star.bi_map;
+import star.byte_array;
 import star.casting;
 import star.format;
 import star.hash;
 import star.json;
 import star.json_codec;
 import star.json_extra;
- import star.list;
- import star.logging;
- import star.map;
+import star.list;
+import star.logging;
+import star.map;
 import star.net_compatibility;
 import star.ordered_map;
 import star.random;
@@ -33,25 +33,25 @@ import star.entity_factory;
 import star.entity_map;
 import star.entity_message_promise_queue;
 import star.game_timers;
- import star.game_types;
- import star.humanoid;
- import star.interpolation_tracker;
+import star.game_types;
+import star.humanoid;
+import star.interpolation_tracker;
 import star.liquid_types;
 import star.lua_components;
 import star.lua;
 import star.multi_array;
- import star.net_packets;
+import star.net_packets;
 import star.net_packet_socket;
 import star.replica_isolation;
- import star.player;
- import star.root;
+import star.player;
+import star.root;
 import star.simulation_batches;
 import star.simulation_graph;
 import star.sky;
 import star.tile_damage;
- import star.tile_sector_array;
- import star.universe_connection;
- import star.weather;
+import star.tile_sector_array;
+import star.universe_connection;
+import star.weather;
 import star.world;
 import star.world_client_state;
 import star.world_scripts;
@@ -111,11 +111,12 @@ void warn_large_create(Entity const& entity, EntityCreatePacket const& packet, C
         name = player->get().identity().name.utf8();
     auto label = ExceptionSummary::prefix(name, 128);
     auto pos = entity.position();
-    (void)entity.root().logger().warn(
-        "WorldServer: oversized EntityCreate for client {}: type={} id={} owner={} name={:?}{} "
-        "position=({}, {}) storeData={} bytes firstNetState={} bytes",
-        recipient, type, packet.entityId, owner, label, label.size() < name.size() ? "..." : "",
-        pos[0], pos[1], packet.storeData.size(), packet.firstNetState.size());
+    (void)entity.root().logger().warn("WorldServer: oversized EntityCreate for client {}: type={} "
+                                      "id={} owner={} name={:?}{} "
+                                      "position=({}, {}) storeData={} bytes firstNetState={} bytes",
+                                      recipient, type, packet.entityId, owner, label,
+                                      label.size() < name.size() ? "..." : "", pos[0], pos[1],
+                                      packet.storeData.size(), packet.firstNetState.size());
 }
 
 List<std::shared_ptr<Packet>> wrap_packets(ClientSubWorldId id,
@@ -280,11 +281,9 @@ void WorldServer::WorldReplication::unsubscribe_(ConnectionId client, Sector sec
         it->second.open.reset();
 }
 
-std::expected<void, StarException>
-WorldServer::WorldReplication::update_interest(ClientInfo& client, ByteArray const& delta,
-                                               EntityMap const& entities,
-                                               ServerTileSectorArray const& tiles,
-                                               PacketFailure& failure) {
+std::expected<void, StarException> WorldServer::WorldReplication::update_interest(
+    ClientInfo& client, ByteArray const& delta, EntityMap const& entities,
+    ServerTileSectorArray const& tiles, PacketFailure& failure) {
     if (auto read = client.clientState->read_delta(delta); !read) {
         failure = PacketFailure::Peer;
         return read;
@@ -336,7 +335,7 @@ std::expected<bool, StarException> WorldServer::WorldReplication::admit(
         world.worldState_.worldTemplate->weather_layer_at(Vec2I::floor(playerStart));
     if (!weatherLayer)
         return std::unexpected(std::move(weatherLayer.error()));
-    if (auto layer = std::move(*weatherLayer))
+    if (auto layer = *weatherLayer)
         clientInfo->weatherDomain = layer->get().domain;
 
     auto worldStartPacket = std::make_shared<WorldStartPacket>();
@@ -491,13 +490,13 @@ Uuid WorldServer::WorldReplication::register_reply(RandomService& random,
 }
 
 std::expected<void, StarException> WorldServer::WorldReplication::drain_replies(Logger& logger) {
-    return promises.drain(
-        logger, [this](std::pair<ConnectionId, Uuid> const& key, std::expected<Json, String> reply) {
-            // Disconnect invalidates registrations before the id can be reused.
-            if (auto client = clients.find(key.first); client != clients.end())
-                client->second->outgoingPackets.push_back(
-                    std::make_shared<EntityMessageResponsePacket>(std::move(reply), key.second));
-        });
+    return promises.drain(logger, [this](std::pair<ConnectionId, Uuid> const& key,
+                                         std::expected<Json, String> reply) {
+        // Disconnect invalidates registrations before the id can be reused.
+        if (auto client = clients.find(key.first); client != clients.end())
+            client->second->outgoingPackets.push_back(
+                std::make_shared<EntityMessageResponsePacket>(std::move(reply), key.second));
+    });
 }
 
 void WorldServer::WorldReplication::ClientInfo::forget_replica(EntityId id) {
@@ -665,9 +664,9 @@ WorldServer::WorldReplication::flush(WorldServer& world, ContentSnapshot const& 
                     return std::unexpected(std::move(pad.error()));
                 activeRegionPad = *pad;
             }
-            if (auto active = world.persistence_.signal_region(
-                    region.padded(*activeRegionPad), world.generatingDungeon_,
-                    WorldStorage::Interest::Monitored);
+            if (auto active = world.persistence_.signal_region(region.padded(*activeRegionPad),
+                                                               world.generatingDungeon_,
+                                                               WorldStorage::Interest::Monitored);
                 !active)
                 return std::unexpected(std::move(active.error()));
         }
@@ -712,7 +711,7 @@ WorldServer::WorldReplication::queue_update(WorldServer& world, ContentSnapshot 
             Vec2I::floor(clientInfo->clientState->window_center()));
         if (!weatherLayer)
             return std::unexpected(std::move(weatherLayer.error()));
-        if (auto layer = std::move(*weatherLayer)) {
+        if (auto layer = *weatherLayer) {
             weatherDomain = layer->get().domain;
         }
     }
@@ -725,7 +724,7 @@ WorldServer::WorldReplication::queue_update(WorldServer& world, ContentSnapshot 
     auto runEnvironment = world.should_run_this_step_(UpdateTiming::Environment);
     if (!runEnvironment)
         return std::unexpected(std::move(runEnvironment.error()));
-    if (std::move(*runEnvironment) || weatherDomainChanged) {
+    if (*runEnvironment || weatherDomainChanged) {
         ByteArray skyDelta;
         auto skyDeltaResult =
             world.worldState_.sky->write_update(clientInfo->skyNetVersion,
@@ -961,7 +960,10 @@ auto WorldServer::WorldReplication::Batch::visible_entities(
             collectDepartures(current);
     }
     view.live = std::move(live);
-    view.visibility = same ? previous : std::make_shared<Visibility>(std::move(next));
+    if (same)
+        view.visibility = previous;
+    else
+        view.visibility = std::make_shared<Visibility>(std::move(next));
     view.checked = serial;
     return std::cref(view);
 }
@@ -1066,15 +1068,17 @@ WorldServer::WorldReplication::queue_entities_(ClientInfo& client, ContentSnapsh
     constexpr std::size_t CREATE_BUDGET = 4u << 20;
     std::size_t createBytes = 0;
     auto& cache = protocol.states;
-    auto reject = [&](Entity const& entity, StarException error, std::string_view stage)
-        -> std::expected<void, StarException> {
+    auto reject = [&](Entity const& entity, StarException error,
+                      std::string_view stage) -> std::expected<void, StarException> {
         auto diagnostic = with_entity_context(std::move(error), entity, stage);
         if (!entity.is_slave() || !recoverable_replica_error(diagnostic))
             return std::unexpected(std::move(diagnostic));
         client.forget_replica(entity.entity_id());
-        return entity.root().logger().warn_exception(
-            Star::format("WorldServer: skipping replica {} for client {}", entity.entity_id(),
-                         client.clientId), diagnostic);
+        return entity.root()
+            .logger()
+            .warn_exception(Star::format("WorldServer: skipping replica {} for client {}",
+                                         entity.entity_id(), client.clientId),
+                            diagnostic);
     };
     for (auto const& monitoredEntity : monitoredEntities) {
         if (performance::ENABLED)
@@ -1093,7 +1097,8 @@ WorldServer::WorldReplication::queue_entities_(ClientInfo& client, ContentSnapsh
                         auto written = monitoredEntity->write_net_state(pair.second, netRules);
                         if (!written) {
                             if (auto skipped = reject(*monitoredEntity, std::move(written.error()),
-                                                      "writeNetState"); !skipped)
+                                                      "writeNetState");
+                                !skipped)
                                 return skipped;
                             continue;
                         }
@@ -1154,14 +1159,16 @@ WorldServer::WorldReplication::queue_entities_(ClientInfo& client, ContentSnapsh
                     auto initial = monitoredEntity->write_net_state(0, netRules);
                     if (!initial) {
                         if (auto skipped = reject(*monitoredEntity, std::move(initial.error()),
-                                                  "firstNetState"); !skipped)
+                                                  "firstNetState");
+                            !skipped)
                             return skipped;
                         continue;
                     }
                     auto store = batch.entityFactory->net_store_entity(monitoredEntity, netRules);
                     if (!store) {
-                        if (auto skipped = reject(*monitoredEntity, std::move(store.error()),
-                                                  "netStore"); !skipped)
+                        if (auto skipped =
+                                reject(*monitoredEntity, std::move(store.error()), "netStore");
+                            !skipped)
                             return skipped;
                         continue;
                     }
@@ -1174,8 +1181,9 @@ WorldServer::WorldReplication::queue_entities_(ClientInfo& client, ContentSnapsh
                             .first;
                 }
                 auto const& packet = created->second.first;
-                if (!client.local && !PreparedPacketBatch::fits_entity_create(
-                        packet->storeData.size(), packet->firstNetState.size())) {
+                if (!client.local &&
+                    !PreparedPacketBatch::fits_entity_create(packet->storeData.size(),
+                                                             packet->firstNetState.size())) {
                     client.oversizedRetries[entityId] =
                         std::chrono::steady_clock::now() + std::chrono::seconds(5);
                     if (auto logged =
@@ -1205,7 +1213,8 @@ WorldServer::WorldReplication::queue_entities_(ClientInfo& client, ContentSnapsh
                                                                *monitoredEntity, "register"));
                 client.outgoingPackets.push_back(packet);
                 // Report only admitted remote creates, never budget retries or later deltas.
-                constexpr auto DEFAULT_LIMIT = UniverseConnectionServer::SendLimits{}.hardLimitBytes;
+                constexpr auto DEFAULT_LIMIT =
+                    UniverseConnectionServer::SendLimits{}.hardLimitBytes;
                 if (!client.local && payloadBytes > DEFAULT_LIMIT)
                     warn_large_create(*monitoredEntity, *packet, *owner, client.clientId);
             }

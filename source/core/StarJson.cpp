@@ -638,7 +638,7 @@ std::expected<Json, StarException> Json::set_all(JsonObject values) const {
     if (!map)
         return std::unexpected(std::move(map.error()));
     for (auto&& p : values)
-        (*map)[std::move(p.first)] = std::move(p.second);
+        (*map)[p.first] = std::move(p.second);
     return Json(std::move(*map));
 }
 
@@ -703,21 +703,21 @@ std::expected<Json, StarException> Json::convert(Type target) const {
                 auto value = to_double_();
                 if (!value)
                     return std::unexpected(std::move(value.error()));
-                return Json(std::move(*value));
+                return Json(*value);
             }
         case Type::Bool:
             {
                 auto value = to_bool_();
                 if (!value)
                     return std::unexpected(std::move(value.error()));
-                return Json(std::move(*value));
+                return Json(*value);
             }
         case Type::Int:
             {
                 auto value = to_int_();
                 if (!value)
                     return std::unexpected(std::move(value.error()));
-                return Json(std::move(*value));
+                return Json(*value);
             }
         case Type::String:
             {
@@ -914,7 +914,7 @@ read_binary_json(DataStream& ds, Json& value, unsigned depth) {
                 auto item = ds.read<double>();
                 if (!item)
                     return std::unexpected(std::move(item.error()));
-                value = Json(std::move(*item));
+                value = Json(*item);
                 break;
             }
         case Json::Type::Bool:
@@ -922,7 +922,7 @@ read_binary_json(DataStream& ds, Json& value, unsigned depth) {
                 auto item = ds.read<bool>();
                 if (!item)
                     return std::unexpected(std::move(item.error()));
-                value = Json(std::move(*item));
+                value = Json(*item);
                 break;
             }
         case Json::Type::Int:
@@ -930,7 +930,7 @@ read_binary_json(DataStream& ds, Json& value, unsigned depth) {
                 auto item = ds.read_vlq_i();
                 if (!item)
                     return std::unexpected(std::move(item.error()));
-                value = Json(std::move(*item));
+                value = Json(*item);
                 break;
             }
         case Json::Type::String:

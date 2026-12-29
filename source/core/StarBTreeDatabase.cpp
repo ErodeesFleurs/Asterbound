@@ -448,7 +448,7 @@ BTreeDatabase::erase(ByteArray const& lower, ByteArray const& upper) {
     auto levels = impl_.index_levels();
     if (!levels)
         return std::unexpected(std::move(levels.error()));
-    return std::move(*levels);
+    return *levels;
 }
 
 [[nodiscard]] std::expected<std::uint32_t, StarException> BTreeDatabase::total_block_count() {
@@ -1631,7 +1631,7 @@ void BTreeDatabase::free_block_(BlockIndex b) {
     auto selector = ds.read<bool>();
     if (!selector)
         return std::unexpected(std::move(selector.error()));
-    auto usingAltRoot = std::move(*selector);
+    auto usingAltRoot = *selector;
     if (auto rootPositioned =
             ds.seek(BTREE_ROOT_INFO_START + (usingAltRoot ? BTREE_ROOT_INFO_SIZE : 0));
         !rootPositioned)
@@ -1640,23 +1640,23 @@ void BTreeDatabase::free_block_(BlockIndex b) {
     auto freeHead = ds.read<BlockIndex>();
     if (!freeHead)
         return std::unexpected(std::move(freeHead.error()));
-    auto head = std::move(*freeHead);
+    auto head = *freeHead;
     auto committedSize = ds.read<StreamOffset>();
     if (!committedSize)
         return std::unexpected(std::move(committedSize.error()));
-    auto size = std::move(*committedSize);
+    auto size = *committedSize;
     auto rootPointer = ds.read<BlockIndex>();
     if (!rootPointer)
         return std::unexpected(std::move(rootPointer.error()));
-    auto root = std::move(*rootPointer);
+    auto root = *rootPointer;
     auto leafFlag = ds.read<bool>();
     if (!leafFlag)
         return std::unexpected(std::move(leafFlag.error()));
-    auto rootIsLeaf = std::move(*leafFlag);
+    auto rootIsLeaf = *leafFlag;
     auto deviceSize = device_().size();
     if (!deviceSize)
         return std::unexpected(std::move(deviceSize.error()));
-    auto physicalSize = std::move(*deviceSize);
+    auto physicalSize = *deviceSize;
     if (size < HEADER_SIZE || size > physicalSize || (size - HEADER_SIZE) % blockSize_ != 0) {
         return std::unexpected(DBException("Invalid database root size"));
     }

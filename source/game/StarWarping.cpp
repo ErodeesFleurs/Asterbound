@@ -25,7 +25,7 @@ DataStream::read<ClientShipWorldId>() {
     auto uuid = read<Uuid>();
     if (!uuid)
         return std::unexpected(std::move(uuid.error()));
-    return ClientShipWorldId(std::move(*uuid));
+    return ClientShipWorldId(*uuid);
 }
 
 template <>
@@ -37,7 +37,7 @@ DataStream::read<ClientCustomWorldId>() {
     auto name = read<String>();
     if (!name)
         return std::unexpected(std::move(name.error()));
-    return ClientCustomWorldId(std::move(*uuid), std::move(*name));
+    return ClientCustomWorldId(*uuid, std::move(*name));
 }
 
 template <>
@@ -45,7 +45,7 @@ template <>
     auto uuid = read<Uuid>();
     if (!uuid)
         return std::unexpected(std::move(uuid.error()));
-    return WarpToPlayer(std::move(*uuid));
+    return WarpToPlayer(*uuid);
 }
 
 InstanceWorldId::InstanceWorldId() = default;
@@ -53,8 +53,8 @@ InstanceWorldId::InstanceWorldId() = default;
 InstanceWorldId::InstanceWorldId(String instance, std::optional<Uuid> uuid,
                                  std::optional<float> level)
     : instance(std::move(instance)),
-      uuid(std::move(uuid)),
-      level(std::move(level)) {}
+      uuid(uuid),
+      level(level) {}
 
 namespace {
 // Public fields and the binary stream admit any float bit pattern. Sort absence
@@ -104,7 +104,7 @@ operator<<(DataStream& ds, InstanceWorldId const& instanceWorldId) {
 }
 
 ClientCustomWorldId::ClientCustomWorldId(Uuid uuid, String name)
-    : uuid(std::move(uuid)),
+    : uuid(uuid),
       name(std::move(name)) {}
 
 bool ClientCustomWorldId::operator==(ClientCustomWorldId const& rhs) const {
@@ -223,7 +223,7 @@ std::expected<WorldId, StarException> parse_world_text(std::string_view printedI
             auto uuid = Uuid::from_hex(uuidText);
             if (!uuid)
                 return std::unexpected(std::move(uuid.error()));
-            result.uuid = std::move(*uuid);
+            result.uuid = *uuid;
         }
         if (levelText && !levelText->empty() && *levelText != "-") {
             auto level = lexical_cast<float>(*levelText);
@@ -239,12 +239,12 @@ std::expected<WorldId, StarException> parse_world_text(std::string_view printedI
         auto coordinate = CelestialCoordinate::create(String(*body));
         if (!coordinate)
             return std::unexpected(std::move(coordinate.error()));
-        return CelestialWorldId(std::move(*coordinate));
+        return CelestialWorldId(*coordinate);
     } else if (*kind == Kind::Ship) {
         auto uuid = Uuid::from_hex(*body);
         if (!uuid)
             return std::unexpected(std::move(uuid.error()));
-        return ClientShipWorldId(std::move(*uuid));
+        return ClientShipWorldId(*uuid);
     } else if (*kind == Kind::Custom) {
         return CustomWorldId(*body);
     } else {
@@ -255,7 +255,7 @@ std::expected<WorldId, StarException> parse_world_text(std::string_view printedI
         auto uuid = Uuid::from_hex(uuidText);
         if (!uuid)
             return std::unexpected(std::move(uuid.error()));
-        return ClientCustomWorldId(std::move(*uuid), String(*name));
+        return ClientCustomWorldId(*uuid, String(*name));
     }
 }
 
@@ -433,7 +433,7 @@ std::expected<WarpAction, StarException> parse_warp_action(String const& warpStr
         auto uuid = Uuid::from_hex(*split_once(text.utf8(), ':').second);
         if (!uuid)
             return std::unexpected(std::move(uuid.error()));
-        return WarpToPlayer(std::move(*uuid));
+        return WarpToPlayer(*uuid);
     }
     auto [worldText, targetText] = split_once(text.utf8(), '=');
     auto world = parse_world_text(worldText);

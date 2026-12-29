@@ -65,7 +65,7 @@ TerrainSelectorParameters TerrainSelectorParameters::with_commonality(float comm
 TerrainSelector::TerrainSelector(String type, Json config, TerrainSelectorParameters parameters)
     : type(std::move(type)),
       config(std::move(config)),
-      parameters(std::move(parameters)) {}
+      parameters(parameters) {}
 
 TerrainSelector::~TerrainSelector() = default;
 
@@ -95,15 +95,14 @@ TerrainSelector::density_point(int, int, Column&) const {
 }
 
 TerrainSelector::NoiseBand TerrainSelector::noise_band(PerlinF const& noise, float const& x,
-                                                        float const& y) {
+                                                       float const& y) {
     // Perlin already validates its scalar parameters. Keep unusual transforms,
     // nonlinear kernels and growing octave amplitudes on the original path.
-    if (noise.type() != PerlinType::Perlin || !is_finite(x) || !is_finite(y) ||
-        std::abs(x) > 8 || std::abs(y) > 8 || std::abs(noise.frequency()) > 1 ||
-        std::abs(noise.amplitude()) > 512 || std::abs(noise.bias()) > 4096 ||
-        noise.octaves() > 8 ||
-        (noise.octaves() > 1 && (noise.alpha() < 1 || noise.alpha() > 4 ||
-                                 std::abs(noise.beta()) > 4)))
+    if (noise.type() != PerlinType::Perlin || !is_finite(x) || !is_finite(y) || std::abs(x) > 8 ||
+        std::abs(y) > 8 || std::abs(noise.frequency()) > 1 || std::abs(noise.amplitude()) > 512 ||
+        std::abs(noise.bias()) > 4096 || noise.octaves() > 8 ||
+        (noise.octaves() > 1 &&
+         (noise.alpha() < 1 || noise.alpha() > 4 || std::abs(noise.beta()) > 4)))
         return NoiseBand::Unsafe;
 
     // Screen every active octave in tile space, not just the base frequency.

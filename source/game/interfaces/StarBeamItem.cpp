@@ -55,43 +55,48 @@ std::expected<void, StarException> BeamItem::initialize_beam(Json config) {
     if (auto read = images.read_into(config, *this); !read)
         return read;
     endType = EndType::Invalid;
-    constexpr auto geometry = json_read_schema(
-        read_required("segmentsPerUnit", &BeamItem::segmentsPerUnit),
-        read_required("nearControlPointElasticity", &BeamItem::nearControlPointElasticity),
-        read_required("farControlPointElasticity", &BeamItem::farControlPointElasticity),
-        read_required("nearControlPointDistance", &BeamItem::nearControlPointDistance),
-        read_required("handPosition", &BeamItem::handPosition),
-        read_required("firePosition", &BeamItem::firePosition));
+    constexpr auto geometry =
+        json_read_schema(read_required("segmentsPerUnit", &BeamItem::segmentsPerUnit),
+                         read_required("nearControlPointElasticity",
+                                       &BeamItem::nearControlPointElasticity),
+                         read_required("farControlPointElasticity",
+                                       &BeamItem::farControlPointElasticity),
+                         read_required("nearControlPointDistance",
+                                       &BeamItem::nearControlPointDistance),
+                         read_required("handPosition", &BeamItem::handPosition),
+                         read_required("firePosition", &BeamItem::firePosition));
     if (auto read = geometry.read_into(config, *this); !read)
         return read;
     range = 1.0f;
     constexpr auto lineCount = [](Json const& value) {
-        return value.as<std::int64_t>().transform([](std::int64_t count) {
-            return static_cast<int>(count);
-        });
+        return value.as<std::int64_t>().transform(
+            [](std::int64_t count) { return static_cast<int>(count); });
     };
-    constexpr auto appearance = json_read_schema(
-        read_required("targetSegmentRun", &BeamItem::targetSegmentRun),
-        read_required("minBeamWidth", &BeamItem::minBeamWidth),
-        read_required("maxBeamWidth", &BeamItem::maxBeamWidth),
-        read_defaulted("beamWidthDev", &BeamItem::beamWidthDev, [](BeamItem const& beam) {
-            return (beam.maxBeamWidth - beam.minBeamWidth) / 3;
-        }),
-        read_required("minBeamJitter", &BeamItem::minBeamJitter),
-        read_required("maxBeamJitter", &BeamItem::maxBeamJitter),
-        read_defaulted("beamJitterDev", &BeamItem::beamJitterDev, [](BeamItem const& beam) {
-            return (beam.maxBeamJitter * 2) / 3;
-        }),
-        read_required("minBeamTrans", &BeamItem::minBeamTrans),
-        read_required("maxBeamTrans", &BeamItem::maxBeamTrans),
-        read_defaulted("beamTransDev", &BeamItem::beamTransDev, [](BeamItem const& beam) {
-            return (beam.maxBeamTrans - beam.minBeamTrans) / 3;
-        }),
-        read_required("minBeamLines", &BeamItem::minBeamLines, lineCount),
-        read_required("maxBeamLines", &BeamItem::maxBeamLines, lineCount),
-        read_required("innerBrightnessScale", &BeamItem::innerBrightnessScale),
-        read_required("firstStripeThickness", &BeamItem::firstStripeThickness),
-        read_required("secondStripeThickness", &BeamItem::secondStripeThickness));
+    constexpr auto appearance =
+        json_read_schema(read_required("targetSegmentRun", &BeamItem::targetSegmentRun),
+                         read_required("minBeamWidth", &BeamItem::minBeamWidth),
+                         read_required("maxBeamWidth", &BeamItem::maxBeamWidth),
+                         read_defaulted("beamWidthDev", &BeamItem::beamWidthDev,
+                                        [](BeamItem const& beam) {
+                                            return (beam.maxBeamWidth - beam.minBeamWidth) / 3;
+                                        }),
+                         read_required("minBeamJitter", &BeamItem::minBeamJitter),
+                         read_required("maxBeamJitter", &BeamItem::maxBeamJitter),
+                         read_defaulted("beamJitterDev", &BeamItem::beamJitterDev,
+                                        [](BeamItem const& beam) {
+                                            return (beam.maxBeamJitter * 2) / 3;
+                                        }),
+                         read_required("minBeamTrans", &BeamItem::minBeamTrans),
+                         read_required("maxBeamTrans", &BeamItem::maxBeamTrans),
+                         read_defaulted("beamTransDev", &BeamItem::beamTransDev,
+                                        [](BeamItem const& beam) {
+                                            return (beam.maxBeamTrans - beam.minBeamTrans) / 3;
+                                        }),
+                         read_required("minBeamLines", &BeamItem::minBeamLines, lineCount),
+                         read_required("maxBeamLines", &BeamItem::maxBeamLines, lineCount),
+                         read_required("innerBrightnessScale", &BeamItem::innerBrightnessScale),
+                         read_required("firstStripeThickness", &BeamItem::firstStripeThickness),
+                         read_required("secondStripeThickness", &BeamItem::secondStripeThickness));
     if (auto read = appearance.read_into(config, *this); !read)
         return read;
     color = Color::PALETTE_WHITE;
@@ -399,7 +404,7 @@ std::expected<List<Drawable>, StarException> BeamItem::beam_drawables() const {
                 res.push_back(Drawable::make_line(Line2F(previousLoc, currentLoc),
                                                   lineThickness * secondStripeThickness,
                                                   secondStripe, Vec2F()));
-                previousLoc = std::move(currentLoc);
+                previousLoc = currentLoc;
             }
             res.push_back(Drawable::make_line(Line2F(previousLoc, beamCurve_.dest()), lineThickness,
                                               mainColor, Vec2F()));

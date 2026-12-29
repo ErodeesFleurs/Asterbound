@@ -254,13 +254,13 @@ std::expected<void, StarException> Monster::load_state_(Json const& diskStore) {
                                   required("movementState", movement));
         !header)
         return header;
-    if (auto loaded = movementController_->load_state(std::move(movement)); !loaded)
+    if (auto loaded = movementController_->load_state(movement); !loaded)
         return loaded;
 
     auto status = diskStore.get("statusController");
     if (!status)
         return std::unexpected(std::move(status.error()));
-    if (auto loaded = statusController_->disk_load(std::move(*status)); !loaded)
+    if (auto loaded = statusController_->disk_load(*status); !loaded)
         return loaded;
 
     if (auto state = disk_traits_().read_into(diskStore, *this); !state)
@@ -268,7 +268,7 @@ std::expected<void, StarException> Monster::load_state_(Json const& diskStore) {
     auto emitter = diskStore.get("effectEmitter");
     if (!emitter)
         return std::unexpected(std::move(emitter.error()));
-    if (auto loaded = effectEmitter_->from_json(std::move(*emitter)); !loaded)
+    if (auto loaded = effectEmitter_->from_json(*emitter); !loaded)
         return loaded;
 
     auto storage = diskStore.get<JsonObject>("scriptStorage");
@@ -288,7 +288,7 @@ std::expected<void, StarException> Monster::load_state_(Json const& diskStore) {
         auto decoded = EntityDamageTeam::create((*team)->get());
         if (!decoded)
             return std::unexpected(std::move(decoded.error()));
-        set_team(std::move(*decoded));
+        set_team(*decoded);
     }
     return {};
 }
@@ -366,7 +366,7 @@ std::expected<void, StarException> Monster::init(World& world, EntityId entityId
         auto threatLevel = world.threat_level();
         if (!threatLevel)
             return std::unexpected(std::move(threatLevel.error()));
-        monsterLevel_ = std::move(*threatLevel);
+        monsterLevel_ = *threatLevel;
     }
 
     if (is_master()) {
@@ -715,7 +715,7 @@ std::expected<List<DamageSource>, StarException> Monster::damage_sources() const
         auto transform = networkedAnimator_->part_transformation(anchor);
         if (!transform)
             return std::unexpected(std::move(transform.error()));
-        transforms.emplace_back(std::cref(anchor), std::move(*transform));
+        transforms.emplace_back(std::cref(anchor), *transform);
         return std::cref(transforms[transforms.size() - 1].second);
     };
 
@@ -733,10 +733,14 @@ std::expected<List<DamageSource>, StarException> Monster::damage_sources() const
         auto& part = animationDamageSourceTemplates_[index];
         if (!part) {
             using namespace json_fields;
-            constexpr auto damage = json_read_schema(
-                read_required("anchorPart", &AnimationDamageSourceTemplate::anchorPart),
-                read_required("damageSource", &AnimationDamageSourceTemplate::source,
-                              [](Json const& value) { return DamageSource::create(value); }));
+            constexpr auto damage =
+                json_read_schema(read_required("anchorPart",
+                                               &AnimationDamageSourceTemplate::anchorPart),
+                                 read_required("damageSource",
+                                               &AnimationDamageSourceTemplate::source,
+                                               [](Json const& value) {
+                                                   return DamageSource::create(value);
+                                               }));
             AnimationDamageSourceTemplate parsed;
             if (auto fields = damage.read_into(config, parsed); !fields)
                 return std::unexpected(std::move(fields.error()));
@@ -892,7 +896,7 @@ std::expected<void, StarException> Monster::knockout() {
         auto state = value.as<String>();
         if (!state)
             return std::unexpected(std::move(state.error()));
-        if (auto set = networkedAnimator_->set_state(name, std::move(*state)); !set)
+        if (auto set = networkedAnimator_->set_state(name, *state); !set)
             return std::unexpected(std::move(set.error()));
     }
     return {};
@@ -1220,7 +1224,7 @@ std::expected<LuaCallbacks, StarException> Monster::make_monster_callbacks_() {
                                                         std::move(damage.error()));
                                                 parsed.push_back(std::move(*damage));
                                             }
-                                            damageSources_.set(std::move(parsed));
+                                            damageSources_.set(parsed);
                                             return {};
                                         });
         !registered)
@@ -1307,7 +1311,7 @@ std::expected<LuaCallbacks, StarException> Monster::make_monster_callbacks_() {
                                                         std::move(region.error()));
                                                 parsed.push_back(std::move(*region));
                                             }
-                                            physicsForces_.set(std::move(parsed));
+                                            physicsForces_.set(parsed);
                                             return {};
                                         });
         !registered)
@@ -1373,7 +1377,7 @@ std::expected<LuaCallbacks, StarException> Monster::make_monster_callbacks_() {
                                        auto damageTeam = EntityDamageTeam::create(team);
                                        if (!damageTeam)
                                            return std::unexpected(std::move(damageTeam.error()));
-                                       set_team(std::move(*damageTeam));
+                                       set_team(*damageTeam);
                                        return {};
                                    });
         !registered)
@@ -1433,13 +1437,12 @@ std::expected<void, StarException> Monster::add_chat_message_(String const& mess
         auto mouth = mouth_position();
         if (!mouth)
             return std::unexpected(std::move(mouth.error()));
-        pendingChatActions_.push_back(SayChatAction{entity_id(), message, std::move(*mouth)});
+        pendingChatActions_.push_back(SayChatAction{entity_id(), message, *mouth});
     } else {
         auto mouth = mouth_position();
         if (!mouth)
             return std::unexpected(std::move(mouth.error()));
-        pendingChatActions_.push_back(
-            PortraitChatAction{entity_id(), portrait, message, std::move(*mouth)});
+        pendingChatActions_.push_back(PortraitChatAction{entity_id(), portrait, message, *mouth});
     }
     return {};
 }
@@ -1516,15 +1519,13 @@ std::expected<void, StarException> Monster::get_net_states_(bool initial) {
             auto mouth = mouth_position();
             if (!mouth)
                 return std::unexpected(std::move(mouth.error()));
-            pendingChatActions_.push_back(
-                SayChatAction{entity_id(), chatMessage_.get(), std::move(*mouth)});
+            pendingChatActions_.push_back(SayChatAction{entity_id(), chatMessage_.get(), *mouth});
         } else {
             auto mouth = mouth_position();
             if (!mouth)
                 return std::unexpected(std::move(mouth.error()));
-            pendingChatActions_.push_back(PortraitChatAction{entity_id(), chatPortrait_.get(),
-                                                             chatMessage_.get(),
-                                                             std::move(*mouth)});
+            pendingChatActions_.push_back(
+                PortraitChatAction{entity_id(), chatPortrait_.get(), chatMessage_.get(), *mouth});
         }
     }
     return {};

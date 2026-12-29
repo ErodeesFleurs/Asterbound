@@ -649,7 +649,7 @@ std::expected<void, StarException> Plant::initialize_(Json const& diskStore) {
     auto damageJson = diskStore.get("tileDamageParameters");
     if (!damageJson)
         return std::unexpected(std::move(damageJson.error()));
-    auto damage = TileDamageParameters::create(*std::move(*assets), std::move(*damageJson));
+    auto damage = TileDamageParameters::create(*std::move(*assets), *damageJson);
     if (!damage)
         return std::unexpected(std::move(damage.error()));
     tileDamageParameters_ = std::move(*damage);
@@ -992,9 +992,10 @@ std::expected<void, StarException> Plant::update(float dt, std::uint64_t) {
     return {};
 }
 
-std::expected<void, StarException>
-Plant::prepare_sound_(Root& root, Json const& config, String const& mode,
-                      std::optional<Json>& selected, std::shared_ptr<AudioInstance>& pending) {
+std::expected<void, StarException> Plant::prepare_sound_(Root& root, Json const& config,
+                                                         String const& mode,
+                                                         std::optional<Json>& selected,
+                                                         std::shared_ptr<AudioInstance>& pending) {
     auto skip = [&](StarException error) {
         return recover_event_error(root.logger(), "Preparing plant sound", std::move(error));
     };
@@ -1103,9 +1104,9 @@ std::expected<bool, StarException> Plant::submit_damage_effect_(RenderCallback& 
             auto const& spec = *effect.selectedParticle;
             // Null and empty containers are intentional blanks. A string is
             // a named particle, not a container to query with Json::size().
-            if (spec.is_null() || ((spec.type() == Json::Type::Object ||
-                                    spec.type() == Json::Type::Array) &&
-                                   spec.size() == 0)) {
+            if (spec.is_null() ||
+                ((spec.type() == Json::Type::Object || spec.type() == Json::Type::Array) &&
+                 spec.size() == 0)) {
                 effect.selectedParticle.reset();
                 continue;
             }
@@ -1132,7 +1133,8 @@ std::expected<bool, StarException> Plant::submit_damage_effect_(RenderCallback& 
             }
             particle->color.hue_shift(effect.hueShift);
             if (!particle->string.empty()) {
-                particle->string = Star::format("{}?hueshift={}", particle->string, effect.hueShift);
+                particle->string =
+                    Star::format("{}?hueshift={}", particle->string, effect.hueShift);
                 particle->image = particle->string;
             }
             particle->position = {effect.offset.x() + random.uniform_float(),
@@ -1155,9 +1157,9 @@ std::expected<bool, StarException> Plant::submit_damage_effect_(RenderCallback& 
             return std::unexpected(std::move(prepared.error()));
         if (!effect.pendingAudio)
             return true;
-        effect.pendingAudio->set_position(
-            effect.origin + Vec2F(effect.offset.x() + random.uniform_float(),
-                                  effect.offset.y() + random.uniform_float()));
+        effect.pendingAudio->set_position(effect.origin +
+                                          Vec2F(effect.offset.x() + random.uniform_float(),
+                                                effect.offset.y() + random.uniform_float()));
     }
     if (auto added = callback.add_audio(effect.pendingAudio); !added)
         return std::unexpected(std::move(added.error()));

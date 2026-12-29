@@ -126,7 +126,7 @@ PhysicsObject::create(Root& rootContext, std::shared_ptr<ObjectConfig const> con
         auto enabledResult = pair.second.get<bool>("enabled", true);
         if (!enabledResult)
             return std::unexpected(std::move(enabledResult.error()));
-        auto enabled = std::move(*enabledResult);
+        auto enabled = *enabledResult;
         collision.enabled.set(enabled);
     }
     object->physicsForces_.sort_by_key();

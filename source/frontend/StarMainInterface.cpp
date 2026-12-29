@@ -320,12 +320,14 @@ install_pane(MainInterfacePaneManager& paneManager, MainInterfacePanes id, PaneL
 // Only for rejected configuration or an unpublished pane. Dismissal, script hooks and
 // inventory changes have their own commit points and must not be classified here.
 std::expected<void, StarException> reject_pane(MainInterface& ui, std::string_view kind,
-                                                EntityId source, StarException error) {
+                                               EntityId source, StarException error) {
     if (!recoverable_content_error<WidgetParserException, GUIBuilderException, GuiException,
                                    MapException, ColorException, ItemException>(error))
         return std::unexpected(std::move(error));
-    return ui.context().root().logger().warn_exception(
-        Star::format("Ignoring malformed {} from entity {}", kind, source), error);
+    return ui.context()
+        .root()
+        .logger()
+        .warn_exception(Star::format("Ignoring malformed {} from entity {}", kind, source), error);
 }
 
 std::expected<float, StarException> adjacent_gap(GuiContext& context) {
@@ -754,7 +756,7 @@ std::expected<void, StarException> MainInterface::synchronize_ui_session_() {
         return stopped;
     uiCapabilities_.clear();
     uiPlayer_ = std::move(player);
-    uiPlayerUuid_ = std::move(playerUuid);
+    uiPlayerUuid_ = playerUuid;
     // Player::diskLoad can replace this object in-place. Keep the old service
     // alive until every borrowing context above has retired its callback scope.
     uiSongbook_ = std::move(songbook);
@@ -1146,7 +1148,8 @@ std::expected<void, StarException> MainInterface::open_crafting_window(Json cons
     auto window = CraftingPane::create(context(), client_->world_client(), client_->main_player(),
                                        config, sourceEntityId);
     if (!window)
-        return reject_pane(*this, "OpenCraftingInterface", sourceEntityId, std::move(window.error()));
+        return reject_pane(*this, "OpenCraftingInterface", sourceEntityId,
+                           std::move(window.error()));
     if (craftingWindow_) {
         auto dismissed = paneManager_.dismiss_if_displayed(craftingWindow_);
         if (!dismissed)
@@ -1544,7 +1547,8 @@ MainInterface::handle_interact_action(InteractAction interactAction) {
     } else if (interactAction.type == InteractActionType::SitDown) {
         auto index = interactAction.data.as<std::uint64_t>();
         if (!index)
-            return context().root().logger().warn_exception("Ignoring malformed SitDown", index.error());
+            return context().root().logger().warn_exception("Ignoring malformed SitDown",
+                                                            index.error());
         if (auto lounged = client_->main_player()->lounge(interactAction.entityId, *index);
             !lounged)
             return std::unexpected(std::move(lounged.error()));
@@ -1706,7 +1710,8 @@ MainInterface::handle_interact_action(InteractAction interactAction) {
     } else if (interactAction.type == InteractActionType::Message) {
         auto type = interactAction.data.get<String>("messageType");
         if (!type)
-            return context().root().logger().warn_exception("Ignoring malformed Message", type.error());
+            return context().root().logger().warn_exception("Ignoring malformed Message",
+                                                            type.error());
         auto arguments = interactAction.data.get<JsonArray>("messageArgs");
         if (!arguments)
             return context().root().logger().warn_exception("Ignoring malformed Message",
@@ -1862,8 +1867,8 @@ std::expected<void, StarException> MainInterface::update(float dt) {
                     auto assets = context().root().assets();
                     if (!assets)
                         return std::unexpected(std::move(assets.error()));
-                    if (auto loaded = cinematicOverlay_->load_optional(
-                            (*assets)->fetch_json(std::move(*cinematic)));
+                    if (auto loaded =
+                            cinematicOverlay_->load_optional((*assets)->fetch_json(*cinematic));
                         !loaded)
                         return loaded;
                 } else {

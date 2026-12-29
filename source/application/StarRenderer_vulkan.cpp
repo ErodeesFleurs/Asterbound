@@ -193,7 +193,7 @@ struct Device {
                 ledger->add({.retired = 1});
             return;
         }
-        pending.push_back(std::move(storage));
+        pending.push_back(storage);
         if (ledger)
             ledger->add({.pendingRetirements = 1});
     }
@@ -2675,11 +2675,11 @@ static Result<void> read_sampler(auto& texture, Json const& value) {
     struct SamplerNames {
         String addressing, filtering;
     } names;
-    constexpr auto SAMPLER = json_read_schema(
-        json_fields::read_defaulted("textureAddressing", &SamplerNames::addressing,
-                                    std::string_view("clamp")),
-        json_fields::read_defaulted("textureFiltering", &SamplerNames::filtering,
-                                    std::string_view("nearest")));
+    constexpr auto SAMPLER =
+        json_read_schema(json_fields::read_defaulted("textureAddressing", &SamplerNames::addressing,
+                                                     std::string_view("clamp")),
+                         json_fields::read_defaulted("textureFiltering", &SamplerNames::filtering,
+                                                     std::string_view("nearest")));
     RENDER_REQUIRE(SAMPLER.read_into(value, names));
     JSON_REQUIRE(addressing, enum_value<TEXTURE_ADDRESSING_NAMES>(names.addressing));
     JSON_REQUIRE(filtering, enum_value<TEXTURE_FILTERING_NAMES>(names.filtering));
@@ -2702,10 +2702,10 @@ Result<void> VulkanRenderer::State::load_effect(String const& name, Json const& 
     struct EffectFlags {
         bool postProcess, fullOverwrite, surfaceInput;
     } flags;
-    constexpr auto FLAGS = json_read_schema(
-        read_defaulted("postProcess", &EffectFlags::postProcess),
-        read_defaulted("fullOverwrite", &EffectFlags::fullOverwrite),
-        read_defaulted("worldSurfaceInput", &EffectFlags::surfaceInput));
+    constexpr auto FLAGS =
+        json_read_schema(read_defaulted("postProcess", &EffectFlags::postProcess),
+                         read_defaulted("fullOverwrite", &EffectFlags::fullOverwrite),
+                         read_defaulted("worldSurfaceInput", &EffectFlags::surfaceInput));
     RENDER_REQUIRE(FLAGS.read_into(definition, flags));
     effect->fullOverwrite = flags.fullOverwrite;
     if (flags.postProcess)
@@ -2723,19 +2723,19 @@ Result<void> VulkanRenderer::State::load_effect(String const& name, Json const& 
     else if (name == "water")
         effect->timingGroup = &GpuTimings::water;
     effect->config = definition;
-    constexpr auto BINDINGS = json_read_schema(
-        read_defaulted("includeVBTextures", &Effect::includeTextures, true),
-        read_optional("frameBuffer", &Effect::output),
-        read_optional("blitFrameBuffer", &Effect::blit));
+    constexpr auto BINDINGS =
+        json_read_schema(read_defaulted("includeVBTextures", &Effect::includeTextures, true),
+                         read_optional("frameBuffer", &Effect::output),
+                         read_optional("blitFrameBuffer", &Effect::blit));
     RENDER_REQUIRE(BINDINGS.read_into(definition, *effect));
     effect->pingPong = effect->output && effect->blit && *effect->output == *effect->blit;
     struct Emission {
         bool output;
         std::optional<String> input;
     } emission;
-    constexpr auto EMISSION = json_read_schema(
-        read_defaulted("worldEmissionOutput", &Emission::output),
-        read_optional("worldEmissionTexture", &Emission::input));
+    constexpr auto EMISSION =
+        json_read_schema(read_defaulted("worldEmissionOutput", &Emission::output),
+                         read_optional("worldEmissionTexture", &Emission::input));
     RENDER_REQUIRE(EMISSION.read_into(definition, emission));
     // Other effects (notably worldReflection) can load the same shader and
     // config, but never write into the visible world's emission attachment.
@@ -2775,14 +2775,15 @@ Result<void> VulkanRenderer::State::load_effect(String const& name, Json const& 
             String uniform, type;
             bool scriptable;
         } config;
-        constexpr auto PARAMETER = json_read_schema(
-            read_required("uniform", &ParameterConfig::uniform),
-            read_required("type", &ParameterConfig::type),
-            read_defaulted("scriptable", &ParameterConfig::scriptable));
+        constexpr auto PARAMETER =
+            json_read_schema(read_required("uniform", &ParameterConfig::uniform),
+                             read_required("type", &ParameterConfig::type),
+                             read_defaulted("scriptable", &ParameterConfig::scriptable));
         RENDER_REQUIRE(PARAMETER.read_into(value, config));
         if (!shader_identifier(config.uniform) || !uniformNames.insert(config.uniform).second)
             return std::unexpected(
-                ShaderIncompatible::format("Invalid or duplicate Vulkan uniform '{}'", config.uniform));
+                ShaderIncompatible::format("Invalid or duplicate Vulkan uniform '{}'",
+                                           config.uniform));
         parameter.uniform = std::move(config.uniform);
         parameter.scriptable = config.scriptable;
         parameter.offset = effect->uniformSize;
@@ -2810,7 +2811,7 @@ Result<void> VulkanRenderer::State::load_effect(String const& name, Json const& 
             auto parsed = parse_parameter(type, *defaultValue);
             if (!parsed)
                 return std::unexpected(std::move(parsed.error()));
-            parameter.value = std::move(*parsed);
+            parameter.value = *parsed;
         }
     }
     JSON_REQUIRE(textures, definition.get<JsonObject>("effectTextures", {}));
@@ -2823,9 +2824,9 @@ Result<void> VulkanRenderer::State::load_effect(String const& name, Json const& 
             String uniform;
             std::optional<String> sizeUniform;
         } names;
-        constexpr auto UNIFORMS = json_read_schema(
-            read_required("textureUniform", &TextureUniforms::uniform),
-            read_optional("textureSizeUniform", &TextureUniforms::sizeUniform));
+        constexpr auto UNIFORMS =
+            json_read_schema(read_required("textureUniform", &TextureUniforms::uniform),
+                             read_optional("textureSizeUniform", &TextureUniforms::sizeUniform));
         RENDER_REQUIRE(UNIFORMS.read_into(value, names));
         auto shared = sharedTextures.find(textureName);
         if (shared != sharedTextures.end() &&
@@ -2846,7 +2847,8 @@ Result<void> VulkanRenderer::State::load_effect(String const& name, Json const& 
             if (!shader_identifier(sizeUniform) || !uniformNames.insert(sizeUniform).second)
                 return std::unexpected(
                     ShaderIncompatible::
-                        format("Invalid or duplicate Vulkan texture size uniform '{}'", sizeUniform));
+                        format("Invalid or duplicate Vulkan texture size uniform '{}'",
+                               sizeUniform));
             texture.sizeUniform = std::move(sizeUniform);
             texture.sizeOffset = effect->uniformSize;
             declarations += std::format("layout(offset={}) vec2 {};\n", effect->uniformSize,
@@ -2873,12 +2875,12 @@ Result<void> VulkanRenderer::State::load_effect(String const& name, Json const& 
         struct WorldFlags {
             bool environment, light, liquid, occlusion, shadow;
         } world;
-        constexpr auto WORLD = json_read_schema(
-            read_defaulted("worldEnvironmentInput", &WorldFlags::environment),
-            read_defaulted("worldLightInput", &WorldFlags::light),
-            read_defaulted("worldLiquidInput", &WorldFlags::liquid),
-            read_defaulted("worldOcclusionInput", &WorldFlags::occlusion),
-            read_defaulted("worldShadowInput", &WorldFlags::shadow));
+        constexpr auto WORLD =
+            json_read_schema(read_defaulted("worldEnvironmentInput", &WorldFlags::environment),
+                             read_defaulted("worldLightInput", &WorldFlags::light),
+                             read_defaulted("worldLiquidInput", &WorldFlags::liquid),
+                             read_defaulted("worldOcclusionInput", &WorldFlags::occlusion),
+                             read_defaulted("worldShadowInput", &WorldFlags::shadow));
         RENDER_REQUIRE(WORLD.read_into(definition, world));
         if (world.environment || world.light || world.liquid || world.occlusion || world.shadow) {
             effect->worldInputs = Effect::WorldInputs{effect->uniformSize, world.light,
@@ -3034,7 +3036,7 @@ vec4 starVertexColor(vec4 c) { return vec4(starColorState.x!=0.0?starSrgbToLinea
             auto param = effect->parameters.find(key);
             if (param != effect->parameters.end() && param->second.scriptable &&
                 param->second.type == value.index())
-                param->second.value = std::move(value);
+                param->second.value = value;
         }
     }
     effects[name] = std::move(effect);
@@ -3063,13 +3065,13 @@ VulkanRenderer::State::create_targets(Json const& definition) {
             bool transient, singleChannel, clear, alpha, doubleBuffered;
             std::uint64_t divisor;
         } config;
-        constexpr auto TARGET = json_read_schema(
-            read_defaulted("transient", &TargetConfig::transient),
-            read_defaulted("singleChannel", &TargetConfig::singleChannel),
-            read_defaulted("clear", &TargetConfig::clear, true),
-            read_defaulted("alpha", &TargetConfig::alpha),
-            read_defaulted("double", &TargetConfig::doubleBuffered),
-            read_defaulted("sizeDiv", &TargetConfig::divisor, 1u));
+        constexpr auto TARGET =
+            json_read_schema(read_defaulted("transient", &TargetConfig::transient),
+                             read_defaulted("singleChannel", &TargetConfig::singleChannel),
+                             read_defaulted("clear", &TargetConfig::clear, true),
+                             read_defaulted("alpha", &TargetConfig::alpha),
+                             read_defaulted("double", &TargetConfig::doubleBuffered),
+                             read_defaulted("sizeDiv", &TargetConfig::divisor, 1u));
         RENDER_REQUIRE(TARGET.read_into(value, config));
         framebuffer.transient = config.transient;
         framebuffer.clear = config.clear;
@@ -3920,7 +3922,7 @@ Result<void> VulkanRenderer::State::transform(Target& source, Target& destinatio
         ~Restore() {
             state.transforming = false;
             state.outputTransform = Vec4F(0, 0, 0, 0);
-            state.scissor = std::move(scissor);
+            state.scissor = scissor;
         }
     } restore{*this, std::exchange(scissor, {})};
     transforming = true;
@@ -4388,7 +4390,7 @@ Result<void> VulkanRenderer::set_effect_scriptable_parameter(String const& effec
     // Preserve ordering even when the selected effect is changed via Lua between
     // buffered immediate commands. Wrong types above never mutate/flush state.
     RENDER_REQUIRE(state_->flush());
-    found->second.value = std::move(converted);
+    found->second.value = converted;
     return {};
 }
 std::optional<RenderEffectParameter>

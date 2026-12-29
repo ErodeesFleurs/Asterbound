@@ -201,9 +201,9 @@ operator>>(DataStream& ds, ItemDescriptor& descriptor) {
     if (!parameters)
         return std::unexpected(std::move(parameters.error()));
     // A fresh legacy descriptor decoded a wire null as empty parameters.
-    descriptor =
-        ItemDescriptor(std::move(*name), *count,
-                       parameters->is_null() ? empty_parameters() : std::move(*parameters));
+    if (parameters->is_null())
+        *parameters = empty_parameters();
+    descriptor = ItemDescriptor(std::move(*name), *count, std::move(*parameters));
     return std::ref(ds);
 }
 

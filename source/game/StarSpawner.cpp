@@ -599,7 +599,7 @@ std::expected<void, StarException> Spawner::resume_spawn_in_cell_(Vec2I const& c
             return std::unexpected(std::move(parameters.error()));
         if (!*parameters)
             return {};
-        progress.parameters = std::move(**parameters);
+        progress.parameters = **parameters;
         if (settings_.debug)
             debugSpawnInfo_[cell] = SpawnCellDebugInfo{*progress.parameters, 0, 0};
     }

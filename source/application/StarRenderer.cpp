@@ -141,16 +141,18 @@ render_output_settings_from_json(Json const& config) {
     struct Levels {
         double exposure, paperWhite, peak;
     } levels;
-    constexpr auto LEVELS = json_read_schema(
-        json_fields::read_required("renderExposure", &Levels::exposure),
-        json_fields::read_required("hdrPaperWhite", &Levels::paperWhite),
-        json_fields::read_required("hdrPeakLuminance", &Levels::peak));
+    constexpr auto LEVELS =
+        json_read_schema(json_fields::read_required("renderExposure", &Levels::exposure),
+                         json_fields::read_required("hdrPaperWhite", &Levels::paperWhite),
+                         json_fields::read_required("hdrPeakLuminance", &Levels::peak));
     if (auto result = LEVELS.read_into(config, levels); !result)
         return std::unexpected(std::move(result.error()));
-    if (auto result = validate_output_levels(levels.exposure, levels.paperWhite, levels.peak); !result)
+    if (auto result = validate_output_levels(levels.exposure, levels.paperWhite, levels.peak);
+        !result)
         return std::unexpected(std::move(result.error()));
     return RenderOutputSettings{*mode, static_cast<float>(levels.exposure),
-                                static_cast<float>(levels.paperWhite), static_cast<float>(levels.peak)};
+                                static_cast<float>(levels.paperWhite),
+                                static_cast<float>(levels.peak)};
 }
 
 std::expected<double, StarException> validated_render_fps_limit(Json const& value) {
@@ -325,10 +327,10 @@ RenderQuad::RenderQuad(TexturePtr tex, Vec2F posA, Vec2F uvA, Vec2F posB, Vec2F 
 RenderQuad::RenderQuad(TexturePtr tex, RenderVertex vA, RenderVertex vB, RenderVertex vC,
                        RenderVertex vD)
     : texture(std::move(tex)),
-      a(std::move(vA)),
-      b(std::move(vB)),
-      c(std::move(vC)),
-      d(std::move(vD)) {}
+      a(vA),
+      b(vB),
+      c(vC),
+      d(vD) {}
 
 RenderQuad::RenderQuad(RectF const& rect, Vec4B color, float param1)
     : a{rect.min(), {}, color, param1},

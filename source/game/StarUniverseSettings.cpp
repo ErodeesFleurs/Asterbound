@@ -39,10 +39,13 @@ std::expected<PlaceDungeonFlagAction, StarException> parse_flag_action(Json cons
     if (*actionType != "placeDungeon")
         return std::unexpected(
             StarException::format("Unsupported universe flag action type {}", *actionType));
-    constexpr auto action = json_read_schema(
-        json_fields::read_required("dungeonId", &PlaceDungeonFlagAction::dungeonId),
-        json_fields::read_required("targetInstance", &PlaceDungeonFlagAction::targetInstance),
-        json_fields::read_required("targetPosition", &PlaceDungeonFlagAction::targetPosition));
+    constexpr auto action =
+        json_read_schema(json_fields::read_required("dungeonId",
+                                                    &PlaceDungeonFlagAction::dungeonId),
+                         json_fields::read_required("targetInstance",
+                                                    &PlaceDungeonFlagAction::targetInstance),
+                         json_fields::read_required("targetPosition",
+                                                    &PlaceDungeonFlagAction::targetPosition));
     PlaceDungeonFlagAction result;
     if (auto read = action.read_into(json, result); !read)
         return std::unexpected(std::move(read.error()));
@@ -85,7 +88,7 @@ load_flag_actions(Assets const& assets) {
 UniverseSettings::UniverseSettings(ConstructionKey, Root& root, Stored stored,
                                    std::shared_ptr<ActionCatalog const> catalog)
     : root_(root),
-      uuid_(std::move(stored.uuid)),
+      uuid_(stored.uuid),
       flags_(std::move(stored.flags)),
       catalog_(std::move(catalog)) {}
 
@@ -95,13 +98,16 @@ UniverseSettings::create(Root& root) {
 }
 
 std::expected<UniverseSettings::Stored, StarException> UniverseSettings::decode(Json const& json) {
-    constexpr auto settings = json_read_schema(
-        json_fields::read_required("uuid", &Stored::uuid, [](Json const& value) {
-            return value.string_ref().and_then([](auto text) {
-                return Uuid::from_hex(text.get().utf8());
-            });
-        }),
-        json_fields::read_required("flags", &Stored::flags));
+    constexpr auto settings =
+        json_read_schema(json_fields::read_required("uuid", &Stored::uuid,
+                                                    [](Json const& value) {
+                                                        return value.string_ref().and_then(
+                                                            [](auto text) {
+                                                                return Uuid::from_hex(
+                                                                    text.get().utf8());
+                                                            });
+                                                    }),
+                         json_fields::read_required("flags", &Stored::flags));
     Stored result{Uuid::nil(), {}};
     if (auto read = settings.read_into(json, result); !read)
         return std::unexpected(std::move(read.error()));

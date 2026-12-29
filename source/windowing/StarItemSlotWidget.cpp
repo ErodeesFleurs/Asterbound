@@ -83,20 +83,27 @@ ItemSlotWidget::create(GuiContext& context, std::shared_ptr<Item> const& item,
 
 std::expected<void, StarException> ItemSlotWidget::Batch::load_defaults_(Json const& config) {
     using json_fields::read_required;
-    static constexpr auto STYLE = json_read_schema(
-        read_required("itemCountRightAnchor", &Batch::countPosition_, [](Json const& value) {
-            return json_decode<Vec2F>(value).transform([](Vec2F pos) {
-                return TextPositioning(pos, HorizontalAnchor::RightAnchor);
-            });
-        }),
-        read_required("itemSlotTextStyle", &Batch::textStyle_, [](Json const& value) {
-            return TextStyle::create(value).transform([](TextStyle style) {
-                style.shadow = font_mode_to_color(FontMode::Normal).to_rgba();
-                return style;
-            });
-        }),
-        read_required("itemDraggableArea", &Batch::itemDraggableArea_),
-        read_required("itemIconDurabilityOffset", &Batch::durabilityOffset_));
+    static constexpr auto STYLE =
+        json_read_schema(read_required("itemCountRightAnchor", &Batch::countPosition_,
+                                       [](Json const& value) {
+                                           return json_decode<Vec2F>(value).transform(
+                                               [](Vec2F pos) {
+                                                   return TextPositioning(pos, HorizontalAnchor::
+                                                                                   RightAnchor);
+                                               });
+                                       }),
+                         read_required("itemSlotTextStyle", &Batch::textStyle_,
+                                       [](Json const& value) {
+                                           return TextStyle::create(value).transform(
+                                               [](TextStyle style) {
+                                                   style.shadow =
+                                                       font_mode_to_color(FontMode::Normal)
+                                                           .to_rgba();
+                                                   return style;
+                                               });
+                                       }),
+                         read_required("itemDraggableArea", &Batch::itemDraggableArea_),
+                         read_required("itemIconDurabilityOffset", &Batch::durabilityOffset_));
     if (auto read = STYLE.read_into(config, *this); !read)
         return read;
     Vec2I backingSize;
@@ -248,7 +255,7 @@ void ItemSlotWidget::set_backing_image_affinity(bool full, bool empty) {
 }
 
 void ItemSlotWidget::set_count_position(TextPositioning textPositioning) {
-    countPosition_ = std::move(textPositioning);
+    countPosition_ = textPositioning;
 }
 
 void ItemSlotWidget::show_durability(bool show) {

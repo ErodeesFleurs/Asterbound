@@ -220,9 +220,11 @@ std::expected<void, StarException> PlayerCompanions::disk_load(Json const& store
         std::shared_ptr<JsonObject const> categories;
     } saved;
     constexpr auto object = [](Json const& value) { return value.object_ptr(); };
-    static constexpr auto FIELDS = json_read_schema(
-        json_fields::read_defaulted("scriptStorage", &Saved::storage, std::monostate{}, object),
-        json_fields::read_defaulted("companions", &Saved::categories, std::monostate{}, object));
+    static constexpr auto FIELDS =
+        json_read_schema(json_fields::read_defaulted("scriptStorage", &Saved::storage,
+                                                     std::monostate{}, object),
+                         json_fields::read_defaulted("companions", &Saved::categories,
+                                                     std::monostate{}, object));
     if (auto read = FIELDS.read_into(store, saved); !read)
         return read;
 
@@ -298,8 +300,10 @@ PlayerCompanions::decode_category_(String const& category, JsonArray const& entr
             decoded.reserve(entries.size());
             decoded.append_range(std::span(*previous).first(index));
         }
-        if (changed)
-            decoded.push_back(*companion ? std::move(*companion) : (*previous)[index]);
+        if (*companion)
+            decoded.push_back(std::move(*companion));
+        else if (changed)
+            decoded.push_back((*previous)[index]);
     }
     if (!changed)
         return previous;

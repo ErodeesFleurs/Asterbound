@@ -373,7 +373,7 @@ WorldServer::weather_at_(Vec2F const& position) const {
     auto weatherLayer = worldState_.worldTemplate->weather_layer_at(Vec2I::floor(position));
     if (!weatherLayer)
         return std::unexpected(std::move(weatherLayer.error()));
-    if (auto layer = std::move(*weatherLayer))
+    if (auto layer = *weatherLayer)
         return weather_for_domain_(layer->get().domain);
     return emptyWeather_;
 }
@@ -545,8 +545,7 @@ std::expected<void, StarException> WorldServer::remove_central_structure() {
                     auto objectName = objectEntity->name();
                     if (!objectName)
                         return std::unexpected(std::move(objectName.error()));
-                    matchesStructure =
-                        static_cast<bool>(std::move(*objectName) == structureObject.name);
+                    matchesStructure = static_cast<bool>(*objectName == structureObject.name);
                 }
                 if (matchesStructure) {
                     if (auto removed = remove_entity(objectEntity->entity_id(), false); !removed)
@@ -1418,7 +1417,7 @@ std::expected<void, StarException> WorldServer::handle_incoming_packets(
                 return std::unexpected(std::move(location.error()));
             clientInfo->outgoingPackets.push_back(
                 std::make_shared<FindUniqueEntityResponsePacket>(findUniqueEntity->uniqueEntityId,
-                                                                 std::move(*location)));
+                                                                 *location));
         } else if (auto entityMessagePacket = as<EntityMessagePacket>(packet)) {
             auto rejectMessage = [&](String const& reason) -> std::expected<void, StarException> {
                 auto logged =
@@ -2010,7 +2009,7 @@ WorldServer::update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove
             if (!destroyed)
                 return std::unexpected(
                     with_entity_context(std::move(destroyed.error()), *entity, "shouldDestroy"));
-            if (std::move(*destroyed) && entity->entity_mode() == EntityMode::Master)
+            if (*destroyed && entity->entity_mode() == EntityMode::Master)
                 toRemove.push_back(handle);
             return {};
         },
@@ -2082,7 +2081,7 @@ std::expected<void, StarException> WorldServer::update_environment_(float dt) {
                 Vec2I::floor(pair.second->clientState->window_center()));
             if (!weatherLayer)
                 return std::unexpected(std::move(weatherLayer.error()));
-            if (auto layer = std::move(*weatherLayer)) {
+            if (auto layer = *weatherLayer) {
                 if (layer->get().domain) {
                     auto clippedWindow =
                         RectI(window.x_min(), std::max(window.y_min(), layer->get().minHeight),
@@ -2127,7 +2126,7 @@ std::expected<void, StarException> WorldServer::update_environment_(float dt) {
         auto liquidLimit = processing_limit_(ProcessingLimit::Liquid);
         if (!liquidLimit)
             return std::unexpected(std::move(liquidLimit.error()));
-        liquidEngine_->set_processing_limit(std::move(*liquidLimit));
+        liquidEngine_->set_processing_limit(*liquidLimit);
         liquidEngine_->set_no_processing_limit_regions(std::move(clientMonitoringRegions));
         // update() pins content and refreshes physics before advancing the
         // world. Read live tiles after flow callbacks, caching only material
@@ -2170,7 +2169,7 @@ std::expected<void, StarException> WorldServer::update_blocks_(ContentSnapshot c
     auto runFallingBlocks = should_run_this_step_(UpdateTiming::FallingBlocks);
     if (!runFallingBlocks)
         return std::unexpected(std::move(runFallingBlocks.error()));
-    if (std::move(*runFallingBlocks)) {
+    if (*runFallingBlocks) {
         if (auto updated = fallingBlocksAgent_->update(); !updated)
             return updated;
     }
@@ -2178,7 +2177,7 @@ std::expected<void, StarException> WorldServer::update_blocks_(ContentSnapshot c
     auto runBlockDamage = should_run_this_step_(UpdateTiming::BlockDamage);
     if (!runBlockDamage)
         return std::unexpected(std::move(runBlockDamage.error()));
-    if (auto delta = std::move(*runBlockDamage)) {
+    if (auto delta = *runBlockDamage) {
         if (auto updated = update_damaged_blocks_(content, *delta * dt); !updated)
             return updated;
     }
@@ -2704,7 +2703,7 @@ WorldServer::damage_tiles(List<Vec2I> const& positions, TileLayer layer,
                             entity->damage_tiles(entityDamagePositions, sourcePosition, tileDamage);
                         if (!damage)
                             return std::unexpected(std::move(damage.error()));
-                        bool broken = std::move(*damage);
+                        bool broken = *damage;
                         if (sourceEntity.has_value() && broken) {
                             std::optional<String> name;
                             if (auto object = as<Object>(entity)) {
@@ -2734,7 +2733,7 @@ WorldServer::damage_tiles(List<Vec2I> const& positions, TileLayer layer,
                                 auto damageable = entity->can_be_damaged();
                                 if (!damageable)
                                     return std::unexpected(std::move(damageable.error()));
-                                damaged = static_cast<bool>(std::move(*damageable));
+                                damaged = static_cast<bool>(*damageable);
                             }
                             if (damaged) {
                                 tileRes = TileDamageResult::Normal;
@@ -3249,7 +3248,7 @@ std::expected<float, StarException> WorldServer::gravity_from_tile_(ServerTile c
     auto gravity = worldState_.worldTemplate->gravity();
     if (!gravity)
         return gravity;
-    return metadata_.dungeonIdGravity.maybe(tile.dungeonId).value_or(std::move(*gravity));
+    return metadata_.dungeonIdGravity.maybe(tile.dungeonId).value_or(*gravity);
 }
 
 bool WorldServer::is_floating_dungeon_world_() const {
@@ -3325,7 +3324,7 @@ std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& con
     auto gcMultiplier = serverConfig_.get<float>("luaGcStepMultiplier");
     if (!gcMultiplier)
         return std::unexpected(std::move(gcMultiplier.error()));
-    scripts_.lua->tune_auto_garbage_collection(std::move(*gcPause), std::move(*gcMultiplier));
+    scripts_.lua->tune_auto_garbage_collection(*gcPause, *gcMultiplier);
 
     auto sky = Sky::create(this->root(), worldState_.worldTemplate->sky_parameters(), false);
     if (!sky)
@@ -3335,8 +3334,7 @@ std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& con
     auto intensityResult = assets->json("/lighting.config:intensity");
     if (!intensityResult)
         return std::unexpected(std::move(intensityResult.error()));
-    if (auto configured = lightIntensityCalculator_.set_parameters(std::move(*intensityResult));
-        !configured)
+    if (auto configured = lightIntensityCalculator_.set_parameters(*intensityResult); !configured)
         return configured;
 
     replication_.replies.clear();
@@ -3419,7 +3417,7 @@ std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& con
                 auto retries = world.serverConfig_.get<std::int64_t>("spawnDungeonRetries");
                 if (!retries)
                     return std::unexpected(std::move(retries.error()));
-                int retryCounter = std::move(*retries);
+                int retryCounter = *retries;
                 while (retryCounter > 0) {
                     --retryCounter;
                     if (generation::gProfile)
@@ -3427,9 +3425,9 @@ std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& con
                     auto variance = rnd.uniform_int(0, dungeon.xVariance);
                     if (!variance)
                         return std::unexpected(std::move(variance.error()));
-                    Vec2I position = Vec2I((dungeon.baseX + std::move(*variance)) %
-                                               world.worldState_.geometry().width(),
-                                           dungeon.baseHeight);
+                    Vec2I position =
+                        Vec2I((dungeon.baseX + *variance) % world.worldState_.geometry().width(),
+                              dungeon.baseHeight);
                     auto dungeonGenerator =
                         DungeonGenerator::create(world.root(), dungeon.dungeon,
                                                  world.worldState_.worldTemplate->world_seed(),
@@ -3531,7 +3529,7 @@ std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& con
                                                                  : world.metadata_.playerStart);
             if (!spawnPoint)
                 return std::unexpected(std::move(spawnPoint.error()));
-            world.metadata_.playerStart = std::move(*spawnPoint);
+            world.metadata_.playerStart = *spawnPoint;
         }
 
         auto initialRadius = world.serverConfig_.get<std::int64_t>("playerStartInitialGenRadius");
@@ -3540,7 +3538,7 @@ std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& con
         generation::Scope profile(generation::Stage::SpawnRegion);
         return world.generate_region(
             RectI::integral(RectF(world.metadata_.playerStart, world.metadata_.playerStart))
-                .padded(std::move(*initialRadius)));
+                .padded(*initialRadius));
     };
     auto initialized = initialize();
     if (!initialized) {
@@ -3564,7 +3562,7 @@ WorldServer::should_run_this_step_(UpdateTiming timingConfiguration) {
         auto timing = fidelityConfig_.get<Vec2U>(NAMES[index]);
         if (!timing)
             return std::unexpected(std::move(timing.error()));
-        cached = std::move(*timing);
+        cached = *timing;
     }
     if (timing_matches_step_(*cached))
         return (*cached)[0];
@@ -3586,7 +3584,7 @@ WorldServer::processing_limit_(ProcessingLimit limitConfiguration) {
         auto configured = fidelityConfig_.opt<std::uint64_t>(NAMES[index]);
         if (!configured)
             return configured;
-        cached.emplace(std::move(*configured));
+        cached.emplace(*configured);
     }
     return *cached;
 }
@@ -4156,7 +4154,7 @@ WorldServer::destroy_block(TileLayer layer, Vec2I const& pos, bool genItems, boo
             auto breaksWithTile = materialDatabase->mod_breaks_with_tile(tile->get().backgroundMod);
             if (!breaksWithTile)
                 return std::unexpected(std::move(breaksWithTile.error()));
-            removeModOnly = static_cast<bool>(!std::move(*breaksWithTile));
+            removeModOnly = static_cast<bool>(!*breaksWithTile);
         }
         if (removeModOnly) {
             if (genItems) {
@@ -4194,7 +4192,7 @@ WorldServer::destroy_block(TileLayer layer, Vec2I const& pos, bool genItems, boo
             auto breaksWithTile = materialDatabase->mod_breaks_with_tile(tile->get().foregroundMod);
             if (!breaksWithTile)
                 return std::unexpected(std::move(breaksWithTile.error()));
-            removeModOnly = static_cast<bool>(!std::move(*breaksWithTile));
+            removeModOnly = static_cast<bool>(!*breaksWithTile);
         }
         if (removeModOnly) {
             if (genItems) {
@@ -4237,7 +4235,7 @@ WorldServer::destroy_block(TileLayer layer, Vec2I const& pos, bool genItems, boo
         auto blockInfoResult = worldState_.worldTemplate->block_info(pos[0], pos[1]);
         if (!blockInfoResult)
             return std::unexpected(std::move(blockInfoResult.error()));
-        auto blockInfo = std::move(*blockInfoResult);
+        auto blockInfo = *blockInfoResult;
         if (blockInfo.oceanLiquid != EMPTY_LIQUID_ID && !blockInfo.encloseLiquids &&
             pos[1] < blockInfo.oceanLiquidLevel)
             tile->get().liquid =
@@ -4545,7 +4543,7 @@ WorldServer::weather_status_effects(Vec2F const& pos) const {
         auto exposed = exposed_to_weather(pos);
         if (!exposed)
             return std::unexpected(std::move(exposed.error()));
-        if (std::move(*exposed))
+        if (*exposed)
             return weather->status_effects();
     }
 
@@ -4556,13 +4554,13 @@ std::expected<bool, StarException> WorldServer::exposed_to_weather(Vec2F const& 
     auto weatherLayer = worldState_.worldTemplate->weather_layer_at(Vec2I::floor(pos));
     if (!weatherLayer)
         return std::unexpected(std::move(weatherLayer.error()));
-    auto layer = std::move(*weatherLayer);
+    auto layer = *weatherLayer;
     std::optional<std::reference_wrapper<WorldTemplate::WeatherDomain const>> domain;
     if (layer && layer->get().domain) {
         auto domainResult = worldState_.worldTemplate->weather_domain(*layer->get().domain);
         if (!domainResult)
             return std::unexpected(std::move(domainResult.error()));
-        domain = std::move(*domainResult);
+        domain = *domainResult;
     }
     if (domain && pos[1] > domain->get().effectsMinHeight &&
         liquid_level(Vec2I::floor(pos)).liquid == EMPTY_LIQUID_ID) {
@@ -4726,7 +4724,7 @@ WorldServer::find_unique_entity(String const& uniqueId) {
     auto location = persistence_.storage->find_unique_entity(uniqueId);
     if (!location)
         return std::unexpected(std::move(location.error()));
-    if (auto pos = std::move(*location))
+    if (auto pos = *location)
         return RpcPromise<Vec2F>::make_fulfilled(*pos);
     else {
         return RpcPromise<Vec2F>::make_failed("Unknown entity");
@@ -4743,7 +4741,7 @@ WorldServer::send_entity_message(std::variant<EntityId, String> const& targetId,
         auto loadedId = load_unique_entity(std::get<String>(targetId));
         if (!loadedId)
             return std::unexpected(std::move(loadedId.error()));
-        entity = worldState_.entities->entity(std::move(*loadedId));
+        entity = worldState_.entities->entity(*loadedId);
     }
 
     if (!entity) {
@@ -4790,15 +4788,15 @@ std::expected<Vec2F, StarException> WorldServer::find_player_start_(std::optiona
     auto regionSize = serverConfig_.get<Vec2F>("playerStartRegionSize");
     if (!regionSize)
         return regionSize;
-    Vec2F spawnRectSize = std::move(*regionSize);
+    Vec2F spawnRectSize = *regionSize;
     auto maxVertical = serverConfig_.get<std::int64_t>("playerStartRegionMaximumVerticalSearch");
     if (!maxVertical)
         return std::unexpected(std::move(maxVertical.error()));
-    auto maximumVerticalSearch = std::move(*maxVertical);
+    auto maximumVerticalSearch = *maxVertical;
     auto maxTries = serverConfig_.get<std::int64_t>("playerStartRegionMaximumTries");
     if (!maxTries)
         return std::unexpected(std::move(maxTries.error()));
-    auto maximumTries = std::move(*maxTries);
+    auto maximumTries = *maxTries;
 
     static const Set<DungeonId> allowedSpawnDungeonIds = {NO_DUNGEON_ID, SPAWN_DUNGEON_ID,
                                                           CONSTRUCTION_DUNGEON_ID,
@@ -4829,7 +4827,7 @@ std::expected<Vec2F, StarException> WorldServer::find_player_start_(std::optiona
             auto collision = rect_tile_collision(RectI::integral(spawnRect), collideWithAnything);
             if (!collision)
                 return std::unexpected(std::move(collision.error()));
-            if (std::move(*collision)) {
+            if (*collision) {
                 foundGround = true;
                 break;
             }
@@ -4862,7 +4860,7 @@ std::expected<Vec2F, StarException> WorldServer::find_player_start_(std::optiona
                     rect_tile_collision(RectI::integral(spawnRect), collideWithAnything);
                 if (!collision)
                     return std::unexpected(std::move(collision.error()));
-                if (!std::move(*collision) && spawnRect.y_max() < worldState_.geometry().height())
+                if (!*collision && spawnRect.y_max() < worldState_.geometry().height())
                     return pos;
 
                 ++pos[1];
@@ -4883,15 +4881,15 @@ std::expected<Vec2F, StarException> WorldServer::find_player_space_start_(float 
     auto regionSize = serverConfig_.get<Vec2F>("playerSpaceStartRegionSize");
     if (!regionSize)
         return regionSize;
-    Vec2F testRectSize = std::move(*regionSize);
+    Vec2F testRectSize = *regionSize;
     auto increment = serverConfig_.get<float>("playerSpaceStartDistanceIncrement");
     if (!increment)
         return std::unexpected(std::move(increment.error()));
-    auto distanceIncrement = std::move(*increment);
+    auto distanceIncrement = *increment;
     auto maxTries = serverConfig_.get<std::int64_t>("playerSpaceStartMaximumTries");
     if (!maxTries)
         return std::unexpected(std::move(maxTries.error()));
-    auto maximumTries = std::move(*maxTries);
+    auto maximumTries = *maxTries;
 
     Vec2F basePos = Vec2F(targetX, worldState_.geometry().height() * 0.5);
 
@@ -4908,7 +4906,7 @@ std::expected<Vec2F, StarException> WorldServer::find_player_space_start_(float 
         auto collision = rect_tile_collision(RectI::integral(testRect), collideWithAnything);
         if (!collision)
             return std::unexpected(std::move(collision.error()));
-        if (!std::move(*collision))
+        if (!*collision)
             return testPos;
     }
 
@@ -4923,7 +4921,7 @@ std::expected<bool, StarException> WorldServer::is_visible_to_player(RectF const
                 worldState_.geometry().rect_intersects_rect(RectF(playerRegion), region);
             if (!intersects)
                 return intersects;
-            if (std::move(*intersects))
+            if (*intersects)
                 return true;
         }
     }

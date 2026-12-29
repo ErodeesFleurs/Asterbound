@@ -1767,7 +1767,7 @@ std::expected<void, StarException> WorldStorage::unload_all(bool force) {
             auto unloadTries = storageConfig.get<std::uint64_t>("forceUnloadTries");
             if (!unloadTries)
                 return std::unexpected(std::move(unloadTries.error()));
-            unsigned forceUnloadTries = std::move((*unloadTries));
+            unsigned forceUnloadTries = *unloadTries;
             for (unsigned i = 0; i < forceUnloadTries; ++i) {
                 for (auto& sector : sectors) {
                     if (auto unloaded = unload_sector_to_level_(resources, sector,
@@ -2364,32 +2364,32 @@ WorldStorage::read_tile_sector_(SectorResources& resources, ByteArray const& dat
                     storageConfig.get<std::uint64_t>("replacementMaterialId");
                 if (!replacementMaterial)
                     return std::unexpected(std::move(replacementMaterial.error()));
-                tile.foreground = std::move((*replacementMaterial));
+                tile.foreground = *replacementMaterial;
             }
             if (!matDatabase.is_valid_material_id(tile.background)) {
                 auto replacementMaterial =
                     storageConfig.get<std::uint64_t>("replacementMaterialId");
                 if (!replacementMaterial)
                     return std::unexpected(std::move(replacementMaterial.error()));
-                tile.background = std::move((*replacementMaterial));
+                tile.background = *replacementMaterial;
             }
             if (!matDatabase.is_valid_mod_id(tile.foregroundMod)) {
                 auto replacementMod = storageConfig.get<std::uint64_t>("replacementModId");
                 if (!replacementMod)
                     return std::unexpected(std::move(replacementMod.error()));
-                tile.foregroundMod = std::move((*replacementMod));
+                tile.foregroundMod = *replacementMod;
             }
             if (!matDatabase.is_valid_mod_id(tile.backgroundMod)) {
                 auto replacementMod = storageConfig.get<std::uint64_t>("replacementModId");
                 if (!replacementMod)
                     return std::unexpected(std::move(replacementMod.error()));
-                tile.backgroundMod = std::move((*replacementMod));
+                tile.backgroundMod = *replacementMod;
             }
             if (!liquidsDatabase.is_valid_liquid_id(tile.liquid.liquid)) {
                 auto replacementLiquidId = storageConfig.get<std::uint64_t>("replacementLiquidId");
                 if (!replacementLiquidId)
                     return std::unexpected(std::move(replacementLiquidId.error()));
-                LiquidId replacementLiquid = std::move((*replacementLiquidId));
+                LiquidId replacementLiquid = *replacementLiquidId;
                 if (replacementLiquid == EMPTY_LIQUID_ID)
                     tile.liquid = LiquidStore();
                 else
@@ -2599,11 +2599,11 @@ std::expected<void, StarException> WorldStorage::initialize_() {
     auto decodedSectorLifetime = json_decode<Vec2F>((*encodedSectorLifetime));
     if (!decodedSectorLifetime)
         return std::unexpected(std::move(decodedSectorLifetime.error()));
-    sectorTimeToLive_ = std::move((*decodedSectorLifetime));
+    sectorTimeToLive_ = *decodedSectorLifetime;
     auto configuredQueueLifetime = storageConfig.get<float>("generationQueueTimeToLive");
     if (!configuredQueueLifetime)
         return std::unexpected(std::move(configuredQueueLifetime.error()));
-    generationQueueTimeToLive_ = std::move((*configuredQueueLifetime));
+    generationQueueTimeToLive_ = *configuredQueueLifetime;
     auto budget = storageConfig.get<std::uint64_t>("residentTileBudgetBytes", 256u << 20);
     if (!budget)
         return std::unexpected(std::move(budget.error()));
@@ -2836,7 +2836,7 @@ WorldStorage::load_sector_to_level_(SectorResources& resources, Sector const& se
     auto lifetime = randomized_sector_ttl_();
     if (!lifetime)
         return std::unexpected(std::move(lifetime.error()));
-    metadata.timeToLive = std::move((*lifetime));
+    metadata.timeToLive = *lifetime;
     for (std::uint8_t i = static_cast<std::uint8_t>(metadata.loadLevel) + 1;
          i <= static_cast<std::uint8_t>(targetLoadLevel); ++i) {
         auto currentLoad = static_cast<SectorLoadLevel>(i);

@@ -130,7 +130,7 @@ SystemWorldServer::create(Root& root, Vec3I location, std::shared_ptr<Clock cons
         new SystemWorldServer(root, std::move(universeClock), std::move(celestialDatabase)));
     if (auto initialized = server->initialize(); !initialized)
         return std::unexpected(std::move(initialized.error()));
-    server->systemLocation = std::move(location);
+    server->systemLocation = location;
     if (auto placed = server->place_initial_objects_(binding.snapshot()); !placed)
         return std::unexpected(std::move(placed.error()));
     server->lastSpawn_ = server->time() - server->system_config().objectSpawnCycle;
@@ -167,9 +167,10 @@ SystemWorldServer::create(Root& root, Json const& diskStore,
         auto uuid = (*object)->uuid();
         server->objects_.set(uuid, std::move(*object));
     }
-    constexpr auto timing = json_read_schema(
-        json_fields::read_required("lastSpawn", &SystemWorldServer::lastSpawn_),
-        json_fields::read_required("objectSpawnTime", &SystemWorldServer::objectSpawnTime_));
+    constexpr auto timing =
+        json_read_schema(json_fields::read_required("lastSpawn", &SystemWorldServer::lastSpawn_),
+                         json_fields::read_required("objectSpawnTime",
+                                                    &SystemWorldServer::objectSpawnTime_));
     if (auto read = timing.read_into(diskStore, *server); !read)
         return std::unexpected(std::move(read.error()));
     if (auto spawned = server->spawn_objects_(binding.snapshot()); !spawned)
@@ -753,8 +754,7 @@ SystemWorldServer::match_asteroid_(Vec2F const& position) const {
         if (*parameters) {
             if (auto asteroids =
                     as<AsteroidsWorldParameters>((**parameters).visitable_parameters()))
-                return std::optional<AsteroidMatch>(std::in_place, std::move(planet),
-                                                    std::move(**parameters),
+                return std::optional<AsteroidMatch>(std::in_place, planet, std::move(**parameters),
                                                     asteroids->worldSize[0]);
         }
     }

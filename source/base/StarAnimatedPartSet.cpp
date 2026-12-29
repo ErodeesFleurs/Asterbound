@@ -60,11 +60,11 @@ AnimatedPartSet::create(Json config, std::uint8_t animatorVersion) {
             continue;
         StateType newStateType;
         using namespace json_fields;
-        constexpr auto typeFields = json_read_schema(
-            read_defaulted("priority", &StateType::priority, 0.0f),
-            read_defaulted("enabled", &StateType::enabled, true),
-            read_defaulted("default", &StateType::defaultState, {}),
-            read_defaulted("properties", &StateType::stateTypeProperties, {}));
+        constexpr auto typeFields =
+            json_read_schema(read_defaulted("priority", &StateType::priority, 0.0f),
+                             read_defaulted("enabled", &StateType::enabled, true),
+                             read_defaulted("default", &StateType::defaultState, {}),
+                             read_defaulted("properties", &StateType::stateTypeProperties, {}));
         if (auto stateType = typeFields.read_into(stateTypeConfig, newStateType); !stateType)
             return std::unexpected(std::move(stateType.error()));
         auto states = stateTypeConfig.get("states", JsonObject());
@@ -102,10 +102,11 @@ AnimatedPartSet::create(Json config, std::uint8_t animatorVersion) {
             if (!mode)
                 return std::unexpected(std::move(mode.error()));
             newState->animationMode = *mode;
-            constexpr auto stateFields = json_read_schema(
-                read_defaulted("transition", &State::transitionState, {}),
-                read_defaulted("properties", &State::stateProperties, {}),
-                read_defaulted("frameProperties", &State::stateFrameProperties, {}));
+            constexpr auto stateFields =
+                json_read_schema(read_defaulted("transition", &State::transitionState, {}),
+                                 read_defaulted("properties", &State::stateProperties, {}),
+                                 read_defaulted("frameProperties", &State::stateFrameProperties,
+                                                {}));
             if (auto properties = stateFields.read_into(stateConfig, *newState); !properties)
                 return std::unexpected(std::move(properties.error()));
             newStateType.states[stateName] = std::move(newState);
@@ -157,9 +158,13 @@ AnimatedPartSet::create(Json config, std::uint8_t animatorVersion) {
                 }
                 if (animatorVersion > 0 && !stateConfig.is_type(Json::Type::Object))
                     continue;
-                constexpr auto partFields = json_read_schema(
-                    json_fields::read_defaulted("properties", &PartState::partStateProperties, {}),
-                    json_fields::read_defaulted("frameProperties", &PartState::partStateFrameProperties, {}));
+                constexpr auto partFields =
+                    json_read_schema(json_fields::read_defaulted("properties",
+                                                                 &PartState::partStateProperties,
+                                                                 {}),
+                                     json_fields::
+                                         read_defaulted("frameProperties",
+                                                        &PartState::partStateFrameProperties, {}));
                 auto& partState = newPart.partStates[stateTypeName][stateName];
                 if (auto parsed = partFields.read_into(stateConfig, partState); !parsed)
                     return std::unexpected(std::move(parsed.error()));
@@ -956,7 +961,7 @@ AnimatedPartSet::freshen_active_part_(Part const& part,
         // Only immutable, fully validated property/transform pairs are reusable.
         if (cache && !mutablePartsExposed_) {
             auto& entry = cache->get();
-            entry.transforms = std::move(*endpoints);
+            entry.transforms = *endpoints;
             if (compose) {
                 if (selected)
                     entry.state = selected->definition;

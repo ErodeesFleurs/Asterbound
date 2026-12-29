@@ -60,7 +60,7 @@ RenderCallback::add_light_sources(std::span<LightSource const> lightSources, Vec
     for (auto lightSource : lightSources) {
         if (translate != Vec2F())
             lightSource.translate(translate);
-        if (auto result = add_light_source(std::move(lightSource)); !result)
+        if (auto result = add_light_source(lightSource); !result)
             return result;
     }
     return {};
@@ -89,7 +89,7 @@ RenderCallback::add_audios(List<std::shared_ptr<AudioInstance>> audios, Vec2F tr
 
 std::expected<void, StarException> RenderCallback::add_tile_previews(List<PreviewTile> previews) {
     for (auto& preview : previews) {
-        if (auto result = add_tile_preview(std::move(preview)); !result)
+        if (auto result = add_tile_preview(preview); !result)
             return result;
     }
     return {};
