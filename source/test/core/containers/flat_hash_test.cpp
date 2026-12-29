@@ -1246,6 +1246,23 @@ struct FallibleSetValue {
 
 }  // namespace
 
+TEST(MapComposition, HitsAndDuplicatesDoNotConsumeFallbackOrMappedValues) {
+    HashMap<int, std::shared_ptr<int>> values;
+    auto stored = std::make_shared<int>(42);
+    auto other = std::make_shared<int>(7);
+    ASSERT_TRUE(values.add(1, stored));
+    EXPECT_EQ(values.value(1, std::move(other)), stored);
+    ASSERT_TRUE(other);
+    EXPECT_FALSE(values.insert(1, std::move(other)).second);
+    EXPECT_FALSE(values.add(1, std::move(other)));
+    ASSERT_TRUE(other);
+    EXPECT_EQ(*values.value(2, std::move(other)), 7);
+    EXPECT_FALSE(other);
+    for (int i = 2; i < 128; ++i)
+        ASSERT_TRUE(values.insert(i, values.at(1).value().get()).second);
+    EXPECT_EQ(values.value(127), stored);
+}
+
 TEST(MapComposition, OwnsStorageAndSeparatesBorrowedLookupFromSnapshots) {
     expect_map_ownership_contract<Map>();
     expect_map_ownership_contract<HashMap>();

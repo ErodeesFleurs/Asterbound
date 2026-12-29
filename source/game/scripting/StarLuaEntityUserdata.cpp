@@ -326,7 +326,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
     if (auto registration =
             methods.register_method("sendMessage",
                                     [&](std::shared_ptr<Entity> const& entity,
-                                        String const& message, LuaVariadic<Json> args)
+                                        String const& message, LuaVariadic<Json> const& args)
                                         -> std::expected<RpcPromise<Json>, StarException> {
                                         if (entity->in_world()) {
                                             auto world = entity->world();
@@ -334,8 +334,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
                                                 return std::unexpected(std::move(world.error()));
                                             return world->get()
                                                 .send_script_message(entity->entity_id(), message,
-                                                                     JsonArray::from(
-                                                                         std::move(args)));
+                                                                     args);
                                         }
                                         return RpcPromise<Json>::make_failed("Entity not in world");
                                     });
@@ -484,7 +483,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
     // status controller methods, they're networked anyway so might as well make them available to read
     if (auto registration =
             methods.register_method("statusProperty",
-                                    [&](std::shared_ptr<Entity> entity, String name,
+                                    [&](std::shared_ptr<Entity> const& entity, String const& name,
                                         Json const& def = Json())
                                         -> std::expected<std::optional<Json>, StarException> {
                                         if (auto actor = as_ref<ActorEntity>(*entity))
@@ -497,7 +496,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
         return std::unexpected(std::move(registration.error()));
     if (auto registration =
             methods.register_method("stat",
-                                    [&](std::shared_ptr<Entity> entity, String name)
+                                    [&](std::shared_ptr<Entity> const& entity, String const& name)
                                         -> std::expected<std::optional<float>, StarException> {
                                         if (auto actor = as_ref<ActorEntity>(*entity))
                                             return actor->get().status_controller().stat(name);
@@ -507,7 +506,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
         return std::unexpected(std::move(registration.error()));
     if (auto registration =
             methods.register_method("statPositive",
-                                    [&](std::shared_ptr<Entity> entity, String name)
+                                    [&](std::shared_ptr<Entity> const& entity, String const& name)
                                         -> std::expected<std::optional<bool>, StarException> {
                                         if (auto actor = as_ref<ActorEntity>(*entity))
                                             return actor->get().status_controller().stat_positive(
@@ -519,7 +518,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
     if (auto registration =
             methods
                 .register_method("resourceNames",
-                                 [&](std::shared_ptr<Entity> entity)
+                                 [&](std::shared_ptr<Entity> const& entity)
                                      -> std::expected<std::optional<StringList>, StarException> {
                                      if (auto actor = as_ref<ActorEntity>(*entity))
                                          return actor->get().status_controller().resource_names();
@@ -529,7 +528,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
         return std::unexpected(std::move(registration.error()));
     if (auto registration =
             methods.register_method("resource",
-                                    [&](std::shared_ptr<Entity> entity, String name)
+                                    [&](std::shared_ptr<Entity> const& entity, String const& name)
                                         -> std::expected<std::optional<float>, StarException> {
                                         if (auto actor = as_ref<ActorEntity>(*entity))
                                             return actor->get().status_controller().resource(name);
@@ -539,7 +538,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
         return std::unexpected(std::move(registration.error()));
     if (auto registration =
             methods.register_method("isResource",
-                                    [&](std::shared_ptr<Entity> entity, String name)
+                                    [&](std::shared_ptr<Entity> const& entity, String const& name)
                                         -> std::expected<std::optional<bool>, StarException> {
                                         if (auto actor = as_ref<ActorEntity>(*entity))
                                             return actor->get().status_controller().is_resource(
@@ -550,7 +549,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
         return std::unexpected(std::move(registration.error()));
     if (auto registration =
             methods.register_method("resourcePositive",
-                                    [&](std::shared_ptr<Entity> entity, String name)
+                                    [&](std::shared_ptr<Entity> const& entity, String const& name)
                                         -> std::expected<std::optional<bool>, StarException> {
                                         if (auto actor = as_ref<ActorEntity>(*entity))
                                             return actor->get()
@@ -562,7 +561,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
         return std::unexpected(std::move(registration.error()));
     if (auto registration =
             methods.register_method("resourceLocked",
-                                    [&](std::shared_ptr<Entity> entity, String name)
+                                    [&](std::shared_ptr<Entity> const& entity, String const& name)
                                         -> std::expected<std::optional<bool>, StarException> {
                                         if (auto actor = as_ref<ActorEntity>(*entity)) {
                                             auto locked =
@@ -578,7 +577,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
         return std::unexpected(std::move(registration.error()));
     if (auto registration =
             methods.register_method("resourceMax",
-                                    [&](std::shared_ptr<Entity> entity, String name)
+                                    [&](std::shared_ptr<Entity> const& entity, String const& name)
                                         -> std::expected<std::optional<float>, StarException> {
                                         if (auto actor = as_ref<ActorEntity>(*entity))
                                             return actor->get().status_controller().resource_max(
@@ -589,7 +588,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
         return std::unexpected(std::move(registration.error()));
     if (auto registration =
             methods.register_method("resourcePercentage",
-                                    [&](std::shared_ptr<Entity> entity, String name)
+                                    [&](std::shared_ptr<Entity> const& entity, String const& name)
                                         -> std::expected<std::optional<float>, StarException> {
                                         if (auto actor = as_ref<ActorEntity>(*entity))
                                             return actor->get()
@@ -601,7 +600,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
         return std::unexpected(std::move(registration.error()));
     if (auto registration =
             methods.register_method("getPersistentEffects",
-                                    [&](std::shared_ptr<Entity> entity, String name)
+                                    [&](std::shared_ptr<Entity> const& entity, String const& name)
                                         -> std::expected<std::optional<JsonArray>, StarException> {
                                         if (auto actor = as_ref<ActorEntity>(*entity)) {
                                             auto effects = actor->get()
@@ -617,7 +616,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
         return std::unexpected(std::move(registration.error()));
     if (auto registration =
             methods.register_method("activeUniqueStatusEffectSummary",
-                                    [&](std::shared_ptr<Entity> entity)
+                                    [&](std::shared_ptr<Entity> const& entity)
                                         -> std::expected<std::optional<List<JsonArray>>,
                                                          StarException> {
                                         if (auto actor = as_ref<ActorEntity>(*entity))
@@ -639,7 +638,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
         return std::unexpected(std::move(registration.error()));
     if (auto registration =
             methods.register_method("uniqueStatusEffectActive",
-                                    [&](std::shared_ptr<Entity> entity, String name)
+                                    [&](std::shared_ptr<Entity> const& entity, String const& name)
                                         -> std::expected<std::optional<bool>, StarException> {
                                         if (auto actor = as_ref<ActorEntity>(*entity))
                                             return actor->get()
@@ -654,7 +653,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
 
     if (auto registration =
             methods.register_method("mass",
-                                    [&](std::shared_ptr<Entity> entity)
+                                    [&](std::shared_ptr<Entity> const& entity)
                                         -> std::expected<std::optional<float>, StarException> {
                                         if (auto mobile = as_ref<MobileEntity>(*entity))
                                             return mobile->get().movement_controller().mass();
@@ -664,7 +663,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
         return std::unexpected(std::move(registration.error()));
     if (auto registration =
             methods.register_method("boundBox",
-                                    [&](std::shared_ptr<Entity> entity)
+                                    [&](std::shared_ptr<Entity> const& entity)
                                         -> std::expected<std::optional<RectF>, StarException> {
                                         if (auto mobile = as_ref<MobileEntity>(*entity))
                                             return mobile->get()
@@ -677,7 +676,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
         return std::unexpected(std::move(registration.error()));
     if (auto registration =
             methods.register_method("collisionPoly",
-                                    [&](std::shared_ptr<Entity> entity)
+                                    [&](std::shared_ptr<Entity> const& entity)
                                         -> std::expected<std::optional<PolyF>, StarException> {
                                         if (auto mobile = as_ref<MobileEntity>(*entity))
                                             return mobile->get()
@@ -689,7 +688,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
         return std::unexpected(std::move(registration.error()));
     if (auto registration =
             methods.register_method("collisionBody",
-                                    [&](std::shared_ptr<Entity> entity)
+                                    [&](std::shared_ptr<Entity> const& entity)
                                         -> std::expected<std::optional<PolyF>, StarException> {
                                         if (auto mobile = as_ref<MobileEntity>(*entity))
                                             return mobile->get()
@@ -701,7 +700,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
         return std::unexpected(std::move(registration.error()));
     if (auto registration =
             methods.register_method("collisionBoundBox",
-                                    [&](std::shared_ptr<Entity> entity)
+                                    [&](std::shared_ptr<Entity> const& entity)
                                         -> std::expected<std::optional<RectF>, StarException> {
                                         if (auto mobile = as_ref<MobileEntity>(*entity))
                                             return mobile->get()
@@ -714,7 +713,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
         return std::unexpected(std::move(registration.error()));
     if (auto registration =
             methods.register_method("localBoundBox",
-                                    [&](std::shared_ptr<Entity> entity)
+                                    [&](std::shared_ptr<Entity> const& entity)
                                         -> std::expected<std::optional<RectF>, StarException> {
                                         if (auto mobile = as_ref<MobileEntity>(*entity))
                                             return mobile->get()
@@ -726,7 +725,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
         return std::unexpected(std::move(registration.error()));
     if (auto registration =
             methods.register_method("rotation",
-                                    [&](std::shared_ptr<Entity> entity)
+                                    [&](std::shared_ptr<Entity> const& entity)
                                         -> std::expected<std::optional<float>, StarException> {
                                         if (auto mobile = as_ref<MobileEntity>(*entity))
                                             return mobile->get().movement_controller().rotation();
@@ -737,7 +736,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
     if (auto registration =
             methods
                 .register_method("isColliding",
-                                 [&](std::shared_ptr<Entity> entity)
+                                 [&](std::shared_ptr<Entity> const& entity)
                                      -> std::expected<std::optional<bool>, StarException> {
                                      if (auto mobile = as_ref<MobileEntity>(*entity))
                                          return mobile->get().movement_controller().is_colliding();
@@ -747,7 +746,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
         return std::unexpected(std::move(registration.error()));
     if (auto registration =
             methods.register_method("isNullColliding",
-                                    [&](std::shared_ptr<Entity> entity)
+                                    [&](std::shared_ptr<Entity> const& entity)
                                         -> std::expected<std::optional<bool>, StarException> {
                                         if (auto mobile = as_ref<MobileEntity>(*entity))
                                             return mobile->get()
@@ -759,7 +758,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
         return std::unexpected(std::move(registration.error()));
     if (auto registration =
             methods.register_method("isCollisionStuck",
-                                    [&](std::shared_ptr<Entity> entity)
+                                    [&](std::shared_ptr<Entity> const& entity)
                                         -> std::expected<std::optional<bool>, StarException> {
                                         if (auto mobile = as_ref<MobileEntity>(*entity))
                                             return mobile->get()
@@ -771,7 +770,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
         return std::unexpected(std::move(registration.error()));
     if (auto registration =
             methods.register_method("stickingDirection",
-                                    [&](std::shared_ptr<Entity> entity)
+                                    [&](std::shared_ptr<Entity> const& entity)
                                         -> std::expected<std::optional<float>, StarException> {
                                         if (auto mobile = as_ref<MobileEntity>(*entity))
                                             return mobile->get()
@@ -783,7 +782,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
         return std::unexpected(std::move(registration.error()));
     if (auto registration =
             methods.register_method("liquidPercentage",
-                                    [&](std::shared_ptr<Entity> entity)
+                                    [&](std::shared_ptr<Entity> const& entity)
                                         -> std::expected<std::optional<float>, StarException> {
                                         if (auto mobile = as_ref<MobileEntity>(*entity))
                                             return mobile->get()
@@ -796,7 +795,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
     if (auto registration =
             methods
                 .register_method("liquidId",
-                                 [&](std::shared_ptr<Entity> entity)
+                                 [&](std::shared_ptr<Entity> const& entity)
                                      -> std::expected<std::optional<std::uint8_t>, StarException> {
                                      if (auto mobile = as_ref<MobileEntity>(*entity))
                                          return mobile->get().movement_controller().liquid_id();
@@ -806,7 +805,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
         return std::unexpected(std::move(registration.error()));
     if (auto registration =
             methods.register_method("onGround",
-                                    [&](std::shared_ptr<Entity> entity)
+                                    [&](std::shared_ptr<Entity> const& entity)
                                         -> std::expected<std::optional<bool>, StarException> {
                                         if (auto mobile = as_ref<MobileEntity>(*entity))
                                             return mobile->get().movement_controller().on_ground();
@@ -816,7 +815,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
         return std::unexpected(std::move(registration.error()));
     if (auto registration =
             methods.register_method("zeroG",
-                                    [&](std::shared_ptr<Entity> entity)
+                                    [&](std::shared_ptr<Entity> const& entity)
                                         -> std::expected<std::optional<bool>, StarException> {
                                         if (auto mobile = as_ref<MobileEntity>(*entity))
                                             return mobile->get().movement_controller().zero_g();
@@ -826,7 +825,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
         return std::unexpected(std::move(registration.error()));
     if (auto registration =
             methods.register_method("atWorldLimit",
-                                    [&](std::shared_ptr<Entity> entity)
+                                    [&](std::shared_ptr<Entity> const& entity)
                                         -> std::expected<std::optional<bool>, StarException> {
                                         if (auto mobile = as_ref<MobileEntity>(*entity))
                                             return mobile->get()
@@ -839,7 +838,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
     if (auto registration =
             methods
                 .register_method("anchorState",
-                                 [&](std::shared_ptr<Entity> entity)
+                                 [&](std::shared_ptr<Entity> const& entity)
                                      -> std::expected<LuaVariadic<LuaValue>, StarException> {
                                      if (auto actor = as_ref<ActorEntity>(*entity))
                                          if (auto anchorState =
@@ -854,7 +853,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
     // slightly inconsistent for the sake of being more clear what the function is
     if (auto registration =
             methods.register_method("baseMovementParameters",
-                                    [&](std::shared_ptr<Entity> entity)
+                                    [&](std::shared_ptr<Entity> const& entity)
                                         -> std::expected<std::optional<Json>, StarException> {
                                         if (auto actor = as_ref<ActorEntity>(*entity))
                                             return actor->get()
@@ -868,7 +867,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
     // slightly inconsistent for the sake of being more clear what the function is
     if (auto registration =
             methods.register_method("movementParameters",
-                                    [&](std::shared_ptr<Entity> entity)
+                                    [&](std::shared_ptr<Entity> const& entity)
                                         -> std::expected<std::optional<Json>, StarException> {
                                         if (auto mobile = as_ref<MobileEntity>(*entity))
                                             return mobile->get()
@@ -882,7 +881,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
 
     if (auto registration =
             methods.register_method("walking",
-                                    [&](std::shared_ptr<Entity> entity)
+                                    [&](std::shared_ptr<Entity> const& entity)
                                         -> std::expected<std::optional<bool>, StarException> {
                                         if (auto actor = as_ref<ActorEntity>(*entity))
                                             return actor->get().movement_controller().walking();
@@ -892,7 +891,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
         return std::unexpected(std::move(registration.error()));
     if (auto registration =
             methods.register_method("running",
-                                    [&](std::shared_ptr<Entity> entity)
+                                    [&](std::shared_ptr<Entity> const& entity)
                                         -> std::expected<std::optional<bool>, StarException> {
                                         if (auto actor = as_ref<ActorEntity>(*entity))
                                             return actor->get().movement_controller().running();
@@ -903,7 +902,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
     if (auto registration =
             methods
                 .register_method("movingDirection",
-                                 [&](std::shared_ptr<Entity> entity)
+                                 [&](std::shared_ptr<Entity> const& entity)
                                      -> std::expected<std::optional<int>, StarException> {
                                      if (auto actor = as_ref<ActorEntity>(*entity))
                                          return numerical_direction(
@@ -915,7 +914,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
     if (auto registration =
             methods
                 .register_method("facingDirection",
-                                 [&](std::shared_ptr<Entity> entity)
+                                 [&](std::shared_ptr<Entity> const& entity)
                                      -> std::expected<std::optional<int>, StarException> {
                                      if (auto actor = as_ref<ActorEntity>(*entity))
                                          return numerical_direction(
@@ -926,7 +925,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
         return std::unexpected(std::move(registration.error()));
     if (auto registration =
             methods.register_method("crouching",
-                                    [&](std::shared_ptr<Entity> entity)
+                                    [&](std::shared_ptr<Entity> const& entity)
                                         -> std::expected<std::optional<bool>, StarException> {
                                         if (auto actor = as_ref<ActorEntity>(*entity))
                                             return actor->get().movement_controller().crouching();
@@ -936,7 +935,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
         return std::unexpected(std::move(registration.error()));
     if (auto registration =
             methods.register_method("flying",
-                                    [&](std::shared_ptr<Entity> entity)
+                                    [&](std::shared_ptr<Entity> const& entity)
                                         -> std::expected<std::optional<bool>, StarException> {
                                         if (auto actor = as_ref<ActorEntity>(*entity))
                                             return actor->get().movement_controller().flying();
@@ -946,7 +945,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
         return std::unexpected(std::move(registration.error()));
     if (auto registration =
             methods.register_method("falling",
-                                    [&](std::shared_ptr<Entity> entity)
+                                    [&](std::shared_ptr<Entity> const& entity)
                                         -> std::expected<std::optional<bool>, StarException> {
                                         if (auto actor = as_ref<ActorEntity>(*entity))
                                             return actor->get().movement_controller().falling();
@@ -956,7 +955,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
         return std::unexpected(std::move(registration.error()));
     if (auto registration =
             methods.register_method("canJump",
-                                    [&](std::shared_ptr<Entity> entity)
+                                    [&](std::shared_ptr<Entity> const& entity)
                                         -> std::expected<std::optional<bool>, StarException> {
                                         if (auto actor = as_ref<ActorEntity>(*entity))
                                             return actor->get().movement_controller().can_jump();
@@ -966,7 +965,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
         return std::unexpected(std::move(registration.error()));
     if (auto registration =
             methods.register_method("jumping",
-                                    [&](std::shared_ptr<Entity> entity)
+                                    [&](std::shared_ptr<Entity> const& entity)
                                         -> std::expected<std::optional<bool>, StarException> {
                                         if (auto actor = as_ref<ActorEntity>(*entity))
                                             return actor->get().movement_controller().jumping();
@@ -976,7 +975,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
         return std::unexpected(std::move(registration.error()));
     if (auto registration =
             methods.register_method("groundMovement",
-                                    [&](std::shared_ptr<Entity> entity)
+                                    [&](std::shared_ptr<Entity> const& entity)
                                         -> std::expected<std::optional<bool>, StarException> {
                                         if (auto actor = as_ref<ActorEntity>(*entity))
                                             return actor->get()
@@ -988,7 +987,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
         return std::unexpected(std::move(registration.error()));
     if (auto registration =
             methods.register_method("liquidMovement",
-                                    [&](std::shared_ptr<Entity> entity)
+                                    [&](std::shared_ptr<Entity> const& entity)
                                         -> std::expected<std::optional<bool>, StarException> {
                                         if (auto actor = as_ref<ActorEntity>(*entity))
                                             return actor->get()
@@ -1116,8 +1115,8 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
     if (auto registration =
             methods
                 .register_method("hasCountOfItem",
-                                 [&](std::shared_ptr<Entity> const& entity, Json descriptor,
-                                     std::optional<bool> exactMatch)
+                                 [&](std::shared_ptr<Entity> const& entity,
+                                     Json const& descriptor, std::optional<bool> exactMatch)
                                      -> std::expected<std::optional<std::uint64_t>, StarException> {
                                      if (auto player = as_ref<Player>(*entity)) {
                                          auto item = ItemDescriptor::create(descriptor);

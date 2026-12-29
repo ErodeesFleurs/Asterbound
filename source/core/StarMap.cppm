@@ -240,9 +240,27 @@ public:
     void at(key_type const&) const&& = delete;
     template <typename LookupKey = key_type>
     requires map_lookup<Storage const, LookupKey>
-    mapped_type value(LookupKey const& key, mapped_type fallback = mapped_type()) const {
+    mapped_type value(LookupKey const& key) const {
         auto position = find(key);
-        return position == end() ? std::move(fallback) : position->second;
+        if (position == end())
+            return mapped_type();
+        return position->second;
+    }
+    template <typename LookupKey = key_type>
+    requires map_lookup<Storage const, LookupKey>
+    mapped_type value(LookupKey const& key, mapped_type const& fallback) const {
+        auto position = find(key);
+        if (position == end())
+            return fallback;
+        return position->second;
+    }
+    template <typename LookupKey = key_type>
+    requires map_lookup<Storage const, LookupKey>
+    mapped_type value(LookupKey const& key, mapped_type&& fallback) const {
+        auto position = find(key);
+        if (position == end())
+            return std::move(fallback);
+        return position->second;
     }
     template <typename LookupKey = key_type>
     requires map_lookup<Storage const, LookupKey>
@@ -347,7 +365,10 @@ public:
     void insert(std::initializer_list<value_type> values) {
         storage_.insert(values);
     }
-    std::pair<iterator, bool> insert(key_type key, mapped_type value) {
+    std::pair<iterator, bool> insert(key_type key, mapped_type const& value) {
+        return storage_.try_emplace(std::move(key), value);
+    }
+    std::pair<iterator, bool> insert(key_type key, mapped_type&& value) {
         return storage_.try_emplace(std::move(key), std::move(value));
     }
     template <typename... Args>
@@ -395,14 +416,12 @@ public:
         return storage_.equal_range(key);
     }
     [[nodiscard]] std::expected<std::reference_wrapper<mapped_type>, StarException>
-    add(key_type key, mapped_type value) {
-        auto result = storage_.try_emplace(std::move(key), std::move(value));
-        if (!result.second)
-            return std::unexpected(
-                map_diagnostic_error("Entry with key '{}' already present.",
-                                     "Map::add: key already present while rendering its diagnostic",
-                                     result.first->first));
-        return std::reference_wrapper<mapped_type>(result.first->second);
+    add(key_type key, mapped_type const& value) {
+        return added_(storage_.try_emplace(std::move(key), value));
+    }
+    [[nodiscard]] std::expected<std::reference_wrapper<mapped_type>, StarException>
+    add(key_type key, mapped_type&& value) {
+        return added_(storage_.try_emplace(std::move(key), std::move(value)));
     }
     mapped_type& set(key_type key, mapped_type value) {
         return storage_.insert_or_assign(std::move(key), std::move(value)).first->second;
@@ -516,6 +535,15 @@ public:
         storage_.max_load_factor(factor);
     }
 private:
+    static std::expected<std::reference_wrapper<mapped_type>, StarException>
+    added_(std::pair<iterator, bool> result) {
+        if (!result.second)
+            return std::unexpected(
+                map_diagnostic_error("Entry with key '{}' already present.",
+                                     "Map::add: key already present while rendering its diagnostic",
+                                     result.first->first));
+        return std::reference_wrapper<mapped_type>(result.first->second);
+    }
     template <typename Self>
     using SlotType = std::conditional_t<std::is_const_v<Self>, mapped_type const, mapped_type>;
 

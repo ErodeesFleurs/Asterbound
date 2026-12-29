@@ -191,13 +191,12 @@ lua_bindings::make_universe_server_callbacks(Root& root, UniverseServer& univers
                       }),
         bind_callback("sendWorldMessage",
                       [&universe](String const& worldId, String const& message,
-                                  LuaVariadic<Json> args)
+                                  LuaVariadic<Json> const& args)
                           -> std::expected<RpcPromise<Json>, StarException> {
                           auto id = parse_world_id(worldId);
                           if (!id)
                               return std::unexpected(std::move(id.error()));
-                          return universe.send_world_message(*id, message,
-                                                             JsonArray::from(std::move(args)));
+                          return universe.send_world_message(*id, message, args);
                       }),
         bind_callback("sendPacket",
                       [&universe](ConnectionId clientId, String const& packetTypeName,
@@ -235,7 +234,8 @@ lua_bindings::make_universe_server_callbacks(Root& root, UniverseServer& univers
                                                    std::make_pair(banIp, banUuid), timeout);
                       }),
         bind_callback("warpClient",
-                      [&universe](ConnectionId clientId, String action, std::optional<bool> deploy)
+                      [&universe](ConnectionId clientId, String const& action,
+                                  std::optional<bool> deploy)
                           -> std::expected<void, StarException> {
                           auto warp = parse_warp_action(action);
                           if (!warp)
@@ -306,8 +306,8 @@ lua_bindings::make_universe_server_callbacks(Root& root, UniverseServer& univers
     auto universeBindings = callbacks.register_all(
 
         bind_callback("createCustomWorld",
-                      [&root, &universe](String name,
-                                         Json templateData) -> std::expected<void, StarException> {
+                      [&root, &universe](String const& name, Json const& templateData)
+                          -> std::expected<void, StarException> {
                           auto worldTemplate = WorldTemplate::create(root, templateData);
                           if (!worldTemplate)
                               return std::unexpected(std::move(worldTemplate.error()));
@@ -315,8 +315,8 @@ lua_bindings::make_universe_server_callbacks(Root& root, UniverseServer& univers
                                                               std::move(*worldTemplate));
                       }),
         bind_callback("createCustomWorldFromConfig",
-                      [&root, &universe](String name,
-                                         Json worldConfig) -> std::expected<void, StarException> {
+                      [&root, &universe](String const& name, Json const& worldConfig)
+                          -> std::expected<void, StarException> {
                           auto worldTemplate = WorldTemplate::create_from_config(root, worldConfig);
                           if (!worldTemplate)
                               return std::unexpected(std::move(worldTemplate.error()));
@@ -324,17 +324,15 @@ lua_bindings::make_universe_server_callbacks(Root& root, UniverseServer& univers
                                                               std::move(*worldTemplate));
                       }),
         bind_callback("sendOwnUniverseMessage",
-                      [&universe](String const& message, LuaVariadic<Json> args)
+                      [&universe](String const& message, LuaVariadic<Json> const& args)
                           -> std::expected<RpcPromise<Json>, StarException> {
-                          return universe.send_universe_message(SERVER_CONNECTION_ID, message,
-                                                                JsonArray::from(std::move(args)));
+                          return universe.send_universe_message(SERVER_CONNECTION_ID, message, args);
                       }),
         bind_callback("sendUniverseMessage",
                       [&universe](ConnectionId const& connection, String const& message,
-                                  LuaVariadic<Json> args)
+                                  LuaVariadic<Json> const& args)
                           -> std::expected<RpcPromise<Json>, StarException> {
-                          return universe.send_universe_message(connection, message,
-                                                                JsonArray::from(std::move(args)));
+                          return universe.send_universe_message(connection, message, args);
                       }),
         bind_callback("connectionId", []() { return SERVER_CONNECTION_ID; }));
     if (!universeBindings)

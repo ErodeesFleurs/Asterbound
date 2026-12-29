@@ -281,10 +281,10 @@ public:
     // Returns a *new* object with the given values set/erased.  Errors if not an
     // object.
     std::expected<Json, StarException> set(String key, Json value) const;
-    std::expected<Json, StarException> set_path(String path, Json value) const;
+    std::expected<Json, StarException> set_path(String const& path, Json const& value) const;
     std::expected<Json, StarException> set_all(JsonObject values) const;
-    std::expected<Json, StarException> erase(String key) const;
-    std::expected<Json, StarException> erase_path(String path) const;
+    std::expected<Json, StarException> erase(String const& key) const;
+    std::expected<Json, StarException> erase_path(String const& path) const;
 
     // Returns a *new* array with the given values set/inserted/appended/erased.
     // Errors if not an array.

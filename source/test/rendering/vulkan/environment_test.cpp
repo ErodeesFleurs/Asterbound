@@ -810,9 +810,9 @@ class SkyFieldRegression : public VulkanRendererRegression {
                 "negative phase wraps to frame one");  // Finite phase below zero wraps safely.
         changed.epochTime = 0.0;
 
-        auto rated = [&](Json rate, double time) {
-            auto config = checked(
-                changed.definition->settings.set_path("stars.animationRate", std::move(rate)));
+        auto rated = [&](Json const& rate, double time) {
+            auto config =
+                checked(changed.definition->settings.set_path("stars.animationRate", rate));
             auto sky = makeSky(std::move(config), "/new_stars.png", 2);
             sky.epochTime = time;
             return sky;
@@ -1075,8 +1075,10 @@ TEST_F(VulkanRendererRegression, GlyphGrowthStopsAtTheLastSafeBitmap) {
     select("internal");
     auto glyph = [&](String const& syntax) {
         Directives directives(syntax);
-        return checked(group.glyph_texture(U'A', 24, std::cref(directives),
-                                           GlyphDirectivePolicy::Text)).get().texture;
+        return checked(
+                   group.glyph_texture(U'A', 24, std::cref(directives), GlyphDirectivePolicy::Text))
+            .get()
+            .texture;
     };
     auto plain = glyph("");
     auto doubled = glyph("?scalenearest=2");

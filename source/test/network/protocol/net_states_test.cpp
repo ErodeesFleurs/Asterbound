@@ -1720,6 +1720,34 @@ TEST(NetElements, DynamicGroupBorrowedQueriesFollowIdOrder) {
               missingOwner.error().diagnostic_summary()->reason);
 }
 
+TEST(NetElements, DynamicGroupPinsCandidateAcrossInterpolationAndPreparation) {
+    struct Element : NetElementGroup {
+        std::function<void()> onDisable;
+        std::expected<void, StarException> disable_net_interpolation() override {
+            if (onDisable)
+                onDisable();
+            return {};
+        }
+    };
+    NetElementTop<NetElementDynamicGroup<Element>> group;
+    auto first = std::make_shared<Element>();
+    std::weak_ptr<Element> original = first;
+    first->onDisable = [&] { first.reset(); };
+    ASSERT_TRUE(group.add_net_element(first));
+    ASSERT_FALSE(first);
+    ASSERT_FALSE(original.expired());
+
+    auto next = std::make_shared<Element>();
+    std::weak_ptr<Element> replacement = next;
+    ASSERT_TRUE(group.replace_net_elements(next, [&]() -> std::expected<void, StarException> {
+        next.reset();
+        return {};
+    }));
+    EXPECT_TRUE(original.expired());
+    ASSERT_FALSE(replacement.expired());
+    EXPECT_EQ(group.last_net_element_owner().value(), replacement.lock());
+}
+
 TEST(NetElements, DynamicGroupReplacementPreservesHistoryUntilPrepared) {
     using Group = NetElementTop<NetElementDynamicGroup<NetElementGroup>>;
     Group sender;

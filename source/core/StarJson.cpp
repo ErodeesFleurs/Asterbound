@@ -625,11 +625,11 @@ std::expected<Json, StarException> Json::set(String key, Json value) const {
     return Json(std::move(*map));
 }
 
-std::expected<Json, StarException> Json::set_path(String path, Json value) const {
+std::expected<Json, StarException> Json::set_path(String const& path, Json const& value) const {
     return json_path::path_set(*this, json_path::parse_query_path, path, value);
 }
 
-std::expected<Json, StarException> Json::erase_path(String path) const {
+std::expected<Json, StarException> Json::erase_path(String const& path) const {
     return json_path::path_remove(*this, json_path::parse_query_path, path);
 }
 
@@ -642,7 +642,7 @@ std::expected<Json, StarException> Json::set_all(JsonObject values) const {
     return Json(std::move(*map));
 }
 
-std::expected<Json, StarException> Json::erase(String key) const {
+std::expected<Json, StarException> Json::erase(String const& key) const {
     auto map = to_object_();
     if (!map)
         return std::unexpected(std::move(map.error()));

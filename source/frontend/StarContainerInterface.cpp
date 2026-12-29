@@ -202,7 +202,8 @@ import star.optional;
 namespace Star {
 
 std::expected<std::shared_ptr<ItemSlotWidget>, StarException>
-create_container_icon(GuiContext& context, ContentSnapshot const& content, ItemDescriptor descriptor) {
+create_container_icon(GuiContext& context, ContentSnapshot const& content,
+                      ItemDescriptor descriptor) {
     auto database = content.get<ItemDatabase>();
     if (!database)
         return std::unexpected(std::move(database.error()));
@@ -536,7 +537,8 @@ ContainerPane::initialize_(std::shared_ptr<WorldClient> worldClient, std::shared
             return std::unexpected(std::move(descriptor.error()));
         if (*descriptor) {
             auto binding = context().content().pin();
-            auto slot = create_container_icon(context(), binding.snapshot(), std::move(*descriptor));
+            auto slot =
+                create_container_icon(context(), binding.snapshot(), std::move(*descriptor));
             if (!slot)
                 return std::unexpected(std::move(slot.error()));
             auto icon = std::move(*slot);
@@ -614,7 +616,7 @@ std::expected<bool, StarException> ContainerPane::give_container_result(Containe
     if (expectingSwap_ == ExpectingSwap::None)
         return false;
 
-    for (auto item : result) {
+    for (auto const& item : result) {
         auto inv = player_->inventory();
         if (auto result = player_->trigger_pickup_events(item); !result)
             return std::unexpected(std::move(result.error()));

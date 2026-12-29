@@ -525,13 +525,13 @@ private:
         StringList paths;
         std::vector<PreparedSource> providers;
         bool freeze = false;
-        std::optional<std::reference_wrapper<Assets const>> previous = {};
+        std::shared_ptr<Assets const> previous = {};
         AssetIndexStats stats{};
     };
     [[nodiscard]] static std::expected<SourceSelection, StarException>
     discover_sources_(Logger& logger, StringList const& directories, StringList const& manual,
                       bool freeze, Settings const& settings,
-                      std::shared_ptr<Assets const> const& previous,
+                      std::shared_ptr<Assets const> previous,
                       std::optional<StringList> dirtyFiles);
     std::shared_ptr<AssetSource> physical_source_(String const& path, bool directory) const;
     [[nodiscard]] static std::expected<std::shared_ptr<Assets>, StarException>
@@ -624,14 +624,14 @@ private:
     [[nodiscard]] std::expected<ReadBytes, StarException> read_(String const& basePath) const;
     [[nodiscard]] std::expected<std::shared_ptr<Image const>, StarException>
     read_image_(String const& path) const;
+    using PatchSources = decltype(AssetFileDescriptor::patchSources);
     [[nodiscard]] std::expected<std::shared_ptr<Image const>, StarException>
-    apply_image_patches_(std::shared_ptr<Image const> image, String const& path,
-                         List<std::pair<String, std::shared_ptr<AssetSource>>> patches) const;
+    apply_image_patches_(Image const& image, String const& path, PatchSources const& patches) const;
 
     [[nodiscard]] std::expected<Json, StarException> read_json_(String const& basePath) const;
     [[nodiscard]] std::expected<Json, StarException>
     apply_json_patches_(Json const& input, String const& path,
-                        List<std::pair<String, std::shared_ptr<AssetSource>>> patches) const;
+                        PatchSources const& patches) const;
     [[nodiscard]] std::expected<void, StarException>
     report_patch_rejection_(String const& path, std::shared_ptr<AssetSource> const& source,
                             StarException const& error) const;
@@ -803,6 +803,9 @@ private:
                                std::shared_ptr<AssetOrigin::Provider const>>
         originProviders_;
 
+    // Load scripts can mutate patch lists during a nested read. Once published,
+    // the index is immutable and readers can borrow the lists directly.
+    bool buildingIndex_ = true;
     // Maps the source asset name to the source containing it
     CaseInsensitiveStringMap<AssetFileDescriptor> files_;
     // A patchlist may refer to a separate file rather than an inline selector.

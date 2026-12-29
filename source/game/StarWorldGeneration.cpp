@@ -2501,7 +2501,7 @@ struct alignas(64) BaseSlice {
 
 std::expected<void, StarException> sample_base(BaseInput const& input, WorldTemplate const& planet,
                                                MaterialDatabase const& materials, bool candidates,
-                                               BaseSlice& output, std::stop_token stop = {}) {
+                                               BaseSlice& output, std::stop_token const& stop = {}) {
     static ServerTile const pristine;
     auto const& range = input.range;
     WorldTemplate::BlockSampler samples(input.batch);
@@ -2666,7 +2666,7 @@ struct WorldGenerator::Planning {
         std::atomic<bool> done{false};
 
         ExecutionResult compute(WorldTemplate const& snapshot, MaterialDatabase const& materials,
-                                std::stop_token token) {
+                                std::stop_token const& token) {
             GenerationTileRange range(bounds);
             auto batch = snapshot.block_batch(range.at(0));
             if (!batch)
@@ -2896,7 +2896,7 @@ bool WorldGenerator::plan_sectors(WorldStorage const& storage, std::span<Sector 
         state.scope.submission().submit(
             [job, snapshot = state.snapshot, materials = state.materials,
              measure = generation::gProfile.has_value(),
-             &budget](std::stop_token token) -> ExecutionResult {
+             &budget](std::stop_token const& token) -> ExecutionResult {
                 WorldBudget::Helpers lane(budget, 1);
                 if (!lane.count())
                     return ExecutionStatus::Stopped;
@@ -3951,7 +3951,7 @@ std::expected<void, StarException>
 WorldGenerator::prepare_sector_biome_blocks_(ContentSnapshot const& content,
                                              WorldStorage& worldStorage,
                                              ServerTileSectorArray::Sector const& sector) {
-    auto tileArray = worldStorage.tile_array();
+    auto const& tileArray = worldStorage.tile_array();
     auto worldTemplate = worldServer_.world_template();
     auto materialDatabaseResult = content.get<MaterialDatabase>();
     if (!materialDatabaseResult)

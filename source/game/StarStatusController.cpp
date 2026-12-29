@@ -725,11 +725,13 @@ StatusController::checked_duration_(float value, float maximum,
 
     auto frame = effect_source(parentEntity_, source, definition.name);
     auto diagnostic =
-        with_effect_detail(StarException(ignored ? "Ignored NaN status effect duration"
-                                                 : Star::format("Clamped status effect duration to {}",
-                                                                *result),
+        with_effect_detail(StarException(ignored
+                                             ? "Ignored NaN status effect duration"
+                                             : Star::format("Clamped status effect duration to {}",
+                                                            *result),
                                          false),
-                           operation, definition.name.utf8(), value, maximum, source, definition.origin);
+                           operation, definition.name.utf8(), value, maximum, source,
+                           definition.origin);
     if (parentEntity_)
         diagnostic = with_entity_context(std::move(diagnostic), parentEntity_->get(), operation);
     else
@@ -1400,9 +1402,10 @@ StatusController::EffectAnimator::create(Root& root, String config, bool include
     } else {
         if (!recoverable_content_error<NetworkedAnimatorException, MapException>(animator.error()))
             return std::unexpected(std::move(animator.error()));
-        if (auto logged = root.logger().warn_exception(
-                "Skipping status animation",
-                animator.error().with_context(Star::format("Status animation '{}'", config)));
+        if (auto logged =
+                root.logger().warn_exception("Skipping status animation",
+                                             animator.error().with_context(
+                                                 Star::format("Status animation '{}'", config)));
             !logged)
             return std::unexpected(std::move(logged.error()));
         // Keep the script binding. A null config tells peers to construct the
@@ -1842,10 +1845,10 @@ std::expected<void, StarException> StatusController::init_primary_script_() {
     if (auto result = primaryScript_.add_callbacks("entity", std::move(*entityCallbacks)); !result)
         return result;
     if (primaryAnimatorId_ != EffectAnimatorGroup::NULL_ELEMENT_ID) {
-        auto animator = effectAnimators_.get_net_element(primaryAnimatorId_);
+        auto animator = effectAnimators_.get_net_element_ref(primaryAnimatorId_);
         if (!animator)
             return std::unexpected(std::move(animator.error()));
-        auto callbacks = lua_bindings::make_networked_animator_callbacks(*(*animator)->animator);
+        auto callbacks = lua_bindings::make_networked_animator_callbacks(*animator->get().animator);
         if (!callbacks)
             return std::unexpected(std::move(callbacks.error()));
         if (auto result = primaryScript_.add_callbacks("animator", std::move(*callbacks)); !result)
@@ -2048,18 +2051,21 @@ StatusController::make_unique_effect_callbacks_(UniqueEffectInstance& uniqueEffe
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result =
-            callbacks.register_callback("addStatModifierGroup",
-                                        [&controller = *this,
-                                         &uniqueEffect](List<StatModifier> const& modifiers)
-                                            -> std::expected<StatModifierGroupId, StarException> {
-                                            auto id =
-                                                controller.statCollection_->add_stat_modifier_group(
-                                                    modifiers, controller.root_.simulation_batches());
-                                            if (!id)
-                                                return id;
-                                            uniqueEffect.modifierGroups.add(*id);
-                                            return *id;
-                                        });
+            callbacks
+                .register_callback("addStatModifierGroup",
+                                   [&controller = *this,
+                                    &uniqueEffect](List<StatModifier> const& modifiers)
+                                       -> std::expected<StatModifierGroupId, StarException> {
+                                       auto id =
+                                           controller.statCollection_
+                                               ->add_stat_modifier_group(modifiers,
+                                                                         controller.root_
+                                                                             .simulation_batches());
+                                       if (!id)
+                                           return id;
+                                       uniqueEffect.modifierGroups.add(*id);
+                                       return *id;
+                                   });
         !result)
         return std::unexpected(std::move(result.error()));
     if (auto result =
@@ -2074,7 +2080,8 @@ StatusController::make_unique_effect_callbacks_(UniqueEffectInstance& uniqueEffe
                                                     "added from this effect"));
                                             auto batches = controller.root_.simulation_batches();
                                             return controller.statCollection_
-                                                ->set_stat_modifier_group(groupId, modifiers, batches);
+                                                ->set_stat_modifier_group(groupId, modifiers,
+                                                                          batches);
                                         });
         !result)
         return std::unexpected(std::move(result.error()));

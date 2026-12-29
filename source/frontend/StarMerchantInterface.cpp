@@ -388,7 +388,8 @@ MerchantPane::initialize_(std::shared_ptr<WorldClient> worldClient, std::shared_
     itemGrid_ = std::move(*itemGridResult);
     if (!itemGuiList_ || !countTextBox_ || !buyTotalLabel_ || !buyButton_ || !sellTotalLabel_ ||
         !sellButton_ || !itemGrid_)
-        return std::unexpected(GuiException("Merchant layout is missing required trading controls"));
+        return std::unexpected(
+            GuiException("Merchant layout is missing required trading controls"));
     buyButton_->disable();
     if (auto updated = itemGrid_->set_item_bag(itemBag_); !updated)
         return updated;
@@ -410,7 +411,7 @@ std::expected<void, StarException> MerchantPane::dismissed() {
     if (auto hidden = Pane::dismissed(); !hidden)
         return hidden;
 
-    for (auto unsold : itemBag_->take_all()) {
+    for (auto const& unsold : itemBag_->take_all()) {
         if (auto assigned = player_->give_item(unsold); !assigned)
             return assigned;
     }
@@ -837,7 +838,7 @@ std::expected<void, StarException> MerchantPane::buy_() {
 
 std::expected<void, StarException> MerchantPane::update_sell_total_() {
     sellTotal_ = 0;
-    for (auto item : itemBag_->items()) {
+    for (auto const& item : itemBag_->items()) {
         if (item)
             sellTotal_ += std::round(item->price() * sellFactor_);
     }

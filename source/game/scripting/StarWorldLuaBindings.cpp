@@ -258,11 +258,11 @@ spawn_vehicle(World& world, String const& vehicleName, Vec2F const& pos, Json co
                                                               Json const& arg2);
 [[nodiscard]] std::expected<std::optional<platformer_a_star::Path>, StarException>
 find_platformer_path(World& world, Vec2F const& start, Vec2F const& end,
-                     ActorMovementParameters actorMovementParameters,
+                     ActorMovementParameters const& actorMovementParameters,
                      platformer_a_star::Parameters searchParameters);
 [[nodiscard]] std::expected<std::shared_ptr<platformer_a_star::PathFinder>, StarException>
 platformer_path_start(World& world, Vec2F const& start, Vec2F const& end,
-                      ActorMovementParameters actorMovementParameters,
+                      ActorMovementParameters const& actorMovementParameters,
                       platformer_a_star::Parameters searchParameters);
 }  // namespace world_callbacks
 
@@ -404,7 +404,7 @@ entity_meta_bound_box(World& world, EntityId entityId);
 [[nodiscard]] std::expected<std::optional<std::uint64_t>, StarException>
 entity_currency(World& world, EntityId entityId, String const& currencyType);
 [[nodiscard]] std::expected<std::optional<std::uint64_t>, StarException>
-entity_has_count_of_item(World& world, EntityId entityId, Json descriptor,
+entity_has_count_of_item(World& world, EntityId entityId, Json const& descriptor,
                          std::optional<bool> exactMatch);
 [[nodiscard]] std::expected<std::optional<Vec2F>, StarException> entity_health(World& world,
                                                                                EntityId entityId);
@@ -476,8 +476,8 @@ container_item_apply(World& world, EntityId entityId, Json const& items, std::si
 call_scripted_entity(World& world, EntityId entityId, String const& function,
                      LuaVariadic<LuaValue> const& args);
 [[nodiscard]] std::expected<RpcPromise<Json>, StarException>
-send_entity_message(World& world, LuaEngine& engine, LuaValue targetId, String const& message,
-                    LuaVariadic<Json> args);
+send_entity_message(World& world, LuaEngine& engine, LuaValue const& targetId,
+                    String const& message, LuaVariadic<Json> const& args);
 [[nodiscard]] std::expected<std::optional<List<EntityId>>, StarException>
 lounging_entities(World& world, EntityId entityId, std::optional<std::size_t> anchorIndex);
 [[nodiscard]] std::expected<std::optional<bool>, StarException>
@@ -517,8 +517,8 @@ material_color(World& world, Vec2F const& position, String const& layerName);
                                                               std::optional<unsigned> const& arg6,
                                                               std::optional<EntityId> sourceEntity);
 [[nodiscard]] std::expected<bool, StarException>
-damage_tile_area(World& world, Vec2F center, float radius, String layer, Vec2F sourcePosition,
-                 String damageType, float damage, std::optional<unsigned> const& harvestLevel,
+damage_tile_area(World& world, Vec2F center, float radius, String const& layer, Vec2F sourcePosition,
+                 String const& damageType, float damage, std::optional<unsigned> const& harvestLevel,
                  std::optional<EntityId> sourceEntity);
 [[nodiscard]] std::expected<bool, StarException>
 place_material(World& world, Vec2I const& arg1, String const& arg2, String const& arg3,
@@ -1174,7 +1174,7 @@ std::expected<Result, StarException> EntityQuery::run(World& world, LuaEngine& e
 template <typename EntityT, typename Result = LuaTable>
 [[nodiscard]] std::expected<Result, StarException>
 entity_query(World& world, LuaEngine& engine, Vec2F const& pos1, LuaValue const& pos2,
-             std::optional<LuaTable> options, Selector<EntityT> selector = {}) {
+             std::optional<LuaTable> options, Selector<EntityT> const& selector = {}) {
     EntityQuery query;
     auto radiusResult = engine.lua_maybe_to<float>(pos2);
     if (!radiusResult)
@@ -1207,7 +1207,7 @@ entity_query(World& world, LuaEngine& engine, Vec2F const& pos1, LuaValue const&
 template <typename EntityT>
 [[nodiscard]] std::expected<LuaTable, StarException>
 entity_line_query(World& world, LuaEngine& engine, Vec2F const& point1, Vec2F const& point2,
-                  std::optional<LuaTable> options, Selector<EntityT> selector = {}) {
+                  std::optional<LuaTable> options, Selector<EntityT> const& selector = {}) {
     EntityQuery query;
     Line2F line(point1, point2);
     if (options) {
@@ -1707,7 +1707,7 @@ make_world_callbacks(World& world, LuaCallbacks callbacks,
         auto generationBindings = callbacks.register_all(
 
             bind_callback("placeDungeon",
-                          [serverWorld](String dungeonName, Vec2I position,
+                          [serverWorld](String const& dungeonName, Vec2I position,
                                         std::optional<DungeonId> dungeonId)
                               -> std::expected<bool, StarException> {
                               if (!can_build(serverWorld->get()))
@@ -1716,7 +1716,7 @@ make_world_callbacks(World& world, LuaCallbacks callbacks,
                                                                       dungeonId);
                           }),
             bind_callback("tryPlaceDungeon",
-                          [serverWorld](String dungeonName, Vec2I position,
+                          [serverWorld](String const& dungeonName, Vec2I position,
                                         std::optional<DungeonId> dungeonId)
                               -> std::expected<bool, StarException> {
                               if (!can_build(serverWorld->get()))
@@ -1819,7 +1819,8 @@ make_world_callbacks(World& world, LuaCallbacks callbacks,
             bind_callback("template",
                           [serverWorld]() { return serverWorld->get().world_template()->store(); }),
             bind_callback("setTemplate",
-                          [serverWorld](Json worldTemplate) -> std::expected<void, StarException> {
+                          [serverWorld](Json const& worldTemplate)
+                              -> std::expected<void, StarException> {
                               if (!can_build(serverWorld->get()))
                                   return {};
                               auto newTemplateResult =
@@ -2053,7 +2054,7 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
                           }
                       }),
         bind_callback("entities",
-                      [&world](LuaEngine& engine, std::optional<LuaTable> options)
+                      [&world](LuaEngine& engine, std::optional<LuaTable> const& options)
                           -> std::expected<LuaTable, StarException> {
                           return EntityQuery{}.run<Entity>(world, engine, options, {});
                       }),
@@ -2298,8 +2299,8 @@ std::expected<void, StarException> add_world_environment_callbacks(LuaCallbacks&
     auto tilesBindings = callbacks.register_all(
 
         bind_callback("radialTileQuery",
-                      [&world](Vec2F center, float radius,
-                               String layerName) -> std::expected<List<Vec2I>, StarException> {
+                      [&world](Vec2F center, float radius, String const& layerName)
+                          -> std::expected<List<Vec2I>, StarException> {
                           auto layerPointerResult = enum_value<TILE_LAYER_NAMES>(layerName);
                           if (!layerPointerResult)
                               return std::unexpected(std::move(layerPointerResult.error()));
@@ -3074,10 +3075,10 @@ bool world_environment_callbacks::is_tile_protected(World& world, Vec2F const& p
 
 std::expected<std::optional<platformer_a_star::Path>, StarException>
 world_callbacks::find_platformer_path(World& world, Vec2F const& start, Vec2F const& end,
-                                      ActorMovementParameters actorMovementParameters,
+                                      ActorMovementParameters const& actorMovementParameters,
                                       platformer_a_star::Parameters searchParameters) {
     auto pathFinderResult =
-        platformer_a_star::PathFinder::create(world, start, end, std::move(actorMovementParameters),
+        platformer_a_star::PathFinder::create(world, start, end, actorMovementParameters,
                                               std::move(searchParameters));
     if (!pathFinderResult)
         return std::unexpected(std::move(pathFinderResult.error()));
@@ -3089,10 +3090,9 @@ world_callbacks::find_platformer_path(World& world, Vec2F const& start, Vec2F co
 
 std::expected<std::shared_ptr<platformer_a_star::PathFinder>, StarException>
 world_callbacks::platformer_path_start(World& world, Vec2F const& start, Vec2F const& end,
-                                       ActorMovementParameters actorMovementParameters,
+                                       ActorMovementParameters const& actorMovementParameters,
                                        platformer_a_star::Parameters searchParameters) {
-    return platformer_a_star::PathFinder::create(world, start, end,
-                                                 std::move(actorMovementParameters),
+    return platformer_a_star::PathFinder::create(world, start, end, actorMovementParameters,
                                                  std::move(searchParameters));
 }
 
@@ -3547,7 +3547,8 @@ world_entity_callbacks::entity_currency(World& world, EntityId entityId,
 }
 
 std::expected<std::optional<std::uint64_t>, StarException>
-world_entity_callbacks::entity_has_count_of_item(World& world, EntityId entityId, Json descriptor,
+world_entity_callbacks::entity_has_count_of_item(World& world, EntityId entityId,
+                                                 Json const& descriptor,
                                                  std::optional<bool> exactMatch) {
     if (auto player = world.get<Player>(entityId)) {
         auto itemDescriptorResult = ItemDescriptor::create(descriptor);
@@ -4180,20 +4181,20 @@ std::expected<std::optional<LuaValue>, StarException> world_entity_callbacks::ca
 }
 
 std::expected<RpcPromise<Json>, StarException>
-world_entity_callbacks::send_entity_message(World& world, LuaEngine& engine, LuaValue targetId,
-                                            String const& message, LuaVariadic<Json> args) {
-    auto arguments = JsonArray::from(std::move(args));
+world_entity_callbacks::send_entity_message(World& world, LuaEngine& engine,
+                                            LuaValue const& targetId, String const& message,
+                                            LuaVariadic<Json> const& args) {
     if (std::holds_alternative<LuaString>(targetId)) {
         auto idResult = engine.lua_to<String>(targetId);
         if (!idResult)
             return std::unexpected(std::move(idResult.error()));
         auto id = std::move(*idResult);
-        return world.send_script_message(id, message, arguments);
+        return world.send_script_message(id, message, args);
     }
     auto idResult = engine.lua_to<EntityId>(targetId);
     if (!idResult)
         return std::unexpected(std::move(idResult.error()));
-    return world.send_script_message(*idResult, message, arguments);
+    return world.send_script_message(*idResult, message, args);
 }
 
 std::expected<std::optional<List<EntityId>>, StarException>
@@ -4432,8 +4433,8 @@ world_environment_callbacks::damage_tiles(World& world, List<Vec2I> const& arg1,
 }
 
 std::expected<bool, StarException> world_environment_callbacks::damage_tile_area(
-    World& world, Vec2F center, float radius, String layer, Vec2F sourcePosition, String damageType,
-    float damage, std::optional<unsigned> const& harvestLevel,
+    World& world, Vec2F center, float radius, String const& layer, Vec2F sourcePosition,
+    String const& damageType, float damage, std::optional<unsigned> const& harvestLevel,
     std::optional<EntityId> sourceEntity) {
     if (!can_build(world))
         return false;

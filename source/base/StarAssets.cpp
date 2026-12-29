@@ -912,12 +912,12 @@ std::expected<ContentHash, StarException> metadata_hash(AssetSource const& sourc
 std::expected<Assets::SourceSelection, StarException>
 Assets::discover_sources_(Logger& logger, StringList const& directories, StringList const& manual,
                           bool freeze, Settings const& settings,
-                          std::shared_ptr<Assets const> const& previous,
+                          std::shared_ptr<Assets const> previous,
                           std::optional<StringList> dirtyFiles) {
     SourceSelection sources;
     sources.freeze = freeze;
     if (freeze && previous && previous->blobs_)
-        sources.previous = std::cref(*previous);
+        sources.previous = std::move(previous);
     else
         dirtyFiles.reset();
     if (dirtyFiles) {
@@ -969,7 +969,7 @@ Assets::discover_sources_(Logger& logger, StringList const& directories, StringL
         std::shared_ptr<AssetSource> prior;
         if (dirtyFiles) {
             auto path = File::convert_dir_separators(candidate.path);
-            prior = previous->physical_source_(path, isDirectory);
+            prior = sources.previous->physical_source_(path, isDirectory);
             if (prior) {
                 auto root = absolute_asset_path(candidate.path);
                 auto changes = root ? provider_changes(*root, *dirtyFiles) : std::nullopt;
@@ -978,7 +978,7 @@ Assets::discover_sources_(Logger& logger, StringList const& directories, StringL
                 } else if (isDirectory) {
                     auto const& directory = static_cast<DirectoryAssetSource const&>(*prior);
                     if (directory.watchRoot_ == *root &&
-                        settings.pathIgnore == previous->settings_.pathIgnore)
+                        settings.pathIgnore == sources.previous->settings_.pathIgnore)
                         candidate.prepared = {prior, true, std::move(changes)};
                 } else if (!changes->empty()) {
                     prior.reset();
@@ -1204,8 +1204,8 @@ Assets::create_discovered(Logger& logger, RandomService& random, LogMap& logMap,
                           StringList const& directories, StringList const& manual, bool freeze,
                           std::shared_ptr<Assets const> previous,
                           std::optional<StringList> dirtyFiles) {
-    auto sources = discover_sources_(logger, directories, manual, freeze, settings, previous,
-                                     std::move(dirtyFiles));
+    auto sources = discover_sources_(logger, directories, manual, freeze, settings,
+                                     std::move(previous), std::move(dirtyFiles));
     if (!sources)
         return std::unexpected(std::move(sources.error()));
     return create_with_sources_(logger, random, logMap, std::move(settings), std::move(*sources));
@@ -1244,7 +1244,7 @@ std::expected<void, StarException> Assets::initialize_(RandomService& random, Lo
     indexStats_ = sources.stats;
     if (sources.freeze) {
         if (sources.previous) {
-            blobs_ = sources.previous->get().blobs_;
+            blobs_ = sources.previous->blobs_;
             blobs_->collect();
         } else {
             blobs_ = std::make_shared<asset_source_detail::BlobStore>();
@@ -1569,7 +1569,7 @@ std::expected<void, StarException> Assets::initialize_(RandomService& random, Lo
                             return false;
                         if (auto image = std::get_if<std::shared_ptr<Image const>>(&*target)) {
                             auto patched =
-                                apply_image_patches_(*image, path,
+                                apply_image_patches_(**image, path,
                                                      {std::make_pair(patchPath, patchSource)});
                             if (!patched)
                                 return std::unexpected(std::move(patched.error()));
@@ -1832,7 +1832,7 @@ std::expected<void, StarException> Assets::initialize_(RandomService& random, Lo
         if (sources.freeze) {
             std::optional<ContentHash> reused;
             if (sources.previous) {
-                auto const& hashes = sources.previous->get().metadataHashes_;
+                auto const& hashes = sources.previous->metadataHashes_;
                 if (auto previous = hashes.find(source); previous != hashes.end())
                     reused = previous->second;
             }
@@ -2168,7 +2168,7 @@ std::expected<void, StarException> Assets::initialize_(RandomService& random, Lo
                 // Missing event coverage forces a real walk and capture.
                 // Reuse the index only after exact member/byte comparison.
                 if (sources.previous) {
-                    auto prior = sources.previous->get().physical_source_(sourcePath, true);
+                    auto prior = sources.previous->physical_source_(sourcePath, true);
                     if (prior &&
                         directory.same_snapshot_(static_cast<DirectoryAssetSource const&>(*prior)))
                         source = std::move(prior);
@@ -2194,6 +2194,7 @@ std::expected<void, StarException> Assets::initialize_(RandomService& random, Lo
     }
 
     loadScriptState->active = false;
+    buildingIndex_ = false;
 
     if (sources.freeze) {
         // Include overridden and erased paths: sourceBytes can still read
@@ -2208,7 +2209,7 @@ std::expected<void, StarException> Assets::initialize_(RandomService& random, Lo
                         if (inserted)
                             indexStats_.rawBytes += size;
                         if (!inserted || (sources.previous &&
-                                          sources.previous->get().rawBlobs_.contains(it->first))) {
+                                          sources.previous->rawBlobs_.contains(it->first))) {
                             ++indexStats_.reusedBlobs;
                             indexStats_.reusedBytes += size;
                         }
@@ -3914,7 +3915,10 @@ Assets::read_image_(String const& path) const {
     }
     if (!file->get().patchSources.empty()) {
         record_patch_lists_(*key);
-        return apply_image_patches_(std::move(image), path, file->get().patchSources);
+        auto const& patches = file->get().patchSources;
+        if (buildingIndex_)
+            return apply_image_patches_(*image, path, PatchSources(patches));
+        return apply_image_patches_(*image, path, patches);
     }
     if (image.use_count() != 1) {
         // A generated image is permanently owned by its source. As for
@@ -3962,11 +3966,11 @@ Assets::load_patch_context_(std::span<char const> contents, String const& script
 }
 
 std::expected<std::shared_ptr<Image const>, StarException>
-Assets::apply_image_patches_(std::shared_ptr<Image const> image, String const& path,
-                             List<std::pair<String, std::shared_ptr<AssetSource>>> patches) const {
+Assets::apply_image_patches_(Image const& image, String const& path,
+                             PatchSources const& patches) const {
     std::unique_lock luaLocker(luaMutex_, std::defer_lock);
     lock_with_diagnostics(luaLocker);
-    auto result = luaEngine_->create_userdata(*image);
+    auto result = luaEngine_->create_userdata(image);
     if (!result)
         return std::unexpected(std::move(result.error()));
     // The result lives across patch reads, but its registry handle must be
@@ -4131,9 +4135,12 @@ std::expected<Json, StarException> Assets::read_json_(String const& path) const 
     if (!file)
         return std::unexpected(
             JsonParsingException(Star::format("Cannot parse json file: {}", path), file.error()));
-    if (!file->get().patchSources.empty())
-        record_patch_lists_(*key);
-    auto patched = apply_json_patches_(*parsed, path, file->get().patchSources);
+    auto const& patches = file->get().patchSources;
+    if (patches.empty())
+        return parsed;
+    record_patch_lists_(*key);
+    auto patched = buildingIndex_ ? apply_json_patches_(*parsed, path, PatchSources(patches))
+                                  : apply_json_patches_(*parsed, path, patches);
     if (!patched)
         return std::unexpected(
             JsonParsingException(Star::format("Cannot parse json file: {}", path),
@@ -4143,7 +4150,7 @@ std::expected<Json, StarException> Assets::read_json_(String const& path) const 
 
 std::expected<Json, StarException>
 Assets::apply_json_patches_(Json const& input, String const& path,
-                            List<std::pair<String, std::shared_ptr<AssetSource>>> patches) const {
+                            PatchSources const& patches) const {
     json_patching::Builder builder(input);
     for (auto const& pair : patches) {
         auto patchAssetPath = AssetPath::split(pair.first);

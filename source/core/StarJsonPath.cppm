@@ -418,8 +418,8 @@ path_find(JsonLike const& base, Parser&& parser, String const& path) {
 namespace detail {
 struct SetChild {
     template <typename JsonLike, typename Key>
-    auto operator()(JsonLike const& parent, Key&& key, JsonLike child) const {
-        return parent.set(std::forward<Key>(key), std::move(child));
+    auto operator()(JsonLike const& parent, Key&& key, JsonLike&& child) const {
+        return parent.set(std::forward<Key>(key), std::forward<JsonLike>(child));
     }
 };
 
