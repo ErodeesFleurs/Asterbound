@@ -76,6 +76,10 @@ bool write_structure_layout(GameTest& fixture, String const& source) {
     if (!check(writeJson("default-layout.structure", structure), "write default-anchor layout"))
         return false;
 
+    auto overflow = structure;
+    overflow["blocksPosition"] = JsonArray{std::numeric_limits<int>::max(), 0};
+    if (!check(writeJson("overflow.structure", overflow), "write overflowing layout"))
+        return false;
     auto duplicateAnchor = key.set("anchor", true);
     if (!check(duplicateAnchor.has_value(), "make repeated block color an anchor"))
         return false;
@@ -146,6 +150,9 @@ void check_structure_layout(Root& root) {
               "objects keep authored fields and reverse the scan order");
     }
 
+    auto overflow = WorldStructure::create(root, "/overflow.structure");
+    check(!overflow && overflow.error().is<WorldStructureException>(),
+          "reject block images extending past the signed tile range");
     auto duplicate = WorldStructure::create(root, "/duplicate-anchor.structure");
     auto expectedOrder =
         Star::format("first point is at {}, second at {}", Vec2I{-4, 10}, Vec2I{-3, 10});

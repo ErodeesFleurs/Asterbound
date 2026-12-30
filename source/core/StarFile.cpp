@@ -80,8 +80,8 @@ std::expected<Buffer, StarException> read_file_contents(String const& filename) 
 
     auto readAll = [&]() -> std::expected<Buffer, StarException> {
         Buffer buffer;
-        constexpr std::size_t CHUNK_SIZE = 4 * 1024;
-        constexpr std::size_t MAXIMUM_CHUNK = 1024 * 1024;
+        constexpr std::size_t CHUNK_SIZE = 4uz * 1024;
+        constexpr std::size_t MAXIMUM_CHUNK = 1024uz * 1024;
         std::size_t amount = CHUNK_SIZE;
         // Metadata is not EOF, and some readable devices have no usable size.
         // Bound even a device's misleading size before converting or allocating.

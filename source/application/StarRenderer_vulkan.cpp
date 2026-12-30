@@ -259,7 +259,7 @@ struct PipelineCacheHeader {
 };
 static_assert(sizeof(PipelineCacheHeader) == 16);
 constexpr std::uint32_t PIPELINE_CACHE_MAGIC = 0x314b5641;  // AVK1
-constexpr std::size_t MAX_PIPELINE_CACHE_FILE = 64 * 1024 * 1024;
+constexpr std::size_t MAX_PIPELINE_CACHE_FILE = 64uz * 1024 * 1024;
 constexpr std::size_t VULKAN_CACHE_HEADER_SIZE = 16 + VK_UUID_SIZE;
 
 bool compatible_pipeline_cache(std::span<char const> data, VkPhysicalDeviceProperties const& gpu) {
@@ -904,7 +904,7 @@ struct Geometry {
             return a.textureCount == b.textureCount && a.images == b.images;
         };
         auto disjoint = [&](Batch const& a, Batch const& b) {
-            if (a.count + std::uint64_t(b.count) > 32 * 6)
+            if (a.count + std::uint64_t(b.count) > 32uz * 6)
                 return false;
             auto bounds = [&](Batch const& packet) {
                 auto min = Vec2F::filled(std::numeric_limits<float>::max());
@@ -1263,7 +1263,7 @@ struct TargetPool {
         Target target;
         VkDeviceSize bytes;
     };
-    static constexpr VkDeviceSize LIMIT = 64 * 1024 * 1024;
+    static constexpr VkDeviceSize LIMIT = 64uz * 1024 * 1024;
     std::deque<Entry> entries;
     VkDeviceSize used = 0;
 
@@ -1333,7 +1333,7 @@ struct RingSlice {
 // One queue, FIFO release. Logical cursors include alignment and wrap padding;
 // an allocation must never straddle the end of the mapped Vulkan buffer.
 struct UploadRing {
-    static constexpr VkDeviceSize CAPACITY = 8 * 1024 * 1024;
+    static constexpr VkDeviceSize CAPACITY = 8uz * 1024 * 1024;
     static constexpr VkBufferUsageFlags USAGE =
         VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
         VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
@@ -1574,7 +1574,7 @@ struct Frame {
             return RingSlice{overflow.back(), offset};
         }
         auto buffer =
-            make_buffer(device, std::max<VkDeviceSize>(1024 * 1024, bytes), UploadRing::USAGE);
+            make_buffer(device, std::max<VkDeviceSize>(1024uz * 1024, bytes), UploadRing::USAGE);
         if (!buffer)
             return std::unexpected(std::move(buffer.error()));
         overflow.push_back(*buffer);
@@ -2468,7 +2468,7 @@ Result<void> VulkanRenderer::State::initialize_gui(VkFormat format, bool hdrOutp
             guiHdrVertexShader.size() * sizeof(std::uint32_t);
         info.CustomShaderVertCreateInfo.pCode = guiHdrVertexShader.data();
     }
-    info.MinAllocationSize = 1024 * 1024;
+    info.MinAllocationSize = 1024uz * 1024;
     gGuiResult = VK_SUCCESS;
     info.CheckVkResultFn = check_gui_result;
     if (!ImGui_ImplVulkan_Init(&info))
@@ -2885,7 +2885,7 @@ Result<void> VulkanRenderer::State::load_effect(String const& name, Json const& 
         if (world.environment || world.light || world.liquid || world.occlusion || world.shadow) {
             effect->worldInputs = Effect::WorldInputs{effect->uniformSize, world.light,
                                                       world.liquid, world.occlusion, world.shadow};
-            static_assert(sizeof(WorldUniforms) == 7 * 16);
+            static_assert(sizeof(WorldUniforms) == 7uz * 16);
             declarations += "#define STAR_WORLD_ENVIRONMENT 1\n";
             for (auto field : {"starSun", "starSky", "starView", "starLightTransform",
                                "starLiquidTransform", "starWorldInputs", "starShadowScroll"}) {

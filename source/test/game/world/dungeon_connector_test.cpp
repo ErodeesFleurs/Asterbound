@@ -300,9 +300,9 @@ const GameTestRegistration CONNECTOR_PLACEMENT(
                         {part("edge_anchor", true), part("edge_alias")}))
             return;
         if (!map("occupied_anchor", {{"left", {-1, 0}, "any", true},
-                                      {"right", {1, 0}, "any", true},
-                                      {"backtrack", {2, 0}, "any", true},
-                                      {"adjacent", {3, 0}, "any", true}}) ||
+                                     {"right", {1, 0}, "any", true},
+                                     {"backtrack", {2, 0}, "any", true},
+                                     {"adjacent", {3, 0}, "any", true}}) ||
             !map("occupied_left", {{"left", {}}}, {}, false, {{1, 0}}) ||
             !map("occupied_right", {{"right", {}}}) ||
             !map("occupied_backtrack", {{"backtrack", {}}}, {}, false, {{-1, 0}}) ||
@@ -314,8 +314,8 @@ const GameTestRegistration CONNECTOR_PLACEMENT(
         auto weighted = part("draw_high");
         weighted["chance"] = 2.5f;
         if (!map("draw_anchor", {{"draw", {3, 0}, "any", true}}) ||
-            !map("draw_collision", {{"draw", {}}}, {-3, 0}) ||
-            !map("draw_low", {{"draw", {}}}) || !map("draw_high", {{"draw", {}}}, {1, 0}) ||
+            !map("draw_collision", {{"draw", {}}}, {-3, 0}) || !map("draw_low", {{"draw", {}}}) ||
+            !map("draw_high", {{"draw", {}}}, {1, 0}) ||
             !definition("connector_equal", 10, "draw_anchor",
                         {part("draw_anchor"), part("draw_collision"), part("draw_low"),
                          part("draw_high")}) ||
@@ -467,8 +467,10 @@ const GameTestRegistration CONNECTOR_PLACEMENT(
             return;
         MicroDungeonFactory factory(**root);
         DungeonGeneratorWorld live(**world, false);
-        auto draw = [&](String const& name, RectI bounds, dungeon::PrepareFootprint const& prepare) {
-            return factory.generate(bounds, name, {-1, bounds.y_min() + 1}, 43, 0, **world, prepare);
+        auto draw = [&](String const& name, RectI bounds,
+                        dungeon::PrepareFootprint const& prepare) {
+            return factory.generate(bounds, name, {-1, bounds.y_min() + 1}, 43, 0, **world,
+                                    prepare);
         };
         RectI const seam{{-1, 120}, {3, 121}};
         RectI const anchorArea{{-1, 120}, {1, 121}};
@@ -493,7 +495,8 @@ const GameTestRegistration CONNECTOR_PLACEMENT(
                           live.get_dungeon_id_at({2, 120}) == NO_DUNGEON_ID,
                       "failed connector probing does not flush any piece");
 
-        auto vetoed = draw("edge_dungeon", seam, [&](RectI const& area) { return area != childArea; });
+        auto vetoed =
+            draw("edge_dungeon", seam, [&](RectI const& area) { return area != childArea; });
         fixture.check(vetoed && *vetoed && (**vetoed).modifiedTiles == Set<Vec2I>{{-1, 120}} &&
                           live.get_dungeon_id_at({2, 120}) == NO_DUNGEON_ID,
                       "a sealed child footprint vetoes that entire option");
@@ -522,8 +525,8 @@ const GameTestRegistration CONNECTOR_PLACEMENT(
                           live.get_dungeon_id_at({2, 127}) == BIOME_MICRO_DUNGEON_ID,
                       "the next approved shift places both pieces across the seam");
         fixture.check(prepared == std::vector<RectI>{{{-1, 126}, {1, 127}},
-                                                      {{-1, 127}, {1, 128}},
-                                                      {{0, 127}, {3, 128}}},
+                                                     {{-1, 127}, {1, 128}},
+                                                     {{0, 127}, {3, 128}}},
                       "do not prepare lanes beyond the world ceiling or pad event bounds");
     });
 
@@ -532,6 +535,15 @@ const GameTestRegistration CONNECTOR_METADATA(
     [](GameTest& fixture) {
         constexpr auto FIRST = std::numeric_limits<int>::min();
         constexpr auto LAST = std::numeric_limits<int>::max();
+        auto spawnRule = [](std::int64_t count) {
+            return dungeon::MaxSpawnCountRule::create(JsonArray{"maxSpawnCount", JsonArray{count}});
+        };
+        auto limit = spawnRule(LAST);
+        fixture.check(limit && (*limit)->allow_spawn_count(LAST - 1) &&
+                          !(*limit)->allow_spawn_count(LAST),
+                      "preserve maximum spawn count");
+        fixture.check(!spawnRule(std::int64_t{LAST} + 1) && !spawnRule(std::int64_t{FIRST} - 1),
+                      "reject unrepresentable spawn counts");
         JsonObject const metadata{{"name", "connector_test_integer_limits"},
                                   {"species", "human"},
                                   {"anchor", JsonArray{}},

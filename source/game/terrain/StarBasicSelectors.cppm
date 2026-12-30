@@ -113,7 +113,7 @@ FlatSurfaceSelector::FlatSurfaceSelector(ConstructionKey, Json const& config,
 }
 
 std::expected<float, StarException> FlatSurfaceSelector::get(int, int y) const {
-    return FlatSurfaceSelector::continuous(0, y);
+    return FlatSurfaceSelector::continuous(0, static_cast<float>(y));
 }
 
 std::expected<float, StarException> FlatSurfaceSelector::continuous(float, float y) const {

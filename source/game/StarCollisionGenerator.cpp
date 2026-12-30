@@ -101,12 +101,12 @@ void CollisionGenerator::append_platforms_(List<CollisionBlock>& list, RectI con
         if (!platform(x, y))
             return;
 
-        auto addSegment = [&](Vec2F start, Vec2F end) {
-            append_block(list, Vec2I(x, y), CollisionKind::Platform, {start, end});
+        auto addSegment = [&](Vec2I start, Vec2I end) {
+            append_block(list, Vec2I(x, y), CollisionKind::Platform, {Vec2F(start), Vec2F(end)});
         };
-        auto rising = [&] { addSegment(Vec2F(x, y), Vec2F(x + 1, y + 1)); };
-        auto falling = [&] { addSegment(Vec2F(x + 1, y), Vec2F(x, y + 1)); };
-        auto flat = [&] { addSegment(Vec2F(x, y + 1), Vec2F(x + 1, y + 1)); };
+        auto rising = [&] { addSegment({x, y}, {x + 1, y + 1}); };
+        auto falling = [&] { addSegment({x + 1, y}, {x, y + 1}); };
+        auto flat = [&] { addSegment({x, y + 1}, {x + 1, y + 1}); };
 
         bool right = platform(x + 1, y);
         bool left = platform(x - 1, y);
@@ -125,11 +125,11 @@ void CollisionGenerator::append_platforms_(List<CollisionBlock>& list, RectI con
         } else if (upRight && downLeft) {
             rising();
             if (above)
-                addSegment(Vec2F(x + 1, y + 1), Vec2F(x + 2, y + 2));
+                addSegment({x + 1, y + 1}, {x + 2, y + 2});
         } else if (upLeft && downRight) {
             falling();
             if (above)
-                addSegment(Vec2F(x, y + 1), Vec2F(x - 1, y + 2));
+                addSegment({x, y + 1}, {x - 1, y + 2});
         } else if (above && !downRight && !downLeft) {
             flat();
         } else if (upLeft && !upRight) {
@@ -175,7 +175,7 @@ void CollisionGenerator::append_marching_squares_(List<CollisionBlock>& list, Re
             return;
 
         auto kind = std::max({ll, lr, ul, ur});
-        Vec2F origin(x, y);
+        Vec2F origin(Vec2I(x, y));
         auto addShape = [&](unsigned index) {
             auto const& shape = SHAPES[index];
             PolyF poly;

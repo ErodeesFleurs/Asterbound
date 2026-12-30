@@ -116,10 +116,10 @@ private:
 
     // Only permutation and 3D gradients are indexed by the sum of two lattice indices.
     struct Tables {
-        std::array<int, 2 * SAMPLE_SIZE> p;
+        std::array<int, 2uz * SAMPLE_SIZE> p;
         std::array<Float, SAMPLE_SIZE> g1;
         std::array<std::array<Float, 2>, SAMPLE_SIZE> g2;
-        std::array<std::array<Float, 3>, 2 * SAMPLE_SIZE> g3;
+        std::array<std::array<Float, 3>, 2uz * SAMPLE_SIZE> g3;
     };
 
     static std::unique_ptr<Tables> make_tables_(std::uint64_t seed);
@@ -403,8 +403,8 @@ requires std::same_as<Float, float>
     auto curve = [](Four t) {
         // s_curve_ rounds the square in float, then evaluates the cubic in double.
         using Wide = double __attribute__((vector_size(32)));
-        Wide value = __builtin_convertvector(t * t, Wide) *
-                     (3.0 - 2.0 * __builtin_convertvector(t, Wide));
+        Wide value =
+            __builtin_convertvector(t * t, Wide) * (3.0 - 2.0 * __builtin_convertvector(t, Wide));
         return __builtin_convertvector(value, Four);
     };
 
@@ -438,8 +438,8 @@ requires std::same_as<Float, float>
         Int4 i = permute(x.lo), j = permute(x.hi);
         Four sx = curve(x.nearOffset);
         auto row = [&](Int4 by, Four ry) {
-            return perlin_detail::gradient_row(sx, x.nearOffset, x.farOffset, ry,
-                                               gradient(i + by), gradient(j + by));
+            return perlin_detail::gradient_row(sx, x.nearOffset, x.farOffset, ry, gradient(i + by),
+                                               gradient(j + by));
         };
         auto lower = row(y.lo, y.nearOffset), upper = row(y.hi, y.farOffset);
         Four value = perlin_detail::blend_rows(curve(y.nearOffset), lower, upper);
@@ -565,8 +565,9 @@ auto Perlin<Float>::make_tables_(std::uint64_t seed) -> std::unique_ptr<Tables> 
     auto tables = std::make_unique_for_overwrite<Tables>();
     RandomSource random(seed);
     auto component = [&] {
-        return static_cast<Float>(static_cast<std::int64_t>(random.uniform_uint(2 * SAMPLE_SIZE)) -
-                                  SAMPLE_SIZE) /
+        return static_cast<Float>(
+                   static_cast<std::int64_t>(random.uniform_uint(2uz * SAMPLE_SIZE)) -
+                   SAMPLE_SIZE) /
                SAMPLE_SIZE;
     };
     auto normalize = []<std::size_t size>(std::array<Float, size>& gradient)

@@ -1952,6 +1952,51 @@ const GameTestRegistration INVALID_CAVE_GRID(
         }
     });
 
+const GameTestRegistration CAVE_COORDINATE_LIMITS(
+    "WorldTemplate", "CaveCoordinatesRejectOverflowBeforeBuildingOrTruncating",
+    [](GameTest& fixture) {
+        Vec2U const size{32, 32};
+        auto worms = weighting_selector(size, "wormcave",
+                                        {{"sectorSize", 3},
+                                         {"sectorRadius", 1},
+                                         {"numberOfWormsPerSectorRange", JsonArray{0.0f, 0.0f}},
+                                         {"wormSizeRange", JsonArray{1.0f, 2.0f}},
+                                         {"wormLengthRange", JsonArray{1.0f, 2.0f}},
+                                         {"wormTaperDistance", 0.5f},
+                                         {"wormAngleRange", JsonArray{0.0f, 1.0f}},
+                                         {"wormTurnChance", 0.1f},
+                                         {"wormTurnRate", 0.2f}});
+        auto displacement = weighting_selector(size, "displacement", rolling_surface());
+        auto layout =
+            WorldLayout::create(fixture.root(),
+                                weighting_layout_store(size, 0, {}, {}, {worms, displacement}));
+        ASSERT_TRUE(layout) << layout.error().what();
+        auto cave = (*layout)->get_terrain_selector(1);
+        auto warp = (*layout)->get_terrain_selector(2);
+        ASSERT_TRUE(cave && warp);
+        constexpr int LOW = std::numeric_limits<int>::min();
+        constexpr int HIGH = std::numeric_limits<int>::max();
+        // LOW rounds down past INT_MIN; LOW+2 is aligned but its neighbor is not representable.
+        for (int x : {LOW, LOW + 2, HIGH}) {
+            auto value = cave->get()->get(x, 0);
+            ASSERT_FALSE(value);
+            EXPECT_TRUE(value.error().is<TerrainException>());
+        }
+        auto inside = cave->get()->get(LOW + 5, 0);
+        ASSERT_TRUE(inside) << inside.error().what();
+        EXPECT_EQ(*inside, -1.0f);
+
+        // The zero-amplitude x warp still rounds HIGH to 2^31 in single precision.
+        TerrainSelector::CaveContext context;
+        context.batch = true;
+        auto scalar = warp->get()->get(HIGH, 0);
+        auto batch = warp->get()->get_cave(HIGH, 0, context);
+        ASSERT_FALSE(scalar);
+        ASSERT_FALSE(batch);
+        EXPECT_TRUE(scalar.error().is<TerrainException>());
+        EXPECT_TRUE(batch.error().is<TerrainException>());
+    });
+
 const GameTestRegistration PARALLEL_CACHED_TERRAIN_SAMPLING(
     "WorldTemplate", "ParallelCachedSamplingMatchesSerial", [](GameTest& fixture) {
         auto& root = fixture.root();

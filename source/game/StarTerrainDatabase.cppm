@@ -171,6 +171,21 @@ struct TerrainSelector {
     Density density = Density::Exact;
     bool smoothMask = false;  // Also smooth after clamping to the mix interval [-1, 1].
 protected:
+    // Tile transforms truncate the final float sum toward zero, not the offset.
+    // INT_MAX rounds up to the exclusive upper bound in single precision.
+    static bool fits_tile(float const& value) {
+        return is_finite(value) && value >= -0x1p31f && value < 0x1p31f;
+    }
+
+    // Preserve the seeded terrain's float angle and float radius products
+    // between the two double-precision operations.
+    static std::pair<float, float> wrapped_noise_point(int x, int width) {
+        float const angle = static_cast<float>(2 * std::numbers::pi * x / width);
+        float const scale = static_cast<float>(width);
+        return {static_cast<float>((std::cos(angle) * scale) / (2 * std::numbers::pi)),
+                static_cast<float>((std::sin(angle) * scale) / (2 * std::numbers::pi))};
+    }
+
     enum class NoiseBand { Unsafe, Rough, Smooth, Gentle };
     static NoiseBand noise_band(PerlinF const& noise, float const& x, float const& y);
 };
@@ -242,7 +257,13 @@ public:
             }
         }
 
-        Key key(x - positive_mod(x, size), y - positive_mod(y, size));
+        // Sector builders use signed tile origins and exclusive end coordinates.
+        auto const left = std::int64_t(x) - positive_mod(x, size);
+        auto const bottom = std::int64_t(y) - positive_mod(y, size);
+        if (!std::in_range<int>(std::min(left, bottom)) ||
+            !std::in_range<int>(std::max(left, bottom) + size))
+            return std::unexpected(TerrainException("Cave sector outside tile coordinate range"));
+        Key key(static_cast<int>(left), static_cast<int>(bottom));
         auto sector = get(key, [&](Key const& origin) {
             if (context && context->get().stats)
                 ++context->get().stats->get().sectorBuilds;

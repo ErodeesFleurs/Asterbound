@@ -124,7 +124,9 @@ ImagePartReader::for_each_tile(TileCallback const& callback) const {
     for (auto const& [path, image] : images_) {
         for (unsigned y = 0; y < image->height(); ++y) {
             for (unsigned x = 0; x < image->width(); ++x) {
-                auto result = visit_pixel(path, *image, *tileset_, Vec2I(x, y), last, callback);
+                // read_asset bounds both zero-based coordinates by INT_MAX.
+                Vec2I pos{static_cast<int>(x), static_cast<int>(y)};
+                auto result = visit_pixel(path, *image, *tileset_, pos, last, callback);
                 if (!result)
                     return std::unexpected(std::move(result.error()));
                 if (*result)

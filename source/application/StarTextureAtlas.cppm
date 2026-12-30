@@ -128,7 +128,7 @@ private:
     struct TextureAtlas {
         AtlasTextureHandle atlasTexture;
         std::unique_ptr<bool[]> usedCells;
-        unsigned usedCellCount;
+        std::size_t usedCellCount;
     };
 
     struct AtlasPlacement {
@@ -168,6 +168,10 @@ private:
     add_texture_to_atlas_(TextureAtlas& atlas, Image const& image, bool borderPixels);
     void sort_atlases_();
 
+    std::size_t cell_count_() const {
+        return square(std::size_t(atlasNumCells_));
+    }
+
     unsigned atlasCellSize_;
     unsigned atlasNumCells_;
     unsigned textureFitTries_ = 3;
@@ -183,7 +187,11 @@ TextureAtlasSet<AtlasTextureHandle>::TextureAtlasSet(unsigned cellSize, unsigned
 
 template <typename AtlasTextureHandle>
 Vec2U TextureAtlasSet<AtlasTextureHandle>::atlas_texture_size() const {
-    return Vec2U::filled(atlasCellSize_ * atlasNumCells_);
+    auto extent = std::uint64_t(atlasCellSize_) * atlasNumCells_;
+    if (extent > std::numeric_limits<unsigned>::max() ||
+        cell_count_() > std::size_t(std::numeric_limits<std::ptrdiff_t>::max()))
+        return Vec2U::filled(0);
+    return Vec2U::filled(static_cast<unsigned>(extent));
 }
 
 template <typename AtlasTextureHandle>
@@ -208,8 +216,7 @@ TextureAtlasSet<AtlasTextureHandle>::place_texture(Image const& image, bool bord
             TextureAtlasException("Empty image given in TextureAtlasSet::addTexture"));
     if (!fits_texture(image.size(), borderPixels))
         return std::unexpected(TextureAtlasException("Texture exceeds atlas dimensions"));
-    if (!grow &&
-        (atlases_.empty() || atlases_.back()->usedCellCount == atlasNumCells_ * atlasNumCells_))
+    if (!grow && (atlases_.empty() || atlases_.back()->usedCellCount == cell_count_()))
         return TextureHandle{};
 
     Image finalImage;
@@ -294,8 +301,7 @@ TextureAtlasSet<AtlasTextureHandle>::place_texture(Image const& image, bool bord
     if (!atlasTexture)
         return std::unexpected(std::move(atlasTexture.error()));
     atlases_.push_back(std::make_unique<TextureAtlas>(
-        TextureAtlas{std::move(*atlasTexture),
-                     std::unique_ptr<bool[]>(new bool[atlasNumCells_ * atlasNumCells_]()), 0}));
+        TextureAtlas{std::move(*atlasTexture), std::make_unique<bool[]>(cell_count_()), 0}));
 
     auto texture = tryAtlas(*atlases_[atlases_.size() - 1]);
     if (texture && *texture)
@@ -344,7 +350,7 @@ float TextureAtlasSet<AtlasTextureHandle>::average_fill_level() const {
 
     float atlasFillLevelSum = 0.0f;
     for (auto const& atlas : atlases_)
-        atlasFillLevelSum += atlas->usedCellCount / (float)square(atlasNumCells_);
+        atlasFillLevelSum += atlas->usedCellCount / static_cast<float>(cell_count_());
     return atlasFillLevelSum / atlases_.size();
 }
 
@@ -362,14 +368,14 @@ TextureAtlasSet<AtlasTextureHandle>::compression_pass(std::size_t textureCount) 
         }
 
         // Find the smallest movable texture in the least occupied atlas.
+        auto area = [](RectU const& cells) { return std::size_t(cells.width()) * cells.height(); };
         std::optional<std::reference_wrapper<TextureEntry>> smallestTexture;
         for (auto const& texture : textures_) {
             if (texture->placementLocked || texture->relocationImage.empty() ||
                 std::addressof(texture->atlasPlacement.atlas->get()) != smallestAtlas.get())
                 continue;
-            if (!smallestTexture ||
-                texture->atlasPlacement.occupiedCells.volume() <
-                    smallestTexture->get().atlasPlacement.occupiedCells.volume())
+            if (!smallestTexture || area(texture->atlasPlacement.occupiedCells) <
+                                        area(smallestTexture->get().atlasPlacement.occupiedCells))
                 smallestTexture = std::ref(*texture);
         }
 
@@ -458,7 +464,7 @@ void TextureAtlasSet<AtlasTextureHandle>::set_atlas_region_used_(TextureAtlas& t
         else
             std::ranges::fill(row, used);
     }
-    auto count = width * region.height();
+    auto count = std::size_t(width) * region.height();
     if (used)
         textureAtlas.usedCellCount += count;
     else

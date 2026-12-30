@@ -14,7 +14,7 @@ inline constexpr CompressionLevel MEDIUM_COMPRESSION = 5;
 inline constexpr CompressionLevel HIGH_COMPRESSION = 9;
 
 // Never trust the decompressed size declared by a mod, asset pack or peer.
-inline constexpr std::size_t MAX_UNCOMPRESSED_SIZE = 256 * 1024 * 1024;
+inline constexpr std::size_t MAX_UNCOMPRESSED_SIZE = 256uz * 1024 * 1024;
 
 // Output overloads retain capacity and clear before codec initialization, even
 // on failure. Overlapping input is staged before the output is changed.

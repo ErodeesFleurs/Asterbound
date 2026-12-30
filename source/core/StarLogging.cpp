@@ -152,7 +152,7 @@ std::expected<void, StarException> FileLogSink::log(std::string_view msg, LogLev
     if (!name)
         return std::unexpected(std::move(name.error()));
     // Keep ordinary records in the sink, not an occasional oversized diagnostic.
-    constexpr std::size_t MAX_CACHED_MESSAGE = 8 * 1024;
+    constexpr std::size_t MAX_CACHED_MESSAGE = 8uz * 1024;
     constexpr std::size_t LINE_FRAMING = std::string_view("[00:00:00.000] [] \n").size();
     std::string oversized;
     auto& line = msg.size() <= MAX_CACHED_MESSAGE ? line_ : oversized;
@@ -276,14 +276,13 @@ bool same_fault(ExceptionSummary const& a, ExceptionSummary const& b) {
     };
     return &a == &b ||
            (a.kind == b.kind && a.category == b.category && a.reason == b.reason &&
-            a.operation == b.operation && a.asset == b.asset && a.assetProvider == b.assetProvider &&
-            a.referrer == b.referrer && a.referrerProvider == b.referrerProvider &&
-            a.patch == b.patch && a.patchProvider == b.patchProvider &&
-            a.directiveGroup == b.directiveGroup && equal(a.imageCall, b.imageCall) &&
-            equal(a.render, b.render) && equal(a.triggers, b.triggers) &&
-            equal(a.media, b.media) && equal(a.json, b.json) &&
-            (a.entity == b.entity ||
-             (a.entity && b.entity && a.entity->same_origin(*b.entity))) &&
+            a.operation == b.operation && a.asset == b.asset &&
+            a.assetProvider == b.assetProvider && a.referrer == b.referrer &&
+            a.referrerProvider == b.referrerProvider && a.patch == b.patch &&
+            a.patchProvider == b.patchProvider && a.directiveGroup == b.directiveGroup &&
+            equal(a.imageCall, b.imageCall) && equal(a.render, b.render) &&
+            equal(a.triggers, b.triggers) && equal(a.media, b.media) && equal(a.json, b.json) &&
+            (a.entity == b.entity || (a.entity && b.entity && a.entity->same_origin(*b.entity))) &&
             std::ranges::equal(a.locations, b.locations, [](auto const& x, auto const& y) {
                 return x.source == y.source && x.line == y.line && x.provider == y.provider;
             }));
@@ -300,8 +299,8 @@ bool FaultCircuit::blocked(Logger const& logger, std::uint64_t revision) noexcep
 }
 
 std::expected<void, StarException> FaultCircuit::failure(Logger& logger, std::string_view operation,
-                                                          ExceptionDiagnostic const& error,
-                                                          LogLevel level) {
+                                                         ExceptionDiagnostic const& error,
+                                                         LogLevel level) {
     auto const& summary = error.diagnostic_summary();
     auto epoch = logger.fault_epoch();
     bool same = state_ && epoch == state_->epoch && state_->operation == operation &&
@@ -312,8 +311,9 @@ std::expected<void, StarException> FaultCircuit::failure(Logger& logger, std::st
     auto trip = streak == TRIP_THRESHOLD && prior < TRIP_THRESHOLD;
     auto logged = logger.report_(level, operation, error, trip);
     if (logged)
-        state_ = std::make_shared<Failure>(summary, std::string(operation), epoch,
-                                           std::chrono::steady_clock::now() + REPORT_INTERVAL, streak);
+        state_ =
+            std::make_shared<Failure>(summary, std::string(operation), epoch,
+                                      std::chrono::steady_clock::now() + REPORT_INTERVAL, streak);
     return logged;
 }
 
@@ -323,7 +323,8 @@ std::expected<void, StarException> Logger::log_exception(LogLevel level, std::st
 }
 
 std::expected<void, StarException> Logger::report_(LogLevel level, std::string_view operation,
-                                                   ExceptionDiagnostic const& diagnostic, bool trip) {
+                                                   ExceptionDiagnostic const& diagnostic,
+                                                   bool trip) {
     auto sinks = sink_snapshot_(level);
     if (!sinks)
         return {};
@@ -427,7 +428,8 @@ std::vector<FaultRecord> Logger::recent_faults(std::size_t limit) {
     order.reserve(repeatedExceptions_.size());
     for (auto const& entry : repeatedExceptions_)
         order.emplace_back(entry);
-    std::ranges::partial_sort(order, order.begin() + limit, std::greater{}, &RepeatedException::seen);
+    std::ranges::partial_sort(order, order.begin() + limit, std::greater{},
+                              &RepeatedException::seen);
     records.reserve(limit);
     for (std::size_t i = 0; i < limit; ++i)
         records.push_back(order[i].get().record);

@@ -96,7 +96,8 @@ RotateSelector::create(Json const& config, TerrainSelectorParameters const& para
     if (!rotation)
         return std::unexpected(std::move(rotation.error()));
     result->rotation = *rotation;
-    result->rotationCenter = Vec2F(parameters.worldWidth / 2, 0);
+    auto const centerTile = parameters.worldWidth / 2;
+    result->rotationCenter = Vec2F(static_cast<float>(centerTile), 0);
     auto sourceConfig = config.get("source");
     if (!sourceConfig)
         return std::unexpected(std::move(sourceConfig.error()));
@@ -111,8 +112,11 @@ RotateSelector::create(Json const& config, TerrainSelectorParameters const& para
 }
 
 std::expected<float, StarException> RotateSelector::get(int x, int y) const {
-    auto pos = (Vec2F(x, y) - rotationCenter).rotate(rotation) + rotationCenter;
-    return source->get(pos[0], pos[1]);
+    Vec2F const point(static_cast<float>(x), static_cast<float>(y));
+    auto const pos = (point - rotationCenter).rotate(rotation) + rotationCenter;
+    if (!fits_tile(pos[0]) || !fits_tile(pos[1]))
+        return std::unexpected(TerrainException("Rotated point outside tile range"));
+    return source->get(static_cast<int>(pos[0]), static_cast<int>(pos[1]));
 }
 
 std::string_view const DisplacementSelector::NAME = "displacement";
@@ -257,12 +261,13 @@ DisplacementSelector::get_cave(int x, int y, CaveContext& context) const {
     // round a shift at a coarser resolution or move a one-tile passage.
     int bottom = y & ~3;
     auto& warp = context.column(*this, x, bottom);
+    float const fx = static_cast<float>(x);
     if (!warp.owner) {
         auto shifts = [&](PerlinF const& noise, float ix, float iy) {
             std::array<float, 4> xs, ys;
-            xs.fill(x * ix);
+            xs.fill(fx * ix);
             for (int i = 0; i < 4; ++i)
-                ys[i] = (bottom + i) * iy;
+                ys[i] = static_cast<float>(bottom + i) * iy;
             return noise.get4(xs, ys);
         };
         auto dx = shifts(xDisplacementFunction, xXInfluence, xYInfluence);
@@ -276,26 +281,34 @@ DisplacementSelector::get_cave(int x, int y, CaveContext& context) const {
         }
     }
     int lane = y - bottom;
-    return source->get_cave(static_cast<int>(x + warp.values[lane]),
-                            static_cast<int>(y + clamp_y(warp.offsets[lane])), context);
+    float const shiftedX = fx + warp.values[lane];
+    float const shiftedY = static_cast<float>(y) + clamp_y(warp.offsets[lane]);
+    if (!fits_tile(shiftedX) || !fits_tile(shiftedY))
+        return std::unexpected(TerrainException("Displaced point outside tile range"));
+    return source->get_cave(static_cast<int>(shiftedX), static_cast<int>(shiftedY), context);
 }
 
 std::expected<TerrainSelector::DensityPoint, StarException>
 DisplacementSelector::density_point(int x, int y, Column& column) const {
+    float const fx = static_cast<float>(x);
+    float const fy = static_cast<float>(y);
     if (xYInfluence != 0 || !column.xShift) {
-        auto shift = xDisplacementFunction.get(x * xXInfluence, y * xYInfluence);
+        auto shift = xDisplacementFunction.get(fx * xXInfluence, fy * xYInfluence);
         if (!shift)
             return std::unexpected(std::move(shift.error()));
         column.xShift = *shift;
     }
     if (yYInfluence != 0 || !column.yShift) {
-        auto shift = yDisplacementFunction.get(x * yXInfluence, y * yYInfluence);
+        auto shift = yDisplacementFunction.get(fx * yXInfluence, fy * yYInfluence);
         if (!shift)
             return std::unexpected(std::move(shift.error()));
         column.yShift = clamp_y(*shift);
     }
-    return DensityPoint{std::cref(*source), static_cast<int>(x + *column.xShift),
-                        static_cast<int>(y + *column.yShift)};
+    float const shiftedX = fx + *column.xShift;
+    float const shiftedY = fy + *column.yShift;
+    if (!fits_tile(shiftedX) || !fits_tile(shiftedY))
+        return std::unexpected(TerrainException("Displaced point outside tile range"));
+    return DensityPoint{std::cref(*source), static_cast<int>(shiftedX), static_cast<int>(shiftedY)};
 }
 
 float DisplacementSelector::clamp_y(float v) const {

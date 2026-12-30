@@ -132,24 +132,24 @@ constexpr auto light_field(std::string_view key, auto member) {
 
 std::expected<LightParameters, StarException> parse_light_parameters(Json const& config) {
     using namespace json_fields;
-    constexpr auto passCount = checked_value<double>(
-        [](double const& passes) -> std::expected<void, StarException> {
+    constexpr auto passCount =
+        checked_value<double>([](double const& passes) -> std::expected<void, StarException> {
             if (!is_finite(passes) || passes < 0 || passes > std::numeric_limits<unsigned>::max() ||
                 std::trunc(passes) != passes)
                 return std::unexpected(
                     LightmapException("spreadPasses must be a nonnegative integer in range"));
             return {};
         });
-    constexpr auto schema = json_read_schema(
-        read_required("spreadPasses", &LightConfig::passes, passCount),
-        light_field("spreadMaxAir", &LightConfig::spreadAir),
-        light_field("spreadMaxObstacle", &LightConfig::spreadObstacle),
-        light_field("pointMaxAir", &LightConfig::pointAir),
-        light_field("pointMaxObstacle", &LightConfig::pointObstacle),
-        light_field("pointObstacleBoost", &LightConfig::boost),
-        read_defaulted("pointAdditive", &LightConfig::additive, false),
-        light_field("pointMaxValue", &LightConfig::pointMaxValue),
-        light_field("spreadMaxValue", &LightConfig::spreadMaxValue));
+    constexpr auto schema =
+        json_read_schema(read_required("spreadPasses", &LightConfig::passes, passCount),
+                         light_field("spreadMaxAir", &LightConfig::spreadAir),
+                         light_field("spreadMaxObstacle", &LightConfig::spreadObstacle),
+                         light_field("pointMaxAir", &LightConfig::pointAir),
+                         light_field("pointMaxObstacle", &LightConfig::pointObstacle),
+                         light_field("pointObstacleBoost", &LightConfig::boost),
+                         read_defaulted("pointAdditive", &LightConfig::additive, false),
+                         light_field("pointMaxValue", &LightConfig::pointMaxValue),
+                         light_field("spreadMaxValue", &LightConfig::spreadMaxValue));
     LightConfig values{};
     if (auto read = schema.read_into(config, values); !read)
         return std::unexpected(std::move(read.error()));
@@ -209,7 +209,8 @@ std::expected<void, StarException> CellularLightingCalculator::set_parameters(Js
     auto parameters = parse_light_parameters(config);
     if (!parameters)
         return std::unexpected(std::move(parameters.error()));
-    constexpr auto limit = json_read_schema(light_field("brightnessLimit", &LightConfig::brightnessLimit));
+    constexpr auto limit =
+        json_read_schema(light_field("brightnessLimit", &LightConfig::brightnessLimit));
     LightConfig values{};
     if (auto read = limit.read_into(config, values); !read)
         return read;
@@ -380,7 +381,7 @@ struct LightingTiles {
     // Prefix sums produce exclusive ends. Fill backwards so they become
     // starts, preserving the original order even for coincident sources.
     bool index_sources(auto& sources) const {
-        constexpr std::size_t MAX_REFERENCES = 256 * 1024;
+        constexpr std::size_t MAX_REFERENCES = 256uz * 1024;
         sources.offsets.assign(count + 1, 0);
         std::size_t refs = 0;
         for (auto const& plan : sources.plans) {
@@ -450,7 +451,7 @@ auto CellularLightingCalculator::calculate(Lightmap& output, Cache& cache,
         [&]<lighting_array Array>(Array& array) -> std::expected<Work, StarException> {
             // Bound auxiliary storage independently of authored ranges, source
             // counts and zoom. Larger requests retain the exact streaming path.
-            constexpr std::size_t MAX_CELLS = 256 * 1024;
+            constexpr std::size_t MAX_CELLS = 256uz * 1024;
             constexpr std::size_t MAX_POINTS = 8192;
             if (!pixels || array.cells_.size() > MAX_CELLS ||
                 array.pointLights_.size() > MAX_POINTS)
@@ -517,7 +518,7 @@ auto CellularLightingCalculator::calculate(Lightmap& output, Cache& cache,
                     continue;
                 state.dirty.push_back(i);
                 auto tile = tiles.tile(i);
-                work.updatedPixels += tile.width() * tile.height();
+                work.updatedPixels += std::size_t(tile.width()) * tile.height();
                 for (auto source : sources) {
                     auto bounds = clip_point(current.plans[source].bounds, tile);
                     work.pointCandidates += bounds.width() * bounds.height();

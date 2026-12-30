@@ -432,15 +432,15 @@ Vec2U WorldTemplate::size() const {
 
 float WorldTemplate::surface_level() const {
     if (auto terrestrialParameters = as<TerrestrialWorldParameters>(worldParameters_))
-        return terrestrialParameters->surfaceLayer.layerBaseHeight;
-    return geometry_.size()[1] / 2.0f;
+        return static_cast<float>(terrestrialParameters->surfaceLayer.layerBaseHeight);
+    return static_cast<float>(geometry_.size()[1]) / 2.0f;
 }
 
 float WorldTemplate::underground_level() const {
     if (auto terrestrialParameters = as<TerrestrialWorldParameters>(worldParameters_))
-        return terrestrialParameters->surfaceLayer.layerMinHeight;
+        return static_cast<float>(terrestrialParameters->surfaceLayer.layerMinHeight);
     else if (auto floatingDungeonParameters = as<FloatingDungeonWorldParameters>(worldParameters_))
-        return floatingDungeonParameters->dungeonUndergroundLevel;
+        return static_cast<float>(floatingDungeonParameters->dungeonUndergroundLevel);
     return 0.0f;
 }
 
@@ -468,8 +468,10 @@ WorldTemplate::find_sensible_player_start() const {
     auto height = templateConfig_.get<std::int64_t>("playerStartFreeBlocksHeight");
     if (!height)
         return std::unexpected(std::move(height.error()));
+    if (!std::in_range<int>(*radius) || !std::in_range<int>(*height))
+        return std::unexpected(StarException("Player start clearance outside tile range"));
     BlockSampler samples(*this);
-    for (int i = 0; i < *tries; ++i) {
+    for (std::int64_t i = 0; i < *tries; ++i) {
         auto searchRegion = this->get_root_().random().sample_ref(playerStartSearchRegions);
         if (!searchRegion)
             return std::unexpected(std::move(searchRegion.error()));
@@ -477,8 +479,10 @@ WorldTemplate::find_sensible_player_start() const {
                                                               searchRegion->get().x_max());
         if (!randomX)
             return std::unexpected(std::move(randomX.error()));
-        int x = *randomX;
-        for (int y = searchRegion->get().y_max() - 1; y >= searchRegion->get().y_min(); --y) {
+        // uniform_int is bounded by the signed tile endpoints of the search rectangle.
+        int x = static_cast<int>(*randomX);
+        for (int y = searchRegion->get().y_max(); y > searchRegion->get().y_min();) {
+            --y;
             auto block = samples.read_(x, y);
             if (!block)
                 return std::unexpected(std::move(block.error()));
@@ -488,7 +492,12 @@ WorldTemplate::find_sensible_player_start() const {
             if (!above)
                 return std::unexpected(std::move(above.error()));
             if (!above->terrain) {
-                auto outside = is_outside(RectI(x - *radius, y + 1, x + *radius, y + *height));
+                auto left = x - *radius, right = x + *radius, top = y + *height;
+                if (!std::in_range<int>(left) || !std::in_range<int>(right) ||
+                    !std::in_range<int>(top))
+                    return std::unexpected(StarException("Player start bounds outside tile range"));
+                auto outside = is_outside(RectI(static_cast<int>(left), y + 1,
+                                                static_cast<int>(right), static_cast<int>(top)));
                 if (!outside)
                     return std::unexpected(std::move(outside.error()));
                 if (*outside)
@@ -524,6 +533,27 @@ void WorldTemplate::clear_custom_terrains() {
     customTerrainRegions_.clear();
 }
 
+namespace {
+
+std::expected<void, StarException> pad_biome_preview(List<RectI>& regions, float const& blendSize) {
+    auto padding = std::ceil(blendSize);
+    constexpr float LIMIT = -static_cast<float>(std::numeric_limits<int>::min());
+    if (!is_finite(padding) || padding < -LIMIT || padding >= LIMIT)
+        return std::unexpected(StarException("Biome blend padding outside tile range"));
+    auto offset = static_cast<std::int64_t>(padding);
+    for (auto& rect : regions) {
+        if (!std::in_range<int>(rect.x_min() - offset) ||
+            !std::in_range<int>(rect.y_min() - offset) ||
+            !std::in_range<int>(rect.x_max() + offset) ||
+            !std::in_range<int>(rect.y_max() + offset))
+            return std::unexpected(StarException("Biome preview bounds outside tile range"));
+        rect = rect.padded(static_cast<int>(offset));
+    }
+    return {};
+}
+
+}  // namespace
+
 std::expected<List<RectI>, StarException>
 WorldTemplate::preview_add_biome_region(Vec2I const& position, int width) {
     if (auto terrestrialParameters = as<TerrestrialWorldParameters>(worldParameters_)) {
@@ -532,9 +562,9 @@ WorldTemplate::preview_add_biome_region(Vec2I const& position, int width) {
         auto regionRects = layout_->preview_add_biome_region(position, width);
         if (!regionRects)
             return regionRects;
-        regionRects->transform([terrestrialParameters](RectI const& rect) {
-            return rect.padded(std::ceil(terrestrialParameters->blendSize));
-        });
+        if (auto padded = pad_biome_preview(*regionRects, terrestrialParameters->blendSize);
+            !padded)
+            return std::unexpected(std::move(padded.error()));
         return std::move(*regionRects);
     }
     if (auto logged =
@@ -552,9 +582,9 @@ WorldTemplate::preview_expand_biome_region(Vec2I const& position, int newWidth) 
         auto regionRects = layout_->preview_expand_biome_region(position, newWidth);
         if (!regionRects)
             return regionRects;
-        regionRects->transform([terrestrialParameters](RectI const& rect) {
-            return rect.padded(std::ceil(terrestrialParameters->blendSize));
-        });
+        if (auto padded = pad_biome_preview(*regionRects, terrestrialParameters->blendSize);
+            !padded)
+            return std::unexpected(std::move(padded.error()));
         return std::move(*regionRects);
     }
     if (auto logged = this->get_root_().logger().error(
@@ -619,7 +649,11 @@ std::expected<List<WorldTemplate::Dungeon>, StarException> WorldTemplate::dungeo
                                     TerrestrialWorldParameters::TerrestrialLayer const& layer)
             -> std::expected<void, StarException> {
             if (layer.dungeons.size() > 0) {
-                int dungeonSpacing = std::floor(geometry.width() / layer.dungeons.size());
+                if (!geometry.width())
+                    return std::unexpected(
+                        StarException("Cannot place dungeons in a zero-width world"));
+                auto dungeonSpacing =
+                    static_cast<std::uint32_t>(geometry.width() / layer.dungeons.size());
                 auto offset =
                     static_random_u32_range(0, geometry.width(), seed, layer.layerBaseHeight);
                 if (!offset)
@@ -712,6 +746,9 @@ public:
             auto noise = blendNoise->get(x, y);
             if (!noise)
                 return std::unexpected(std::move(noise.error()));
+            constexpr float LIMIT = -static_cast<float>(std::numeric_limits<int>::min());
+            if (!is_finite(*noise) || *noise < -LIMIT || *noise >= LIMIT)
+                return std::unexpected(StarException("Blend noise offset outside tile range"));
             blendNoiseOffset = static_cast<int>(*noise);
         }
 
@@ -724,7 +761,10 @@ public:
             if (!position)
                 return std::unexpected(std::move(position.error()));
             blockPos = *position;
-            blendedPos = Vec2I(blockPos[0] + blendNoiseOffset, blockPos[1]);
+            auto blendedX = static_cast<std::int64_t>(blockPos[0]) + blendNoiseOffset;
+            if (!std::in_range<int>(blendedX))
+                return std::unexpected(StarException("Blended block outside tile range"));
+            blendedPos = Vec2I(static_cast<int>(blendedX), blockPos[1]);
         }
 
         return std::expected<BlockWeightingSamples, StarException>(std::in_place, layout, flatPos,
@@ -778,9 +818,11 @@ select_block_materials(WorldTemplate::BlockInfo& info, WorldLayout const& layout
     auto material = biome.mainBlock;
     auto const& indexes = weighting.region.get().subBlockSelectorIndexes;
     if (!indexes.empty() && !biome.subBlocks.empty()) {
+        auto x = static_cast<std::int64_t>(weighting.xValue) - samples.blendNoiseOffset;
+        if (!std::in_range<int>(x))
+            return std::unexpected(StarException("Sub-block sample outside tile range"));
         auto selected = first_positive_selector(layout, indexes, biome.subBlocks.size(),
-                                                weighting.xValue - samples.blendNoiseOffset,
-                                                samples.blockPos[1]);
+                                                static_cast<int>(x), samples.blockPos[1]);
         if (!selected)
             return std::unexpected(std::move(selected.error()));
         if (*selected)
@@ -1182,13 +1224,13 @@ std::expected<void, StarException> WorldTemplate::initialize_() {
     // one-tile cache. Narrow pages first to preserve vertical locality.
     static_assert(std::has_single_bit(WORLD_SECTOR_SIZE));
     auto capacity = static_cast<std::size_t>(std::max<std::int64_t>(1, *cacheSize));
-    while (pageWidth_ * pageHeight_ > capacity) {
+    while (std::size_t{pageWidth_} * pageHeight_ > capacity) {
         if (pageWidth_ > 1)
             pageWidth_ /= 2;
         else
             pageHeight_ /= 2;
     }
-    blockPages_.set_capacity(capacity / (pageWidth_ * pageHeight_));
+    blockPages_.set_capacity(capacity / (std::size_t{pageWidth_} * pageHeight_));
     biomeTransitionThreshold_ = templateConfig_.get<float>("biomeTransitionThreshold", 0);
     surfaceCaveAttenuationDist_ = templateConfig_.get<float>("surfaceCaveAttenuationDist", 0);
     surfaceCaveAttenuationFactor_ = templateConfig_.get<float>("surfaceCaveAttenuationFactor", 1);
@@ -1335,7 +1377,7 @@ WorldTemplate::custom_terrain_weighting_(int x, int y) const {
     if (customTerrainRegions_.empty())
         return std::pair(0.0f, 0.0f);
 
-    Vec2F const point(x, y);
+    Vec2F const point(static_cast<float>(x), static_cast<float>(y));
     auto wrapped = geometry_.xwrap(point);
     float minimumDistance = std::numeric_limits<float>::max();
     float finalSolidWeight = 0.0f;
@@ -1382,11 +1424,14 @@ void WorldTemplate::clear_block_cache_(std::span<CustomTerrainRegion const> chan
     // Marks change only the sampled tile, not its neighbors. Writers run between
     // sampling passes; the new revision also retires pins to already evicted pages.
     blockPages_.erase_if([&](Vec2U const& origin, auto const& cells) {
-        RectF page(static_cast<int>(origin[0]), static_cast<int>(origin[1]),
-                   static_cast<int>(origin[0] + pageWidth_ - 1),
-                   static_cast<int>(origin[1] + pageHeight_ - 1));
+        // Page keys use unsigned arithmetic even for samples below the world.
+        auto sample = [](unsigned coordinate) {
+            return static_cast<float>(static_cast<int>(coordinate));
+        };
+        RectF page(sample(origin[0]), sample(origin[1]), sample(origin[0] + pageWidth_ - 1),
+                   sample(origin[1] + pageHeight_ - 1));
         // The last integer columns can round to the floating-point wrap boundary.
-        if (geometry_.width() && page.x_max() >= geometry_.width())
+        if (geometry_.width() && page.x_max() >= static_cast<float>(geometry_.width()))
             page.set_x_min(0);
         for (auto const& region : changed) {
             if (!region.paddedBounds)
@@ -1399,12 +1444,12 @@ void WorldTemplate::clear_block_cache_(std::span<CustomTerrainRegion const> chan
 
                 // Clip in sample coordinates, including signed rows below zero.
                 auto bottom = 0u, top = pageHeight_;
-                while (bottom < top && static_cast<int>(origin[1] + bottom) < bounds.y_min())
+                while (bottom < top && sample(origin[1] + bottom) < bounds.y_min())
                     ++bottom;
-                while (top > bottom && static_cast<int>(origin[1] + top - 1) > bounds.y_max())
+                while (top > bottom && sample(origin[1] + top - 1) > bounds.y_max())
                     --top;
                 for (unsigned dx = 0; dx < pageWidth_; ++dx) {
-                    auto x = geometry_.xwrap(static_cast<float>(static_cast<int>(origin[0] + dx)));
+                    auto x = geometry_.xwrap(sample(origin[0] + dx));
                     if (x < bounds.x_min() || x > bounds.x_max())
                         continue;
                     for (auto dy = bottom; dy < top; ++dy)
@@ -1423,7 +1468,7 @@ void WorldTemplate::enable_sampling_profile() {
 
 WorldTemplate::SamplingStats WorldTemplate::take_sampling_stats() {
     auto stats = std::exchange(*samplingStats_, {});
-    auto const bytes = pageWidth_ * pageHeight_ * sizeof(BlockCell);
+    auto const bytes = sizeof(BlockCell) * pageWidth_ * pageHeight_;
     stats.residentBytes = blockPages_.size() * bytes;
     stats.capacityBytes = blockPages_.capacity() * bytes;
     return stats;
@@ -1481,8 +1526,9 @@ bool WorldTemplate::BlockBatch::likely_warm() const {
         world_.pageWidth_ != WORLD_SECTOR_SIZE || world_.pageHeight_ != WORLD_SECTOR_SIZE)
         return false;
     // Probe separate columns without taking the LRU lock or touching block data.
-    for (unsigned i = 0; i < WORLD_SECTOR_SIZE; i += WORLD_SECTOR_SIZE / 4) {
-        auto const& cell = pin_.cells[i * WORLD_SECTOR_SIZE + i];
+    constexpr auto SIDE = static_cast<std::ptrdiff_t>(WORLD_SECTOR_SIZE);
+    for (std::ptrdiff_t i = 0; i < SIDE; i += SIDE / 4) {
+        auto const& cell = pin_.cells[i * SIDE + i];
         if (cell.state.load(std::memory_order_relaxed) != BlockCell::Ready)
             return false;
     }
@@ -1535,7 +1581,8 @@ std::size_t WorldTemplate::BlockSampler::ready_column(int x, int bottom,
     auto offset = dx * world.pageHeight_ + dy;
     std::size_t ready = 0;
     for (; ready < count; ++ready) {
-        auto const& cell = pin.cells[offset + ready];
+        // count is clipped to the remaining cells in this page column.
+        auto const& cell = pin.cells[static_cast<std::ptrdiff_t>(offset + ready)];
         if (cell.state.load(std::memory_order_acquire) != BlockCell::Ready)
             break;
         blocks[ready] = cell.block;
@@ -1581,7 +1628,8 @@ WorldTemplate::BlockReader::pin_page(std::uint32_t x, std::uint32_t y, PagePin& 
     auto page = world.blockPages_.get(origin, [&](auto const&) {
         if (stats)
             ++stats->allocations;
-        return std::make_shared_for_overwrite<BlockCell[]>(world.pageWidth_ * world.pageHeight_);
+        return std::make_shared_for_overwrite<BlockCell[]>(std::size_t{world.pageWidth_} *
+                                                           world.pageHeight_);
     });
     if (!page)
         return std::unexpected(std::move(page.error()));
@@ -1707,8 +1755,9 @@ std::optional<float> WorldTemplate::DensityPatch::sample(TerrainSelector const& 
                 auto center = at(u + step / 2, v + step / 2);
                 auto error = std::abs(center - (a + b + c + d) * 0.25f);
                 guard = std::max(guard, error * 2);
-                if ((low <= guard && high >= -guard) || error > step * 0.25f ||
-                    high - low > step * 4) {
+                auto spacing = static_cast<float>(step);
+                if ((low <= guard && high >= -guard) || error > spacing * 0.25f ||
+                    high - low > spacing * 4) {
                     split |= branch;
                     continue;
                 }
@@ -1722,7 +1771,8 @@ std::optional<float> WorldTemplate::DensityPatch::sample(TerrainSelector const& 
             }
             // Classify the entire square at once, not just the current tile.
             for (int i = u; i < u + step; ++i)
-                std::fill_n(leaves.begin() + i * 8 + v, step, static_cast<std::int8_t>(stride));
+                std::fill_n(leaves.begin() + std::ptrdiff_t{i} * 8 + v, step,
+                            static_cast<std::int8_t>(stride));
             break;
         }
     }
@@ -1748,7 +1798,8 @@ std::optional<float> WorldTemplate::DensityPatch::sample(TerrainSelector const& 
         return a;
     }
     float b = at(u + step, v), c = at(u, v + step), d = at(u + step, v + step);
-    float fx = float(dx - u) / step, fy = float(dy - v) / step;
+    auto spacing = static_cast<float>(step);
+    float fx = static_cast<float>(dx - u) / spacing, fy = static_cast<float>(dy - v) / spacing;
     return lerp(fy, lerp(fx, a, b), lerp(fx, c, d));
 }
 
@@ -1794,7 +1845,9 @@ WorldTemplate::sample_block_info_(WorldLayout const& layout, std::uint32_t x, st
     float foregroundCaveSelect = 0.0f;
     float backgroundCaveSelect = 0.0f;
 
-    auto customWeighting = custom_terrain_weighting_(x, y);
+    // Keep unsigned coordinates for blend noise above and signed tiles for selectors.
+    int const tileX = static_cast<int>(x), tileY = static_cast<int>(y);
+    auto customWeighting = custom_terrain_weighting_(tileX, tileY);
     if (!customWeighting)
         return std::unexpected(std::move(customWeighting.error()));
     // Dungeon polygons and their blend skirts always use the exact terrain.
@@ -1817,7 +1870,7 @@ WorldTemplate::sample_block_info_(WorldLayout const& layout, std::uint32_t x, st
             if (!selected)
                 return std::unexpected(std::move(selected.error()));
             auto const& selector = *selected->get();
-            int const sx = weighting.xValue, sy = static_cast<int>(y);
+            int const sx = weighting.xValue, sy = tileY;
             TerrainSelector::Column local;
             auto& values = [&]() -> TerrainSelector::Column& {
                 if (!scratch)
@@ -1913,7 +1966,7 @@ WorldTemplate::sample_block_info_(WorldLayout const& layout, std::uint32_t x, st
                     auto selector = layout.get_terrain_selector(index);
                     if (!selector)
                         return std::unexpected(std::move(selector.error()));
-                    return selector->get()->get_cave(weighting.xValue, y, cave);
+                    return selector->get()->get_cave(weighting.xValue, tileY, cave);
                 };
                 auto fg = region.foregroundCaveSelectorIndex;
                 auto bg = region.backgroundCaveSelectorIndex;
@@ -1971,8 +2024,7 @@ WorldTemplate::sample_block_info_(WorldLayout const& layout, std::uint32_t x, st
     blockInfo.encloseLiquids = regionLiquids.encloseLiquids;
     blockInfo.fillMicrodungeons = regionLiquids.fillMicrodungeons;
 
-    if (!blockInfo.terrain && blockInfo.encloseLiquids &&
-        static_cast<int>(y) < blockInfo.oceanLiquidLevel) {
+    if (!blockInfo.terrain && blockInfo.encloseLiquids && tileY < blockInfo.oceanLiquidLevel) {
         blockInfo.terrain = true;
         blockInfo.foregroundCave = true;
     }
@@ -1987,14 +2039,16 @@ WorldTemplate::sample_block_info_(WorldLayout const& layout, std::uint32_t x, st
                 !selected)
                 return std::unexpected(std::move(selected.error()));
             if (!blockInfo.foregroundCave) {
-                if (auto ore = select_block_ore(blockInfo.foregroundMod, layout, *blockBiome,
-                                                blockRegion.foregroundOreSelectorIndexes, x, y);
+                if (auto ore =
+                        select_block_ore(blockInfo.foregroundMod, layout, *blockBiome,
+                                         blockRegion.foregroundOreSelectorIndexes, tileX, tileY);
                     !ore)
                     return std::unexpected(std::move(ore.error()));
             }
             if (!blockInfo.backgroundCave) {
-                if (auto ore = select_block_ore(blockInfo.backgroundMod, layout, *blockBiome,
-                                                blockRegion.backgroundOreSelectorIndexes, x, y);
+                if (auto ore =
+                        select_block_ore(blockInfo.backgroundMod, layout, *blockBiome,
+                                         blockRegion.backgroundOreSelectorIndexes, tileX, tileY);
                     !ore)
                     return std::unexpected(std::move(ore.error()));
             }

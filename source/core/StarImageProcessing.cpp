@@ -691,7 +691,7 @@ struct PreparedImageReference {
     std::reference_wrapper<Image const> image;
     std::span<std::uint8_t const>::iterator data;
     unsigned width = 0, height = 0, channels = 0;
-    std::size_t stride = 0;
+    std::ptrdiff_t stride = 0;
 
     explicit PreparedImageReference(Image const& source) : image(source) {}
 
@@ -700,18 +700,18 @@ struct PreparedImageReference {
         width = image.get().width();
         height = image.get().height();
         channels = image.get().bytes_per_pixel();
-        stride = std::size_t(width) * channels;
+        stride = std::ptrdiff_t(width) * channels;
     }
 
     Vec4B read(unsigned x, unsigned y) const {
         if (channels == 4) {
             Vec4B pixel;
-            std::ranges::copy_n(std::next(data, std::size_t(y) * stride + std::size_t(x) * 4), 4,
+            std::ranges::copy_n(std::next(data, y * stride + std::ptrdiff_t(x) * 4), 4,
                                 pixel.begin());
             return pixel;
         }
         if (channels == 3) {
-            auto pixel = std::next(data, std::size_t(y) * stride + std::size_t(x) * 3);
+            auto pixel = std::next(data, y * stride + std::ptrdiff_t(x) * 3);
             return Vec4B(pixel[0], pixel[1], pixel[2], 255);
         }
         return *image.get().get(Vec2U(x, y));
@@ -721,7 +721,7 @@ struct PreparedImageReference {
         // Match clamp's signed-coordinate behavior, even for unsigned positions.
         auto x = std::max(0, int(position[0])), y = std::max(0, int(position[1]));
         if (channels == 4)
-            return *std::next(data, std::size_t(y) * stride + std::size_t(x) * 4 + 3);
+            return *std::next(data, y * stride + std::ptrdiff_t(x) * 4 + 3);
         if (channels == 3)
             return 255;
         return image.get().clamp(Vec2I(position))[3];
@@ -808,7 +808,7 @@ apply_blend(BlendImageOperation const& op, Image& image,
                 if (!overlaps(*blend))
                     continue;
                 // The initial byte and up to seven reference factors fit in uint64_t.
-                if (denominator > std::numeric_limits<std::uint64_t>::max() / (255 * 255))
+                if (denominator > std::numeric_limits<std::uint64_t>::max() / (255ULL * 255))
                     break;
                 auto other = blend->read(px, py);
                 for (unsigned channel = 0; channel != 4; ++channel)
@@ -1140,12 +1140,12 @@ std::expected<void, StarException> ImageOperationBudget::apply(ImageOperation co
         Vec2I borderImageSize = Vec2I(borderImage.size());
 
         borderImage.for_each_pixel([&op, &image, &borderImageSize](int x, int y, Vec4B& pixel) {
-            int pixels = op->get().pixels;
+            std::int64_t pixels = op->get().pixels;
             bool includeTransparent = op->get().includeTransparent;
             if (pixel[3] == 0 || (includeTransparent && pixel[3] != 255)) {
                 auto dist = std::numeric_limits<std::int64_t>::max();
-                for (std::int64_t j = -std::int64_t(pixels); j <= pixels; ++j) {
-                    for (std::int64_t i = -std::int64_t(pixels); i <= pixels; ++i) {
+                for (std::int64_t j = -pixels; j <= pixels; ++j) {
+                    for (std::int64_t i = -pixels; i <= pixels; ++i) {
                         if (i + x >= pixels && j + y >= pixels &&
                             i + x < borderImageSize[0] - pixels &&
                             j + y < borderImageSize[1] - pixels) {
@@ -1166,7 +1166,7 @@ std::expected<void, StarException> ImageOperationBudget::apply(ImageOperation co
                     auto const& start = op->get().startColor;
                     auto const& end = op->get().endColor;
                     // The original zero-radius partial-alpha case chooses the end color.
-                    auto steps = std::uint64_t(pixels == 0 ? 1 : 2 * std::int64_t(pixels) - 1);
+                    auto steps = std::uint64_t(pixels == 0 ? 1 : 2 * pixels - 1);
                     auto step =
                         std::uint64_t(pixels == 0 ? 1 : std::max<std::int64_t>(0, dist - 1));
                     auto interpolated = [&](unsigned channel) {

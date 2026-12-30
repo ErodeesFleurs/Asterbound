@@ -346,8 +346,9 @@ std::expected<std::uint64_t, StarException> EntityMap::region_revision(RectF con
         auto size = geometry_.size();
         auto shift = std::max(13, std::bit_width(std::max(size.x(), size.y()))) - 8;
         cellScale_ = 1.f / float(1u << shift);
-        lastCell_ = Vec2I(size.x() >> shift, size.y() >> shift);
-        regionStamps_.resize((lastCell_.x() + 1) * (lastCell_.y() + 1));
+        lastCell_ = Vec2I(static_cast<int>(size.x() >> shift), static_cast<int>(size.y() >> shift));
+        regionStamps_.resize((static_cast<std::size_t>(lastCell_.x()) + 1) *
+                             (static_cast<std::size_t>(lastCell_.y()) + 1));
         trackingSince_ = spatialRevision_;
     }
     std::uint64_t revision = 0;
@@ -1646,7 +1647,7 @@ std::expected<void, StarException> EntityMap::visit_live_(LiveCallback const& ca
             auto const count = std::min<std::size_t>(64, entries.size() - base);
             // Density selects only the traversal. Read eligibility live even in
             // a full word: callbacks can disable or replace the next owner.
-            if (4u * std::popcount(word) >= count) {
+            if (std::size_t{4} * std::popcount(word) >= count) {
                 for (std::size_t lane = 0; lane < count; ++lane) {
                     if (!(word & (std::uint64_t{1} << lane)))
                         continue;

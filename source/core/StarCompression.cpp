@@ -10,7 +10,7 @@ module star.compression;
 namespace Star {
 namespace {
 
-constexpr std::size_t CODEC_CHUNK_SIZE = 32 * 1024;
+constexpr std::size_t CODEC_CHUNK_SIZE = 32uz * 1024;
 
 struct ZlibStream {
     zng_stream state{};

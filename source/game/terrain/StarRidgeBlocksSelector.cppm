@@ -81,18 +81,27 @@ RidgeBlocksSelector::create(Json const& config, TerrainSelectorParameters const&
 std::expected<float, StarException> RidgeBlocksSelector::get(int x, int y) const {
     if (commonality <= 0.0f)
         return 0.0f;
-    auto xNoise = noisePerlin.get(x, y);
+    float const fx = static_cast<float>(x);
+    float const fy = static_cast<float>(y);
+    auto xNoise = noisePerlin.get(fx, fy);
     if (!xNoise)
         return xNoise;
-    x += *xNoise;
-    auto yNoise = noisePerlin.get(y, x);
+    // The second axis samples the already truncated first axis.
+    float const shiftedX = fx + *xNoise;
+    if (!fits_tile(shiftedX))
+        return std::unexpected(TerrainException("Ridge x outside tile range"));
+    float const tileX = static_cast<float>(static_cast<int>(shiftedX));
+    auto yNoise = noisePerlin.get(fy, tileX);
     if (!yNoise)
         return yNoise;
-    y += *yNoise;
-    auto first = ridgePerlin1.get(x, y);
+    float const shiftedY = fy + *yNoise;
+    if (!fits_tile(shiftedY))
+        return std::unexpected(TerrainException("Ridge y outside tile range"));
+    float const tileY = static_cast<float>(static_cast<int>(shiftedY));
+    auto first = ridgePerlin1.get(tileX, tileY);
     if (!first)
         return first;
-    auto second = ridgePerlin2.get(x, y);
+    auto second = ridgePerlin2.get(tileX, tileY);
     if (!second)
         return second;
     return (*first - *second) * commonality + bias;

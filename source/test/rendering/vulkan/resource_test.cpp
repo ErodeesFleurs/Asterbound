@@ -96,6 +96,17 @@ TEST(TextureAtlasBorder, ExtendsEveryPixelInNativeAndConvertedImages) {
     }
 }
 
+TEST(TextureAtlasBorder, RejectsUnrepresentableAtlasBeforeUpload) {
+    constexpr auto MAX = std::numeric_limits<unsigned>::max();
+    AtlasBorderCapture wrappedExtent(MAX, 2);
+    AtlasBorderCapture oversizedGrid(1, MAX);
+    Image source(1, 1, PixelFormat::RGBA32);
+    EXPECT_FALSE(wrappedExtent.add_texture(source, false));
+    EXPECT_FALSE(oversizedGrid.add_texture(source, false));
+    EXPECT_TRUE(wrappedExtent.upload.empty());
+    EXPECT_TRUE(oversizedGrid.upload.empty());
+}
+
 TEST(TextureAtlasBorder, RejectsEmptyInputAndImagesThatOnlyFitWithoutBorder) {
     AtlasBorderCapture atlas(4, 1);
     EXPECT_FALSE(atlas.add_texture(Image{}));

@@ -192,7 +192,7 @@ std::optional<Image> decode_bmp_thumbnail(std::string_view bytes) {
 }
 
 std::optional<Image> decode_thumbnail(std::string_view bytes) {
-    if (bytes.size() > 2 * 1024 * 1024)
+    if (bytes.size() > 2uz * 1024 * 1024)
         return {};
     if (bytes.starts_with("\xff\xd8\xff"))
         return decode_jpeg_thumbnail(bytes);

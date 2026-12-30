@@ -113,7 +113,7 @@ std::expected<void, StarException> check_caves(WorldTemplate const& previous,
     if (width < 2 || low >= high)
         return std::unexpected(StarException("No cave comparison window"));
 
-    auto stride = std::size_t(high - low + 2);
+    auto stride = std::size_t(high) - low + 2;
     std::vector<CaveCell> oldCells((width + 2) * stride), newCells(oldCells.size());
     std::vector<std::size_t> queue;
     auto cell = [](WorldTemplate::BlockInfo const& block) {

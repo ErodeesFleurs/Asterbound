@@ -111,6 +111,10 @@ struct SocketTestAccess {
     static std::span<char const> pending_compressed(TcpPacketSocket const& socket) {
         return socket.compressedOutputBuffer_.span();
     }
+    static PacketStats finish_stats_window(PacketStatCollector& collector) {
+        collector.calculationWindow_ = {};
+        return collector.stats();
+    }
     static void hold_outgoing_stats_window(TcpPacketSocket& socket) {
         socket.outgoingStats_.calculationWindow_ = std::chrono::duration<float>::max();
     }
@@ -118,8 +122,7 @@ struct SocketTestAccess {
         return socket.outgoingStats_.totalBytes_;
     }
     static PacketStats finish_outgoing_stats_window(TcpPacketSocket& socket) {
-        socket.outgoingStats_.calculationWindow_ = {};
-        return socket.outgoingStats_.stats();
+        return finish_stats_window(socket.outgoingStats_);
     }
     // Force a successful, bounded first send and let the peer reset the real
     // connection before the second send in this same drain.

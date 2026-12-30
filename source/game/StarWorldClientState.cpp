@@ -40,9 +40,14 @@ WorldClientState::create_from_config_(Json const& clientConfig) {
     auto presenceBorder = clientConfig.get<std::int64_t>("presenceEntityMonitoringBorder");
     if (!presenceBorder)
         return std::unexpected(std::move(presenceBorder.error()));
+    auto validBorder = [](std::int64_t border) {
+        return std::in_range<int>(border) && std::in_range<int>(2 * border);
+    };
+    if (!validBorder(*windowBorder) || !validBorder(*presenceBorder))
+        return std::unexpected(StarException("Client monitoring border exceeds tile range"));
     auto state = std::shared_ptr<WorldClientState>(new WorldClientState());
-    state->windowMonitoringBorder_ = *windowBorder;
-    state->presenceEntityMonitoringBorder_ = *presenceBorder;
+    state->windowMonitoringBorder_ = static_cast<int>(*windowBorder);
+    state->presenceEntityMonitoringBorder_ = static_cast<int>(*presenceBorder);
     if (auto registered = std::
             apply([&](auto&... fields) { return state->netGroup_.add_net_elements({fields...}); },
                   state->fields_());
@@ -56,8 +61,10 @@ WorldClientState::WorldClientState() {
 }
 
 RectI WorldClientState::window() const {
-    return RectI::with_size(Vec2I(windowXMin_.get(), windowYMin_.get()),
-                            Vec2I(windowWidth_.get(), windowHeight_.get()));
+    return RectI::with_size(Vec2I(static_cast<int>(windowXMin_.get()),
+                                  static_cast<int>(windowYMin_.get())),
+                            Vec2I(static_cast<int>(windowWidth_.get()),
+                                  static_cast<int>(windowHeight_.get())));
 }
 
 void WorldClientState::set_window(RectI const& window) {
@@ -72,7 +79,7 @@ Vec2F WorldClientState::window_center() const {
 }
 
 EntityId WorldClientState::player_id() const {
-    return playerId_.get();
+    return static_cast<EntityId>(playerId_.get());
 }
 
 void WorldClientState::set_player(EntityId playerId) {
@@ -95,7 +102,7 @@ List<RectI> WorldClientState::monitoring_regions(EntityMap const& entityMap) con
     auto entityBounds = [](Entity const& entity) {
         return RectI::integral(entity.meta_bound_box().translated(entity.position()));
     };
-    if (auto player = entityMap.entity(playerId_.get())) {
+    if (auto player = entityMap.entity(player_id())) {
         // Keep the player's surroundings loaded even while the camera pans away.
         regions.push_back(RectI::with_center(entityBounds(*player).center(), windowRegion.size()));
     }
@@ -125,8 +132,24 @@ std::expected<void, StarException> WorldClientState::read_delta(ByteArray const&
         std::apply([&](auto&... fields) { (fields.finish_read(publish), ...); }, fields_());
     });
     auto result = netGroup_.read_net_state(delta, 0.0f, netCompatibilityRules_);
-    publish = result.has_value();
-    return result;
+    if (!result)
+        return result;
+
+    // A delta can change just one edge. Validate against the retained fields before
+    // publishing anything; a negative origin is legitimate across the world seam.
+    auto validAxis = [border = std::int64_t{windowMonitoringBorder_}](std::int64_t origin,
+                                                                      std::int64_t size) {
+        return std::in_range<int>(origin) && size >= 0 && std::in_range<int>(size) &&
+               std::in_range<int>(origin + size) && std::in_range<int>(origin - border) &&
+               std::in_range<int>(origin + size + border) && std::in_range<int>(size + 2 * border);
+    };
+    if (!validAxis(windowXMin_.candidate(), windowWidth_.candidate()) ||
+        !validAxis(windowYMin_.candidate(), windowHeight_.candidate()) ||
+        !std::in_range<EntityId>(playerId_.candidate()))
+        return std::unexpected(
+            StarException("Client state exceeds world coordinate or entity range"));
+    publish = true;
+    return {};
 }
 
 void WorldClientState::set_net_compatibility_rules(NetCompatibilityRules netCompatibilityRules) {

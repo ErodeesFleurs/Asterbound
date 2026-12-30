@@ -50,7 +50,7 @@ private:
 
     std::chrono::duration<float> calculationWindow_;
     PacketStats stats_;
-    Map<PacketType, float> unmixed_;
+    Map<PacketType, std::size_t> unmixed_;
     std::size_t totalBytes_;
     std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds> lastMixTime_;
 };

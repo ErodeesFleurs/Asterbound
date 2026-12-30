@@ -531,7 +531,8 @@ BiomeItemDistribution::create(Root& root, Json const& config, std::uint64_t seed
             auto value = rand.uniform_int(-result.modulus_, result.modulus_);
             if (!value)
                 return std::unexpected(std::move(value.error()));
-            result.modulusOffset_ = *value;
+            // Both endpoints are representable after excluding INT_MIN above.
+            result.modulusOffset_ = static_cast<int>(*value);
         }
         if (densityPeriod == 0)
             return std::unexpected(BiomeException("Periodic biome densityPeriod must be nonzero"));
@@ -541,8 +542,8 @@ BiomeItemDistribution::create(Root& root, Json const& config, std::uint64_t seed
             return std::unexpected(std::move(density.error()));
         result.densityFunction_ = std::move(*density);
         auto distortion =
-            PerlinF::create(PerlinType::Perlin, octaves, 1.0f / result.modulus_, modulusVariance,
-                            static_cast<double>(modulusVariance) * 2, alpha, beta,
+            PerlinF::create(PerlinType::Perlin, octaves, 1.0f / static_cast<float>(result.modulus_),
+                            modulusVariance, static_cast<double>(modulusVariance) * 2, alpha, beta,
                             rand.next_u64());
         if (!distortion)
             return std::unexpected(std::move(distortion.error()));
@@ -756,12 +757,13 @@ BiomeItemDistribution::item_at(int x, int y) const& {
         return *item;
     }
 
-    auto density = densityFunction_.get(x, y);
+    float const sampleX = static_cast<float>(x), sampleY = static_cast<float>(y);
+    auto density = densityFunction_.get(sampleX, sampleY);
     if (!density)
         return std::unexpected(std::move(density.error()));
     if (!(*density > 0))
         return std::nullopt;
-    auto distortion = modulusDistortion_.get(x, y);
+    auto distortion = modulusDistortion_.get(sampleX, sampleY);
     if (!distortion)
         return std::unexpected(std::move(distortion.error()));
 
@@ -773,7 +775,7 @@ BiomeItemDistribution::item_at(int x, int y) const& {
             BiomeException("Periodic biome coordinate plus offset is outside the int range"));
     float distortedX = static_cast<float>(static_cast<int>(offsetX)) + *distortion;
     constexpr float INT_LIMIT = -static_cast<float>(std::numeric_limits<int>::min());
-    if (!(distortedX >= -INT_LIMIT && distortedX < INT_LIMIT))
+    if (!is_finite(distortedX) || distortedX < -INT_LIMIT || distortedX >= INT_LIMIT)
         return std::unexpected(
             BiomeException("Distorted periodic biome coordinate is outside the int range"));
     // Every coordinate is divisible by -1; evaluating INT_MIN % -1 is undefined.
@@ -783,7 +785,7 @@ BiomeItemDistribution::item_at(int x, int y) const& {
     float bestWeight = std::numeric_limits<float>::lowest();
     std::optional<std::reference_wrapper<BiomeItem const>> best;
     for (auto const& entry : weightedItems_) {
-        auto weight = entry.weight.get(x, y);
+        auto weight = entry.weight.get(sampleX, sampleY);
         if (!weight)
             return std::unexpected(std::move(weight.error()));
         if (*weight > bestWeight) {

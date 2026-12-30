@@ -9,13 +9,11 @@ namespace Star {
 namespace {
 std::expected<std::size_t, StarException>
 buffer_seek_position(std::size_t current, std::size_t size, StreamOffset offset, IOSeek mode) {
-    StreamOffset base = 0;
-    if (mode == IOSeek::Relative)
-        base = current;
-    else if (mode == IOSeek::End) {
-        if (!std::in_range<StreamOffset>(size))
-            return std::unexpected(IOException("Error, seek position out of range"));
-        base = size;
+    auto origin = mode == IOSeek::Relative ? current : mode == IOSeek::End ? size : 0uz;
+    if (!std::in_range<StreamOffset>(origin))
+        return std::unexpected(IOException("Error, seek position out of range"));
+    auto base = static_cast<StreamOffset>(origin);
+    if (mode == IOSeek::End) {
         if (offset == std::numeric_limits<StreamOffset>::min())
             return std::unexpected(IOException("Error, seek position out of range"));
         offset = -offset;

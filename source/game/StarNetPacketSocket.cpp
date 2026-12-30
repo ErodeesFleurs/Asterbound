@@ -620,7 +620,7 @@ PacketStats PacketStatCollector::stats() const {
 void PacketStatCollector::calculate_() {
     auto currentTime = std::chrono::time_point_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() + std::chrono::microseconds(500));
-    std::chrono::duration<float> elapsedTime((currentTime - lastMixTime_).count() / 1000.0f);
+    std::chrono::duration<float> elapsedTime = currentTime - lastMixTime_;
     if (elapsedTime >= calculationWindow_) {
         lastMixTime_ = currentTime;
         stats_.worstPacketSize = 0;

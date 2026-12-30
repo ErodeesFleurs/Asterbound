@@ -82,6 +82,12 @@ private:
             return net_load(ds, rules);
         }
 
+        Value candidate() const
+        requires std::integral<Value>
+        {
+            return pending_.value_or(this->get());
+        }
+
         void finish_read(bool publish) {
             if (pending_) {
                 // Even an equal received value belongs to the receiver's current version.

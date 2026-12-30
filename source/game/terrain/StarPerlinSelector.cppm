@@ -115,7 +115,7 @@ PerlinSelector::create(Json const& config, TerrainSelectorParameters const& para
 }
 
 std::expected<float, StarException> PerlinSelector::get(int x, int y) const {
-    return PerlinSelector::continuous(x, y);
+    return PerlinSelector::continuous(static_cast<float>(x), static_cast<float>(y));
 }
 
 std::expected<float, StarException> PerlinSelector::continuous(float x, float y) const {
@@ -133,17 +133,17 @@ PerlinSelector::get_cave(int x, int y, CaveContext& context) const {
     };
     // Bound coordinate rounding across the octave chain. Never approximate a
     // field that will be summed with another field or compared to a nonzero level.
-    if (!context.signOnly || !caveMargins[0] || x < -16384 || x >= 16384 ||
-        y < -16384 || y >= 16384) {
+    if (!context.signOnly || caveMargins[0] == 0 || x < -16384 || x >= 16384 || y < -16384 ||
+        y >= 16384) {
         if (!context.batch || function.type() != PerlinType::Perlin)
             return exact();
         int bottom = y & ~3;
         auto& column = context.column(*this, x, bottom);
         if (!column.owner) {
             std::array<float, 4> xs, ys;
-            xs.fill(x * xInfluence);
+            xs.fill(static_cast<float>(x) * xInfluence);
             for (int i = 0; i < 4; ++i)
-                ys[i] = (bottom + i) * yInfluence;
+                ys[i] = static_cast<float>(bottom + i) * yInfluence;
             auto values = function.get4(xs, ys);
             if (!values)
                 return exact();
@@ -191,8 +191,10 @@ PerlinSelector::get_cave(int x, int y, CaveContext& context) const {
     }();
 
     if (!grid.ready) {
-        float x0 = left * xInfluence, x1 = (left + 4) * xInfluence;
-        float y0 = bottom * yInfluence, y1 = (bottom + 4) * yInfluence;
+        float const x0 = static_cast<float>(left) * xInfluence;
+        float const x1 = static_cast<float>(left + 4) * xInfluence;
+        float const y0 = static_cast<float>(bottom) * yInfluence;
+        float const y1 = static_cast<float>(bottom + 4) * yInfluence;
         auto corners = function.get4({x0, x1, x0, x1}, {y0, y0, y1, y1});
         if (!corners)
             return exact();
@@ -234,7 +236,9 @@ PerlinSelector::get_cave(int x, int y, CaveContext& context) const {
         auto d = node(u + step, v + step);
         if (!a || !b || !c || !d)
             return exact();
-        float tx = float(dx - u) / step, ty = float(dy - v) / step;
+        float const spacing = static_cast<float>(step);
+        float const tx = static_cast<float>(dx - u) / spacing;
+        float const ty = static_cast<float>(dy - v) / spacing;
         float lo = *a + tx * (*b - *a), hi = *c + tx * (*d - *c);
         float estimate = lo + ty * (hi - lo);
         if (std::abs(estimate) > caveMargins[level]) {

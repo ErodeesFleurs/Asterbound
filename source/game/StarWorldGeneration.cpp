@@ -335,7 +335,7 @@ Vec2I LiquidWorld::unique_location(Vec2I const& location) const {
 
 std::expected<float, StarException> LiquidWorld::drain_level(Vec2I const& location) const {
     auto worldTemplate = worldServer_.world_template();
-    if (!(location[1] > worldTemplate->underground_level()))
+    if (!(static_cast<float>(location[1]) > worldTemplate->underground_level()))
         return 0.0f;
     auto tile = worldServer_.get_server_tile(location);
     if (!tile)
@@ -2207,7 +2207,8 @@ prepare_base_tile(WorldTemplate const& worldTemplate, WorldTemplate::BlockInfo c
         prepared.liquid = LiquidStore();
     } else if (blockInfo.oceanLiquid != EMPTY_LIQUID_ID &&
                position[1] < blockInfo.oceanLiquidLevel) {
-        float pressure = blockInfo.oceanLiquidLevel - position[1];
+        float pressure =
+            static_cast<float>(static_cast<std::int64_t>(blockInfo.oceanLiquidLevel) - position[1]);
         if (background == EMPTY_MATERIAL_ID) {
             prepared.liquidAction = PreparedBaseTile::LiquidAction::Endless;
             prepared.liquid = LiquidStore::endless(blockInfo.oceanLiquid, pressure);
@@ -2312,7 +2313,8 @@ finalized_tile_patch(WorldTemplate const& worldTemplate, WorldTemplate::BlockSam
                 computed.liquid.source = false;
             if (blockInfo.oceanLiquid != EMPTY_LIQUID_ID &&
                 position[1] < blockInfo.oceanLiquidLevel) {
-                computed.liquid.pressure = blockInfo.oceanLiquidLevel - position[1];
+                computed.liquid.pressure = static_cast<float>(
+                    static_cast<std::int64_t>(blockInfo.oceanLiquidLevel) - position[1]);
             }
         }
         if (!is_real_material(computed.foreground))
@@ -2506,7 +2508,7 @@ std::expected<void, StarException> sample_base(BaseInput const& input, WorldTemp
     static ServerTile const pristine;
     auto const& range = input.range;
     WorldTemplate::BlockSampler samples(input.batch);
-    output.runs.reserve((output.last - output.first) * range.height);
+    output.runs.reserve(static_cast<std::size_t>(output.last - output.first) * range.height);
     std::array<WorldTemplate::BlockInfo, WORLD_SECTOR_SIZE> column;
     auto blocks = std::span(column).first(range.height);
     output.sampled = candidates;
@@ -3080,7 +3082,7 @@ std::expected<void, StarException> WorldGenerator::prepare_tiles_(ContentSnapsho
             part.input = i;
             part.first = static_cast<int>(j * input.range.width / input.strips);
             part.last = static_cast<int>((j + 1) * input.range.width / input.strips);
-            auto count = static_cast<std::size_t>((part.last - part.first) * input.range.height);
+            auto count = static_cast<std::size_t>(part.last - part.first) * input.range.height;
             if (detail && part.runs.capacity() >= count)
                 ++generation::gProfile->reusedRuns;
         }
@@ -3539,7 +3541,9 @@ WorldGenerator::run_micro_dungeon_trials_(WorldStorage& storage, WorldTemplate c
         generation::DetailScope replacement(generation::Detail::Replace);
         auto const& modifiedTiles = *progress.modifiedTiles;
         auto tilePosition = modifiedTiles.begin();
-        std::ranges::advance(tilePosition, progress.nextTile);
+        std::ranges::advance(tilePosition,
+                             static_cast<std::iter_difference_t<decltype(tilePosition)>>(
+                                 progress.nextTile));
         for (; tilePosition != modifiedTiles.end(); ++tilePosition, ++progress.nextTile) {
             auto tile = worldServer_.modify_server_tile(*tilePosition);
             if (!tile)
@@ -3658,10 +3662,9 @@ WorldGenerator::generation_dependencies(WorldStorage const& storage, Sector cons
     auto nearby = storage.sectors_for_region(reach);
     if (!nearby)
         return nearby;
-    std::size_t count = 0;
+    auto output = nearby->begin();
     for (auto candidate : *nearby) {
-        if (candidate == sector || std::find(nearby->begin(), nearby->begin() + count, candidate) !=
-                                       nearby->begin() + count)
+        if (candidate == sector || std::find(nearby->begin(), output, candidate) != output)
             continue;
         if (level == Level::Finalize) {
             if (storage.sector_generation_level(candidate) >= Level::CaveLiquid)
@@ -3677,9 +3680,9 @@ WorldGenerator::generation_dependencies(WorldStorage const& storage, Sector cons
             if (generation::gProfile)
                 ++generation::gProfile->liquidSources;
         }
-        (*nearby)[count++] = candidate;
+        *output++ = candidate;
     }
-    nearby->resize(count);
+    nearby->resize(static_cast<std::size_t>(output - nearby->begin()));
     return std::move(*nearby);
 }
 

@@ -10,6 +10,7 @@ import star.json_schema;
 import star.json_extra;
 import star.list;
 import star.map;
+import star.math_common;
 import star.ordered_map;
 import star.performance;
 import star.rect;
@@ -182,9 +183,13 @@ std::expected<void, StarException> WorldServer::WorldPersistence::read_metadata(
         DungeonActor actor;
         if (auto decoded = DUNGEON_ACTOR_SCHEMA<DungeonActor>.read_into(record, actor); !decoded)
             return decoded;
-        auto size = storage->tile_array()->size();
-        if (!(actor.position[0] >= 0 && actor.position[0] < size[0] && actor.position[1] >= 0 &&
-              actor.position[1] < size[1]))
+        auto const size = storage->tile_array()->size();
+        auto inside = [](float const& position, unsigned extent) {
+            return is_finite(position) && position >= 0 &&
+                   position < static_cast<float>(std::numeric_limits<int>::max()) &&
+                   position < static_cast<float>(extent);
+        };
+        if (!inside(actor.position[0], size[0]) || !inside(actor.position[1], size[1]))
             return std::unexpected(WorldServerException("Dungeon actor outside the saved world"));
         auto sector = storage->tile_array()->sector_for(Vec2I(actor.position));
         state.dungeonActors[sector].waiting.push_back(std::move(actor));
@@ -411,7 +416,8 @@ WorldServer::WorldPersistence::update(WorldServer& world,
         if (!limit)
             return std::unexpected(std::move(limit.error()));
         if (live && views.size() > 1) {
-            std::rotate(views.begin(), views.begin() + firstViewer % views.size(), views.end());
+            auto const pivot = static_cast<std::ptrdiff_t>(firstViewer % views.size());
+            std::rotate(views.begin(), views.begin() + pivot, views.end());
             ++firstViewer;
         }
 

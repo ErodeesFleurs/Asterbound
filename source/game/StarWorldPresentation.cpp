@@ -1783,7 +1783,7 @@ gather_client_lighting_tiles(CellularLightingCalculator& calculator,
         std::clamp(region.y_max(), 0, worldHeight) - std::clamp(region.y_min(), 0, worldHeight);
     // Real-asset gather measurements put small clipped regions below the useful
     // parallel grain. Keep the larger/interior cases on their existing workers.
-    constexpr std::int64_t CALLER_GATHER_CELL_LIMIT = 12 * 1024;
+    constexpr std::int64_t CALLER_GATHER_CELL_LIMIT = std::int64_t{12} * 1024;
     bool useCaller =
         static_cast<std::int64_t>(region.width()) * gatheredRows <= CALLER_GATHER_CELL_LIMIT;
     constexpr auto MODE = ClientTileSectorArray::WrapMode::Repeat;

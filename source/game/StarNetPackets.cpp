@@ -947,7 +947,7 @@ WorldStartPacket::legacy_entry(NetCompatibilityRules rules, std::size_t chunkByt
                                std::size_t frameLimit) const {
     if (!chunkBytes)
         return std::unexpected(StarPacketException("World entry chunk size must be positive"));
-    frameLimit = std::min<std::size_t>(frameLimit, 64 * 1024 * 1024);
+    frameLimit = std::min(frameLimit, 64uz * 1024 * 1024);
     chunkBytes = std::min(chunkBytes, frameLimit);
     std::size_t size = 0;
     auto counter = legacy_counter(size, frameLimit);

@@ -71,7 +71,9 @@ std::expected<std::shared_ptr<IslandSurfaceSelector>, StarException>
 IslandSurfaceSelector::create(Json const& config, TerrainSelectorParameters const& parameters) {
     auto result = std::make_shared<IslandSurfaceSelector>(ConstructionKey{}, config, parameters);
     result->layerBaseHeight = parameters.baseHeight;
-    result->worldWidth = parameters.worldWidth;
+    if (!parameters.worldWidth || !std::in_range<int>(parameters.worldWidth))
+        return std::unexpected(TerrainException("Invalid island surface world width"));
+    result->worldWidth = static_cast<int>(parameters.worldWidth);
     using namespace json_fields;
     constexpr auto spec = json_read_schema(
         read_required("islandElevation", &IslandSurfaceSelector::islandElevation),
@@ -101,9 +103,7 @@ IslandSurfaceSelector::create(Json const& config, TerrainSelectorParameters cons
 }
 
 std::expected<IslandColumn, StarException> IslandSurfaceSelector::generate_column(int x) const {
-    float noiseAngle = 2 * std::numbers::pi * x / worldWidth;
-    float noiseX = (std::cos(noiseAngle) * worldWidth) / (2 * std::numbers::pi);
-    float noiseY = (std::sin(noiseAngle) * worldWidth) / (2 * std::numbers::pi);
+    auto const [noiseX, noiseY] = wrapped_noise_point(x, worldWidth);
 
     IslandColumn newCol;
     auto decision = islandDecision.get(noiseX, noiseY);
@@ -113,7 +113,8 @@ std::expected<IslandColumn, StarException> IslandSurfaceSelector::generate_colum
     if (thisIslandDecision > 0) {
         float taperFactor =
             thisIslandDecision < islandTaperPoint
-                ? std::sin((0.5 * std::numbers::pi * thisIslandDecision) / islandTaperPoint)
+                ? static_cast<float>(
+                      std::sin((0.5 * std::numbers::pi * thisIslandDecision) / islandTaperPoint))
                 : 1.0f;
         auto height = islandHeight.get(noiseX, noiseY);
         if (!height)
@@ -162,7 +163,7 @@ IslandSurfaceSelector::get_in_column(int x, int y, Column& column) const {
         (void)columnCache.get(x, [&levels](int) { return *levels; });
     }
     auto [top, bottom] = *column.islandLevels;
-    return (top - bottom) / 2 - std::abs((top + bottom) / 2 - y);
+    return (top - bottom) / 2 - std::abs((top + bottom) / 2 - static_cast<float>(y));
 }
 
 }  // namespace Star

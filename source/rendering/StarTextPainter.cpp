@@ -398,7 +398,7 @@ TextPainter::layout_lines_(StringView text, TextPositioning const& position,
                            std::optional<TextLayout>& transient) {
     // Short labels alternate every frame. Bound both the slot count and the
     // input per slot; keep long dialogue separate from ordinary paragraphs.
-    constexpr std::size_t MAX_CACHED_BYTES = 16 * 1024;
+    constexpr std::size_t MAX_CACHED_BYTES = 16uz * 1024;
     auto bytes = text.utf8();
     auto const& font = fontTextureGroup_.activeFont_;
     auto select = [&]() -> CachedLayout& {

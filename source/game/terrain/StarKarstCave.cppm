@@ -80,13 +80,13 @@ KarstCaveSelector::create(Json const& config, TerrainSelectorParameters const& p
         return std::unexpected(std::move(sectorSize.error()));
     if (!*sectorSize || !std::in_range<int>(*sectorSize))
         return std::unexpected(TerrainException("Invalid karst cave sector size"));
-    result->sectorSize_ = *sectorSize;
+    result->sectorSize_ = static_cast<int>(*sectorSize);
     auto layerResolution = config.get<std::int64_t>("layerResolution");
     if (!layerResolution)
         return std::unexpected(std::move(layerResolution.error()));
     if (!*layerResolution || !std::in_range<int>(*layerResolution))
         return std::unexpected(TerrainException("Invalid karst cave layer resolution"));
-    result->layerResolution_ = *layerResolution;
+    result->layerResolution_ = static_cast<int>(*layerResolution);
     using namespace json_fields;
     constexpr auto geometry = json_read_schema(
         read_required("layerDensity", &KarstCaveSelector::layerDensity_),
@@ -110,7 +110,9 @@ KarstCaveSelector::create(Json const& config, TerrainSelectorParameters const& p
         read_defaulted("sectorCacheSize", &Layers::sectorCacheSize, 16));
     if (auto fields = spec.read_into(config, layers); !fields)
         return std::unexpected(std::move(fields.error()));
-    result->worldWidth_ = parameters.worldWidth;
+    if (!parameters.worldWidth || !std::in_range<int>(parameters.worldWidth))
+        return std::unexpected(TerrainException("Invalid karst cave world width"));
+    result->worldWidth_ = static_cast<int>(parameters.worldWidth);
     result->seed_ = parameters.seed;
     result->layerCache_.set_capacity(layers.layerCacheSize);
     result->sectorCache_.set_capacity(layers.sectorCacheSize);
@@ -164,7 +166,7 @@ KarstCaveSelector::create_sector_(Vec2I sector,
     };
 
     // Step directly between candidate layers, including below y=0.
-    float const layerChance = layerDensity_ * layerResolution_;
+    float const layerChance = layerDensity_ * static_cast<float>(layerResolution_);
     auto const stride = std::abs(std::int64_t(layerResolution_));
     auto const first = std::int64_t(sector[1]) - bufferHeight_;
     auto const end = std::int64_t(sector[1]) + sectorSize_ + bufferHeight_;
@@ -187,11 +189,9 @@ KarstCaveSelector::create_sector_(Vec2I sector,
         if (columns.empty()) {
             columns.resize((std::size_t(sectorSize_) + 3) / 4);
             for (int col = 0; col < sectorSize_; ++col) {
-                int x = sector[0] + col;
-                float angle = 2 * std::numbers::pi * x / worldWidth_;
                 auto& group = columns[col / 4];
-                group.xs[col % 4] = (std::cos(angle) * worldWidth_) / (2 * std::numbers::pi);
-                group.ys[col % 4] = (std::sin(angle) * worldWidth_) / (2 * std::numbers::pi);
+                std::tie(group.xs[col % 4], group.ys[col % 4]) =
+                    wrapped_noise_point(sector[0] + col, worldWidth_);
             }
         }
 
@@ -229,24 +229,36 @@ KarstCaveSelector::create_sector_(Vec2I sector,
                     layer.caveFloor = PerlinF(caveFloorParameters_,
                                               static_random_u64(y, seed_, "CaveFloorVariation"));
                 });
-                float taperFactor = decision < caveTaperPoint_
-                                        ? std::sin((0.5 * std::numbers::pi * decision) /
-                                                   caveTaperPoint_)
-                                        : 1.0f;
+                float const taperFactor =
+                    decision < caveTaperPoint_
+                        ? static_cast<float>(
+                              std::sin((0.5 * std::numbers::pi * decision) / caveTaperPoint_))
+                        : 1.0f;
                 auto layerHeight = sample(layer.layerHeight, xs[lane], ys[lane]);
                 if (!layerHeight)
                     return std::unexpected(std::move(layerHeight.error()));
-                int baseY = y + *layerHeight;
+                float const base = static_cast<float>(y) + *layerHeight;
+                if (!fits_tile(base))
+                    return std::unexpected(TerrainException("Karst cave base outside tile range"));
+                float const baseY = static_cast<float>(static_cast<int>(base));
                 auto caveHeight = sample(layer.caveHeight, xs[lane], ys[lane]);
                 if (!caveHeight)
                     return std::unexpected(std::move(caveHeight.error()));
-                int ceilingY = baseY + *caveHeight * taperFactor;
+                float const ceiling = baseY + *caveHeight * taperFactor;
+                if (!fits_tile(ceiling))
+                    return std::unexpected(
+                        TerrainException("Karst cave ceiling outside tile range"));
+                int const ceilingY = static_cast<int>(ceiling);
                 auto caveFloor = sample(layer.caveFloor, xs[lane], ys[lane]);
                 if (!caveFloor)
                     return std::unexpected(std::move(caveFloor.error()));
-                int floorY = baseY + *caveFloor * taperFactor;
-                float halfHeight = std::abs(ceilingY - floorY + 1) / 2.0f;
-                float midpointY = (floorY + ceilingY) / 2.0f;
+                float const floor = baseY + *caveFloor * taperFactor;
+                if (!fits_tile(floor))
+                    return std::unexpected(TerrainException("Karst cave floor outside tile range"));
+                int const floorY = static_cast<int>(floor);
+                auto const height = std::abs(std::int64_t(ceilingY) - floorY + 1);
+                float const halfHeight = static_cast<float>(height) / 2.0f;
+                float const midpointY = static_cast<float>(std::int64_t(floorY) + ceilingY) / 2.0f;
 
                 // Even columns outside this sector affect the empty-cell value.
                 result->maxValue = std::max(result->maxValue, halfHeight);
@@ -254,7 +266,8 @@ KarstCaveSelector::create_sector_(Vec2I sector,
                 for (int py = std::max(floorY, sector[1]); py < stop; ++py) {
                     auto index = std::size_t(py - sector[1]) * sectorSize_ + col + lane;
                     auto& value = result->values[index];
-                    value = std::max(value, halfHeight - std::abs(midpointY - py));
+                    float const distance = std::abs(midpointY - static_cast<float>(py));
+                    value = std::max(value, halfHeight - distance);
                 }
             }
             if (!decisions)

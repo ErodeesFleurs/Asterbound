@@ -252,7 +252,8 @@ std::expected<void, StarException> LuaStack::push_callback_table(LuaCallbacks co
 }
 
 std::expected<void, StarException>
-LuaEngine::push_callbacks_(lua_State& state, LuaCallbacks const& callbacks, std::stop_token lifetime,
+LuaEngine::push_callbacks_(lua_State& state, LuaCallbacks const& callbacks,
+                           std::stop_token lifetime,
                            std::optional<CallbackDestination> destination) {
     LuaStackRestore restore(state);
     auto const& entries = callbacks.callbacks();
@@ -267,7 +268,8 @@ LuaEngine::push_callbacks_(lua_State& state, LuaCallbacks const& callbacks, std:
         std::vector<std::pair<String, lua_detail::LuaWrappedFunction>> functions;
         std::stop_token lifetime;
         std::optional<CallbackDestination> destination;
-    } input{{}, lifetime.stop_possible() ? std::move(lifetime) : std::stop_token{},
+    } input{{},
+            lifetime.stop_possible() ? std::move(lifetime) : std::stop_token{},
             std::move(destination)};
     input.functions.reserve(entries.size());
     for (auto const& [name, function] : entries)
@@ -1682,7 +1684,7 @@ void LuaEngine::begin_diagnostic_scope_() {
         diagnosticTransport_[i] = {};
         if (clearRoots) {
             lua_pushnil(state_.get());
-            lua_rawseti(state_.get(), -2, static_cast<lua_Integer>(i + 1));
+            lua_rawseti(state_.get(), -2, static_cast<lua_Integer>(i) + 1);
         }
     }
     if (clearRoots)

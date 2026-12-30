@@ -502,18 +502,18 @@ TilePainter::prepare_surface_maps(WorldCamera const& camera, WorldRenderData con
         for (std::size_t i = 0; i < surfaceEmitterCount_; ++i) {
             auto const& light = emitters[i];
             auto const center = renderData.geometry.diff(light.position, regionOrigin);
-            std::array<float, TEXELS_PER_EMITTER * 4> const row{center.x(),
-                                                                center.y(),
-                                                                light.range,
-                                                                light.radius,
-                                                                light.color[0],
-                                                                light.color[1],
-                                                                light.color[2],
-                                                                light.pointBeam,
-                                                                light.beamDirection.x(),
-                                                                light.beamDirection.y(),
-                                                                light.beamAmbience,
-                                                                0.0f};
+            std::array<float, TEXELS_PER_EMITTER * 4uz> const row{center.x(),
+                                                                  center.y(),
+                                                                  light.range,
+                                                                  light.radius,
+                                                                  light.color[0],
+                                                                  light.color[1],
+                                                                  light.color[2],
+                                                                  light.pointBeam,
+                                                                  light.beamDirection.x(),
+                                                                  light.beamDirection.y(),
+                                                                  light.beamAmbience,
+                                                                  0.0f};
             std::memcpy(bytes.subspan(i * sizeof(row), sizeof(row)).data(), row.data(),
                         sizeof(row));
         }
@@ -940,7 +940,7 @@ void TilePainter::update_shadow_grid_(std::span<RectF const> casterBounds) {
     auto mark = [&](RectI const& cells, std::uint8_t value) {
         for (int y = cells.min().y(); y < cells.max().y(); ++y)
             for (int x = cells.min().x(); x < cells.max().x(); ++x)
-                pixels[y * stride + x * 4 + 1] = value;
+                pixels[y * stride + std::size_t(x) * 4 + 1] = value;
     };
     for (auto const& bounds : casterBounds) {
         auto const area = bounds.padded(1.0f);
@@ -1117,7 +1117,7 @@ void TilePainter::VisibleChunks::capture(RectI const& chunks, WorldRenderData co
     tiles.clear();
     auto const width = std::min(data.tiles.extent(0),
                                 static_cast<std::size_t>(chunks.width()) * RENDER_CHUNK_SIZE +
-                                    2 * MATERIAL_RENDER_PROFILE_MAX_NEIGHBOR_DISTANCE);
+                                    2uz * MATERIAL_RENDER_PROFILE_MAX_NEIGHBOR_DISTANCE);
     auto const maxColumns = worldWidth ? std::min<std::size_t>(width, worldWidth) : width;
     columns.reserve(maxColumns);
     visit_visible_columns(chunks, data, [&](Vec2I position, std::span<RenderTile const> column) {
@@ -1321,7 +1321,7 @@ TilePainter::chunk_hashes_(WorldRenderData const& renderData, Vec2I chunkIndex) 
     constexpr std::size_t TERRAIN_BYTES = offsetof(RenderTile, liquidId);
     constexpr int WIDTH = CHUNK_SIZE + 2 * HALO;
     // Every byte is overwritten by writeColumn, including the clipped halo.
-    std::array<char, WIDTH * WIDTH * TERRAIN_BYTES> terrain;
+    std::array<char, std::size_t(WIDTH) * WIDTH * TERRAIN_BYTES> terrain;
     std::array<char, CHUNK_SIZE * LIQUID_COLUMN_BYTES> liquidBytes;
     auto terrainBuffer = std::span<char>(terrain);
     auto liquidBuffer = std::span<char>(liquidBytes);

@@ -140,7 +140,7 @@ struct WorldStorage::PrefetchState {
             return done.load(std::memory_order_acquire) ? Phase::Ready : Phase::Loading;
         }
     };
-    static constexpr std::size_t MAX_BYTES = 8 * 1024 * 1024;
+    static constexpr std::size_t MAX_BYTES = std::size_t{8} * 1024 * 1024;
     static constexpr std::size_t CAPACITY = 8;
     static constexpr std::size_t SLOT_BYTES = MAX_BYTES / CAPACITY;
     static_assert(sizeof(TileArray) < SLOT_BYTES);
@@ -370,7 +370,7 @@ struct WorldStorage::SaveState {
                     if (tile == old[index])
                         continue;
                     image.tiles.reserve(old.size());
-                    image.tiles.insert(image.tiles.end(), old.begin(), old.begin() + index);
+                    image.tiles.insert(image.tiles.end(), old.data(), old.data() + index);
                     same = false;
                 } else if (image.tiles.empty()) {
                     image.tiles.reserve(WORLD_SECTOR_SIZE * WORLD_SECTOR_SIZE);

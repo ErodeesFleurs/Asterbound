@@ -116,7 +116,7 @@ std::expected<TypeHint, StarException> query_component(Buffer& buffer, String co
     }
     if constexpr (std::same_as<Buffer, std::string_view>) {
         auto bracket = hint == TypeHint::Array;
-        buffer = text.substr(begin + bracket, cursor.offset() - begin - 2 * bracket);
+        buffer = text.substr(begin + bracket, cursor.offset() - begin - 2uz * bracket);
     }
     // Consume a single trailing dot without inspecting the following component.
     if (!cursor.at_end()) {

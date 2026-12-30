@@ -91,27 +91,37 @@ WormCaveSelector::create_sector_(Vec2I sector) const {
     float twoPi = std::numbers::pi * 2;
 
     // determine worms for the neighbouring sectors
-    int sectorRadius = sectorSize * configuredRadius;
-    for (int x = sector[0] - sectorRadius; x <= sector[0] + sectorRadius; x += sectorSize)
-        for (int y = sector[1] - sectorRadius; y <= sector[1] + sectorRadius; y += sectorSize) {
-            RandomSource rs(static_random_u64(x, y, seed));
+    if (configuredRadius < 0 || configuredRadius > std::numeric_limits<int>::max() / sectorSize)
+        return std::unexpected(TerrainException("Invalid worm cave sector radius"));
+    auto const sectorRadius = sectorSize * configuredRadius;
+    if (!std::in_range<int>(std::min(sector[0], sector[1]) - sectorRadius) ||
+        !std::in_range<int>(std::max(sector[0], sector[1]) + sectorRadius))
+        return std::unexpected(TerrainException("Worm cave neighbors outside tile range"));
+    float const extent = static_cast<float>(sectorSize);
+    // Widen loop increments past the last neighbor, but keep the original int seed keys.
+    for (auto x = sector[0] - sectorRadius; x <= sector[0] + sectorRadius; x += sectorSize)
+        for (auto y = sector[1] - sectorRadius; y <= sector[1] + sectorRadius; y += sectorSize) {
+            RandomSource rs(static_random_u64(static_cast<int>(x), static_cast<int>(y), seed));
             auto drawnCount =
                 rs.uniform_float(numberOfWormsPerSectorRange[0], numberOfWormsPerSectorRange[1]);
             if (!drawnCount)
                 return std::unexpected(std::move(drawnCount.error()));
             float numberOfWorms = *drawnCount * commonality;
+            if (!fits_tile(numberOfWorms))
+                return std::unexpected(TerrainException("Invalid worm cave count"));
             int intNumberOfWorms = static_cast<int>(numberOfWorms);
-            if (rs.uniform_float() < (numberOfWorms - intNumberOfWorms))
+            if (rs.uniform_float() < (numberOfWorms - static_cast<float>(intNumberOfWorms)))
                 intNumberOfWorms++;
             for (int n = 0; n < intNumberOfWorms; ++n) {
                 Worm worm;
-                auto xOffset = rs.uniform_float(0, sectorSize);
+                auto xOffset = rs.uniform_float(0, extent);
                 if (!xOffset)
                     return std::unexpected(std::move(xOffset.error()));
-                auto yOffset = rs.uniform_float(0, sectorSize);
+                auto yOffset = rs.uniform_float(0, extent);
                 if (!yOffset)
                     return std::unexpected(std::move(yOffset.error()));
-                worm.pos = Vec2F(x, y) + Vec2F(*xOffset, *yOffset);
+                worm.pos =
+                    Vec2F(static_cast<float>(x), static_cast<float>(y)) + Vec2F(*xOffset, *yOffset);
                 auto angle = rs.uniform_float(wormAngleRange[0], wormAngleRange[1]);
                 if (!angle)
                     return std::unexpected(std::move(angle.error()));
@@ -150,29 +160,33 @@ WormCaveSelector::create_sector_(Vec2I sector) const {
             float wormRadius = worm.size / 2;
             float taperFactor = 1.0f;
             if (worm.length < wormTaperDistance)
-                taperFactor = std::sin(0.5 * std::numbers::pi * worm.length / wormTaperDistance);
+                taperFactor = static_cast<float>(
+                    std::sin(0.5 * std::numbers::pi * worm.length / wormTaperDistance));
             else if (worm.goalLength - worm.length < wormTaperDistance)
-                taperFactor = std::sin(0.5 * std::numbers::pi * (worm.goalLength - worm.length) /
-                                       wormTaperDistance);
+                taperFactor = static_cast<float>(std::sin(
+                    0.5 * std::numbers::pi * (worm.goalLength - worm.length) / wormTaperDistance));
             wormRadius *= taperFactor;
 
             // Distant worms must still turn and advance. Reject only their
             // brush, retaining floor(offset + position) even at negative seams.
             float size = std::ceil(wormRadius);
+            // A unit brush step cannot advance past 2^24 in single precision.
+            if (size >= 0x1p24f)
+                return std::unexpected(TerrainException("Worm cave brush exceeds unit-step range"));
             if (double(worm.pos[0] + size) >= sector[0] && double(worm.pos[0] - size) < endX &&
                 double(worm.pos[1] + size) >= sector[1] && double(worm.pos[1] - size) < endY) {
                 for (float dy = -size; dy <= size; dy += 1) {
-                    int y = std::floor(dy + worm.pos[1]);
+                    double const y = std::floor(dy + worm.pos[1]);
                     if (y < sector[1] || y >= endY)
                         continue;
-                    auto row = std::size_t(y - sector[1]) * sectorSize;
+                    auto row = std::size_t(static_cast<int>(y) - sector[1]) * sectorSize;
                     for (float dx = -size; dx <= size; dx += 1) {
-                        int x = std::floor(dx + worm.pos[0]);
+                        double const x = std::floor(dx + worm.pos[0]);
                         if (x < sector[0] || x >= endX)
                             continue;
                         float m = std::sqrt((dx * dx) + (dy * dy));
                         if (m <= wormRadius) {
-                            auto& value = result->values[row + (x - sector[0])];
+                            auto& value = result->values[row + (static_cast<int>(x) - sector[0])];
                             value = std::max(value > 0 ? value : -result->maxValue, wormRadius - m);
                         }
                     }
@@ -183,7 +197,10 @@ WormCaveSelector::create_sector_(Vec2I sector) const {
             // stutter
             float thisSpeed = std::max(0.75f, wormSpeed * taperFactor);
             worm.pos += Vec2F::with_angle(worm.angle) * thisSpeed;
-            worm.length += thisSpeed;
+            float const nextLength = worm.length + thisSpeed;
+            if (!(nextLength > worm.length))
+                return std::unexpected(TerrainException("Worm cave length cannot advance"));
+            worm.length = nextLength;
 
             // maybe set new goal angle
             if (static_random_float(worm.pos[0], worm.pos[1], seed, 1) <
@@ -225,8 +242,8 @@ WormCaveSelector::create(Json const& config, TerrainSelectorParameters const& pa
         return std::unexpected(std::move(sectorSize.error()));
     if (!*sectorSize || !std::in_range<int>(*sectorSize))
         return std::unexpected(TerrainException("Invalid worm cave sector size"));
-    auto result =
-        std::make_shared<WormCaveSelector>(ConstructionKey{}, config, parameters, *sectorSize);
+    auto result = std::make_shared<WormCaveSelector>(ConstructionKey{}, config, parameters,
+                                                     static_cast<int>(*sectorSize));
     auto cacheSize = config.get<std::uint64_t>("lruCacheSize", 16);
     if (!cacheSize)
         return std::unexpected(std::move(cacheSize.error()));

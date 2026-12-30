@@ -159,7 +159,7 @@ public:
         // Longer lifetime for recently referenced blend/mask images. The pixel
         // budget limits this extension, not total cache or externally held memory.
         float referenceImageTimeToLive = 300;
-        std::uint64_t referenceImagePixelBudget = 16 * 1024 * 1024;
+        std::uint64_t referenceImagePixelBudget = 16uz * 1024 * 1024;
 
         // Remote paths contain data, never scripts or implicitly readable bytes.
         bool allowRemoteAssets = true;
@@ -530,8 +530,7 @@ private:
     };
     [[nodiscard]] static std::expected<SourceSelection, StarException>
     discover_sources_(Logger& logger, StringList const& directories, StringList const& manual,
-                      bool freeze, Settings const& settings,
-                      std::shared_ptr<Assets const> previous,
+                      bool freeze, Settings const& settings, std::shared_ptr<Assets const> previous,
                       std::optional<StringList> dirtyFiles);
     std::shared_ptr<AssetSource> physical_source_(String const& path, bool directory) const;
     [[nodiscard]] static std::expected<std::shared_ptr<Assets>, StarException>
@@ -630,8 +629,7 @@ private:
 
     [[nodiscard]] std::expected<Json, StarException> read_json_(String const& basePath) const;
     [[nodiscard]] std::expected<Json, StarException>
-    apply_json_patches_(Json const& input, String const& path,
-                        PatchSources const& patches) const;
+    apply_json_patches_(Json const& input, String const& path, PatchSources const& patches) const;
     [[nodiscard]] std::expected<void, StarException>
     report_patch_rejection_(String const& path, std::shared_ptr<AssetSource> const& source,
                             StarException const& error) const;

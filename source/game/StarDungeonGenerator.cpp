@@ -58,7 +58,8 @@ namespace dungeon {
     return std::unexpected(DungeonException("Invalid direction"));
 }
 
-std::size_t choose_option(ConnectorCandidates const& options, RandomSource& rnd, bool& unitWeights) {
+std::size_t choose_option(ConnectorCandidates const& options, RandomSource& rnd,
+                          bool& unitWeights) {
     float distribution = 0;
     if (unitWeights) {
         distribution = static_cast<float>(options.size());
@@ -92,8 +93,10 @@ MaxSpawnCountRule::create(Json const& rule) {
     auto count = settings->get<std::int64_t>(0);
     if (!count)
         return std::unexpected(std::move(count.error()));
+    if (!std::in_range<int>(*count))
+        return std::unexpected(DungeonException("Dungeon spawn count outside integer range"));
     auto result = std::shared_ptr<MaxSpawnCountRule>(new MaxSpawnCountRule);
-    result->maxCount_ = *count;
+    result->maxCount_ = static_cast<int>(*count);
     return result;
 }
 
@@ -943,10 +946,13 @@ static_assert(WORLD_SECTOR_SIZE + 6 <= 64);
 }  // namespace
 
 Part::AnchorLayout::AnchorLayout(RectI bounds, Vec2U worldSize, Vec2I position)
-    : bounds_(bounds), worldSize_(worldSize), position_(position) {
+    : bounds_(bounds),
+      worldSize_(worldSize),
+      position_(position) {
     auto const extent = WideTilePosition(bounds.max()) - WideTilePosition(bounds.min());
     for (auto length : extent)
-        if (length <= 2 * TRIAL_PADDING || length > 3 * TRIAL_PADDING + 1)
+        if (length <= std::int64_t{2} * TRIAL_PADDING ||
+            length > std::int64_t{3} * TRIAL_PADDING + 1)
             return;
     auto const owner = bounds.padded(-TRIAL_PADDING);
     if (!owner.belongs(position) || position.y() < 0 ||
@@ -1006,7 +1012,7 @@ std::uint32_t Part::AnchorLayout::footprints(Part const& part, std::uint32_t lan
 }
 
 std::optional<RectI> Part::worldgen_footprint(Vec2I origin, PlacementScope const& scope,
-                                             RectI const& placed) const {
+                                              RectI const& placed) const {
     if (tileBounds_.is_null())
         return {};
     auto const base = WideTilePosition(origin);
@@ -1075,7 +1081,6 @@ public:
         bounds_ = RectI::null();
         cachedKey_ = NO_BLOCK;
     }
-
 private:
     static Vec2I block(Vec2I pos) {
         return {pos.x() >> 3, pos.y() >> 3};
@@ -1491,12 +1496,15 @@ void Part::compile_site_checks_() {
             if (!best || rank(offset) < rank(*best))
                 best = offset;
         };
-        select(0, [&](Vec2I p) {
-            if (kind == Clear)
-                return std::abs(std::int64_t{p.x()} - size_.x() / 2) +
-                       std::abs(std::int64_t{p.y()} - size_.y() / 2);
-            return std::abs(std::int64_t{p.x()} - anchorPoint_.x());
-        }, support);
+        select(
+            0,
+            [&](Vec2I p) {
+                if (kind == Clear)
+                    return std::abs(std::int64_t{p.x()} - size_.x() / 2) +
+                           std::abs(std::int64_t{p.y()} - size_.y() / 2);
+                return std::abs(std::int64_t{p.x()} - anchorPoint_.x());
+            },
+            support);
         select(1, [](Vec2I p) { return p.x(); }, support);
         select(2, [](Vec2I p) { return -std::int64_t{p.x()}; }, support || kind == Clear);
     };
@@ -1838,20 +1846,24 @@ std::expected<List<RectI>, StarException> DungeonGeneratorWriter::flush() {
             if (bb.y_min() < *terrainMarkingSurfaceLevel_) {
                 RectI lower = bb;
                 lower.set_y_max(std::min(lower.y_max(), *terrainMarkingSurfaceLevel_));
-                terrainBlendingVertices.push_back(Vec2F(lower.x_min(), lower.y_min()));
-                terrainBlendingVertices.push_back(Vec2F(lower.x_max(), lower.y_min()));
-                terrainBlendingVertices.push_back(Vec2F(lower.x_min(), lower.y_max()));
-                terrainBlendingVertices.push_back(Vec2F(lower.x_max(), lower.y_max()));
+                auto min = Vec2F(lower.min());
+                auto max = Vec2F(lower.max());
+                terrainBlendingVertices.push_back(min);
+                terrainBlendingVertices.emplace_back(max.x(), min.y());
+                terrainBlendingVertices.emplace_back(min.x(), max.y());
+                terrainBlendingVertices.push_back(max);
             }
 
             if (bb.y_max() > *terrainMarkingSurfaceLevel_) {
                 auto lowerY = std::max(bb.y_min(), *terrainMarkingSurfaceLevel_);
                 auto upperY = static_cast<float>(std::int64_t{bb.y_max()} +
                                                  terrainSurfaceSpaceExtends_.value_or(0));
-                spaceBlendingVertices.push_back(Vec2F(bb.x_min(), lowerY));
-                spaceBlendingVertices.push_back(Vec2F(bb.x_max(), lowerY));
-                spaceBlendingVertices.push_back(Vec2F(bb.x_min(), upperY));
-                spaceBlendingVertices.push_back(Vec2F(bb.x_max(), upperY));
+                auto left = static_cast<float>(bb.x_min());
+                auto right = static_cast<float>(bb.x_max());
+                spaceBlendingVertices.emplace_back(left, static_cast<float>(lowerY));
+                spaceBlendingVertices.emplace_back(right, static_cast<float>(lowerY));
+                spaceBlendingVertices.emplace_back(left, upperY);
+                spaceBlendingVertices.emplace_back(right, upperY);
             }
         }
     }
@@ -1880,7 +1892,10 @@ std::expected<List<RectI>, StarException> DungeonGeneratorWriter::flush() {
         return std::unexpected(std::move(applied.error()));
 
     profile.next(generation::Detail::Objects);
-    auto placementKey = [](Vec2I pos) { return pos[1] + pos[0] / 1000.0f; };
+    auto placementKey = [](Vec2I pos) {
+        auto p = Vec2F(pos);
+        return p.y() + p.x() / 1000.0f;
+    };
     {
         // Keep the original map order for equal sort keys without looking up
         // every object again after sorting.
@@ -2054,10 +2069,10 @@ struct DungeonPlan {
             palette.reset();
         }
         auto failure = [&](Spec const& spec, StarException const& error) {
-            return std::unexpected(DungeonException(
-                Star::format("Loading part '{}' of dungeon '{}' in '{}'", spec.name,
-                             definition->name_, definition->directory_),
-                ExceptionDiagnostic(error)));
+            return std::unexpected(
+                DungeonException(Star::format("Loading part '{}' of dungeon '{}' in '{}'",
+                                              spec.name, definition->name_, definition->directory_),
+                                 ExceptionDiagnostic(error)));
         };
         // Asset readers construct seeded brushes. Keep that work on the owner;
         // only private geometry, connector and paint plans can run independently.
@@ -2105,7 +2120,8 @@ struct DungeonPlan {
                 bool const measure = generation::gDetails.has_value();
                 auto scan = [&](std::size_t first, std::size_t end,
                                 std::size_t slot) -> std::expected<void, StarException> {
-                    auto start = measure ? generation::Clock::now() : generation::Clock::time_point{};
+                    auto start =
+                        measure ? generation::Clock::now() : generation::Clock::time_point{};
                     for (auto i = first; i < end; ++i) {
                         auto& building = pending[i];
                         if (auto scanned = building.part->scan_tiles_(); !scanned)
@@ -2749,7 +2765,8 @@ DungeonGenerator::build_dungeon(dungeon::Part const& anchor, Vec2I basePos,
                 return std::unexpected(std::move(found.error()));
             bool unitWeights = false;
             // Erase only rejected options, keeping the remaining draw order.
-            for (std::size_t chosen; !options.empty(); options.erase(options.begin() + chosen)) {
+            for (std::size_t chosen; !options.empty();
+                 options.erase(options.begin() + static_cast<std::ptrdiff_t>(chosen))) {
                 chosen = dungeon::choose_option(options, rand_, unitWeights);
                 auto const& option = options[chosen].get();
                 auto const& optionPart = option.part();
@@ -2876,8 +2893,8 @@ DungeonGenerator::pick_anchor() {
     validAnchors.reserve(plan_->anchors.size());
     for (auto index : plan_->anchors) {
         if (index == plan_->specs.size())
-            return std::unexpected(DungeonException::format("Missing anchor in dungeon '{}'",
-                                                             def_->name()));
+            return std::unexpected(
+                DungeonException::format("Missing anchor in dungeon '{}'", def_->name()));
         auto const& spec = plan_->specs[index];
         if ((!spec.minimum || threatLevel_ >= *spec.minimum) &&
             (!spec.maximum || threatLevel_ <= *spec.maximum))

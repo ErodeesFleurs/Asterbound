@@ -95,12 +95,12 @@ SliderBarWidget::create(GuiContext& context, String const& grid, bool showSpinne
             std::int64_t padding;
         } style;
         using json_fields::read_required;
-        static constexpr auto ARROWS = json_read_schema(
-            read_required("leftBase", &Arrows::left),
-            read_required("leftHover", &Arrows::leftHover),
-            read_required("rightBase", &Arrows::right),
-            read_required("rightHover", &Arrows::rightHover),
-            read_required("defaultPadding", &Arrows::padding));
+        static constexpr auto ARROWS =
+            json_read_schema(read_required("leftBase", &Arrows::left),
+                             read_required("leftHover", &Arrows::leftHover),
+                             read_required("rightBase", &Arrows::right),
+                             read_required("rightHover", &Arrows::rightHover),
+                             read_required("defaultPadding", &Arrows::padding));
         if (auto read = ARROWS.read_into(config, style); !read)
             return std::unexpected(std::move(read.error()));
         auto metadata = content.get<ImageMetadataDatabase>();
@@ -122,16 +122,17 @@ SliderBarWidget::create(GuiContext& context, String const& grid, bool showSpinne
                 auto target = owner.lock();
                 if (!target)
                     return std::unexpected(GuiException("Slider callback target no longer exists"));
-                auto value = std::int64_t{target->sliderValue_} + direction * target->delta_;
+                auto value = target->sliderValue_ + std::int64_t{direction} * target->delta_;
                 return target->set_val(
                     static_cast<int>(std::clamp<std::int64_t>(value, target->low_, target->high_)));
             };
         };
         auto spinner = std::make_shared<Widget>(context);
-        auto arrows = SpinnerButtons::attach(
-            *spinner, defaults, static_cast<int>(end + style.padding),
-            {std::move(style.left), std::move(style.leftHover), {}, {}},
-            {std::move(style.right), std::move(style.rightHover), {}, {}}, step(-1), step(1));
+        auto arrows =
+            SpinnerButtons::attach(*spinner, defaults, static_cast<int>(end + style.padding),
+                                   {std::move(style.left), std::move(style.leftHover), {}, {}},
+                                   {std::move(style.right), std::move(style.rightHover), {}, {}},
+                                   step(-1), step(1));
         if (!arrows)
             return std::unexpected(std::move(arrows.error()));
         slider->arrows_ = std::move(*arrows);

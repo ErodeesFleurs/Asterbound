@@ -12,7 +12,7 @@ export namespace Star {
 enum class EmbeddedCompressionMethod { None, Gzip, Zlib, Zstd };
 
 // Untrusted embedded payloads are limited independently of ordinary assets.
-constexpr std::size_t MAX_EMBEDDED_DATA_SIZE = 64 * 1024 * 1024;
+constexpr std::size_t MAX_EMBEDDED_DATA_SIZE = 64uz * 1024 * 1024;
 
 [[nodiscard]] std::expected<EmbeddedCompressionMethod, StarException>
 embedded_compression_method(String const& name);

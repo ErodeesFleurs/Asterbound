@@ -166,8 +166,8 @@ void ByteArray::insert(std::size_t pos, char byte) {
 }
 
 ByteArray::iterator ByteArray::insert(const_iterator pos, char byte) & {
-    auto d = static_cast<std::size_t>(pos - std::as_const(*this).begin());
-    insert(d, byte);
+    auto d = pos - std::as_const(*this).begin();
+    insert(static_cast<std::size_t>(d), byte);
     return begin() + d;
 }
 

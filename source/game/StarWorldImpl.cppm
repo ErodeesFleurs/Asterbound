@@ -90,6 +90,27 @@ import star.world;
 
 import star.line;
 namespace Star { namespace world_impl {
+[[nodiscard]] inline std::expected<Vec2I, StarException> environment_tile(Vec2F const& pos) {
+    // The positive end of the int range rounds up to 2^31 in binary32.
+    constexpr auto LIMIT = -static_cast<float>(std::numeric_limits<int>::min());
+    for (auto const& component : pos)
+        if (!is_finite(component) || component < -LIMIT || component >= LIMIT)
+            return std::unexpected(StarException("Environment position exceeds tile range"));
+    return Vec2I::floor(pos);
+}
+
+[[nodiscard]] inline std::expected<RectI, StarException> padded_tile_region(RectI const& region,
+                                                                            std::int64_t padding) {
+    auto validAxis = [padding](std::int64_t min, std::int64_t max) {
+        return std::in_range<int>(min - padding) && std::in_range<int>(max + padding) &&
+               std::in_range<int>(max - min + 2 * padding);
+    };
+    if (!std::in_range<int>(padding) || !validAxis(region.x_min(), region.x_max()) ||
+        !validAxis(region.y_min(), region.y_max()))
+        return std::unexpected(StarException("Padded region exceeds tile range"));
+    return region.padded(static_cast<int>(padding));
+}
+
 template <typename TileSectorArray>
 [[nodiscard]]
 std::expected<bool, StarException>
@@ -522,16 +543,18 @@ line_tile_collision_point(WorldGeometry const& geometry, Tiles const& tiles, Vec
     Vec2F intersectDist(std::abs(blockDistance[0]) * deltaDistX,
                         std::abs(blockDistance[1]) * deltaDistY);
 
-    Vec2I normal(intersectDist[0] > intersectDist[1], intersectDist[1] > intersectDist[0]);
-    normal[0] *= std::copysign(1.0f, direction[0]);
-    normal[1] *= std::copysign(1.0f, direction[1]);
+    Vec2I normal(0, 0);
+    if (intersectDist[0] > intersectDist[1])
+        normal[0] = std::signbit(direction[0]) ? -1 : 1;
+    else if (intersectDist[1] > intersectDist[0])
+        normal[1] = std::signbit(direction[1]) ? -1 : 1;
     Vec2F position = begin + direction * std::max(intersectDist[0], intersectDist[1]);
     // HACK: Keeps the end position from being right on a tile border, making line check
     // *from* this end position from colliding with the first tile
     if (intersectDist[0] > intersectDist[1])
-        position[0] = blockPosition[0] + (normal[0] * -0.0001f);
+        position[0] = blockPosition[0] + (static_cast<float>(normal[0]) * -0.0001f);
     else
-        position[1] = blockPosition[1] + (normal[1] * -0.0001f);
+        position[1] = blockPosition[1] + (static_cast<float>(normal[1]) * -0.0001f);
     return std::pair<Vec2F, Vec2I>(position, normal);
 }
 
@@ -565,8 +588,8 @@ std::expected<LiquidLevel, StarException> liquid_level(Tiles const& tiles, RectF
         cells,
         [&](Vec2I const& pos,
             typename Tiles::Tile const& tile) -> std::expected<void, StarException> {
-            float incidence =
-                RectF(pos[0], pos[1], pos[0] + 1, pos[1] + 1).overlap(region).volume();
+            auto const cell = RectI::with_size(pos, Vec2I(1, 1));
+            float incidence = RectF(cell).overlap(region).volume();
             totalSpace += incidence;
             LiquidLevel const& liquid = tile.liquid;
             if (liquid.liquid == EMPTY_LIQUID_ID)
@@ -909,8 +932,11 @@ std::expected<bool, StarException>
 breathable(World const& world, std::shared_ptr<TileSectorArray> const& tileSectorArray,
            HashMap<DungeonId, bool> const& breathableMap,
            std::shared_ptr<WorldTemplate const> const& worldTemplate, Vec2F const& pos) {
-    Vec2I ipos = Vec2I::floor(pos);
-    float remainder = pos[1] - ipos[1];
+    auto position = environment_tile(pos);
+    if (!position)
+        return std::unexpected(std::move(position.error()));
+    auto const& ipos = *position;
+    float remainder = pos[1] - static_cast<float>(ipos[1]);
     auto const& tile = tileSectorArray->tile(ipos);
     bool environmentBreathable =
         breathableMap.maybe(tile.dungeonId).value_or(worldTemplate->breathable(ipos[0], ipos[1]));
@@ -933,7 +959,7 @@ light_level(ContentSnapshot const& content, std::shared_ptr<Tiles> const& tiles,
             std::shared_ptr<WorldTemplate const> const& worldTemplate,
             std::shared_ptr<Sky const> const& sky, CellularLightIntensityCalculator& lighting,
             Vec2F pos) {
-    if (pos[1] < 0 || pos[1] >= worldGeometry.height())
+    if (pos[1] < 0 || pos[1] >= static_cast<float>(worldGeometry.height()))
         return 0;
 
     // Normalize the floating-point input before constructing integer lighting bounds.
@@ -975,7 +1001,8 @@ light_level(ContentSnapshot const& content, std::shared_ptr<Tiles> const& tiles,
             if (!obstacle) {
                 light +=
                     (*materials)->radiant_light(tile.background, tile.backgroundMod).sum() / 3.0f;
-                if (*backgroundTransparent && origin[1] + static_cast<int>(y) > undergroundLevel)
+                if (*backgroundTransparent &&
+                    static_cast<float>(origin[1] + static_cast<int>(y)) > undergroundLevel)
                     light += environmentIntensity;
             }
             lightingColumn[y] = {light, obstacle};
@@ -1114,6 +1141,8 @@ can_reach_entity(WorldGeometry const& geometry, Tiles const& tiles, EntityMap co
 export module star.world_impl;
 
 export namespace Star::world_impl {
+using ::Star::world_impl::environment_tile;
+using ::Star::world_impl::padded_tile_region;
 using ::Star::world_impl::invalidate_collision_cache;
 using ::Star::world_impl::refresh_collision_cache;
 using ::Star::world_impl::collision_blocks_satisfy;

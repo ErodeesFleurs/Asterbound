@@ -317,8 +317,13 @@ std::expected<WorldStructure, StarException> WorldStructure::create(Root& root,
         auto height = blocksImage.height();
         if (width != 0 && height != 0) {
             // Unmatched pixels also count; the maximum is the last pixel, not one past it.
+            auto lastX = std::int64_t{blockPosition.x()} + width - 1;
+            auto lastY = std::int64_t{blockPosition.y()} + height - 1;
+            if (!std::in_range<int>(lastX) || !std::in_range<int>(lastY))
+                return std::unexpected(
+                    WorldStructureException("blockImage exceeds tile coordinate range"));
             result.region_.combine(
-                RectI(blockPosition, blockPosition + Vec2I(width - 1, height - 1)));
+                RectI(blockPosition, Vec2I(static_cast<int>(lastX), static_cast<int>(lastY))));
         }
 
         for (unsigned y = 0; y < height; ++y) {
@@ -330,7 +335,8 @@ std::expected<WorldStructure, StarException> WorldStructure::create(Root& root,
                 if (!key)
                     continue;
                 auto const& blockKey = key->get();
-                auto pos = blockPosition + Vec2I(x, y);
+                auto pos = Vec2I(static_cast<int>(std::int64_t{blockPosition.x()} + x),
+                                 static_cast<int>(std::int64_t{blockPosition.y()} + y));
 
                 if (blockKey.anchor) {
                     if (anchorPosition)

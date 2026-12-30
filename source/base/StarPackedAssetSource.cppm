@@ -139,7 +139,7 @@ write_packed_assets(IODevice& stage, DirectoryAssetSource const& source,
     // Keep the original map type and insertion order for byte-compatible index encoding.
     StringMap<std::pair<std::uint64_t, std::uint64_t>> index;
     std::uint64_t offset = PAYLOAD_START;
-    std::array<char, 64 * 1024> buffer;
+    std::array<char, 64uz * 1024> buffer;
     for (std::size_t i = 0; i < orderedPaths.size(); ++i) {
         auto const& assetPath = paths[orderedPaths[i]];
         auto filename = source.to_filesystem(assetPath);

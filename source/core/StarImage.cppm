@@ -215,7 +215,7 @@ inline void Image::set32(unsigned x, unsigned y, Vec4B const& color) noexcept {
         Star::star_assert_failed(data_ && x < width_ && y < height_);
         Star::star_assert_failed(bytes_per_pixel() == 4);
     }
-    auto pixel = std::next(span().begin(), (std::size_t(y) * width_ + x) * 4);
+    auto pixel = std::next(span().begin(), (std::ptrdiff_t(y) * width_ + x) * 4);
     for (unsigned channel = 0; channel != 4; ++channel)
         pixel[channel] = color[channel];
 }
@@ -225,7 +225,7 @@ inline Vec4B Image::get32(unsigned x, unsigned y) const noexcept {
         Star::star_assert_failed(data_ && x < width_ && y < height_);
         Star::star_assert_failed(bytes_per_pixel() == 4);
     }
-    auto pixel = std::next(span().begin(), (std::size_t(y) * width_ + x) * 4);
+    auto pixel = std::next(span().begin(), (std::ptrdiff_t(y) * width_ + x) * 4);
     return {pixel[0], pixel[1], pixel[2], pixel[3]};
 }
 
@@ -234,7 +234,7 @@ inline void Image::set24(unsigned x, unsigned y, Vec3B const& color) noexcept {
         Star::star_assert_failed(data_ && x < width_ && y < height_);
         Star::star_assert_failed(bytes_per_pixel() == 3);
     }
-    auto pixel = std::next(span().begin(), (std::size_t(y) * width_ + x) * 3);
+    auto pixel = std::next(span().begin(), (std::ptrdiff_t(y) * width_ + x) * 3);
     for (unsigned channel = 0; channel != 3; ++channel)
         pixel[channel] = color[channel];
 }
@@ -244,7 +244,7 @@ inline Vec3B Image::get24(unsigned x, unsigned y) const noexcept {
         Star::star_assert_failed(data_ && x < width_ && y < height_);
         Star::star_assert_failed(bytes_per_pixel() == 3);
     }
-    auto pixel = std::next(span().begin(), (std::size_t(y) * width_ + x) * 3);
+    auto pixel = std::next(span().begin(), (std::ptrdiff_t(y) * width_ + x) * 3);
     return {pixel[0], pixel[1], pixel[2]};
 }
 

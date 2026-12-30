@@ -949,7 +949,10 @@ std::expected<float, StarException> WorldClient::wind_level(Vec2F const& pos) co
         return 0.0f;
     }
 
-    auto layer = worldState_.worldTemplate->weather_layer_at(Vec2I::floor(pos));
+    auto tile = world_impl::environment_tile(pos);
+    if (!tile)
+        return std::unexpected(std::move(tile.error()));
+    auto layer = worldState_.worldTemplate->weather_layer_at(*tile);
     if (!layer) {
         return std::unexpected(std::move(layer.error()));
     }
@@ -1254,7 +1257,10 @@ WorldClient::update_entities_(float dt, std::pmr::vector<EntityHandle>& toRemove
         auto padding = clientConfig_.get<std::int64_t>("particleRegionPadding");
         if (!padding)
             return std::unexpected(std::move(padding.error()));
-        particleRegion = clientWindow.padded((std::move(*padding)));
+        auto padded = world_impl::padded_tile_region(clientWindow, *padding);
+        if (!padded)
+            return std::unexpected(std::move(padded.error()));
+        particleRegion = *padded;
         // Weather generation is layer-scoped, but the particle manager also owns
         // particles from entities, materials, and effects and must retain the full
         // client region.
@@ -1999,8 +2005,10 @@ WorldClient::environment_status_effects(Vec2F const& pos) const {
         return {};
     }
 
-    return worldState_.worldTemplate->environment_status_effects(std::floor(pos[0]),
-                                                                 std::floor(pos[1]));
+    auto tile = world_impl::environment_tile(pos);
+    if (!tile)
+        return std::unexpected(std::move(tile.error()));
+    return worldState_.worldTemplate->environment_status_effects(tile->x(), tile->y());
 }
 
 std::expected<StringList, StarException>
@@ -2027,7 +2035,10 @@ std::expected<bool, StarException> WorldClient::exposed_to_weather(Vec2F const& 
     if (!in_world()) {
         return false;
     }
-    auto layer = worldState_.worldTemplate->weather_layer_at(Vec2I::floor(pos));
+    auto tile = world_impl::environment_tile(pos);
+    if (!tile)
+        return std::unexpected(std::move(tile.error()));
+    auto layer = worldState_.worldTemplate->weather_layer_at(*tile);
     if (!layer) {
         return std::unexpected(std::move(layer.error()));
     }
@@ -2039,8 +2050,8 @@ std::expected<bool, StarException> WorldClient::exposed_to_weather(Vec2F const& 
         return std::unexpected(std::move(domain.error()));
     }
     if (*domain && (*layer)->get().domain == weatherDomain_ &&
-        pos[1] > (*domain)->get().effectsMinHeight &&
-        liquid_level(Vec2I::floor(pos)).liquid == EMPTY_LIQUID_ID) {
+        pos[1] > static_cast<float>((*domain)->get().effectsMinHeight) &&
+        liquid_level(*tile).liquid == EMPTY_LIQUID_ID) {
         auto assetsResult = services().content.get<Assets>();
         if (!assetsResult)
             return std::unexpected(std::move(assetsResult.error()));

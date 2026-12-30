@@ -1124,7 +1124,7 @@ auto BTreeDatabase::BTreeImpl::leaf_split(Leaf& leaf) -> std::optional<Leaf> {
         return {};
 
     std::uint32_t size = leaf.encodedSize;
-    if (size < parent.blockSize_ * 2 - 2 * sizeof(BlockIndex) - 4)
+    if (size < parent.blockSize_ * 2uz - 2 * sizeof(BlockIndex) - 4)
         return {};
     std::uint32_t prefixSize = 6;
     std::uint32_t boundary = 0;

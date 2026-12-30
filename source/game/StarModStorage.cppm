@@ -14,7 +14,7 @@ namespace Star {
 // flush a barrier for every change accepted before it acquires the mutex.
 class ModStorage {
 public:
-    static constexpr std::size_t MAX_MOD_DATA_SIZE = 4 * 1024 * 1024;
+    static constexpr std::size_t MAX_MOD_DATA_SIZE = 4uz * 1024 * 1024;
     static constexpr auto WRITE_DELAY = std::chrono::milliseconds(2000);
 
     [[nodiscard]] static std::expected<std::unique_ptr<ModStorage>, StarException>

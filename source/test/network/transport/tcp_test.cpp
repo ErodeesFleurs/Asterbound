@@ -271,6 +271,15 @@ TEST(UniverseConnections, EntitySnapshotSharesWireAcrossBatchesAndPreservesOrder
     EXPECT_TRUE(std::ranges::equal(wire.span().last(expected.size()), expected.span()));
 }
 
+TEST(UniverseConnections, PacketStatsPreserveSingleByteAboveFloatPrecision) {
+    PacketStatCollector collector(std::numeric_limits<float>::max());
+    constexpr auto PAYLOAD = 1uz << 24;
+    collector.mix(PacketType::ProtocolRequest, PAYLOAD);
+    collector.mix(PacketType::ProtocolRequest, 1);
+    auto stats = SocketTestAccess::finish_stats_window(collector);
+    EXPECT_EQ(stats.worstPacketSize, PAYLOAD + 1);
+}
+
 TEST(UniverseConnections, TcpFailedBatchPreservesQueueAndStreamGrouping) {
     Logger logger;
     for (bool streaming : {false, true}) {

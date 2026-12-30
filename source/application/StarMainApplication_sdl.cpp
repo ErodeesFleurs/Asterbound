@@ -1535,7 +1535,7 @@ private:
                     std::unique_ptr<void, decltype(&SDL_free)> data(SDL_GetClipboardData(mime,
                                                                                          &size),
                                                                     &SDL_free);
-                    if (data && size && size <= 8 * 1024 * 1024)
+                    if (data && size && size <= 8uz * 1024 * 1024)
                         return std::string(static_cast<char const*>(data.get()), size);
                 }
                 return {};
@@ -1552,7 +1552,7 @@ private:
                     std::size_t size = 0;
                     std::unique_ptr<void, decltype(&SDL_free)>
                         data(SDL_GetClipboardData(mime.data(), &size), &SDL_free);
-                    if (!data || !size || size > 16 * 1024)
+                    if (!data || !size || size > 16uz * 1024)
                         continue;
                     std::string_view text(static_cast<char const*>(data.get()), size);
                     if (text.ends_with('\0'))
@@ -2515,7 +2515,7 @@ private:
         // integer padding/crop that can sample outside an odd-sized fractional cursor.
         auto sourceIndex = [](unsigned index, unsigned sourceExtent, unsigned destExtent) {
             return static_cast<unsigned>((2 * std::uint64_t(index) + 1) * sourceExtent /
-                                         (2 * destExtent));
+                                         (2ULL * destExtent));
         };
         std::array<unsigned, MAX_CURSOR_SIZE> columns;
         for (unsigned x = 0; x < size[0]; ++x)

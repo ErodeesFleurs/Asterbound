@@ -258,9 +258,12 @@ std::expected<Json, StarException> WorldLayout::BlockNoise::to_json() const {
 namespace {
 
 Vec2F noise_projection(int x, unsigned width) {
-    float angle = (x / static_cast<float>(width)) * 2 * std::numbers::pi;
-    float xc = std::sin(angle) / (2 * std::numbers::pi) * width;
-    float zc = std::cos(angle) / (2 * std::numbers::pi) * width;
+    // Preserve the float turn fraction and angle, but the double pi scaling.
+    constexpr double TAU = 2 * std::numbers::pi;
+    float turns = static_cast<float>(x) / static_cast<float>(width);
+    float angle = static_cast<float>(turns * 2 * std::numbers::pi);
+    float xc = static_cast<float>(std::sin(angle) / TAU * width);
+    float zc = static_cast<float>(std::cos(angle) / TAU * width);
     return Vec2F(xc, zc);
 }
 
@@ -270,20 +273,24 @@ apply_block_noise(WorldLayout::BlockNoise const& noise, Vec2I const& input, Vec2
     auto horizontal = sampleHorizontal();
     if (!horizontal)
         return std::unexpected(std::move(horizontal.error()));
-    auto x = noise.xNoise.get(projection[0], input[1], projection[1]);
+    float const row = static_cast<float>(input[1]);
+    auto x = noise.xNoise.get(projection[0], row, projection[1]);
     if (!x)
         return std::unexpected(std::move(x.error()));
     auto vertical = sampleVertical();
     if (!vertical)
         return std::unexpected(std::move(vertical.error()));
-    auto y = noise.yNoise.get(projection[0], input[1], projection[1]);
+    auto y = noise.yNoise.get(projection[0], row, projection[1]);
     if (!y)
         return std::unexpected(std::move(y.error()));
-    Vec2I noisePos =
-        Vec2I(std::floor(input[0] + *horizontal + *x), std::floor(input[1] + *vertical + *y));
-    noisePos[1] = clamp<int>(noisePos[1], 0, worldSize[1]);
-
-    return noisePos;
+    auto column = std::floor(static_cast<float>(input[0]) + *horizontal + *x);
+    auto height = std::floor(row + *vertical + *y);
+    constexpr float LIMIT = -static_cast<float>(std::numeric_limits<int>::min());
+    if (!is_finite(column) || !is_finite(height) || column < -LIMIT || column >= LIMIT ||
+        height < -LIMIT || height >= LIMIT || !std::in_range<int>(worldSize[1]))
+        return std::unexpected(StarException("Block noise position outside tile coordinate range"));
+    return Vec2I(static_cast<int>(column),
+                 clamp<int>(static_cast<int>(height), 0, static_cast<int>(worldSize[1])));
 }
 
 }  // namespace
@@ -292,7 +299,8 @@ std::expected<Vec2I, StarException> WorldLayout::BlockNoise::apply(Vec2I const& 
                                                                    Vec2U const& worldSize) const {
     auto projection = noise_projection(input[0], worldSize[0]);
     return apply_block_noise(
-        *this, input, worldSize, projection, [&] { return horizontalNoise.get(input[1]); },
+        *this, input, worldSize, projection,
+        [&] { return horizontalNoise.get(static_cast<float>(input[1])); },
         [&] { return verticalNoise.get(projection[0], projection[1]); });
 }
 
@@ -310,7 +318,7 @@ std::expected<Vec2I, StarException> WorldLayout::SamplingWindow::apply(BlockNois
             ++horizontalHits;
             return row->value;
         }
-        auto value = noise.horizontalNoise.get(input[1]);
+        auto value = noise.horizontalNoise.get(static_cast<float>(input[1]));
         if (value)
             row = HorizontalSample{input[1], *value};
         return value;
@@ -337,6 +345,9 @@ std::expected<WorldLayout, StarException> WorldLayout::build_terrestrial_layout(
 
     WorldLayout layout(root);
     layout.worldSize_ = terrestrialParameters.worldSize;
+    if (!layout.worldSize_[0] || !std::in_range<int>(layout.worldSize_[0]) ||
+        !std::in_range<int>(layout.worldSize_[1]))
+        return std::unexpected(StarException("Invalid terrestrial layout dimensions"));
 
     auto addLayer = [&](TerrestrialWorldParameters::TerrestrialLayer const& layer) {
         return layout.add_layer_(seed, terrestrialParameters, layer, layerSettings);
@@ -404,6 +415,8 @@ WorldLayout::build_asteroids_layout(Root& root, AsteroidsWorldParameters const& 
 
     WorldLayout layout(root);
     layout.worldSize_ = asteroidParameters.worldSize;
+    if (!std::in_range<int>(layout.worldSize_[0]))
+        return std::unexpected(StarException("Asteroid layout width outside tile range"));
 
     auto readRegion = [&](Json const& terrain) -> std::expected<RegionParams, StarException> {
         using namespace json_fields;
@@ -459,7 +472,7 @@ WorldLayout::build_asteroids_layout(Root& root, AsteroidsWorldParameters const& 
     }
 
     layout.playerStartSearchRegions_.push_back(RectI(0, asteroidParameters.asteroidBottomLevel,
-                                                     asteroidParameters.worldSize[0],
+                                                     static_cast<int>(layout.worldSize_[0]),
                                                      asteroidParameters.asteroidTopLevel));
 
     if (auto finalized = layout.finalize_(Color::PALETTE_BLACK); !finalized)
@@ -727,16 +740,19 @@ WorldLayout::WeightingRow WorldLayout::weighting_row_(int y) const {
     if (regionBlending_ == 0.0f)
         return row;
 
-    if (y - yi->yStart < (regionBlending_ / 2)) {
+    auto distance = static_cast<float>(static_cast<std::int64_t>(y) - yi->yStart);
+    if (distance < (regionBlending_ / 2)) {
         if (yi != layers_.begin()) {
             row.adjacent = index - 1;
-            row.weight = 0.5f + (y - yi->yStart) / regionBlending_;
+            row.weight = 0.5f + distance / regionBlending_;
             row.adjacentWeight = 1.0f - row.weight;
         }
     } else if (auto next = yi + 1;
-               next != layers_.end() && y > next->yStart - (regionBlending_ / 2)) {
+               next != layers_.end() &&
+               static_cast<float>(y) > static_cast<float>(next->yStart) - (regionBlending_ / 2)) {
         row.adjacent = index + 1;
-        row.adjacentWeight = 0.5f - (next->yStart - y) / regionBlending_;
+        auto remaining = static_cast<float>(static_cast<std::int64_t>(next->yStart) - y);
+        row.adjacentWeight = 0.5f - remaining / regionBlending_;
         row.weight = 1.0f - row.adjacentWeight;
     }
     return row;
@@ -758,14 +774,13 @@ WorldLayout::WeightingColumn WorldLayout::weighting_column_(std::size_t layerInd
         if (cellIndex > 0)
             xMin = layer.boundaries[cellIndex - 1];
 
-        int xMax = worldSize_[0];
-        if (cellIndex < layer.boundaries.size())
-            xMax = layer.boundaries[cellIndex];
-
-        if (cellX > (xMin + xMax) / 2.0f)
-            return std::clamp<float>(0.5f - (cellX - xMax) / regionBlending_, 0.0f, 1.0f);
-        else
-            return std::clamp<float>(0.5f - (xMin - cellX) / regionBlending_, 0.0f, 1.0f);
+        int xMax = cellIndex < layer.boundaries.size() ? layer.boundaries[cellIndex]
+                                                       : static_cast<int>(worldSize_[0]);
+        auto center = static_cast<float>(static_cast<std::int64_t>(xMin) + xMax) / 2.0f;
+        auto distance = static_cast<float>(cellX) > center
+                            ? static_cast<std::int64_t>(cellX) - xMax
+                            : static_cast<std::int64_t>(xMin) - cellX;
+        return std::clamp(0.5f - static_cast<float>(distance) / regionBlending_, 0.0f, 1.0f);
     };
 
     column.inner = cellWeighting(column.cell, column.wrappedX);
@@ -917,9 +932,10 @@ WorldLayout::add_biome_region(TerrestrialWorldParameters const& terrestrialParam
     auto biomeDatabase = get_root_().content().get<BiomeDatabase>();
     if (!biomeDatabase)
         return std::unexpected(std::move(biomeDatabase.error()));
-    auto biome = (*biomeDatabase)
-                     ->create_biome(biomeName, static_random_u64(seed, "BiomeSeed"), baseHeight,
-                                    terrestrialParameters.threatLevel);
+    auto biome =
+        (*biomeDatabase)
+            ->create_biome(biomeName, static_random_u64(seed, "BiomeSeed"),
+                           static_cast<float>(baseHeight), terrestrialParameters.threatLevel);
     if (!biome)
         return std::unexpected(std::move(biome.error()));
     (*biome)->ores = oldBiome->get()->ores;
@@ -950,7 +966,7 @@ WorldLayout::add_biome_region(TerrestrialWorldParameters const& terrestrialParam
             return std::unexpected(std::move(terrainDatabase.error()));
         TerrainSelectorParameters parameters(get_root_().random());
         parameters.worldWidth = worldSize_[0];
-        parameters.baseHeight = baseHeight;
+        parameters.baseHeight = static_cast<float>(baseHeight);
         newRegion.subBlockSelectorIndexes.reserve(subBlockCount);
         for (std::size_t i = 0; i < subBlockCount; ++i) {
             auto selector =
@@ -1177,7 +1193,7 @@ WorldLayout::build_region_(std::uint64_t seed, RegionParams const& regionParams)
     WorldRegion region;
     TerrainSelectorParameters baseSelectorParameters(get_root_().random());
     baseSelectorParameters.worldWidth = worldSize_[0];
-    baseSelectorParameters.baseHeight = regionParams.baseHeight;
+    baseSelectorParameters.baseHeight = static_cast<float>(regionParams.baseHeight);
 
     auto terrainSelectorParameters =
         baseSelectorParameters.with_seed(static_random_u64(seed, "Terrain"));
@@ -1207,7 +1223,7 @@ WorldLayout::build_region_(std::uint64_t seed, RegionParams const& regionParams)
         auto biome =
             (*biomeDatabase)
                 ->create_biome(*regionParams.biomeName, static_random_u64(seed, "BiomeSeed"),
-                               regionParams.baseHeight, regionParams.threatLevel);
+                               baseSelectorParameters.baseHeight, regionParams.threatLevel);
         if (!biome)
             return std::unexpected(std::move(biome.error()));
 
@@ -1381,16 +1397,24 @@ WorldLayout::add_layer_(std::uint64_t seed, TerrestrialWorldParameters const& pa
     }
 
     // construct boundaries based on normalized sizes
-    auto initialBoundary =
-        static_random_i32_range(0, worldSize_[0] - 1, seed, yStart, "LayerOffset");
+    if (!is_finite(totalRelativeSize) || totalRelativeSize == 0)
+        return std::unexpected(StarException("Invalid total relative region size"));
+    int const worldWidth = static_cast<int>(worldSize_[0]);
+    auto initialBoundary = static_random_i32_range(0, worldWidth - 1, seed, yStart, "LayerOffset");
     if (!initialBoundary)
         return std::unexpected(std::move(initialBoundary.error()));
     int nextBoundary = *initialBoundary;
     layer.boundaries.push_back(nextBoundary);
     for (std::size_t i = 0; i + 1 < relativeRegionSizes.size(); ++i) {
-        int regionSize =
-            static_cast<int>(worldSize_[0]) * (relativeRegionSizes[i] / totalRelativeSize);
-        nextBoundary += regionSize;
+        // Truncate each single-precision span separately, before accumulating.
+        float span = static_cast<float>(worldWidth) * (relativeRegionSizes[i] / totalRelativeSize);
+        constexpr float LIMIT = -static_cast<float>(std::numeric_limits<int>::min());
+        if (!is_finite(span) || span < -LIMIT || span >= LIMIT)
+            return std::unexpected(StarException("Region size outside tile range"));
+        auto boundary = static_cast<std::int64_t>(nextBoundary) + static_cast<int>(span);
+        if (!std::in_range<int>(boundary))
+            return std::unexpected(StarException("Region boundary outside tile range"));
+        nextBoundary = static_cast<int>(boundary);
         layer.boundaries.push_back(nextBoundary);
     }
 
@@ -1399,7 +1423,7 @@ WorldLayout::add_layer_(std::uint64_t seed, TerrestrialWorldParameters const& pa
         auto last = layer.boundaries.last();
         if (!last)
             return std::unexpected(std::move(last.error()));
-        if (last->get() <= static_cast<int>(worldSize_[0]))
+        if (last->get() <= worldWidth)
             break;
         auto cell = layer.cells.take_back();
         if (!cell)
@@ -1408,7 +1432,7 @@ WorldLayout::add_layer_(std::uint64_t seed, TerrestrialWorldParameters const& pa
         auto boundary = layer.boundaries.take_back();
         if (!boundary)
             return std::unexpected(std::move(boundary.error()));
-        layer.boundaries.push_front(*boundary - worldSize_[0]);
+        layer.boundaries.push_front(*boundary - worldWidth);
     }
     auto lastCell = layer.cells.last();
     if (!lastCell)
@@ -1419,18 +1443,22 @@ WorldLayout::add_layer_(std::uint64_t seed, TerrestrialWorldParameters const& pa
             settings.assets.json_as<std::int64_t>("/world_template.config:playerStartSearchYRange");
         if (!range)
             return std::unexpected(std::move(range.error()));
+        if (!std::in_range<int>(*range))
+            return std::unexpected(StarException("Player start search range outside tile range"));
         settings.playerStartSearchYRange = static_cast<int>(*range);
     }
-    int yRange = *settings.playerStartSearchYRange;
-    int i = 0;
+    std::int64_t yRange = *settings.playerStartSearchYRange;
+    auto bottom = std::max<std::int64_t>(0, yBase - yRange);
+    auto top = std::min<std::int64_t>(worldSize_[1], yBase + yRange);
+    if (!std::in_range<int>(bottom) || !std::in_range<int>(top))
+        return std::unexpected(StarException("Player start search bounds outside tile range"));
+    std::size_t i = 0;
     int lastBoundary = 0;
     for (auto const& region : layer.cells) {
-        int nextBoundary =
-            i < static_cast<int>(layer.boundaries.size()) ? layer.boundaries[i] : worldSize_[0];
+        int nextBoundary = i < layer.boundaries.size() ? layer.boundaries[i] : worldWidth;
         if (spawnBiomeIndexes.contains(region->blockBiomeIndex))
             playerStartSearchRegions_.push_back(
-                RectI(lastBoundary, std::max(0, yBase - yRange), nextBoundary,
-                      std::min(static_cast<int>(worldSize_[1]), yBase + yRange)));
+                RectI(lastBoundary, static_cast<int>(bottom), nextBoundary, static_cast<int>(top)));
         lastBoundary = nextBoundary;
         i++;
     }

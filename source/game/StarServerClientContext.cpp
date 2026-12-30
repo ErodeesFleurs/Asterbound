@@ -47,7 +47,7 @@ bool can_batch_main_world_updates(ConnectionId clientId,
     // worst-case VLQs rather than serializing every child twice.
     if (packets.size() < 3 || packets.size() > 256)
         return false;
-    std::size_t remaining = 64 * 1024 - sizeof(ClientSubWorldId) - sizeof(std::uint32_t);
+    std::size_t remaining = 64uz * 1024 - sizeof(ClientSubWorldId) - sizeof(std::uint32_t);
     auto charge = [&](std::size_t bytes) {
         if (bytes > remaining)
             return false;
@@ -197,8 +197,11 @@ std::expected<void, StarException> ServerClientContext::initialize_() {
                                                       if (!entityId)
                                                           return std::unexpected(
                                                               std::move(entityId.error()));
+                                                      if (!std::in_range<EntityId>(*entityId))
+                                                          return {};
+                                                      auto id = static_cast<EntityId>(*entityId);
                                                       if (auto container = as<ContainerEntity>(
-                                                              server.entity(*entityId))) {
+                                                              server.entity(id))) {
                                                           auto itemDatabase =
                                                               server.root()
                                                                   .content()

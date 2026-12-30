@@ -394,8 +394,8 @@ public:
         if (!staging)
             return std::unexpected(std::move(staging.error()));
         auto& compressed = **staging;
-        constexpr std::size_t DECODE_CHUNK_BYTES = 8 * 1024;
-        constexpr std::size_t HINT_LIMIT = 1024 * 1024 - DECODE_CHUNK_BYTES;
+        constexpr std::size_t DECODE_CHUNK_BYTES = 8uz * 1024;
+        constexpr std::size_t HINT_LIMIT = 1024uz * 1024 - DECODE_CHUNK_BYTES;
         std::uint64_t frameBytes = std::uint64_t(compressed.channels()) * sizeof(std::int16_t);
         std::size_t hint = compressed.total_samples() > HINT_LIMIT / frameBytes
                                ? HINT_LIMIT
@@ -860,7 +860,8 @@ std::expected<std::size_t, StarException> Audio::resample(unsigned destinationCh
         }
 
         auto destinationFrame =
-            destinationBuffer.subspan(destinationSample * destinationChannels, destinationChannels);
+            destinationBuffer.subspan(std::size_t(destinationSample) * destinationChannels,
+                                      destinationChannels);
         destinationFrame[0] =
             static_cast<std::int16_t>(firstSample / static_cast<int>(sampleCount));
         for (unsigned channel = 1; channel < convertedChannels; ++channel) {

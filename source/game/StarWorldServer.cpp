@@ -337,8 +337,8 @@ WorldServer::prepare_weather_domains_(List<WorldTemplate::WeatherDomain> const& 
         auto weather = ServerWeather::create(root());
         if (!weather)
             return std::unexpected(std::move(weather.error()));
-        (*weather)->setup(domain.pool, domain.effectsMinHeight, worldState_.geometry(),
-                          effectsActive);
+        (*weather)->setup(domain.pool, static_cast<float>(domain.effectsMinHeight),
+                          worldState_.geometry(), effectsActive);
         (*weather)->set_reference_clock(referenceClock_);
         prepared.domains.set(domain.name, std::move(*weather));
     }
@@ -370,7 +370,10 @@ WorldServer::weather_for_domain_(std::optional<String> const& domain) const {
 
 std::expected<std::shared_ptr<ServerWeather>, StarException>
 WorldServer::weather_at_(Vec2F const& position) const {
-    auto weatherLayer = worldState_.worldTemplate->weather_layer_at(Vec2I::floor(position));
+    auto tile = world_impl::environment_tile(position);
+    if (!tile)
+        return std::unexpected(std::move(tile.error()));
+    auto weatherLayer = worldState_.worldTemplate->weather_layer_at(*tile);
     if (!weatherLayer)
         return std::unexpected(std::move(weatherLayer.error()));
     if (auto layer = *weatherLayer)
@@ -622,7 +625,7 @@ WorldServer::spawn_target_valid(SpawnTarget const& spawnTarget) const {
     };
     if (auto pos = std::get_if<SpawnTargetPosition>(&spawnTarget))
         return validX((*pos)[0]) && is_finite((*pos)[1]) && (*pos)[1] >= 0 &&
-               (*pos)[1] < worldState_.geometry().height();
+               (*pos)[1] < static_cast<float>(worldState_.geometry().height());
     if (auto x = std::get_if<SpawnTargetX>(&spawnTarget))
         return validX(x->value);
     return true;
@@ -666,7 +669,9 @@ WorldServer::prepare_spawn(SpawnTarget const& spawnTarget, SpawnMode mode) {
     auto generationRadius = serverConfig_.get<std::int64_t>("playerStartInitialGenRadius");
     if (!generationRadius)
         return std::unexpected(std::move(generationRadius.error()));
-    auto region = RectF(playerStart, playerStart).padded(*generationRadius);
+    if (!std::in_range<int>(*generationRadius))
+        return std::unexpected(WorldServerException("Player start radius exceeds tile range"));
+    auto region = RectF(playerStart, playerStart).padded(static_cast<float>(*generationRadius));
     constexpr float TILE_LIMIT = static_cast<float>(std::numeric_limits<int>::max());
     if (!is_finite(playerStart[0]) || !is_finite(playerStart[1]) || region.x_min() <= -TILE_LIMIT ||
         region.x_max() >= TILE_LIMIT || region.y_min() <= -TILE_LIMIT ||
@@ -2563,7 +2568,9 @@ WorldServer::replace_tile_(ContentSnapshot const& content, Vec2I pos,
             return std::unexpected(std::move(info.error()));
         if (info->oceanLiquid != EMPTY_LIQUID_ID && !info->encloseLiquids &&
             pos[1] < info->oceanLiquidLevel)
-            oceanFill = LiquidStore::endless(info->oceanLiquid, info->oceanLiquidLevel - pos[1]);
+            oceanFill = LiquidStore::endless(info->oceanLiquid,
+                                             static_cast<float>(
+                                                 std::int64_t{info->oceanLiquidLevel} - pos[1]));
     }
 
     SmallVector<std::shared_ptr<Entity>, 2> drops;
@@ -3418,7 +3425,10 @@ std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& con
                 auto retries = world.serverConfig_.get<std::int64_t>("spawnDungeonRetries");
                 if (!retries)
                     return std::unexpected(std::move(retries.error()));
-                int retryCounter = *retries;
+                if (!std::in_range<int>(*retries))
+                    return std::unexpected(
+                        WorldServerException("Dungeon retry count out of range"));
+                int retryCounter = static_cast<int>(*retries);
                 while (retryCounter > 0) {
                     --retryCounter;
                     if (generation::gProfile)
@@ -3426,9 +3436,16 @@ std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& con
                     auto variance = rnd.uniform_int(0, dungeon.xVariance);
                     if (!variance)
                         return std::unexpected(std::move(variance.error()));
-                    Vec2I position =
-                        Vec2I((dungeon.baseX + *variance) % world.worldState_.geometry().width(),
-                              dungeon.baseHeight);
+                    // Keep the signed remainder for dungeons straddling the left seam.
+                    auto const width = world.worldState_.geometry().width();
+                    if (!width)
+                        return std::unexpected(
+                            WorldServerException("Cannot place dungeon in an empty world"));
+                    auto const x = (dungeon.baseX + *variance) % width;
+                    if (!std::in_range<int>(x))
+                        return std::unexpected(
+                            WorldServerException("Dungeon position exceeds tile range"));
+                    Vec2I position(static_cast<int>(x), dungeon.baseHeight);
                     auto dungeonGenerator =
                         DungeonGenerator::create(world.root(), dungeon.dungeon,
                                                  world.worldState_.worldTemplate->world_seed(),
@@ -3537,9 +3554,15 @@ std::expected<void, StarException> WorldServer::init_(ContentSnapshot const& con
         if (!initialRadius)
             return std::unexpected(std::move(initialRadius.error()));
         generation::Scope profile(generation::Stage::SpawnRegion);
-        return world.generate_region(
-            RectI::integral(RectF(world.metadata_.playerStart, world.metadata_.playerStart))
-                .padded(*initialRadius));
+        auto const& start = world.metadata_.playerStart;
+        auto tile = world_impl::environment_tile(start);
+        if (!tile)
+            return std::unexpected(std::move(tile.error()));
+        auto region =
+            world_impl::padded_tile_region(RectI(*tile, Vec2I::ceil(start)), *initialRadius);
+        if (!region)
+            return std::unexpected(std::move(region.error()));
+        return world.generate_region(*region);
     };
     auto initialized = initialize();
     if (!initialized) {
@@ -4240,7 +4263,9 @@ WorldServer::destroy_block(TileLayer layer, Vec2I const& pos, bool genItems, boo
         if (blockInfo.oceanLiquid != EMPTY_LIQUID_ID && !blockInfo.encloseLiquids &&
             pos[1] < blockInfo.oceanLiquidLevel)
             tile->get().liquid =
-                LiquidStore::endless(blockInfo.oceanLiquid, blockInfo.oceanLiquidLevel - pos[1]);
+                LiquidStore::endless(blockInfo.oceanLiquid,
+                                     static_cast<float>(std::int64_t{blockInfo.oceanLiquidLevel} -
+                                                        pos[1]));
     }
 
     tile->get().dungeonId = DESTROYED_BLOCK_DUNGEON_ID;
@@ -4530,8 +4555,10 @@ std::expected<float, StarException> WorldServer::threat_level() const {
 
 std::expected<StringList, StarException>
 WorldServer::environment_status_effects(Vec2F const& pos) const {
-    return worldState_.worldTemplate->environment_status_effects(std::floor(pos[0]),
-                                                                 std::floor(pos[1]));
+    auto tile = world_impl::environment_tile(pos);
+    if (!tile)
+        return std::unexpected(std::move(tile.error()));
+    return worldState_.worldTemplate->environment_status_effects(tile->x(), tile->y());
 }
 
 std::expected<StringList, StarException>
@@ -4552,7 +4579,10 @@ WorldServer::weather_status_effects(Vec2F const& pos) const {
 }
 
 std::expected<bool, StarException> WorldServer::exposed_to_weather(Vec2F const& pos) const {
-    auto weatherLayer = worldState_.worldTemplate->weather_layer_at(Vec2I::floor(pos));
+    auto tile = world_impl::environment_tile(pos);
+    if (!tile)
+        return std::unexpected(std::move(tile.error()));
+    auto weatherLayer = worldState_.worldTemplate->weather_layer_at(*tile);
     if (!weatherLayer)
         return std::unexpected(std::move(weatherLayer.error()));
     auto layer = *weatherLayer;
@@ -4563,8 +4593,8 @@ std::expected<bool, StarException> WorldServer::exposed_to_weather(Vec2F const& 
             return std::unexpected(std::move(domainResult.error()));
         domain = *domainResult;
     }
-    if (domain && pos[1] > domain->get().effectsMinHeight &&
-        liquid_level(Vec2I::floor(pos)).liquid == EMPTY_LIQUID_ID) {
+    if (domain && pos[1] > static_cast<float>(domain->get().effectsMinHeight) &&
+        liquid_level(*tile).liquid == EMPTY_LIQUID_ID) {
         auto assetsResult = services().content.get<Assets>();
         if (!assetsResult)
             return std::unexpected(std::move(assetsResult.error()));
@@ -4861,7 +4891,8 @@ std::expected<Vec2F, StarException> WorldServer::find_player_start_(std::optiona
                     rect_tile_collision(RectI::integral(spawnRect), collideWithAnything);
                 if (!collision)
                     return std::unexpected(std::move(collision.error()));
-                if (!*collision && spawnRect.y_max() < worldState_.geometry().height())
+                if (!*collision &&
+                    spawnRect.y_max() < static_cast<float>(worldState_.geometry().height()))
                     return pos;
 
                 ++pos[1];
@@ -4898,9 +4929,11 @@ std::expected<Vec2F, StarException> WorldServer::find_player_space_start_(float 
                                      CollisionKind::Dynamic, CollisionKind::Platform,
                                      CollisionKind::Slippery};
     for (int t = 0; t < maximumTries; ++t) {
+        // Preserve the double-precision pi product before rounding the angle to float.
+        auto const angle =
+            static_cast<float>(services().random.uniform_float() * 2 * std::numbers::pi);
         Vec2F testPos = worldState_.geometry().limit(
-            basePos + Vec2F::with_angle(services().random.uniform_float() * 2 * std::numbers::pi,
-                                        t * distanceIncrement));
+            basePos + Vec2F::with_angle(angle, static_cast<float>(t) * distanceIncrement));
         RectF testRect = RectF::with_center(testPos, testRectSize);
         if (auto generated = generate_region(RectI::integral(testRect)); !generated)
             return std::unexpected(std::move(generated.error()));

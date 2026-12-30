@@ -415,7 +415,7 @@ std::expected<void, StarException> Songbook::update_(EntityMode mode, World& wor
 std::expected<std::shared_ptr<AudioInstance>, StarException>
 Songbook::create_note_audio_(Assets const& assets, String const& file) {
     constexpr std::size_t CLIP_LIMIT = 32;
-    constexpr std::size_t BYTE_LIMIT = 16 * 1024 * 1024;
+    constexpr std::size_t BYTE_LIMIT = 16uz * 1024 * 1024;
     auto cached = sampleCache_.find(file);
     if (cached != sampleCache_.end()) {
         sampleCache_.move_to_back(cached);
@@ -459,7 +459,8 @@ Songbook::create_note_audio_(Assets const& assets, String const& file) {
     if (!instance)
         return reject(std::move(instance.error()));
     if (auto bytes = pcm.pcm_storage_bytes(); bytes && *bytes <= BYTE_LIMIT)
-        remember(decoded ? std::make_shared<Audio>(std::move(*decoded)) : std::move(*sample), *bytes);
+        remember(decoded ? std::make_shared<Audio>(std::move(*decoded)) : std::move(*sample),
+                 *bytes);
     return instance;
 }
 
