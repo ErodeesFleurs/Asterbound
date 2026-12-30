@@ -779,8 +779,11 @@ public:
 #ifndef STAR_SYSTEM_MACOS
         windowFlags |= SDL_WINDOW_HIGH_PIXEL_DENSITY;
 #endif
-        sdlWindow_.reset(SDL_CreateWindow(windowTitle_.utf8().c_str(), windowSize_[0],
-                                          windowSize_[1], windowFlags));
+        if (!std::in_range<int>(windowSize_.max()))
+            return std::unexpected(ApplicationException("Initial window size exceeds SDL limits"));
+        auto initialSize = Vec2I(windowSize_);
+        sdlWindow_.reset(SDL_CreateWindow(windowTitle_.utf8().c_str(), initialSize.x(),
+                                          initialSize.y(), windowFlags));
         if (!sdlWindow_)
             return std::unexpected(
                 ApplicationException::format("Application: Could not create SDL Window: {}",
@@ -2095,9 +2098,10 @@ private:
             } else if (event.type == SDL_EVENT_TEXT_INPUT && !captureText_) {
                 starEvent.emplace(TextInputEvent{String(std::string_view(event.text.text))});
             } else if (event.type == SDL_EVENT_MOUSE_MOTION) {
-                starEvent.emplace(MouseMoveEvent{{event.motion.xrel, -event.motion.yrel},
-                                                 {event.motion.x, static_cast<int>(windowSize_[1]) -
-                                                                      event.motion.y}});
+                starEvent.emplace(
+                    MouseMoveEvent{{event.motion.xrel, -event.motion.yrel},
+                                   {event.motion.x,
+                                    static_cast<float>(windowSize_[1]) - event.motion.y}});
             } else if (buttonEvent && event.button.windowID == windowId) {
                 auto button = event.button.button;
                 if (button < SDL_BUTTON_LEFT || button > SDL_BUTTON_X2)
@@ -2117,7 +2121,7 @@ private:
                 } else if (owner == MouseButtonOwner::Game) {
                     auto mapped = mouse_button_from_sdl_mouse_button(button);
                     Vec2F position{event.button.x,
-                                   static_cast<int>(windowSize_[1]) - event.button.y};
+                                   static_cast<float>(windowSize_[1]) - event.button.y};
                     if (down)
                         starEvent.emplace(MouseButtonDownEvent{mapped, position});
                     else
@@ -2127,7 +2131,7 @@ private:
                 starEvent.emplace(
                     MouseWheelEvent{event.wheel.y < 0 ? MouseWheel::Down : MouseWheel::Up,
                                     {event.wheel.mouse_x,
-                                     static_cast<int>(windowSize_[1]) - event.wheel.mouse_y}});
+                                     static_cast<float>(windowSize_[1]) - event.wheel.mouse_y}});
             } else if (event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
                 starEvent.emplace(
                     ControllerAxisEvent{static_cast<ControllerId>(event.gaxis.which),
@@ -2418,9 +2422,10 @@ private:
             cursorVisible_ = *state.cursorVisible;
         if (state.cursorHardware)
             cursorHardware_ = *state.cursorHardware;
-        if (state.cursorPosition)
-            SDL_WarpMouseInWindow(sdlWindow_.get(), (*state.cursorPosition)[0],
-                                  (*state.cursorPosition)[1]);
+        if (state.cursorPosition) {
+            auto position = Vec2F(*state.cursorPosition);
+            SDL_WarpMouseInWindow(sdlWindow_.get(), position.x(), position.y());
+        }
         if (state.acceptingTextInput && *state.acceptingTextInput != acceptingTextInput_) {
             acceptingTextInput_ = *state.acceptingTextInput;
             if (acceptingTextInput_)
@@ -2488,7 +2493,8 @@ private:
                      BorderImageOperation{1, Vec4B(), Vec4B(), false, false},
                      ScaleImageOperation{ScaleImageOperation::Mode::Nearest, Vec2F::filled(scale)},
                      CropImageOperation{
-                         RectI::with_size(Vec2I::filled(std::ceil(scale / 2)), Vec2I(size))}};
+                         RectI::with_size(Vec2I::filled(static_cast<int>(std::ceil(scale / 2))),
+                                          Vec2I(size))}};
             else
                 operations = {FlipImageOperation{FlipImageOperation::Mode::FlipY}};
 
@@ -2562,6 +2568,10 @@ private:
                 entry->image = std::make_shared<Image>(std::move(*processed));
 
                 auto size = entry->image->size();
+                if (size != imageSize)
+                    return std::unexpected(
+                        ApplicationException("Unexpected rasterized cursor dimensions"));
+                auto surfaceSize = Vec2I(size);
                 SDL_PixelFormat pixelFormat;
                 switch (entry->image->pixel_format()) {
                     case PixelFormat::
@@ -2582,9 +2592,10 @@ private:
                 }
 
                 entry->sdlSurface.reset(
-                    SDL_CreateSurfaceFrom(size[0], size[1], pixelFormat,
+                    SDL_CreateSurfaceFrom(surfaceSize.x(), surfaceSize.y(), pixelFormat,
                                           const_cast<std::uint8_t*>(entry->image->span().data()),
-                                          entry->image->bytes_per_pixel() * size[0]));
+                                          static_cast<int>(entry->image->bytes_per_pixel()) *
+                                              surfaceSize.x()));
                 if (!entry->sdlSurface)
                     return std::unexpected(
                         ApplicationException::format("Could not create cursor surface: {}",
@@ -2709,7 +2720,8 @@ private:
     std::optional<NativeTextInputArea> appliedTextInputArea_;
     unsigned textInputAreaHeight_ = 0;
 
-    StableHashMap<int, std::unique_ptr<SDL_Gamepad, decltype(&SDL_CloseGamepad)>> sdlControllers_;
+    StableHashMap<SDL_JoystickID, std::unique_ptr<SDL_Gamepad, decltype(&SDL_CloseGamepad)>>
+        sdlControllers_;
 
     struct CursorEntry {
         std::shared_ptr<Image const> image = nullptr;

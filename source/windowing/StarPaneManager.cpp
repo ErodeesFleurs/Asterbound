@@ -172,7 +172,7 @@ std::expected<void, StarException> PaneManager::dismiss_(std::shared_ptr<Display
 std::expected<void, StarException> PaneManager::dismiss_at_(std::size_t index) {
     auto& order = writable_displays_();
     auto display = std::move(order[index]);
-    order.erase(order.begin() + index);
+    order.erase(order.begin() + static_cast<std::ptrdiff_t>(index));
     display->attached = false;
     auto onDismiss = std::move(display->onDismiss);
     auto tooltip = display == tooltipParent_ ? activeTooltip_ : nullptr;
@@ -286,7 +286,7 @@ bool valid_pane_bounds(Vec2I position, Vec2I offset, Vec2I size) {
 std::expected<void, StarException>
 PaneManager::bring_pane_adjacent(std::shared_ptr<Pane> const& anchor,
                                  std::shared_ptr<Pane> const& adjacent, float gap) {
-    if (!is_finite(gap) || gap < std::numeric_limits<int>::min() ||
+    if (!is_finite(gap) || double(gap) < std::numeric_limits<int>::min() ||
         static_cast<double>(gap) > std::numeric_limits<int>::max())
         return std::unexpected(GuiException("Adjacent pane gap out of range"));
     auto bounds = window_size_();
@@ -772,13 +772,14 @@ std::expected<void, StarException> PaneManager::position_tooltip_(Pane& tooltip)
     for (std::size_t axis = 0; axis < 2; ++axis) {
         auto const mouse = std::int64_t{tooltipLastMousePos_[axis]};
         auto const offset = tooltipMouseOffset_[axis];
-        auto const limit = std::clamp<double>(double{bounds[axis]} - size[axis], 0,
-                                              std::numeric_limits<int>::max());
+        auto const limit =
+            static_cast<std::int64_t>(std::clamp<double>(double{bounds[axis]} - size[axis], 0,
+                                                         std::numeric_limits<int>::max()));
         auto origin = mouse + offset - (axis == 1 ? size[axis] : 0);
         if (origin < 0 || origin > limit)
             origin = mouse - offset - (axis == 0 ? size[axis] : 0);
         // Pin oversized axes at zero when neither direction fits.
-        position[axis] = static_cast<int>(std::clamp<double>(origin, 0, limit));
+        position[axis] = static_cast<int>(std::clamp<std::int64_t>(origin, 0, limit));
     }
     tooltip.set_position_if_changed(position);
     return {};

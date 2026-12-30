@@ -360,13 +360,14 @@ static std::expected<void, StarException> draw_rarity_border(Item const& item, V
             constexpr std::string_view SUFFIX = ".png";
             auto const& bytes = name.utf8();
             bool absolute = bytes.front() == '/';
+            auto const lower = [](char c) {
+                return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c;
+            };
             if (!absolute) {
                 constexpr std::array<std::string_view, 5> NAMES{"common", "uncommon", "rare",
                                                                 "legendary", "essential"};
                 for (std::size_t i = 0; i < NAMES.size(); ++i)
-                    if (std::ranges::equal(bytes, NAMES[i], {}, [](char c) {
-                            return char(c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c);
-                        }))
+                    if (std::ranges::equal(bytes, NAMES[i], {}, lower))
                         return draw(borders[i], position);
             }
             std::string path;
@@ -374,7 +375,7 @@ static std::expected<void, StarException> draw_rarity_border(Item const& item, V
             if (!absolute)
                 path.append(PREFIX);
             for (char byte : bytes)
-                path.push_back(byte >= 'A' && byte <= 'Z' ? byte + ('a' - 'A') : byte);
+                path.push_back(lower(byte));
             if (!absolute)
                 path.append(SUFFIX);
             if (path.find_first_of(":?") != std::string::npos)

@@ -418,14 +418,14 @@ struct WorldPainter::TerrainDamage {
             return;
         auto const area = rect.padded(2.0f);
         for (unsigned y = bin(area.min().y(), binSize.y());
-             y < BINS && y * binSize.y() <= area.max().y(); ++y)
+             y < BINS && static_cast<float>(y) * binSize.y() <= area.max().y(); ++y)
             mark(y, area.min().x(), area.max().x());
     }
 
     template <typename Visit>
     void light_rows(Vec2F source, float range, Visit visit) {
         for (unsigned y = bin(source.y() - range, binSize.y()); y < BINS; ++y) {
-            float const bottom = y * binSize.y();
+            float const bottom = static_cast<float>(y) * binSize.y();
             if (bottom > source.y() + range)
                 break;
             float const top = bottom + binSize.y();
@@ -535,9 +535,9 @@ struct WorldPainter::TerrainDamage {
                 for (unsigned x = start.x(); x < stop.x();) {
                     auto const left = x == target.x() ? 0u : x;
                     auto const width = std::min(target.x() - left, stop.x() - x);
-                    renderer.render(
-                        render_flat_rect(RectF(left, bottom, left + width, bottom + height),
-                                         Vec4B::filled(255)));
+                    RectF const rect(Vec2F(Vec2U(left, bottom)),
+                                     Vec2F(Vec2U(left + width, bottom + height)));
+                    renderer.render(render_flat_rect(rect, Vec4B::filled(255)));
                     x += width;
                 }
                 y += height;
@@ -609,7 +609,7 @@ WorldPainter::render_(WorldRenderData const& renderData, ConfigurationSnapshot c
     });
 
     // Use a fixed pixel ratio for certain things.
-    float pixelRatioBasis = camera_.screen_size()[1] / 1080.0f;
+    float pixelRatioBasis = static_cast<float>(camera_.screen_size()[1]) / 1080.0f;
     float starAndDebrisRatio = lerp(0.0625f, pixelRatioBasis * 2.0f, camera_.pixel_ratio());
     float orbiterAndPlanetRatio = lerp(0.125f, pixelRatioBasis * 3.0f, camera_.pixel_ratio());
 
@@ -712,8 +712,9 @@ WorldPainter::render_(WorldRenderData const& renderData, ConfigurationSnapshot c
                 continue;
             // Odd target extents and fractional steps change the sampling
             // lattice. Never interpolate the history or accumulate drift.
-            float const delta = shift[axis] / shadowDivisor_;
-            if (size[axis] % shadowDivisor_ || std::abs(shift[axis]) >= size[axis] ||
+            float const delta = shift[axis] / static_cast<float>(shadowDivisor_);
+            if (size[axis] % shadowDivisor_ ||
+                std::abs(shift[axis]) >= static_cast<float>(size[axis]) ||
                 delta != std::round(delta)) {
                 reuseShadows = false;
                 break;
@@ -931,11 +932,13 @@ WorldPainter::render_layers_(WorldRenderData const& renderData, LightingPass con
             assets_->json_as<std::int64_t>("/rendering.config:particleRenderWindowPadding");
         if (!padding)
             return std::unexpected(std::move(padding.error()));
+        if (!std::in_range<int>(*fontSize))
+            return std::unexpected(StarException("Text particle font size out of range"));
         particleSettings_.emplace(static_cast<int>(*fontSize), static_cast<float>(*padding));
     }
     auto const pixelRatio = camera_.pixel_ratio();
     auto const renderWindow = viewport_.padded(particleSettings_->padding);
-    auto const textPixelSize = particleSettings_->fontSize * pixelRatio;
+    auto const textPixelSize = static_cast<float>(particleSettings_->fontSize) * pixelRatio;
     auto const worldCenter = camera_.center_world_position();
     auto const screenCenter = viewport_.center();
     // Pack visible embers while their samples are hot. Other items mark run boundaries
@@ -969,7 +972,8 @@ WorldPainter::render_layers_(WorldRenderData const& renderData, LightingPass con
                 continue;
             size = std::min(128.0f, size);
             if (!renderWindow.contains(position) &&
-                !viewport_.padded(size * particle.string.utf8().size()).contains(position))
+                !viewport_.padded(size * static_cast<float>(particle.string.utf8().size()))
+                     .contains(position))
                 continue;
             fontSize = static_cast<unsigned>(size);
         } else if (particle.type == Particle::Type::Textured ||
@@ -1230,6 +1234,12 @@ RectF WorldPainter::light_changes_(LightingPass const& world, bool reuse) {
         cache.lightSize = {};
         return RectF::null();
     }
+    // A map beyond RectI's coordinate range requires a full redraw, not a
+    // truncated damage rectangle or a second copy of the oversized map.
+    if (!std::in_range<int>(size.x()) || !std::in_range<int>(size.y())) {
+        cache.lightSize = {};
+        return viewport_;
+    }
     auto pixels = frame.lightMap.span();
     if (!reuse || cache.lightSize != size) {
         cache.lightPixels.assign(pixels.begin(), pixels.end());
@@ -1250,7 +1260,8 @@ RectF WorldPainter::light_changes_(LightingPass const& world, bool reuse) {
             continue;
         std::memcpy(old, pixels.data() + i, 3 * sizeof(float));
         auto index = i / 3;
-        changed.combine(Vec2I(index % size.x(), index / size.x()));
+        changed.combine(
+            Vec2I(static_cast<int>(index % size.x()), static_cast<int>(index / size.x())));
     }
     if (remapped)
         return viewport_;
@@ -1298,7 +1309,7 @@ WorldPainter::TerrainDamage WorldPainter::terrain_damage_(LightingPass const& wo
         auto area = RectF::with_center(center, Vec2F::filled(2 * radius * worldScale_));
         // In a narrow world more than one copy can illuminate the view.
         // Include the padded terrain snapshot when testing bounce dependencies.
-        if (frame.geometry.width() * worldScale_ <=
+        if (static_cast<float>(frame.geometry.width()) * worldScale_ <=
             viewport_.size().x() +
                 (2 * radius + 2 * TilePainter::BORDER_TILE_SIZE + 4) * worldScale_) {
             area.min()[0] = std::numeric_limits<float>::lowest();
@@ -1355,7 +1366,8 @@ WorldPainter::update_casters_(WorldRenderData const& frame, TerrainDamage& damag
             float const radius = (light.range + std::min(2.0f, light.radius)) * worldScale_ + 2;
             auto area = RectF::with_center(camera_.world_to_screen(light.position),
                                            Vec2F::filled(2 * radius));
-            if (frame.geometry.width() * worldScale_ <= viewport_.width() + 2 * radius) {
+            if (static_cast<float>(frame.geometry.width()) * worldScale_ <=
+                viewport_.width() + 2 * radius) {
                 area.min()[0] = viewport_.x_min();
                 area.max()[0] = viewport_.x_max();
             }

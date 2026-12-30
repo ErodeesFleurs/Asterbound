@@ -155,8 +155,8 @@ std::expected<void, StarException> ErrorScreen::render_cursor_() {
     auto cursorDrawable = cursor_->drawable();
     if (!cursorDrawable)
         return std::unexpected(std::move(cursorDrawable.error()));
-    cursorPos[0] -= cursorOffset[0] * cursorScale;
-    cursorPos[1] -= (cursorSize[1] - cursorOffset[1]) * cursorScale;
+    cursorPos[0] -= static_cast<float>(cursorOffset[0]) * cursorScale;
+    cursorPos[1] -= static_cast<float>(std::int64_t{cursorSize[1]} - cursorOffset[1]) * cursorScale;
     auto setCursor = guiContext_.get().try_set_cursor(*cursorDrawable, cursorOffset, cursorScale);
     if (!setCursor)
         return std::unexpected(std::move(setCursor.error()));

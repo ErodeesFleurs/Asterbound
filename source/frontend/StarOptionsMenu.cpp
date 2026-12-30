@@ -309,9 +309,10 @@ std::expected<void, StarException> OptionsMenu::init_(std::shared_ptr<UniverseCl
         return std::unexpected(std::move(sfxDelta.error()));
     if (!std::in_range<int>(*sfxDelta))
         return std::unexpected(GuiException("Sound effect slider step out of range"));
-    if (auto result = instrumentSlider_->set_range(sfxRange_, *sfxDelta); !result)
+    auto sfxStep = static_cast<int>(*sfxDelta);
+    if (auto result = instrumentSlider_->set_range(sfxRange_, sfxStep); !result)
         return result;
-    if (auto result = sfxSlider_->set_range(sfxRange_, *sfxDelta); !result)
+    if (auto result = sfxSlider_->set_range(sfxRange_, sfxStep); !result)
         return result;
     auto musicDelta =
         (*assets)->json_as<std::int64_t>("/interface/optionsmenu/optionsmenu.config:musicDelta");
@@ -319,7 +320,7 @@ std::expected<void, StarException> OptionsMenu::init_(std::shared_ptr<UniverseCl
         return std::unexpected(std::move(musicDelta.error()));
     if (!std::in_range<int>(*musicDelta))
         return std::unexpected(GuiException("Music slider step out of range"));
-    if (auto result = musicSlider_->set_range(musicRange_, *musicDelta); !result)
+    if (auto result = musicSlider_->set_range(musicRange_, static_cast<int>(*musicDelta)); !result)
         return result;
     auto voicePath = config->get<String>("voiceSettingsPanePath",
                                          "/interface/asterbound/voicechat/voicechat.config");
@@ -428,7 +429,9 @@ std::expected<void, StarException> OptionsMenu::sync_gui_to_conf_() {
         auto value = setting->get().as<std::int64_t>();
         if (!value)
             return std::unexpected(std::move(value.error()));
-        if (auto result = slider.get().set_val(*value, false); !result)
+        if (!std::in_range<int>(*value))
+            return std::unexpected(GuiException("Volume slider value out of range"));
+        if (auto result = slider.get().set_val(static_cast<int>(*value), false); !result)
             return result;
         if (auto result = label.get().set_text(Star::to_string(slider.get().val())); !result)
             return result;

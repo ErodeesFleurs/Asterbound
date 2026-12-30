@@ -171,6 +171,17 @@ int anchor_width(HorizontalAnchor anchor, int width) {
                                                     : 0;
 }
 
+float anchor_origin(HorizontalAnchor anchor, int width) {
+    return anchor == HorizontalAnchor::RightAnchor  ? float(width)
+           : anchor == HorizontalAnchor::HMidAnchor ? float(width) / 2.f
+                                                    : 0.f;
+}
+
+bool fits_pixel(float const& value) {
+    return is_finite(value) && double(value) >= std::numeric_limits<int>::min() &&
+           double(value) <= std::numeric_limits<int>::max();
+}
+
 }  // namespace
 
 std::expected<TextBoxWidget::Widths, StarException>
@@ -235,8 +246,9 @@ TextBoxWidget::widths_(StringView text, int selectionAnchor) const {
 float TextBoxWidget::shift_(float cursor) const {
     if (maxWidth_ == -1 || !overfillMode_)
         return 0;
-    return hAnchor_ == HorizontalAnchor::RightAnchor ? std::min(0.f, cursor + maxWidth_)
-                                                     : std::max(0.f, cursor - maxWidth_);
+    auto const limit = float(maxWidth_);
+    return hAnchor_ == HorizontalAnchor::RightAnchor ? std::min(0.f, cursor + limit)
+                                                     : std::max(0.f, cursor - limit);
 }
 
 std::expected<void, StarException> TextBoxWidget::render_impl() {
@@ -248,10 +260,7 @@ std::expected<void, StarException> TextBoxWidget::render_impl() {
     auto const& text = display->get();
     float cursorOffset = 0;
     Vec2F pos(screen_position());
-    if (hAnchor_ == HorizontalAnchor::HMidAnchor)
-        pos[0] += size()[0] / 2.0f;
-    else if (hAnchor_ == HorizontalAnchor::RightAnchor)
-        pos[0] += size()[0];
+    pos[0] += anchor_origin(hAnchor_, size().x());
     auto styled = context().set_text_style(textStyle_);
     if (!styled)
         return std::unexpected(std::move(styled.error()));
@@ -260,7 +269,7 @@ std::expected<void, StarException> TextBoxWidget::render_impl() {
         if (!widths)
             return std::unexpected(std::move(widths.error()));
         float scale = context().interface_scale();
-        cursorOffset = widths->cursor / scale;
+        cursorOffset = float(widths->cursor) / scale;
         pos[0] -= shift_(cursorOffset);
         float blueRate = isHover_ && !isPressed_ ? 0.2f : 0.0f;
         auto color = Color::rgba(textStyle_.color);
@@ -268,13 +277,18 @@ std::expected<void, StarException> TextBoxWidget::render_impl() {
             color = color.mix(Color::rgb_f(0.3f, 0.3f, 0.3f), 0.8f);
         styled->get().color = color.mix(Color::rgb_f(0, 0, 1), blueRate).to_rgba();
         if (selectionAnchor_ != cursorOffset_) {
-            int left = static_cast<int>(widths->selectionStart / scale);
-            int width = static_cast<int>(widths->selection / scale);
-            int offset = anchor_width(hAnchor_, static_cast<int>(widths->full / scale));
+            auto const left = float(widths->selectionStart) / scale;
+            auto const width = float(widths->selection) / scale;
+            auto const full = float(widths->full) / scale;
+            if (!fits_pixel(left) || !fits_pixel(width) || !fits_pixel(full))
+                return std::unexpected(GuiException("Text selection out of range"));
+            // Snap before applying the anchor, including the integer half-width for centered text.
+            auto const offset = anchor_width(hAnchor_, static_cast<int>(full));
+            auto const start = std::int64_t(left) - offset;
+            auto const extent = Vec2F(std::trunc(width), float(textStyle_.fontSize));
             if (auto highlighted =
-                    context().draw_interface_quad(RectF::with_size(pos + Vec2F(left - offset, 0),
-                                                                   Vec2F(width,
-                                                                         textStyle_.fontSize)),
+                    context().draw_interface_quad(RectF::with_size(pos + Vec2F(float(start), 0),
+                                                                   extent),
                                                   Vec4B(70, 100, 180, 160));
                 !highlighted)
                 return highlighted;
@@ -296,29 +310,23 @@ std::expected<void, StarException> TextBoxWidget::render_impl() {
     if (!focused)
         return std::unexpected(std::move(focused.error()));
     if (*focused) {
-        float cc =
-            0.6f +
-            0.4f *
-                std::sin(static_cast<double>(
-                             std::chrono::time_point_cast<std::chrono::milliseconds>(
-                                 std::chrono::steady_clock::now() + std::chrono::microseconds(500))
-                                 .time_since_epoch()
-                                 .count()) /
-                         300.0);
+        auto const millis = std::chrono::time_point_cast<std::chrono::milliseconds>(
+                                std::chrono::steady_clock::now() + std::chrono::microseconds(500))
+                                .time_since_epoch()
+                                .count();
+        auto const cc = float(0.6f + 0.4f * std::sin(double(millis) / 300.0));
         auto cursorColor = Color::rgb_f(cc, cc, cc).to_rgba();
-        float fontSize = textStyle_.fontSize;
+        auto const fontSize = float(textStyle_.fontSize);
+        auto const y = Vec2F(cursorVert_) * fontSize;
         if (auto vertical =
-                context().draw_interface_line(pos + Vec2F(cursorOffset, fontSize * cursorVert_[0]),
-                                              pos + Vec2F(cursorOffset, fontSize * cursorVert_[1]),
-                                              cursorColor);
+                context().draw_interface_line(pos + Vec2F(cursorOffset, y[0]),
+                                              pos + Vec2F(cursorOffset, y[1]), cursorColor);
             !vertical)
             return vertical;
+        auto const x = Vec2F(cursorHoriz_) * fontSize;
         if (auto horizontal =
-                context().draw_interface_line(pos + Vec2F(cursorOffset + fontSize * cursorHoriz_[0],
-                                                          fontSize * cursorVert_[0]),
-                                              pos + Vec2F(cursorOffset + fontSize * cursorHoriz_[1],
-                                                          fontSize * cursorVert_[0]),
-                                              cursorColor);
+                context().draw_interface_line(pos + Vec2F(cursorOffset + x[0], y[0]),
+                                              pos + Vec2F(cursorOffset + x[1], y[0]), cursorColor);
             !horizontal)
             return horizontal;
     }
@@ -451,7 +459,7 @@ std::expected<Json, StarException> TextBoxWidget::editor_state() const {
                       {"anchor", selectionAnchor_},
                       {"selectionStart", std::min(selectionAnchor_, cursorOffset_)},
                       {"selectionEnd", std::max(selectionAnchor_, cursorOffset_)},
-                      {"cursorOffset", *offset / context().interface_scale()}};
+                      {"cursorOffset", float(*offset) / context().interface_scale()}};
 }
 
 bool TextBoxWidget::get_hidden() const {
@@ -598,12 +606,23 @@ TextBoxWidget::keyboard_capture_area() const {
             if (!offset)
                 return std::unexpected(std::move(offset.error()));
             float scale = context().interface_scale();
-            float origin = hAnchor_ == HorizontalAnchor::HMidAnchor    ? size().x() / 2.f
-                           : hAnchor_ == HorizontalAnchor::RightAnchor ? size().x()
-                                                                       : 0.f;
-            auto cursor = *offset + (origin - shift_(*offset / scale)) * scale;
-            return std::make_pair(screen_bound_rect().scaled(scale),
-                                  static_cast<int>(std::round(cursor)));
+            auto const origin = anchor_origin(hAnchor_, size().x());
+            auto const pixels = float(*offset);
+            auto const cursor = std::round(pixels + (origin - shift_(pixels / scale)) * scale);
+            if (!fits_pixel(scale) || !fits_pixel(cursor))
+                return std::unexpected(GuiException("Text input cursor out of range"));
+            // RectI historically truncates the scale before multiplying its endpoints.
+            auto area = screen_bound_rect();
+            auto const factor = static_cast<std::int64_t>(scale);
+            for (auto corner : {std::ref(area.min()), std::ref(area.max())}) {
+                for (auto& coordinate : corner.get()) {
+                    auto const scaled = coordinate * factor;
+                    if (!std::in_range<int>(scaled))
+                        return std::unexpected(GuiException("Text input area out of range"));
+                    coordinate = static_cast<int>(scaled);
+                }
+            }
+            return std::make_pair(area, static_cast<int>(cursor));
         }
     }
     return std::nullopt;

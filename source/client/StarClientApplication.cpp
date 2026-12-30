@@ -600,12 +600,15 @@ std::expected<void, StarException> ClientApplication::application_init() {
         auto font = assets->bytes("/hobo.ttf");
         if (!font)
             return std::unexpected(std::move(font.error()));
+        if (!std::in_range<int>((*font)->size()))
+            return std::unexpected(StarException("Immediate-mode font exceeds ImGui size limit"));
         immediateFont_ = **font;
         ImFontConfig config{};
         config.FontDataOwnedByAtlas = false;
         config.FontLoaderFlags = ImGuiFreeTypeLoaderFlags_ForceAutoHint;
-        io.Fonts->AddFontFromMemoryTTF(immediateFont_.span().data(), immediateFont_.size(), 16,
-                                       &config, io.Fonts->GetGlyphRangesDefault());
+        io.Fonts->AddFontFromMemoryTTF(immediateFont_.span().data(),
+                                       static_cast<int>(immediateFont_.size()), 16, &config,
+                                       io.Fonts->GetGlyphRangesDefault());
     }
     auto minScale = assets->json_as<float>("/interface.config:minInterfaceScale");
     if (!minScale)
@@ -1073,7 +1076,8 @@ std::expected<void, StarException> ClientApplication::render() {
         auto size = guiContext_->window_size();
         if (!size)
             return std::unexpected(std::move(size.error()));
-        bool const large{(*size)[0] >= crossoverRes_[0] && (*size)[1] >= crossoverRes_[1]};
+        auto const pixels = Vec2F(*size);
+        bool const large{pixels.x() >= crossoverRes_.x() && pixels.y() >= crossoverRes_.y()};
         guiContext_->set_interface_scale(large ? maxInterfaceScale_ : minInterfaceScale_);
     }
 
@@ -2694,7 +2698,7 @@ std::expected<void, StarException> ClientApplication::update_running_(float dt) 
                                     std::powf(1.f + static_cast<float>(cameraZoomDirection_) * 0.5f,
                                               std::min(1.f, dt * 5.f))),
               intZoom = std::max(1.f, (goingIn ? std::floor(curZoom) : std::ceil(curZoom)) +
-                                          cameraZoomDirection_);
+                                          static_cast<float>(cameraZoomDirection_));
         bool pastInt = goingIn ? newZoom + threshold > intZoom : newZoom - threshold < intZoom;
         if (pastInt) {
             float intNewZoom = goingIn ? std::ceil(newZoom) : std::floor(newZoom);
@@ -2956,6 +2960,11 @@ std::expected<void, StarException> ClientApplication::update_camera_(float dt) {
     const float panFactor = 1.5f;
     float cameraSpeedFactor = 30.0f / guiContext_->render_preferences().cameraSpeedFactor;
     cameraSpeedFactor /= (dt * 60.f);
+    // Keep the blend in double until the camera offset is stored.
+    auto panOffset = [cameraSpeedFactor](float previous, float target) {
+        return static_cast<float>((previous * (cameraSpeedFactor - 1.0) + target) /
+                                  cameraSpeedFactor);
+    };
 
     auto cameraPosition = player_->camera_position();
     if (!cameraPosition)
@@ -2978,22 +2987,20 @@ std::expected<void, StarException> ClientApplication::update_camera_(float dt) {
         if (magnitude > deadzone) {
             float cameraXOffset = aim.x() / magnitude;
             float cameraYOffset = aim.y() / magnitude;
-            magnitude = (magnitude - deadzone) / (1.0 - deadzone);
+            magnitude = static_cast<float>((magnitude - deadzone) / (1.0 - deadzone));
             if (magnitude > 1)
                 magnitude = 1;
             cameraXOffset *= magnitude * 0.5f * camera.pixel_ratio() * panFactor;
             cameraYOffset *= magnitude * 0.5f * camera.pixel_ratio() * panFactor;
-            cameraXOffset_ =
-                (cameraXOffset_ * (cameraSpeedFactor - 1.0) + cameraXOffset) / cameraSpeedFactor;
-            cameraYOffset_ =
-                (cameraYOffset_ * (cameraSpeedFactor - 1.0) + cameraYOffset) / cameraSpeedFactor;
+            cameraXOffset_ = panOffset(cameraXOffset_, cameraXOffset);
+            cameraYOffset_ = panOffset(cameraYOffset_, cameraYOffset);
         }
     } else {
         if (cameraOffsetDownTime_ > 0.0f && cameraOffsetDownTime_ < 0.333333f)
             snapBackCameraOffset_ = true;
         if (snapBackCameraOffset_) {
-            cameraXOffset_ = (cameraXOffset_ * (cameraSpeedFactor - 1.0)) / cameraSpeedFactor;
-            cameraYOffset_ = (cameraYOffset_ * (cameraSpeedFactor - 1.0)) / cameraSpeedFactor;
+            cameraXOffset_ = panOffset(cameraXOffset_, 0.0f);
+            cameraYOffset_ = panOffset(cameraYOffset_, 0.0f);
         }
         cameraOffsetDownTime_ = 0.f;
     }
@@ -3017,7 +3024,7 @@ std::expected<void, StarException> ClientApplication::update_camera_(float dt) {
     }
     if (distance > smoothing->deadzone)
         newCameraPosition =
-            baseCamera + cameraDelta * (smoothing->factor - 1.0) / smoothing->factor;
+            baseCamera + cameraDelta * (smoothing->factor - 1.0f) / smoothing->factor;
     cameraPositionSmoother_ = newCameraPosition;
 
     newCameraPosition.set_x(newCameraPosition.x() + cameraXOffset_ / camera.pixel_ratio());

@@ -797,7 +797,7 @@ WidgetParser::spinner_handler(String const& name, Json const& config) {
         auto padding = spinner->get<std::int64_t>("defaultPadding");
         if (!padding)
             return std::unexpected(std::move(padding.error()));
-        images.offset = static_cast<float>((*imageSize)[0]) + *padding;
+        images.offset = float((*imageSize)[0]) + float(*padding);
         cache.emplace(std::move(images));
     }
     Spinner images;
@@ -813,7 +813,7 @@ WidgetParser::spinner_handler(String const& name, Json const& config) {
     if (auto result = OVERRIDES.read_into(config, images, *cache); !result)
         return std::unexpected(std::move(result.error()));
     auto& defaults = batch_->get().defaults();
-    if (!is_finite(images.offset) || images.offset < std::numeric_limits<int>::min() ||
+    if (!is_finite(images.offset) || double(images.offset) < std::numeric_limits<int>::min() ||
         double(images.offset) > std::numeric_limits<int>::max())
         return std::unexpected(GuiException("Spinner offset out of range"));
     auto buttons =
@@ -1037,7 +1037,7 @@ WidgetParser::textbox_handler(String const& name, Json const& config) {
         auto width = field->get().exact_int();
         if (!width || *width < -1 || *width > std::numeric_limits<int>::max() - 6)
             return std::unexpected(WidgetParserException("Invalid text box width"));
-        textbox->set_max_width(*width);
+        textbox->set_max_width(static_cast<int>(*width));
     }
     if (auto field = fields.find_ref("regex")) {
         auto regex = field->get().string_ref();

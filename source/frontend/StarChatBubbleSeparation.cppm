@@ -78,7 +78,7 @@ public:
     }
 
     void add_bubble(Vec2F position, RectF boundBox, T contents, unsigned margin = 0) {
-        boundBox.set_y_max(boundBox.y_max() + margin);
+        boundBox.set_y_max(boundBox.y_max() + static_cast<float>(margin));
         RectF separated = edges_.separate(boundBox);
         edges_.insert(separated);
         Vec2F offset = separated.min() - boundBox.min();

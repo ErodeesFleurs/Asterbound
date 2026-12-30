@@ -193,7 +193,7 @@ std::expected<void, StarException> EnvironmentPainter::render_stars(float pixelR
                                        rand.uniform_float(stars.twinkleMin, stars.twinkleMax);
                                    if (!twinkle)
                                        return std::unexpected(std::move(twinkle.error()));
-                                   return StarPoint(row, frame + *twinkle);
+                                   return StarPoint(row, static_cast<float>(frame) + *twinkle);
                                });
         !generated)
         return generated;
@@ -312,7 +312,8 @@ EnvironmentPainter::render_debris_fields(float pixelRatio, Vec2F const& screenSi
             Vec2F position = rotation.transform_point(Vec2F(point - positionOffset));
             if (!viewRect.padded(option.radius).contains(position))
                 continue;
-            float angle = std::fmod(phase, std::numbers::pi * 2) + sky.starRotation;
+            auto angle =
+                static_cast<float>(std::fmod(phase, std::numbers::pi * 2) + sky.starRotation);
             draw_orbiter_quad_(option.texture, position * pixelRatio, 1.0f, pixelRatio, angle,
                                1.0f);
         }
@@ -526,7 +527,7 @@ std::optional<ParallaxGrid> parallax_grid(Vec2F worldPosition, WorldCamera const
             return {};
         if (float(rows.first + 1) < limit) {
             auto first = firstRejectedRow([&](std::int64_t y) { return float(y + 1) < limit; });
-            rows.origin += (first - rows.first) * rows.stride;
+            rows.origin += static_cast<double>(first - rows.first) * rows.stride;
             rows.first = first;
         }
         if (float(rows.first) < limit)
@@ -643,7 +644,7 @@ EnvironmentPainter::render_parallax_layers(Vec2F worldPosition, WorldCamera cons
 
 std::expected<void, StarException> EnvironmentPainter::append_ray_() {
     constexpr float SECTOR_WIDTH = 2 * std::numbers::pi / RAY_COUNT;
-    auto i = rays_.size();
+    float const i = static_cast<float>(rays_.size());
     auto widthNoise = rayPerlin_.get(i * 25);
     if (!widthNoise)
         return std::unexpected(std::move(widthNoise.error()));
@@ -699,6 +700,8 @@ std::expected<void, StarException> EnvironmentPainter::draw_rays_(float pixelRat
             return result;
     }
 
+    if (!is_finite(alpha))
+        return std::unexpected(SkyException("Non-finite sun ray alpha"));
     float currentTime = sky.timeOfDay / sky.dayLength;
     float timeSinceSunEvent =
         std::min(std::abs(currentTime - SUNRISE_TIME), std::abs(currentTime - SUNSET_TIME));
@@ -706,8 +709,8 @@ std::expected<void, StarException> EnvironmentPainter::draw_rays_(float pixelRat
         MAX_FADE * (1.0f - std::min(1.0f, std::pow(timeSinceSunEvent / SUN_FADE_RATE, 2.0f)));
     auto color = Vec3B(Vec3F(sky.topRectColor.to_rgb()) * (1 - percentFaded) +
                        Vec3F(sky.mainSkyColor.to_rgb()) * percentFaded);
-    float intensity =
-        std::pow((color[0] + color[1]) * RAY_COLOR_DEPENDENCE_SCALE, RAY_COLOR_DEPENDENCE_LEVEL);
+    float const brightness = static_cast<float>(color[0] + color[1]);
+    float intensity = std::pow(brightness * RAY_COLOR_DEPENDENCE_SCALE, RAY_COLOR_DEPENDENCE_LEVEL);
 
     if (!rayStyle_ || rayStyle_->definition != sky.definition) {
         if (auto result = prepare_ray_style_(sky); !result)
@@ -715,9 +718,10 @@ std::expected<void, StarException> EnvironmentPainter::draw_rays_(float pixelRat
     }
     auto const& style = *rayStyle_;
     auto innerColor = [&](float noise) {
-        auto unscaled = static_cast<int>(RAY_MIN_UNSCALED_ALPHA +
-                                         std::abs(noise * RAY_UNSCALED_ALPHA_VARIANCE));
-        return Vec4B(style.color, unscaled * intensity * alpha);
+        float const unscaled =
+            std::trunc(RAY_MIN_UNSCALED_ALPHA + std::abs(noise * RAY_UNSCALED_ALPHA_VARIANCE));
+        float const opacity = unscaled * intensity * alpha;
+        return Vec4B(style.color, static_cast<std::uint8_t>(std::clamp(opacity, 0.0f, 255.0f)));
     };
     Vec4B outerColor(style.color, 0);
     double phase = time * 30;
@@ -728,10 +732,10 @@ std::expected<void, StarException> EnvironmentPainter::draw_rays_(float pixelRat
                 return result;
         }
         auto const& ray = rays_[i];
-        auto firstNoise = rayPerlin_.get(ray.firstPhase + phase);
+        auto firstNoise = rayPerlin_.get(static_cast<float>(ray.firstPhase + phase));
         if (!firstNoise)
             return std::unexpected(std::move(firstNoise.error()));
-        auto secondNoise = rayPerlin_.get(ray.secondPhase + phase);
+        auto secondNoise = rayPerlin_.get(static_cast<float>(ray.secondPhase + phase));
         if (!secondNoise)
             return std::unexpected(std::move(secondNoise.error()));
 

@@ -833,6 +833,12 @@ void exercise_editor_metrics(GameTest& fixture, Application const& application) 
     area = editor.keyboard_capture_area();
     ASSERT_TRUE(area && *area);
     EXPECT_EQ((*area)->second, std::round(7.5 + *offset));
+    EXPECT_EQ((*area)->first, editor.screen_bound_rect());
+    auto const previousPosition = editor.relative_position();
+    editor.set_position({std::numeric_limits<int>::min() / 2 - 1, 0});
+    gui.set_interface_scale(2.f);
+    EXPECT_FALSE(editor.keyboard_capture_area());
+    editor.set_position(previousPosition);
     gui.set_interface_scale(1.f);
     ASSERT_TRUE(editor.set_cursor_position(999));
     editor.set_text_align(HorizontalAnchor::LeftAnchor);

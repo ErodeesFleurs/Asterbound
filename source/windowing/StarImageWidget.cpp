@@ -50,8 +50,8 @@ float fit_scale(ImageWidget::Layout const& layout, Vec2F extent) {
     float upper{std::numeric_limits<float>::max()};
     for (std::size_t axis = 0; axis < 2; ++axis) {
         if (extent[axis] > 0) {
-            lower = std::max(lower, layout.minSize[axis] / extent[axis]);
-            upper = std::min(upper, layout.maxSize[axis] / extent[axis]);
+            lower = std::max(lower, float(layout.minSize[axis]) / extent[axis]);
+            upper = std::min(upper, float(layout.maxSize[axis]) / extent[axis]);
         }
     }
     return std::copysign(std::min(upper, std::max(lower, std::abs(layout.scale))), layout.scale);

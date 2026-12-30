@@ -512,24 +512,26 @@ std::expected<void, StarException> Cinematic::render() {
 
     if (backgroundColor_) {
         Vec4B backgroundColor = *backgroundColor_;
-        backgroundColor[3] = static_cast<std::uint8_t>(backgroundColor[3] * fadeFactor);
+        backgroundColor[3] =
+            static_cast<std::uint8_t>(static_cast<float>(backgroundColor[3]) * fadeFactor);
         renderer.render(
             render_flat_rect(RectF::with_size(Vec2F(0, 0), windowSize_), backgroundColor, 0.0f));
     }
 
     if (letterbox_ && !backgroundColor_) {
-        Vec4B letterboxColor = Vec4B(0, 0, 0, 255 * fadeFactor);
+        Vec4B letterboxColor(0, 0, 0, static_cast<std::uint8_t>(255.0f * fadeFactor));
+        RectF bounds(scissorRect_);
         if (windowSize_[0] / V_WIDTH > windowSize_[1] / V_HEIGHT) {
-            renderer.render(render_flat_rect(RectF(0, 0, scissorRect_.x_min(), windowSize_[1]),
+            renderer.render(render_flat_rect(RectF(0, 0, bounds.x_min(), windowSize_[1]),
                                              letterboxColor, 0.0f));
             renderer.render(
-                render_flat_rect(RectF(scissorRect_.x_max(), 0, windowSize_[0], windowSize_[1]),
+                render_flat_rect(RectF(bounds.x_max(), 0, windowSize_[0], windowSize_[1]),
                                  letterboxColor, 0.0f));
         } else {
-            renderer.render(render_flat_rect(RectF(0, 0, windowSize_[0], scissorRect_.y_min()),
+            renderer.render(render_flat_rect(RectF(0, 0, windowSize_[0], bounds.y_min()),
                                              letterboxColor, 0.0f));
             renderer.render(
-                render_flat_rect(RectF(0, scissorRect_.y_max(), windowSize_[0], windowSize_[1]),
+                render_flat_rect(RectF(0, bounds.y_max(), windowSize_[0], windowSize_[1]),
                                  letterboxColor, 0.0f));
         }
     }
@@ -627,17 +629,32 @@ std::expected<void, StarException> Cinematic::render() {
             if (!panel->text.empty()) {
                 if (auto style = textPainter.set_text_style(panel->textStyle); !style)
                     return std::unexpected(std::move(style.error()));
-                textPainter.set_font_size(std::floor(panel->textStyle.fontSize * drawableScale));
+                auto scaledPixels = [drawableScale](unsigned pixels) -> std::optional<unsigned> {
+                    auto scaled = static_cast<float>(pixels) * drawableScale;
+                    if (!is_finite(scaled) || scaled < 0 ||
+                        static_cast<double>(scaled) > std::numeric_limits<unsigned>::max())
+                        return {};
+                    // Nonnegative truncation preserves the original floor to whole pixels.
+                    return static_cast<unsigned>(scaled);
+                };
+                auto fontSize = scaledPixels(panel->textStyle.fontSize);
+                if (!fontSize)
+                    return std::unexpected(CinematicContentError("Invalid scaled font size"));
+                textPainter.set_font_size(*fontSize);
                 auto fontColor = panel->textStyle.color;
-                fontColor[3] *= values.alpha;
+                fontColor[3] =
+                    static_cast<std::uint8_t>(static_cast<float>(fontColor[3]) * values.alpha);
                 textPainter.set_font_color(fontColor);
                 Vec2F position =
                     (offset_ + values.position + Vec2F(panel->textPosition.pos)) * drawableScale +
                     drawableTranslation;
                 TextPositioning tp(position, panel->textPosition.hAnchor,
                                    panel->textPosition.vAnchor, {}, {});
-                if (panel->textPosition.wrapWidth)
-                    tp.wrapWidth = std::floor(*panel->textPosition.wrapWidth * drawableScale);
+                if (panel->textPosition.wrapWidth) {
+                    tp.wrapWidth = scaledPixels(*panel->textPosition.wrapWidth);
+                    if (!tp.wrapWidth)
+                        return std::unexpected(CinematicContentError("Invalid scaled wrap width"));
+                }
                 if (values.textPercentage < 1.0) {
                     if (!panel->revealLength) {
                         auto length = text::reveal_length(panel->text);

@@ -148,6 +148,17 @@ import star.image_metadata_database;
 
 import star.algorithm;
 namespace Star {
+namespace {
+unsigned scaled_pixels(float logical, float ratio) {
+    float const pixels = logical * ratio;
+    if (!is_finite(pixels) || pixels <= 0.0f)
+        return 0;
+    if (static_cast<double>(pixels) > std::numeric_limits<unsigned>::max())
+        return std::numeric_limits<unsigned>::max();
+    return static_cast<unsigned>(pixels);
+}
+}  // namespace
+
 ChatBubbleManager::ChatBubbleManager(ConstructionKey, GuiContext& context)
     : guiContext_(context),
       textTemplate_(Vec2F()),
@@ -250,7 +261,9 @@ std::expected<void, StarException> ChatBubbleManager::initialize_() {
         auto value = config->get<std::int64_t>("maxMessagePerEntity");
         if (!value)
             return std::unexpected(std::move(value.error()));
-        maxMessagePerEntity_ = *value;
+        if (!std::in_range<int>(*value))
+            return std::unexpected(JsonException("maxMessagePerEntity is out of range"));
+        maxMessagePerEntity_ = static_cast<int>(*value);
     }
     {
         auto value = config->get<String>("portraitBackgroundImage");
@@ -451,7 +464,7 @@ ChatBubbleManager::calc_distance_fade_alpha_(Vec2F bubbleScreenPosition,
                                              WorldCamera const& camera) const {
     // first calculate bubble position as a factor, distance from center to edge
     // of screen (0.0-1.0)
-    float halfScreenWidth = camera.screen_size()[0] * 0.5f;
+    float halfScreenWidth = static_cast<float>(camera.screen_size()[0]) * 0.5f;
     float distanceFactor =
         (std::fabsf(bubbleScreenPosition[0] - halfScreenWidth)) / halfScreenWidth;
 
@@ -462,7 +475,9 @@ ChatBubbleManager::calc_distance_fade_alpha_(Vec2F bubbleScreenPosition,
     auto evaluated = fadeFunction.evaluate(distanceFactor);
     if (!evaluated)
         return std::unexpected(std::move(evaluated.error()));
-    return std::clamp(static_cast<int>(*evaluated), 0, 255);
+    if (!is_finite(*evaluated))
+        return 0;
+    return static_cast<std::uint8_t>(std::clamp<double>(*evaluated, 0.0, 255.0));
 }
 std::expected<void, StarException> ChatBubbleManager::render(WorldClient const& world,
                                                              WorldCamera const& camera,
@@ -626,7 +641,7 @@ std::expected<void, StarException> ChatBubbleManager::add_chat_actions(List<Chat
                 for (int y = 0; y < innerTiles[1]; y++) {
                     for (int x = 0; x < innerTiles[0]; x++) {
                         auto partPosition = [partSize](int x, int y) {
-                            return Vec2F(x * partSize, y * partSize);
+                            return Vec2F(Vec2I(x, y)) * partSize;
                         };
                         if (y == 0) {
                             if (x == 0) {
@@ -679,9 +694,10 @@ std::expected<void, StarException> ChatBubbleManager::add_chat_actions(List<Chat
             }
 
             float textMultiLineShift = textHeight;
-            float horizontalCenter = partSize * innerTiles[0] * 0.5f;
+            Vec2F const extent = Vec2F(innerTiles) * partSize;
+            float horizontalCenter = extent[0] * 0.5f;
             float verticalShift =
-                (partSize * innerTiles[1] - textMultiLineShift) * 0.5f + textMultiLineShift - 1.0f;
+                (extent[1] - textMultiLineShift) * 0.5f + textMultiLineShift - 1.0f;
             Vec2F position = Vec2F(horizontalCenter, verticalShift);
             List<BubbleText> bubbleTexts;
 
@@ -729,7 +745,8 @@ std::expected<void, StarException> ChatBubbleManager::add_chat_actions(List<Chat
                         {state.idealDestination, state.boundBox, std::move(previous)});
                 return false;
             });
-            bubbles_.add_bubble(pos, boundBox, std::move(bubble), interBubbleMargin_ * pixelRatio);
+            bubbles_.add_bubble(pos, boundBox, std::move(bubble),
+                                scaled_pixels(interBubbleMargin_, pixelRatio));
             // A nonpositive limit historically used a negative slice stop, relative to the end.
             auto stop = static_cast<std::int64_t>(maxMessagePerEntity_) - 1;
             auto size = oldBubbles.size();
@@ -831,7 +848,8 @@ std::expected<void, StarException> ChatBubbleManager::draw_bubble_text_(Vec2F sc
                                                                         float pixelRatio, int alpha,
                                                                         bool isPortrait) {
     TextStyle style = std::get<1>(text);
-    style.color[3] *= (static_cast<float>(alpha) / 255.f);
+    auto const opacity = static_cast<float>(alpha) / 255.f;
+    style.color[3] = static_cast<std::uint8_t>(static_cast<float>(style.color[3]) * opacity);
     if (auto styled = guiContext_.get().set_text_style(style, pixelRatio); !styled)
         return std::unexpected(std::move(styled.error()));
     TextPositioning tp = isPortrait ? portraitTextTemplate_ : textTemplate_;
@@ -845,8 +863,9 @@ std::expected<void, StarException> ChatBubbleManager::draw_bubble_text_(Vec2F sc
 
 TextPositioning ChatBubbleManager::scaled_positioning_(TextPositioning positioning,
                                                        float pixelRatio) const {
-    positioning.wrapWidth = positioning.wrapWidth.transform(
-        [pixelRatio](unsigned width) { return static_cast<unsigned>(width * pixelRatio); });
+    positioning.wrapWidth = positioning.wrapWidth.transform([pixelRatio](unsigned width) {
+        return scaled_pixels(static_cast<float>(width), pixelRatio);
+    });
     return positioning;
 }
 }  // namespace Star

@@ -528,7 +528,8 @@ struct RecentColors {
 // values, not just the mathematically equivalent RGB after saturation.
 static Vec4B directive_saturation(Vec4B pixel, float shift) {
     constexpr float UNIT = 1.0f / 255.0f;
-    float r = pixel[0] * UNIT, g = pixel[1] * UNIT, b = pixel[2] * UNIT;
+    auto channel = [&](unsigned i) { return static_cast<float>(pixel[i]) * UNIT; };
+    float r = channel(0), g = channel(1), b = channel(2);
     float v = std::max({r, g, b}), delta = v - std::min({r, g, b});
     float h = 0, s = 0;
     if (delta != 0) {
@@ -551,7 +552,7 @@ static Vec4B directive_saturation(Vec4B pixel, float shift) {
     if (sector == 6)
         sector = 0;
     int i = static_cast<int>(sector);
-    float fraction = sector - i;
+    float fraction = sector - static_cast<float>(i);
     float low = v * (1 - s), down = v * (1 - s * fraction), up = v * (1 - s * (1 - fraction));
     auto byte = [](float c) {
         return static_cast<std::uint8_t>(std::round(std::clamp(c, 0.0f, 1.0f) * 255.0f));
@@ -905,8 +906,8 @@ std::expected<void, StarException> process_image_operation(ImageOperation const&
     return ImageOperationBudget{}.apply(operation, image, std::move(refCallback));
 }
 
-std::expected<Vec2U, StarException>
-ImageOperationBudget::plan(ImageOperation const& operation, Vec2U size, unsigned bytesPerPixel) {
+std::expected<Vec2U, StarException> ImageOperationBudget::plan(ImageOperation const& operation,
+                                                               Vec2U size, unsigned bytesPerPixel) {
     std::uint64_t samples = 1;
     if (std::holds_alternative<ScaleImageOperation>(operation)) {
         auto const& scale = std::get<ScaleImageOperation>(operation);
@@ -950,8 +951,8 @@ ImageOperationBudget::plan(ImageOperation const& operation, Vec2U size, unsigned
 }
 
 std::expected<void, StarException> ImageOperationBudget::apply(ImageOperation const& operation,
-                                                              Image& image,
-                                                              ImageReferenceCallback refCallback) {
+                                                               Image& image,
+                                                               ImageReferenceCallback refCallback) {
     if (auto error = (std::holds_alternative<ErrorImageOperation>(operation)
                           ? std::optional{std::cref(std::get<ErrorImageOperation>(operation))}
                           : std::nullopt))
@@ -1176,7 +1177,9 @@ std::expected<void, StarException> ImageOperationBudget::apply(ImageOperation co
                     if (alpha == 0 && op->get().directiveRounding) {
                         float t = static_cast<float>(step) / static_cast<float>(steps);
                         for (unsigned c = 0; c != 4; ++c)
-                            pixel[c] = static_cast<std::uint8_t>(start[c] * (1 - t) + end[c] * t);
+                            pixel[c] =
+                                static_cast<std::uint8_t>(static_cast<float>(start[c]) * (1 - t) +
+                                                          static_cast<float>(end[c]) * t);
                     } else if (alpha == 0) {
                         for (unsigned channel = 0; channel != 4; ++channel)
                             pixel[channel] = interpolated(channel) / steps;
@@ -1299,9 +1302,10 @@ static bool crop_shrinks(CropImageOperation const& crop, Image const& image) {
            std::uint64_t(image.width()) * image.height();
 }
 
-static std::expected<bool, StarException>
-process_scale_crop(ScaleImageOperation const& scale, CropImageOperation const& crop, Image& image,
-                   ImageOperationBudget& budget) {
+static std::expected<bool, StarException> process_scale_crop(ScaleImageOperation const& scale,
+                                                             CropImageOperation const& crop,
+                                                             Image& image,
+                                                             ImageOperationBudget& budget) {
     constexpr auto POLICY = ImageScaleExtent::LegacyDirective;
     // Leave invalid crops/scales and float formats to the sequential error path.
     if (!has_byte_pixels(image) || scale.mode == ScaleImageOperation::Bicubic ||

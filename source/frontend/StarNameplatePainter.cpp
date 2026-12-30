@@ -363,8 +363,9 @@ std::expected<void, StarException> NameplatePainter::render(WorldClient const& w
     return nametags_.for_each([&context, &world, &camera, presentation,
                                this](BubbleState<Nametag> const& bubble,
                                      Nametag const& nametag) -> std::expected<void, StarException> {
-        if (nametag.opacity == 0.0f)
+        if (!is_finite(nametag.opacity) || nametag.opacity <= 0.0f)
             return {};
+        float const opacity = std::min(nametag.opacity, 1.0f);
         auto entity = world.entity(nametag.entityId);
         if (!entity || nametag.instance.lock() != entity)
             return {};
@@ -378,7 +379,7 @@ std::expected<void, StarException> NameplatePainter::render(WorldClient const& w
         if (!style)
             return std::unexpected(std::move(style.error()));
         auto color = Color::rgb(nametag.color);
-        color.set_alpha_f(nametag.opacity);
+        color.set_alpha_f(opacity);
         style->get().color = color.to_rgba();
         auto name = context.render_text(nametag.name, name_position_(position));
         if (!name)
@@ -387,7 +388,8 @@ std::expected<void, StarException> NameplatePainter::render(WorldClient const& w
             auto status = context.set_text_style(statusTextStyle_);
             if (!status)
                 return std::unexpected(std::move(status.error()));
-            status->get().color[3] *= nametag.opacity;
+            auto& alpha = status->get().color[3];
+            alpha = static_cast<std::uint8_t>(static_cast<float>(alpha) * opacity);
             auto drawn = context.render_text(*nametag.statusText, status_position_(position));
             if (!drawn)
                 return std::unexpected(std::move(drawn.error()));

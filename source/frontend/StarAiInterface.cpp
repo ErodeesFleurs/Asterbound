@@ -250,9 +250,10 @@ std::expected<void, StarException> AiInterface::update(float dt) {
     static String const idle("idle");
     if (speech_) {
         auto& speech = *speech_;
-        if (speech.progress < speech.length)
+        float const length = static_cast<float>(speech.length);
+        if (speech.progress < length)
             speech.progress += speech.speedModifier * charactersPerSecond_ * dt;
-        bool speaking = speech.progress < speech.length;
+        bool speaking = speech.progress < length;
         unsigned visible =
             speaking ? static_cast<unsigned>(std::max(0.0f, speech.progress)) : speech.length;
         if (speech.label->get_text_char_limit() != visible) {

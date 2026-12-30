@@ -707,17 +707,18 @@ TextPainter::do_render_text_(StringView s, TextPositioning const& position, bool
         std::size_t command = 0;
         float advance = 0;
         if (lines.size() > 1) {
-            float height = (lines.size() - 1) * spacing * size + size;
+            float const pixels = static_cast<float>(size);
+            float height = static_cast<float>(lines.size() - 1) * spacing * pixels + pixels;
             if (!is_finite(height) || static_cast<double>(height) > std::numeric_limits<int>::max())
                 return std::unexpected(StarException("Text height out of range"));
             int offset = static_cast<int>(height) - static_cast<int>(size);
             if (position.vAnchor == VerticalAnchor::BottomAnchor)
-                pos[1] += offset;
+                pos[1] += static_cast<float>(offset);
             else if (position.vAnchor == VerticalAnchor::VMidAnchor) {
                 auto const halfPixels = offset / 2;
                 pos[1] += static_cast<float>(halfPixels);
             }
-            advance = size * spacing;
+            advance = pixels * spacing;
         }
 
         RectF bounds(pos, pos);
@@ -775,7 +776,9 @@ struct TextPainter::GlyphRun {
           distinctFront(hasBack && !style.directives.equals(style.backDirectives)),
           shadow(style.shadow) {
         if (hasShadow) {
-            std::uint8_t alphaByte = style.color[3] * byte_to_float(shadow[3]);
+            // Truncate the byte product before applying the shadow curve.
+            auto alphaByte = static_cast<std::uint8_t>(static_cast<float>(style.color[3]) *
+                                                       byte_to_float(shadow[3]));
             float alpha = byte_to_float(alphaByte);
             shadow[3] = alphaByte == 255 ? alphaByte : float_to_byte(alpha * (1.5f - 0.5f * alpha));
         }
@@ -783,7 +786,7 @@ struct TextPainter::GlyphRun {
 
     static float left(TextPositioning const& position, unsigned width) {
         if (position.hAnchor == HorizontalAnchor::RightAnchor)
-            return position.pos[0] - width;
+            return position.pos[0] - static_cast<float>(width);
         if (position.hAnchor == HorizontalAnchor::HMidAnchor)
             return position.pos[0] - std::floor(static_cast<float>(width) / 2);
         return position.pos[0];
@@ -793,7 +796,7 @@ struct TextPainter::GlyphRun {
         if (position.vAnchor == VerticalAnchor::VMidAnchor)
             return position.pos[1] - std::floor(static_cast<float>(size) / 2);
         if (position.vAnchor == VerticalAnchor::TopAnchor)
-            return position.pos[1] - size;
+            return position.pos[1] - static_cast<float>(size);
         return position.pos[1];
     }
 
@@ -853,7 +856,8 @@ TextPainter::layout_line_(TextLayout& layout, LayoutLine const& line, std::strin
             for (; index < stop; ++index) {
                 auto const& glyph = layout.glyphs[index];
                 auto before = layout.prefix(index);
-                if (auto drawn = run.draw(glyph.character, {left + (before - base), bottom},
+                float const x = left + static_cast<float>(before - base);
+                if (auto drawn = run.draw(glyph.character, {x, bottom},
                                           HorizontalAnchor::LeftAnchor, glyph.end - before);
                     !drawn)
                     return std::unexpected(std::move(drawn.error()));
@@ -920,7 +924,9 @@ TextPainter::do_render_line_(StringView text, TextPositioning const& position, M
             });
         }
         GlyphRun run(*this);
-        return visit(span, [&](String::Char c) { return run.draw(c, {left + width, bottom}); });
+        return visit(span, [&](String::Char c) {
+            return run.draw(c, {left + static_cast<float>(width), bottom});
+        });
     };
     auto commandsCallback = [&](StringView commands) -> std::expected<bool, StarException> {
         if (auto applied = measure ? apply_measurement_commands_(measure->get(), commands.utf8())
@@ -975,7 +981,7 @@ TextPainter::GlyphRun::draw(String::Char c, Vec2F pos, HorizontalAnchor anchor,
         advance = *measured;
     }
     if (anchor == HorizontalAnchor::RightAnchor)
-        pos[0] -= *advance;
+        pos[0] -= static_cast<float>(*advance);
     else if (anchor == HorizontalAnchor::HMidAnchor)
         pos[0] -= std::floor(static_cast<float>(*advance) / 2);
 

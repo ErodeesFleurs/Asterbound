@@ -371,9 +371,10 @@ std::expected<void, StarException> Renderer::render_embers(std::span<EmberPose c
 std::expected<void, StarException> Renderer::render_terrain_bounce(unsigned dirtyMask) {
     constexpr float PATCH = 96;
     for (unsigned i = 0; i < 4; ++i)
-        if (dirtyMask & (1u << i))
-            render(
-                render_flat_rect(RectF(0, PATCH * i, PATCH, PATCH * (i + 1)), Vec4B::filled(255)));
+        if (dirtyMask & (1u << i)) {
+            auto y = PATCH * static_cast<float>(i);
+            render(render_flat_rect(RectF(0, y, PATCH, y + PATCH), Vec4B::filled(255)));
+        }
     return {};
 }
 

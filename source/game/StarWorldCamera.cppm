@@ -112,18 +112,20 @@ inline Vec2F WorldCamera::center_world_position() const {
 inline Vec2F WorldCamera::world_to_screen(Vec2F worldCoord) const {
     auto wrapped = render_.geometry.nearest_to(render_.center, worldCoord);
     float scale = TILE_PIXELS * render_.pixelRatio;
-    return Vec2F((wrapped[0] - render_.center[0]) * scale +
-                     static_cast<float>(render_.screenSize[0]) / 2.0,
-                 (wrapped[1] - render_.center[1]) * scale +
-                     static_cast<float>(render_.screenSize[1]) / 2.0);
+    auto project = [&](unsigned axis) {
+        double const midpoint = static_cast<float>(render_.screenSize[axis]) / 2.0;
+        return static_cast<float>((wrapped[axis] - render_.center[axis]) * scale + midpoint);
+    };
+    return Vec2F(project(0), project(1));
 }
 
 inline Vec2F WorldCamera::screen_to_world(Vec2F screen) const {
     float scale = TILE_PIXELS * render_.pixelRatio;
-    return Vec2F((screen[0] - static_cast<float>(render_.screenSize[0]) / 2.0) / scale +
-                     render_.center[0],
-                 (screen[1] - static_cast<float>(render_.screenSize[1]) / 2.0) / scale +
-                     render_.center[1]);
+    auto unproject = [&](unsigned axis) {
+        double const midpoint = static_cast<float>(render_.screenSize[axis]) / 2.0;
+        return static_cast<float>((screen[axis] - midpoint) / scale + render_.center[axis]);
+    };
+    return Vec2F(unproject(0), unproject(1));
 }
 
 inline RectF WorldCamera::world_screen_rect() const {

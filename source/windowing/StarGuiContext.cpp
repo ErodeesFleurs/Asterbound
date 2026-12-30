@@ -216,7 +216,7 @@ std::optional<Vec2I> logical_mouse_position(Vec2F position, float pixelRatio) {
         return {};
     auto logical = position / pixelRatio;
     for (auto coordinate : logical)
-        if (!is_finite(coordinate) || coordinate < std::numeric_limits<int>::min() ||
+        if (!is_finite(coordinate) || double(coordinate) < std::numeric_limits<int>::min() ||
             static_cast<double>(coordinate) > std::numeric_limits<int>::max())
             return {};
     return Vec2I(logical);
@@ -538,16 +538,20 @@ GuiContext::draw_image_stretch_set(ImageStretchSet const& imageSet, RectF const&
     Vec2U const beginSize = *begin ? (*begin)->size() : Vec2U{};
     Vec2U const endSize = *end ? (*end)->size() : Vec2U{};
     Vec2U const innerSize = (*inner)->size();
+    if (!std::in_range<int>(beginSize[axis]) || !std::in_range<int>(endSize[axis]) ||
+        !std::in_range<int>(innerSize[axis]))
+        return std::unexpected(GuiContextException("Stretch-set texture length out of range"));
     int const offset = static_cast<int>(beginSize[axis]);
     int const endLength = static_cast<int>(endSize[axis]);
     float const span = screenPos.size(axis);
     if (!is_finite(span) || double(span) > std::numeric_limits<int>::max())
         return std::unexpected(GuiContextException("Invalid stretch-set length"));
-    int const length = std::max(0, static_cast<int>(std::max(0.0f, span)) - offset - endLength);
+    int const available = std::max(0, static_cast<int>(std::max(0.0f, span)) - offset);
+    int const length = std::max(0, available - endLength);
     auto appendSection = [&](TexturePtr texture, Vec2U const& size, int position, int extent) {
         auto screen = screenPos;
-        screen.min()[axis] += position;
-        screen.max()[axis] = screen.min()[axis] + extent;
+        screen.min()[axis] += float(position);
+        screen.max()[axis] = screen.min()[axis] + float(extent);
         append_quad_region(primitives, std::move(texture), RectF({}, Vec2F(size)),
                            screen.scaled(scale), color);
     };
@@ -563,7 +567,7 @@ GuiContext::draw_image_stretch_set(ImageStretchSet const& imageSet, RectF const&
                 GuiContextException("Cannot repeat an empty stretch-set texture"));
         // Repeats keep their native cross-axis size. A vertical tail uses the top of the tile.
         auto origin = screenPos.min();
-        origin[axis] += offset;
+        origin[axis] += float(offset);
         Vec2F tileSize(innerSize);
         RectF uv({}, tileSize);
         // Cull whole tiles only. The actual tail (not the clip edge) determines its UVs.
@@ -581,18 +585,18 @@ GuiContext::draw_image_stretch_set(ImageStretchSet const& imageSet, RectF const&
             return std::unexpected(GuiContextException("Stretch set exceeds visible tile limit"));
         for (; position < stop && length - position > tileLength; position += tileLength) {
             auto start = origin;
-            start[axis] += position;
+            start[axis] += float(position);
             append_quad_region(primitives, *inner, uv,
                                RectF::with_size(start, tileSize).scaled(scale), color);
         }
         if (position < stop) {
             int const part = length - position;
-            origin[axis] += position;
-            tileSize[axis] = part;
+            origin[axis] += float(position);
+            tileSize[axis] = float(part);
             if (horizontal)
-                uv.max()[0] = part;
+                uv.max()[0] = tileSize[axis];
             else
-                uv.min()[1] = tileLength - part;
+                uv.min()[1] = float(tileLength - part);
             append_quad_region(primitives, std::move(*inner), uv,
                                RectF::with_size(origin, tileSize).scaled(scale), color);
         }
@@ -677,7 +681,7 @@ std::expected<unsigned, StarException> scaled_font_size(unsigned size, float pix
     // Zero suppresses glyphs but retains advances. Never round a positive size into that mode.
     if (!size)
         return 0u;
-    float scaled = size * pixelRatio;
+    float scaled = float(size) * pixelRatio;
     if (!is_finite(scaled) || scaled < 1.0f ||
         static_cast<double>(scaled) > std::numeric_limits<unsigned>::max())
         return std::unexpected(GuiContextException("Invalid scaled font size"));
@@ -782,8 +786,14 @@ std::expected<int, StarException> GuiContext::string_width(String const& s) {
 }
 
 std::expected<int, StarException> GuiContext::string_interface_width(String const& s) {
-    return string_width(s).transform(
-        [this](int width) { return static_cast<int>(width / interface_scale()); });
+    auto width = string_width(s);
+    if (!width)
+        return std::unexpected(std::move(width.error()));
+    float logical = float(*width) / interface_scale();
+    if (!is_finite(logical) || double(logical) < std::numeric_limits<int>::min() ||
+        double(logical) > std::numeric_limits<int>::max())
+        return std::unexpected(GuiContextException("Interface text width out of range"));
+    return static_cast<int>(logical);
 }
 
 std::expected<StringList, StarException> GuiContext::wrap_text(String const& s,

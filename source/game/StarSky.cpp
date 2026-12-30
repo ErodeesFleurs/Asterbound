@@ -560,8 +560,12 @@ std::pair<Color, Color> sample_sky_rect_colors(SkyColoring const& coloring,
     auto const& high = colors[blend.second].get();
     auto top = blend.mix(low.first, high.first);
     auto bottom = blend.mix(low.second, high.second);
-    top.set_alpha(top.alpha() * alpha);
-    bottom.set_alpha(bottom.alpha() * alpha);
+    // Preserve byte-space truncation rather than rounding normalized alpha.
+    auto fade = [alpha](Color& color) {
+        color.set_alpha(static_cast<std::uint8_t>(static_cast<float>(color.alpha()) * alpha));
+    };
+    fade(top);
+    fade(bottom);
     return {top, bottom};
 }
 

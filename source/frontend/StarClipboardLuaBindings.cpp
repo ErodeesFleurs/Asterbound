@@ -180,8 +180,11 @@ std::optional<Image> decode_bmp_thumbnail(std::string_view bytes) {
     if (!source || !SDL_SetSurfaceBlendMode(source.get(), SDL_BLENDMODE_NONE))
         return {};
     auto image = Image::for_overwrite(*target, PixelFormat::RGBA32);
-    Surface output(SDL_CreateSurfaceFrom(image.width(), image.height(), SDL_PIXELFORMAT_RGBA32,
-                                         image.span().data(), image.width() * 4),
+    static_assert(THUMBNAIL_EDGE <= std::numeric_limits<int>::max() / 4);
+    auto outputWidth = static_cast<int>(image.width());
+    Surface output(SDL_CreateSurfaceFrom(outputWidth, static_cast<int>(image.height()),
+                                         SDL_PIXELFORMAT_RGBA32, image.span().data(),
+                                         outputWidth * 4),
                    SDL_DestroySurface);
     if (!output ||
         !SDL_BlitSurfaceScaled(source.get(), nullptr, output.get(), nullptr,

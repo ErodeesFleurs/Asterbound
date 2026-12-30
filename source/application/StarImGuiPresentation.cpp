@@ -362,7 +362,7 @@ void imgui_after(Op op, bool opened, int argument) {
         if (ends_window(op) && pending.back() == Columns)
             pending.pop_back();
         // A counted pop may span unrelated style, ID or window operations.
-        auto first = pending.begin() + callback.popAt;
+        auto first = pending.begin() + static_cast<std::ptrdiff_t>(callback.popAt);
         pending.erase(std::remove(first, pending.end(), op), pending.end());
     } else if (op == Columns) {
         if (pending.size() > callback.base && pending.back() == Columns)

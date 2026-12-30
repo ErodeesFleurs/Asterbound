@@ -551,7 +551,7 @@ std::expected<void, StarException> Widget::attach_(String const& name,
     if (at == members.size())
         members.push_back(std::move(member));
     else
-        members.insert(members.begin() + at, std::move(member));
+        members.insert(members.begin() + static_cast<std::ptrdiff_t>(at), std::move(member));
     return {};
 }
 
@@ -580,7 +580,7 @@ bool Widget::remove_child_at(std::size_t at) {
     memberHash.erase(members[at]->name());
 
     members[at]->set_parent_(std::nullopt);
-    members.erase(members.begin() + at);
+    members.erase(members.begin() + static_cast<std::ptrdiff_t>(at));
     return true;
 }
 

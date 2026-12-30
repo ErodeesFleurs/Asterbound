@@ -426,7 +426,8 @@ std::expected<void, StarException> CanvasWidget::render_impl() {
             auto count = draws.size() - first;
             if (count && count <= MAX_CACHED_PRIMITIVES - geometry_.size()) {
                 auto base = geometry_.size();
-                geometry_.insert(geometry_.end(), draws.begin() + first, draws.end());
+                geometry_.insert(geometry_.end(),
+                                 draws.begin() + static_cast<std::ptrdiff_t>(first), draws.end());
                 if (!runs_.empty() && runs_.back().endOp == start) {
                     runs_.back().endOp = i;
                     runs_.back().endPrimitive = geometry_.size();

@@ -146,7 +146,9 @@ MainInterfaceConfig::load_from_assets(GuiContext& context) {
         auto value = (*assets)->json_as<std::uint64_t>("/interface.config:debugBackgroundPad");
         if (!value)
             return std::unexpected(std::move(value.error()));
-        config->debugBackgroundPad = *value;
+        if (!std::in_range<int>(*value))
+            return std::unexpected(JsonException("debugBackgroundPad is out of range"));
+        config->debugBackgroundPad = static_cast<int>(*value);
     }
 
     auto macros = (*assets)->scan_extension("macros");

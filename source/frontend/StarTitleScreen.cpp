@@ -1440,8 +1440,8 @@ std::expected<void, StarException> TitleScreen::render_cursor_() {
     auto drawable = cursor_->drawable();
     if (!drawable)
         return std::unexpected(std::move(drawable.error()));
-    cursorPos[0] -= cursorOffset[0] * cursorScale;
-    cursorPos[1] -= (cursorSize[1] - cursorOffset[1]) * cursorScale;
+    cursorPos[0] -= static_cast<float>(cursorOffset[0]) * cursorScale;
+    cursorPos[1] -= static_cast<float>(std::int64_t{cursorSize[1]} - cursorOffset[1]) * cursorScale;
     auto hardwareCursor = guiContext_.try_set_cursor(*drawable, cursorOffset, cursorScale);
     if (!hardwareCursor)
         return std::unexpected(std::move(hardwareCursor.error()));

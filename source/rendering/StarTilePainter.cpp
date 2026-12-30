@@ -1150,6 +1150,7 @@ std::expected<void, StarException> TilePainter::setup_chunks_(WorldCamera const&
     // Stage after the last successful window. Submissions borrow buffers
     // inside the chunks, not the list elements that may move.
     auto const previous = pendingTerrainChunks_.size();
+    auto const previousOffset = std::ssize(pendingTerrainChunks_);
     auto const count = static_cast<std::size_t>(chunkRange.volume());
     auto const capacity = previous + count;
     pendingTerrainChunks_.reserve(capacity);
@@ -1205,8 +1206,8 @@ std::expected<void, StarException> TilePainter::setup_chunks_(WorldCamera const&
     }
     rollback.release();
     auto changed = [&](auto const& chunks) {
-        return previous != count ||
-               !std::equal(chunks.begin(), chunks.begin() + previous, chunks.begin() + previous);
+        return previous != count || !std::equal(chunks.begin(), chunks.begin() + previousOffset,
+                                                chunks.begin() + previousOffset);
     };
     // In particular, changing liquid levels need not invalidate terrain order.
     if (changed(pendingTerrainChunks_)) {
@@ -1221,9 +1222,9 @@ std::expected<void, StarException> TilePainter::setup_chunks_(WorldCamera const&
     }
     if (previous) {
         pendingTerrainChunks_.erase(pendingTerrainChunks_.begin(),
-                                    pendingTerrainChunks_.begin() + previous);
+                                    pendingTerrainChunks_.begin() + previousOffset);
         pendingLiquidChunks_.erase(pendingLiquidChunks_.begin(),
-                                   pendingLiquidChunks_.begin() + previous);
+                                   pendingLiquidChunks_.begin() + previousOffset);
     }
 
     // Periodically take the normal TTL-refreshing path even in a static

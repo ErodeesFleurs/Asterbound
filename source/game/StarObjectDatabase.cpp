@@ -541,7 +541,7 @@ ObjectDatabase::parse_orientations_impl_(Root& root,
             if (!imageKeys)
                 return std::unexpected(std::move(imageKeys.error()));
             // Non-image layers never consume or validate the scan threshold.
-            std::optional<double> threshold;
+            std::optional<float> threshold;
             for (auto const& layer : orientation->imageLayers) {
                 if (layer.is_image()) {
                     auto image = AssetPath::join(layer.image_part().image)
@@ -551,7 +551,11 @@ ObjectDatabase::parse_orientations_impl_(Root& root,
                         if (!value)
                             return std::unexpected(
                                 json_diagnostic::at(std::move(value.error()), "spaceScan"));
-                        threshold = *value;
+                        if (!is_finite(*value) ||
+                            std::abs(*value) > std::numeric_limits<float>::max())
+                            return std::unexpected(
+                                ObjectException("spaceScan exceeds the finite float range"));
+                        threshold = static_cast<float>(*value);
                     }
                     auto scannedResult =
                         inputs.images

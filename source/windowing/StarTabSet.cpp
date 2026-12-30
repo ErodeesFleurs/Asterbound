@@ -63,7 +63,9 @@ TabSetWidget::create(GuiContext& context, TabSetConfig config) {
         auto size = (*metadata)->image_size(image->get());
         if (!size)
             return std::unexpected(std::move(size.error()));
-        height = std::max<int>(height, size->y());
+        if (!std::in_range<int>(size->y()))
+            return std::unexpected(GuiException("Tab image height out of range"));
+        height = std::max(height, static_cast<int>(size->y()));
     }
     auto tabs = std::make_shared<TabSetWidget>(ConstructionKey{}, context, std::move(config));
     tabs->tabBar_ = std::make_shared<TabBar>(context);

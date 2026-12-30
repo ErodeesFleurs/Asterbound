@@ -2406,18 +2406,23 @@ std::expected<void, StarException> MainInterface::render_debug_() {
                 return std::unexpected(std::move(height.error()));
             List<String> formatted;
             formatted.reserve(logMapValues.size());
-            int counter = 0;
+            Vec2F const origin(static_cast<float>(config_->debugOffset[0]),
+                               static_cast<float>(std::int64_t{*height} - config_->debugOffset[1]));
+            float const lineHeight =
+                static_cast<float>(config_->textStyle.fontSize) * interface_scale_();
+            auto linePosition = [&](std::size_t index) {
+                return TextPositioning{
+                    Vec2F(origin[0], origin[1] - lineHeight * static_cast<float>(index))};
+            };
             for (auto const& pair : logMapValues) {
-                TextPositioning positioning = {
-                    Vec2F(config_->debugOffset[0],
-                          *height - config_->debugOffset[1] -
-                              config_->textStyle.fontSize * interface_scale_() * counter++)};
+                auto positioning = linePosition(formatted.size());
                 String& text = formatted.emplace_back(
                     Star::format("{}^lightgray;:^green,set; {}", pair.first, pair.second));
                 auto size = context().determine_text_size(text, positioning);
                 if (!size)
                     return std::unexpected(std::move(size.error()));
-                debugTextRect_.combine(size->padded(config_->debugBackgroundPad));
+                debugTextRect_.combine(
+                    size->padded(static_cast<float>(config_->debugBackgroundPad)));
             }
             if (!debugTextRect_.is_null()) {
                 auto renderer = context().renderer();
@@ -2432,10 +2437,7 @@ std::expected<void, StarException> MainInterface::render_debug_() {
             }
             debugTextRect_ = RectF::null();
             for (std::size_t index = 0; index != formatted.size(); ++index) {
-                TextPositioning positioning = {
-                    Vec2F(config_->debugOffset[0],
-                          *height - config_->debugOffset[1] -
-                              config_->textStyle.fontSize * interface_scale_() * index)};
+                auto positioning = linePosition(index);
                 if (auto r = context().render_text(formatted[index], positioning); !r)
                     return std::unexpected(std::move(r.error()));
             }
@@ -2513,16 +2515,21 @@ std::expected<void, StarException> MainInterface::render_debug_() {
 }
 
 std::expected<void, StarException> MainInterface::update_cursor_() {
+    // Cursor overrides historically divide integer pixels by the whole part of the scale.
+    float const scale = interface_scale_();
+    if (!is_finite(scale) || scale <= 0.0f ||
+        static_cast<double>(scale) > std::numeric_limits<int>::max())
+        return std::unexpected(GuiException("Invalid cursor interface scale"));
+    Vec2I const cursor = cursorScreenIPos_ / std::max(1, static_cast<int>(scale));
     auto actionOverride = recover_lua_script_error(
-        uiController_->invoke<std::optional<String>>("cursorOverride",
-                                                     cursorScreenIPos_ / interface_scale_()));
+        uiController_->invoke<std::optional<String>>("cursorOverride", cursor));
     if (!actionOverride)
         return std::unexpected(std::move(actionOverride.error()));
     std::optional<String> cursorOverride = actionOverride->value_or(std::optional<String>{});
 
     if (!cursorOverride) {
-        if (auto pane = paneManager_.get_pane_at(cursorScreenIPos_ / interface_scale_())) {
-            auto override = pane->cursor_override(cursorScreenIPos_ / interface_scale_());
+        if (auto pane = paneManager_.get_pane_at(cursor)) {
+            auto override = pane->cursor_override(cursor);
             if (!override)
                 return std::unexpected(std::move(override.error()));
             cursorOverride = std::move(*override);
@@ -2572,8 +2579,8 @@ std::expected<void, StarException> MainInterface::render_cursor_() {
     auto cursorDrawable = cursor_->drawable();
     if (!cursorDrawable)
         return std::unexpected(std::move(cursorDrawable.error()));
-    cursorPos[0] -= cursorOffset[0] * cursorScale;
-    cursorPos[1] -= (cursorSize[1] - cursorOffset[1]) * cursorScale;
+    cursorPos[0] -= static_cast<float>(cursorOffset[0]) * cursorScale;
+    cursorPos[1] -= static_cast<float>(std::int64_t{cursorSize[1]} - cursorOffset[1]) * cursorScale;
     auto hardwareCursor = context().try_set_cursor(*cursorDrawable, cursorOffset, cursorScale);
     if (!hardwareCursor)
         return std::unexpected(std::move(hardwareCursor.error()));

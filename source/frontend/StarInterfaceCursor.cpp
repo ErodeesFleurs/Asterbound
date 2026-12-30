@@ -174,7 +174,7 @@ Vec2I InterfaceCursor::offset() const {
 }
 
 float InterfaceCursor::scale(float interfaceScale) const {
-    return scale_ ? scale_ : interfaceScale * interfaceScaleFactor_;
+    return scale_ ? static_cast<float>(scale_) : interfaceScale * interfaceScaleFactor_;
 }
 
 std::expected<void, StarException> InterfaceCursor::update(float dt) {

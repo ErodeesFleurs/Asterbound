@@ -84,7 +84,8 @@ std::expected<void, StarException> PortraitWidget::render_impl() {
             auto const half = Vec2F((*texture)->size()) * layout_.scale * 0.5f;
             Vec2I shifted;
             for (unsigned axis = 0; axis < 2; ++axis) {
-                if (!is_finite(half[axis]) || half[axis] < std::numeric_limits<int>::min() ||
+                if (!is_finite(half[axis]) ||
+                    double(half[axis]) < std::numeric_limits<int>::min() ||
                     static_cast<double>(half[axis]) > std::numeric_limits<int>::max())
                     return std::unexpected(GuiException("Portrait image center out of range"));
                 auto const center = static_cast<std::int64_t>(half[axis]);

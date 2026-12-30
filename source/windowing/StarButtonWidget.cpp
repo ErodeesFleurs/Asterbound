@@ -162,8 +162,9 @@ std::expected<void, StarException> ButtonWidget::render_impl() {
         if (hTextAnchor_ == HorizontalAnchor::HMidAnchor)
             textPosition += Vec2F(extent) / 2;
         else
-            textPosition += Vec2F(hTextAnchor_ == HorizontalAnchor::RightAnchor ? extent.x() : 0,
-                                  extent.y() / 2);
+            textPosition +=
+                Vec2F(Vec2I(hTextAnchor_ == HorizontalAnchor::RightAnchor ? extent.x() : 0,
+                            extent.y() / 2));
         auto rendered = gui.render_interface_text(text_, {textPosition, hTextAnchor_,
                                                           VerticalAnchor::VMidAnchor});
         auto cleared = gui.clear_text_style();

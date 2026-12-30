@@ -397,14 +397,15 @@ MaterialProfileCompiler::compile_pieces_(ImageMetadataDatabase const& imageMetad
         auto imageSize = imageMetadata.image_size(piece.texture);
         if (!imageSize)
             return std::unexpected(std::move(imageSize.error()));
-        auto imageHeight = (*imageSize)[1];
+        auto imageHeight = static_cast<float>((*imageSize)[1]);
 
         piece.rectangles_.reserve(rectangleCount);
         if (rectangleCount != 0) {
             for (std::size_t color = 0; color < colorRows; ++color) {
-                auto colorOffset = color != 0 ? *colorStride * color : Vec2F(0, 0);
+                auto colorOffset =
+                    color != 0 ? *colorStride * static_cast<float>(color) : Vec2F(0, 0);
                 for (unsigned variant = 0; variant < piece.variantCount_; ++variant) {
-                    auto origin = *position + *variantStride * variant;
+                    auto origin = *position + *variantStride * static_cast<float>(variant);
                     if (color != 0)
                         origin += colorOffset;
                     auto rect = RectF::with_size(origin, *size);

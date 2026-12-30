@@ -165,11 +165,13 @@ public:
                 if (source)
                     layerCount += source->layers().size();
             samples_.reserve(layerCount);
-            for (std::uint8_t sourceIndex = 0; sourceIndex < sources_.size(); ++sourceIndex) {
+            static_assert(std::in_range<std::uint8_t>(std::tuple_size_v<decltype(sources_)> - 1));
+            for (std::size_t sourceIndex = 0; sourceIndex < sources_.size(); ++sourceIndex) {
                 if (auto const& source = sources_[sourceIndex]) {
                     for (auto const& layer : source->layers())
                         samples_.push_back({std::cref(layer), layer.alpha, layer.parallaxOffset,
-                                            layer.speed, sourceIndex, samples_.size()});
+                                            layer.speed, static_cast<std::uint8_t>(sourceIndex),
+                                            samples_.size()});
                 }
             }
             // Break equal display keys with submission order so an in-place sort

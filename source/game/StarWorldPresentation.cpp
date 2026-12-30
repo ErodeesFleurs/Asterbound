@@ -1259,7 +1259,7 @@ WorldClient::WorldPresentation::begin_frame(ContentSnapshot const& content,
 
     worldDimColor = {};
     // always reset this to prevent persistent dimming from other sources
-    if (dimRatio) {
+    if (dimRatio != 0.0f) {
         if (dimRatio <= 0.1f) {
             worldDimLevel = dimRatio / 0.1f;
         } else if (dimRatio >= 0.9f) {
@@ -1296,7 +1296,17 @@ WorldClient::render(WorldRenderData& renderData, unsigned bufferTiles,
         return sampled;
 
     RectI window = replication_.clientState->window();
-    RectI tileRange = window.padded(bufferTiles);
+    // Lighting also reads a one-tile halo. Check both endpoints and the
+    // signed extent before padding the integer rectangle.
+    auto const halo = std::max<std::int64_t>(1, bufferTiles);
+    for (unsigned axis = 0; axis < 2; ++axis) {
+        auto low = window.min()[axis] - halo;
+        auto high = window.max()[axis] + halo;
+        if (!std::in_range<int>(low) || !std::in_range<int>(high) ||
+            !std::in_range<int>(high - low))
+            return std::unexpected(StarException("Render window exceeds tile coordinate range"));
+    }
+    RectI tileRange = window.padded(static_cast<int>(bufferTiles));
     renderData.tileMinPosition = tileRange.min();
 
     if (!presentation_.fullBright) {
@@ -1769,7 +1779,8 @@ gather_client_lighting_tiles(CellularLightingCalculator& calculator,
             if (tile.foregroundLightTransparent) {
                 if (tile.background != EMPTY_MATERIAL_ID || tile.backgroundMod != NO_MOD_ID)
                     light += materials.radiant_light(tile.background, tile.backgroundMod);
-                if (tile.backgroundLightTransparent && pos[1] + y > undergroundLevel)
+                if (tile.backgroundLightTransparent &&
+                    static_cast<float>(pos[1] + static_cast<int>(y)) > undergroundLevel)
                     light += environmentLight;
             }
             calculator.set_cell_index(baseIndex + y, light, !tile.foregroundLightTransparent);

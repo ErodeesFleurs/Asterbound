@@ -1376,6 +1376,10 @@ const GameTestRegistration PREDICTION_LIQUID_UPDATE(
 
         world->set_client_window(RectI::with_size({8, 8}, {7, 7}));
         WorldRenderData frame;
+        auto overflow = world->render(frame, std::numeric_limits<unsigned>::max(), std::nullopt,
+                                      PresentationContext());
+        ASSERT_FALSE(overflow);
+        EXPECT_TRUE(std::string_view(overflow.error().what()).contains("tile coordinate range"));
         auto rendered = world->render(frame, 0, std::nullopt, PresentationContext());
         ASSERT_TRUE(rendered) << rendered.error().what();
         auto predictedTile = [&](Vec2I pos) -> RenderTile const& {

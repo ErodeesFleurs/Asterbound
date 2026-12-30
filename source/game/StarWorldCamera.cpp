@@ -65,7 +65,8 @@ void WorldCamera::update_render_position_(Vec2F position, bool force) {
     auto center = worldGeometry_.xwrap(position);
     if (!worldGeometry_.is_null()) {
         float halfHeight = static_cast<float>(screenSize_[1]) / (scale * 2);
-        center[1] = clamp(center[1], halfHeight, worldGeometry_.height() - halfHeight);
+        float const worldHeight = static_cast<float>(worldGeometry_.height());
+        center[1] = clamp(center[1], halfHeight, worldHeight - halfHeight);
     }
 
     // With an odd viewport, the screen midpoint lies halfway between pixels.

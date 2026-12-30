@@ -63,8 +63,7 @@ void FuelWidget::set_fuel(std::uint64_t current, std::uint64_t capacity, std::ui
 
     // A zero-capacity gauge has historically displayed a full bar.
     auto ratio = [capacity](std::uint64_t amount) {
-        return amount >= capacity ? 1.0f
-                                  : static_cast<float>(static_cast<double>(amount) / capacity);
+        return amount >= capacity ? 1.0f : static_cast<float>(double(amount) / double(capacity));
     };
     if (preview != preview_ || capacity != capacity_) {
         caption_ = Star::format("Fuel {}/{}", preview, capacity);
