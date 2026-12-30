@@ -209,6 +209,21 @@ const GameTestRegistration BEAM_PRESENTATION_BOUNDARY(
         ASSERT_TRUE(database);
         auto paint = (*database)->item_config("painttool", JsonObject{});
         ASSERT_TRUE(paint);
+        for (auto const& key : {String("blockRadius"), String("altBlockRadius"),
+                                String("minBeamLines"), String("maxBeamLines")}) {
+            auto invalid = paint->config.set_all(JsonObject{{key, 0x1p31}});
+            ASSERT_TRUE(invalid);
+            EXPECT_FALSE(
+                PaintingBeamTool::create(root, *invalid, paint->directory, paint->parameters));
+        }
+        for (auto const& overrides :
+             {JsonObject{{"colorIndex", -1}}, JsonObject{{"colorIndex", std::int64_t{1} << 32}},
+              JsonObject{{"colorKeys", JsonArray{}}}}) {
+            auto invalid = paint->config.set_all(overrides);
+            ASSERT_TRUE(invalid);
+            EXPECT_FALSE(
+                PaintingBeamTool::create(root, *invalid, paint->directory, paint->parameters));
+        }
         // Keep the genuine asset and item implementation; make the cubic overshoot
         // its endpoint, and remove display noise so its geometry is observable.
         auto config = paint->config.set_all(JsonObject{{"nearControlPointElasticity", 1},

@@ -235,6 +235,7 @@ target_sources(
     StarLexicalCast.cpp
     StarMemory.cpp
     StarRandom.cpp
+    StarPerlin.cpp
     StarAssetPath.cpp
     StarPathEmbed.cpp
     StarBTreeDatabase.cpp
@@ -308,6 +309,8 @@ target_link_libraries(
 # scan too; CMake only turns those on for targets that declare module sources.
 set_target_properties(star_core PROPERTIES CXX_SCAN_FOR_MODULES ON)
 
+# Keep terrain kernels out of fast-math callers, even on FMA targets.
+star_image_math(StarPerlin.cpp)
 star_image_math(
   StarColor.cpp
   StarColor.cppm

@@ -54,6 +54,26 @@ void expect_batch(PerlinF const& noise, std::array<float, 4> const& xs,
 }
 }  // namespace
 
+TEST(PerlinTest, TerrainSamplesHaveArchitectureIndependentBits) {
+    constexpr std::array xs{-0x1.fdeb86p4f, 0x1.082eb8p10f, 0x1.72b852p9f, -0x1.fa147ap4f};
+    constexpr std::array ys{-0x1.d9999ap6f, -0x1.52ccccp5f, 511.875f, -0.275f};
+    auto check = [&](PerlinType type, std::array<std::uint32_t, 4> const& expected) {
+        auto noise = PerlinF::create(type, 5, -0.031, -3.7, 0.15, -1.9, 2.17, 913);
+        ASSERT_TRUE(noise);
+        auto batch = noise->get4(xs, ys);
+        ASSERT_TRUE(batch);
+        for (unsigned lane = 0; lane < xs.size(); ++lane) {
+            auto sample = noise->get(xs[lane], ys[lane]);
+            ASSERT_TRUE(sample);
+            EXPECT_EQ(std::bit_cast<std::uint32_t>(*sample), expected[lane]);
+            EXPECT_EQ(std::bit_cast<std::uint32_t>((*batch)[lane]), expected[lane]);
+        }
+    };
+    check(PerlinType::Perlin, {0xbf81a440, 0xbc53fe50, 0xbe743b34, 0x3deb1b19});
+    check(PerlinType::Billow, {0xbfd9ad17, 0x3e9d588e, 0x3e8bc8c4, 0x3f647731});
+    check(PerlinType::RidgedMulti, {0x40276fd5, 0x3fa6ac91, 0x3fa923b8, 0x3f1dc2c7});
+}
+
 TEST(PerlinTest, FourLaneSamplesMatchIndividualBits) {
     for (auto type : {PerlinType::Perlin, PerlinType::Billow, PerlinType::RidgedMulti}) {
         auto noise = PerlinF::create(type, 5, -0.031, -3.7, 0.15, -1.9, 2.17, 913);

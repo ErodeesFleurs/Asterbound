@@ -33,6 +33,16 @@ import star.item;
 import star.line;
 namespace Star {
 
+namespace {
+std::expected<int, StarException> beam_line_count(float effect, int minimum, int maximum) {
+    float low = static_cast<float>(minimum);
+    float count = effect * (static_cast<float>(maximum) - low) + low;
+    if (!is_finite(count) || count < -0x1p31f || count >= 0x1p31f)
+        return std::unexpected(StarException("Beam line count outside integer range"));
+    return static_cast<int>(count);
+}
+}  // namespace
+
 BeamItem::BeamItem(Root& root) : beamRoot_(root) {}
 
 std::expected<void, StarException> BeamItem::initialize_beam(Json config) {
@@ -69,8 +79,12 @@ std::expected<void, StarException> BeamItem::initialize_beam(Json config) {
         return read;
     range = 1.0f;
     constexpr auto lineCount = [](Json const& value) {
-        return value.as<std::int64_t>().transform(
-            [](std::int64_t count) { return static_cast<int>(count); });
+        return value.as<std::int64_t>().and_then(
+            [](std::int64_t count) -> std::expected<int, StarException> {
+                if (!std::in_range<int>(count))
+                    return std::unexpected(StarException("Beam line count outside integer range"));
+                return static_cast<int>(count);
+            });
     };
     constexpr auto appearance =
         json_read_schema(read_required("targetSegmentRun", &BeamItem::targetSegmentRun),
@@ -298,13 +312,15 @@ std::expected<float, StarException> BeamItem::get_appropriate_opacity() const {
         return clamp<float>(*value, min, max);
     };
 
-    int numLines = projectOntoRange(minBeamLines, maxBeamLines);
+    auto numLines = beam_line_count(rangeEffect, minBeamLines, maxBeamLines);
+    if (!numLines)
+        return std::unexpected(std::move(numLines.error()));
     auto transparency = rangeRand(beamTransDev, minBeamTrans, maxBeamTrans);
     if (!transparency)
         return transparency;
     float res = 1 - *transparency;
-    if (numLines > 0) {
-        for (auto line = 0; line < numLines - 1; line++) {
+    if (*numLines > 0) {
+        for (auto line = 0; line < *numLines - 1; line++) {
             auto nextTransparency = rangeRand(beamTransDev, minBeamTrans, maxBeamTrans);
             if (!nextTransparency)
                 return nextTransparency;
@@ -334,7 +350,9 @@ std::expected<List<Drawable>, StarException> BeamItem::beam_drawables() const {
     };
 
     if (initialized() && beamInRange) {
-        int numLines = projectOntoRange(minBeamLines, maxBeamLines);
+        auto numLines = beam_line_count(rangeEffect, minBeamLines, maxBeamLines);
+        if (!numLines)
+            return std::unexpected(std::move(numLines.error()));
         Color mainColor = lastUpdateColor;
 
         String endImage = "";
@@ -366,7 +384,7 @@ std::expected<List<Drawable>, StarException> BeamItem::beam_drawables() const {
         float const segmentRun = curveLength * targetSegmentRun;
         int const end = static_cast<int>(segmentRun - .5);
         float const divisions = static_cast<float>(static_cast<int>(segmentRun + .5));
-        for (auto line = 0; line < numLines; line++) {
+        for (auto line = 0; line < *numLines; line++) {
             auto width = rangeRand(beamWidthDev, minBeamWidth, maxBeamWidth);
             if (!width)
                 return std::unexpected(std::move(width.error()));

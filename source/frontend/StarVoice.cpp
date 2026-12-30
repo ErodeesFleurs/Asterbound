@@ -56,6 +56,22 @@ constexpr std::uint16_t VOICE_VERSION = 1;
 import star.math_common;
 namespace Star {
 
+namespace {
+template <typename Sample>
+Sample voice_sample(float value) {
+    // Fast-math can discard floating NaN checks. Compare the unsigned
+    // magnitude bits with the first positive value outside the PCM range.
+    constexpr float LIMIT = -static_cast<float>(std::numeric_limits<Sample>::min());
+    auto bits = std::bit_cast<std::uint32_t>(value);
+    auto magnitude = bits & 0x7fffffffu;
+    if (magnitude < std::bit_cast<std::uint32_t>(LIMIT))
+        return static_cast<Sample>(value);
+    if (magnitude > 0x7f800000u)
+        return 0;
+    return bits >> 31 ? std::numeric_limits<Sample>::min() : std::numeric_limits<Sample>::max();
+}
+}  // namespace
+
 inline float get_audio_chunk_loudness(std::span<std::int16_t const> data, float volume) {
     if (data.empty())
         return 0.f;
@@ -66,7 +82,7 @@ inline float get_audio_chunk_loudness(std::span<std::int16_t const> data, float 
         rms += static_cast<double>(sample * sample);
     }
 
-    float fRms = std::sqrtf(static_cast<float>(rms / data.size()));
+    float fRms = std::sqrtf(static_cast<float>(rms / static_cast<double>(data.size())));
 
     if (fRms > 0)
         return std::clamp<float>(20.f * std::log10f(fRms), -127.f, 0.f);
@@ -127,7 +143,9 @@ public:
     [[nodiscard]] std::expected<void, StarException>
     resample(std::span<std::int16_t const> in, std::vector<std::int16_t>& out, bool mono) {
         auto& stream = mono ? *sdlAudioStreamMono : *sdlAudioStreamStereo;
-        if (!SDL_PutAudioStreamData(&stream, in.data(), in.size_bytes()))
+        if (!std::in_range<int>(in.size_bytes()))
+            return std::unexpected(VoiceException("Voice input exceeds SDL buffer range"));
+        if (!SDL_PutAudioStreamData(&stream, in.data(), static_cast<int>(in.size_bytes())))
             return std::unexpected(
                 VoiceException::format("Could not resample voice data: {}", SDL_GetError()));
         int available = SDL_GetAudioStreamAvailable(&stream);
@@ -510,8 +528,9 @@ void Voice::mix(std::span<std::int16_t> buffer, std::size_t frameCount, unsigned
                         std::ranges::copy(speaker->channelVolumes, levels.begin());
                     }
                     for (std::size_t i = 0; i != samples; ++i)
-                        sharedBuffer[i] +=
-                            static_cast<std::int32_t>(speakerBuffer[i]) * levels[i % 2] * volume;
+                        sharedBuffer[i] = voice_sample<std::int32_t>(
+                            static_cast<float>(sharedBuffer[i]) +
+                            static_cast<float>(speakerBuffer[i]) * levels[i % 2] * volume);
                 }
                 ++it;
             } else {
@@ -528,8 +547,7 @@ void Voice::mix(std::span<std::int16_t> buffer, std::size_t frameCount, unsigned
 
         float vol = outputAmplitude_;
         for (std::size_t i = 0; i != sharedBuffer.size(); ++i)
-            finalBuffer[i] = static_cast<std::int16_t>(
-                std::clamp<int>(sharedBuffer[i] * vol, INT16_MIN, INT16_MAX));
+            finalBuffer[i] = voice_sample<std::int16_t>(static_cast<float>(sharedBuffer[i]) * vol);
 
         SDL_MixAudio(reinterpret_cast<Uint8*>(buffer.data()),
                      reinterpret_cast<Uint8 const*>(finalBuffer.data()), SDL_AUDIO_S16LE,
@@ -682,6 +700,10 @@ std::expected<bool, StarException> Voice::decode_(std::shared_ptr<Speaker> const
             return std::unexpected(std::move(result.error()));
         if (!*opusLength)
             return std::unexpected(VoiceException("Empty Opus packet", false));
+        if (!std::in_range<opus_int32>(packet.size()))
+            return std::unexpected(
+                VoiceException("Opus packet exceeds decoder length range", false));
+        auto packetLength = static_cast<opus_int32>(packet.size());
         int channels =
             opus_packet_get_nb_channels(reinterpret_cast<unsigned char const*>(packet.data()));
         if (channels == OPUS_INVALID_PACKET)
@@ -691,7 +713,7 @@ std::expected<bool, StarException> Voice::decode_(std::shared_ptr<Speaker> const
         int samples =
             opus_decoder_get_nb_samples(decoder,
                                         reinterpret_cast<unsigned char const*>(packet.data()),
-                                        packet.size());
+                                        packetLength);
         if (samples < 0)
             return std::unexpected(
                 VoiceException::format("Decoder error: {}", opus_strerror(samples)));
@@ -700,7 +722,7 @@ std::expected<bool, StarException> Voice::decode_(std::shared_ptr<Speaker> const
 
         int decodedSamples =
             opus_decode(decoder, reinterpret_cast<unsigned char const*>(packet.data()),
-                        packet.size(), decodeBuffer_.data(), samples, 0);
+                        packetLength, decodeBuffer_.data(), samples, 0);
         if (decodedSamples < 0)
             return std::unexpected(
                 VoiceException::format("Decoder error: {}", opus_strerror(decodedSamples)));
@@ -885,13 +907,14 @@ std::expected<void, StarException> Voice::run_capture_thread_(std::stop_token st
 
                 if (inputAmplitude_ != 1.0f) {
                     for (std::size_t i = 0; i != samples.size(); ++i)
-                        samples[i] *= inputAmplitude_;
+                        samples[i] = voice_sample<std::int16_t>(static_cast<float>(samples[i]) *
+                                                                inputAmplitude_);
                 }
 
                 int encodedSize =
                     opus_encode(encoder_.get(), samples.data(), VOICE_FRAME_SIZE,
                                 reinterpret_cast<unsigned char*>(encoded.span().data()),
-                                encoded.size());
+                                VOICE_MAX_PACKET_SIZE);
                 if (encodedSize > 0) {
                     if (encodedSize == 1)
                         continue;

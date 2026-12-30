@@ -1387,6 +1387,7 @@ void exercise_merchant_purchase(GameTest& fixture, Application const& applicatio
     ASSERT_TRUE(item);
     JsonObject
         settings{{"buyFactor", 1.0},
+                 {"sellFactor", 1.0},
                  {"items",
                   JsonArray{
                       JsonObject{{"item", item->to_json()}, {"price", WIDE_PRICE}},
@@ -1459,6 +1460,22 @@ void exercise_merchant_purchase(GameTest& fixture, Application const& applicatio
         auto unchanged = report();
         ASSERT_TRUE(unchanged && *unchanged);
         EXPECT_EQ(**unchanged, **status);
+    }
+
+    ASSERT_TRUE((*merchantTabs)->tab_select(1));
+    auto sellTotal = pane.find_child<LabelWidget>("lblSellTotal");
+    ASSERT_TRUE(sellTotal && *sellTotal);
+    auto database = root.content().get<ItemDatabase>();
+    ASSERT_TRUE(database);
+    for (int price : {16'777'217, std::numeric_limits<int>::max()}) {
+        auto descriptor =
+            ItemDescriptor::create("merchantprobeitem", 1, JsonObject{{"price", price}});
+        ASSERT_TRUE(descriptor);
+        auto stack = (*database)->item(*descriptor);
+        ASSERT_TRUE(stack && *stack);
+        auto remainder = (*created)->add_items(*stack);
+        ASSERT_TRUE(remainder && !*remainder);
+        EXPECT_EQ((*sellTotal)->text(), price == 16'777'217 ? String("16777217") : String("0"));
     }
 
     ASSERT_TRUE(pane.dismissed());

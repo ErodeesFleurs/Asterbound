@@ -148,6 +148,21 @@ namespace Star {
 
 namespace {
 
+std::expected<void, StarException> load_brush_radii(Item const& item, float& normal, float& alt) {
+    for (auto const& [key, target] :
+         {std::pair{std::string_view("blockRadius"), std::ref(normal)},
+          std::pair{std::string_view("altBlockRadius"), std::ref(alt)}}) {
+        auto value = item.instance_value(key).and_then(&Json::as<float>);
+        if (!value)
+            return std::unexpected(std::move(value.error()));
+        if (!is_finite(*value) || *value < -0x1p31f || *value >= 0x1p31f)
+            return std::unexpected(StarException::format("Tool {} exceeds tile range", key));
+        // The square brush historically truncated both radii toward zero.
+        target.get() = std::trunc(*value);
+    }
+    return {};
+}
+
 struct ToolTiming {
     int frames;
     float cycle;
@@ -218,14 +233,8 @@ MiningTool::create(Root& root, Json const& config, String const& directory,
     if (!position)
         return std::unexpected(std::move(position.error()));
     item->handPosition_ = *position;
-    for (auto const& [key, target] :
-         {std::pair{std::string_view("blockRadius"), std::ref(item->blockRadius_)},
-          std::pair{std::string_view("altBlockRadius"), std::ref(item->altBlockRadius_)}}) {
-        auto value = item->instance_value(key).and_then(&Json::as<float>);
-        if (!value)
-            return std::unexpected(std::move(value.error()));
-        target.get() = *value;
-    }
+    if (auto radii = load_brush_radii(*item, item->blockRadius_, item->altBlockRadius_); !radii)
+        return std::unexpected(std::move(radii.error()));
     auto sounds = item->instance_value("strikeSounds").and_then(json_decode<StringList>);
     if (!sounds)
         return std::unexpected(std::move(sounds.error()));
@@ -291,7 +300,7 @@ std::expected<void, StarException> MiningTool::fire(FireMode mode, bool shifting
         if (!itemWorld->get().has_world_permission(WorldPermissionType::Build))
             return {};
         bool used = false;
-        int radius = !shifting ? blockRadius_ : altBlockRadius_;
+        float radius = !shifting ? blockRadius_ : altBlockRadius_;
         String blockSound;
         List<Vec2I> brushArea;
 
@@ -476,8 +485,8 @@ std::expected<void, StarException> MiningTool::change_durability_(float amount) 
     return {};
 }
 
-std::expected<void, StarException>
-HarvestToolAnimation::initialize(Root& root, Item const& item, String const& directory) {
+std::expected<void, StarException> HarvestToolAnimation::initialize(Root& root, Item const& item,
+                                                                    String const& directory) {
     auto assets = root.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
@@ -536,8 +545,8 @@ std::expected<std::shared_ptr<Item>, StarException> HarvestingTool::clone() cons
     return std::make_shared<HarvestingTool>(*this);
 }
 
-std::expected<List<Drawable>, StarException>
-HarvestToolAnimation::drawables(Root& root, Vec2F hand) const {
+std::expected<List<Drawable>, StarException> HarvestToolAnimation::drawables(Root& root,
+                                                                             Vec2F hand) const {
     auto metadata = root.content().get<ImageMetadataDatabase>();
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
@@ -545,8 +554,8 @@ HarvestToolAnimation::drawables(Root& root, Vec2F hand) const {
         elapsed_ == 0
             ? idle_
             : frames_[tool_frame(elapsed_, cycle_, static_cast<unsigned>(frames_.size()))];
-    auto drawable = Drawable::make_image(**metadata, image, 1.0f / TILE_PIXELS, true,
-                                         -hand / TILE_PIXELS);
+    auto drawable =
+        Drawable::make_image(**metadata, image, 1.0f / TILE_PIXELS, true, -hand / TILE_PIXELS);
     if (!drawable)
         return std::unexpected(std::move(drawable.error()));
     return List<Drawable>{std::move(*drawable)};
@@ -776,14 +785,8 @@ BeamMiningTool::create(Root& root, Json const& config, String const& directory,
     auto assets = root.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    for (auto const& [key, target] :
-         {std::pair{std::string_view("blockRadius"), std::ref(item->blockRadius_)},
-          std::pair{std::string_view("altBlockRadius"), std::ref(item->altBlockRadius_)}}) {
-        auto value = item->instance_value(key).and_then(&Json::as<float>);
-        if (!value)
-            return std::unexpected(std::move(value.error()));
-        target.get() = *value;
-    }
+    if (auto radii = load_brush_radii(*item, item->blockRadius_, item->altBlockRadius_); !radii)
+        return std::unexpected(std::move(radii.error()));
     auto damage = item->instance_value("tileDamage", 1.0f).and_then(&Json::as<float>);
     if (!damage)
         return std::unexpected(std::move(damage.error()));
@@ -867,7 +870,7 @@ std::expected<List<PreviewTile>, StarException> BeamMiningTool::preview_tiles(bo
         if (!ready())
             lightColor *= Color::rgba_f(0.75f, 0.75f, 0.75f, 1.0f);
         Vec3B light = lightColor.to_rgb();
-        int radius = !shifting ? blockRadius_ : altBlockRadius_;
+        float radius = !shifting ? blockRadius_ : altBlockRadius_;
         auto aimPosition = ownerp->get().aim_position();
         if (!aimPosition)
             return std::unexpected(std::move(aimPosition.error()));
@@ -932,7 +935,7 @@ std::expected<void, StarException> BeamMiningTool::fire(FireMode mode, bool shif
     auto& ownerp = ownerResult->get();
     {
         bool used = false;
-        int radius = !shifting ? blockRadius_ : altBlockRadius_;
+        float radius = !shifting ? blockRadius_ : altBlockRadius_;
         String blockSound;
         List<Vec2I> brushArea;
 
@@ -1095,14 +1098,8 @@ PaintingBeamTool::create(Root& root, Json const& config, String const& directory
     auto assets = root.assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    for (auto const& [key, target] :
-         {std::pair{std::string_view("blockRadius"), std::ref(item->blockRadius_)},
-          std::pair{std::string_view("altBlockRadius"), std::ref(item->altBlockRadius_)}}) {
-        auto value = item->instance_value(key).and_then(&Json::as<float>);
-        if (!value)
-            return std::unexpected(std::move(value.error()));
-        target.get() = *value;
-    }
+    if (auto radii = load_brush_radii(*item, item->blockRadius_, item->altBlockRadius_); !radii)
+        return std::unexpected(std::move(radii.error()));
     auto sounds = item->instance_value("strikeSounds").and_then(json_decode<StringList>);
     if (!sounds)
         return std::unexpected(std::move(sounds.error()));
@@ -1133,7 +1130,11 @@ PaintingBeamTool::create(Root& root, Json const& config, String const& directory
     auto index = item->instance_value("colorIndex", 0).and_then(&Json::as<std::int64_t>);
     if (!index)
         return std::unexpected(std::move(index.error()));
-    item->colorIndex_ = *index;
+    auto count = item->colors_.size();
+    if (!std::in_range<int>(count) || item->colorKeys_.size() < count || *index < 0 ||
+        std::cmp_greater_equal(*index, count))
+        return std::unexpected(StarException("Invalid painting tool palette or color index"));
+    item->colorIndex_ = static_cast<int>(*index);
     item->color = item->colors_[item->colorIndex_];
     return item;
 }
@@ -1205,7 +1206,7 @@ PaintingBeamTool::preview_tiles(bool shifting) const {
         inRange = *range;
     }
     if (inRange) {
-        int radius = !shifting ? blockRadius_ : altBlockRadius_;
+        float radius = !shifting ? blockRadius_ : altBlockRadius_;
         auto aimPosition = ownerp.aim_position();
         if (!aimPosition)
             return std::unexpected(std::move(aimPosition.error()));
@@ -1250,7 +1251,8 @@ std::expected<void, StarException> PaintingBeamTool::fire(FireMode mode, bool sh
         return {};
 
     if (mode == FireMode::Alt && edgeTriggered) {
-        colorIndex_ = (colorIndex_ + 1) % colors_.size();
+        if (++colorIndex_ == static_cast<int>(colors_.size()))
+            colorIndex_ = 0;
         color = colors_[colorIndex_];
         return set_instance_value("colorIndex", colorIndex_);
     }
@@ -1268,7 +1270,7 @@ std::expected<void, StarException> PaintingBeamTool::fire(FireMode mode, bool sh
         auto& ownerp = ownerResult->get();
         {
             bool used = false;
-            int radius = !shifting ? blockRadius_ : altBlockRadius_;
+            float radius = !shifting ? blockRadius_ : altBlockRadius_;
 
             bool inRange = ownerp.is_admin();
             if (!inRange) {

@@ -127,22 +127,36 @@ std::expected<std::size_t, StarException> IODevice::write_absolute(StreamOffset 
     return *count;
 }
 
+namespace {
+bool absolute_range_fits(StreamOffset position, std::size_t size) {
+    // The last byte may be at the maximum offset; no end cursor is needed.
+    return !size || (std::in_range<StreamOffset>(size - 1) &&
+                     position <= std::numeric_limits<StreamOffset>::max() -
+                                     static_cast<StreamOffset>(size - 1));
+}
+}  // namespace
+
 std::expected<void, StarException> IODevice::read_full_absolute(StreamOffset position,
                                                                 std::span<char> data) {
+    if (!absolute_range_fits(position, data.size()))
+        return std::unexpected(IOException("Absolute read position overflow"));
     while (!data.empty()) {
         auto count = read_absolute(position, data);
         if (!count)
             return std::unexpected(std::move(count.error()));
         if (*count == 0 || *count > data.size())
             return std::unexpected(IOException("Failed to read full buffer in read_full_absolute"));
-        position += *count;
         data = data.subspan(*count);
+        if (!data.empty())
+            position += static_cast<StreamOffset>(*count);
     }
     return {};
 }
 
 std::expected<void, StarException> IODevice::write_full_absolute(StreamOffset position,
                                                                  std::span<char const> data) {
+    if (!absolute_range_fits(position, data.size()))
+        return std::unexpected(IOException("Absolute write position overflow"));
     while (!data.empty()) {
         auto count = write_absolute(position, data);
         if (!count)
@@ -150,8 +164,9 @@ std::expected<void, StarException> IODevice::write_full_absolute(StreamOffset po
         if (*count == 0 || *count > data.size())
             return std::unexpected(
                 IOException("Failed to write full buffer in write_full_absolute"));
-        position += *count;
         data = data.subspan(*count);
+        if (!data.empty())
+            position += static_cast<StreamOffset>(*count);
     }
     return {};
 }

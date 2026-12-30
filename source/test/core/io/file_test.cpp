@@ -68,6 +68,30 @@ struct OverlongReadDevice : IODevice {
 };
 }  // namespace
 
+TEST(FileTest, AbsoluteTransfersRejectOverflowBeforePartialIO) {
+    struct Device : OverlongReadDevice {
+        std::vector<StreamOffset> offsets;
+        std::expected<std::size_t, StarException> read_absolute(StreamOffset pos,
+                                                                std::span<char>) override {
+            offsets.push_back(pos);
+            return 1;
+        }
+        std::expected<std::size_t, StarException> write_absolute(StreamOffset pos,
+                                                                 std::span<char const>) override {
+            offsets.push_back(pos);
+            return 1;
+        }
+    } device;
+    constexpr auto LAST = std::numeric_limits<StreamOffset>::max();
+    char data[2]{};
+    EXPECT_FALSE(device.read_full_absolute(LAST, data));
+    EXPECT_FALSE(device.write_full_absolute(LAST, data));
+    EXPECT_TRUE(device.offsets.empty());
+    ASSERT_TRUE(device.read_full_absolute(LAST - 1, data));
+    ASSERT_TRUE(device.write_full_absolute(LAST - 1, data));
+    EXPECT_EQ(device.offsets, (std::vector<StreamOffset>{LAST - 1, LAST, LAST - 1, LAST}));
+}
+
 TEST(FileTest, FullReadRejectsImpossibleLengths) {
     auto device = std::make_shared<OverlongReadDevice>();
     char buffer[4];

@@ -694,7 +694,7 @@ MerchantPane::setup_widget_(std::shared_ptr<Widget> const& widget, Json const& i
         if (buyFactor_ == 1.0f) {
             price = static_cast<std::uint64_t>(*bundlePrice);
         } else {
-            auto scaledPrice = std::ceil(*bundlePrice * buyFactor_);
+            auto scaledPrice = std::ceil(static_cast<float>(*bundlePrice) * buyFactor_);
             if (is_finite(scaledPrice) && scaledPrice > 0.0f && scaledPrice < 0x1p63f)
                 price = static_cast<std::uint64_t>(scaledPrice);
         }
@@ -837,8 +837,23 @@ std::expected<void, StarException> MerchantPane::buy_() {
 std::expected<void, StarException> MerchantPane::update_sell_total_() {
     sellTotal_ = 0;
     for (auto const& item : itemBag_->items()) {
-        if (item)
-            sellTotal_ += std::round(item->price() * sellFactor_);
+        if (!item)
+            continue;
+        // Round each stack once. Never authorize a partial or overflowing sale.
+        auto price = item->price();
+        if (sellFactor_ != 1.0f) {
+            float scaled = std::round(static_cast<float>(price) * sellFactor_);
+            if (!is_finite(scaled) || scaled < 0 || scaled >= 0x1p31f) {
+                sellTotal_ = 0;
+                break;
+            }
+            price = static_cast<std::uint64_t>(scaled);
+        }
+        if (std::cmp_greater(price, std::numeric_limits<int>::max() - sellTotal_)) {
+            sellTotal_ = 0;
+            break;
+        }
+        sellTotal_ += static_cast<int>(price);
     }
     if (auto updated = sellTotalLabel_->set_text(Star::to_string(sellTotal_)); !updated)
         return updated;
