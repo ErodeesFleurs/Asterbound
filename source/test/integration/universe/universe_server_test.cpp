@@ -46,12 +46,14 @@ import star.net_packet_socket;
 import star.server_client_context;
 import star.universe_connection;
 import star.warping;
+import star.system_world;
 import star.world_server_thread;
 import star.universe_client;
 import star.command_processor;
 import star.message_types;
 import star.assets;
 import star.configuration;
+import star.content_runtime;
 import star.root;
 import star.game_test;
 import star.test_universe;
@@ -99,6 +101,11 @@ struct UniverseServerWarpTestAccess {
 
     static auto retire(UniverseServer& server) {
         return server.shutdown_inactive_worlds_();
+    }
+
+    static auto fly(UniverseServer& server) {
+        auto binding = server.root_.content().pin();
+        return server.fly_ships_(binding.snapshot());
     }
 
     static auto warp(UniverseServer& server) {
@@ -569,6 +576,42 @@ const GameTestRegistration COMMAND_LIST(
         ASSERT_TRUE(listing) << listing.error().what();
         ASSERT_TRUE(std::holds_alternative<String>(*listing));
         EXPECT_EQ(std::get<String>(*listing), Star::format("$1 : Owner : ${}", uuid.hex()));
+    });
+
+const GameTestRegistration FLIGHT_SESSION_RETIREMENT(
+    "ServerTest", "ReusedConnectionDoesNotLaunchPreviousPlayersShip", [](GameTest& fixture) {
+        using Access = UniverseServerWarpTestAccess;
+        auto& root = fixture.root();
+        TestDirectory directory(root.random());
+        ASSERT_TRUE(directory);
+        auto universe = UniverseServer::create(root, *directory);
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto& server = **universe;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(server.close()); });
+        auto makeClient = [&] {
+            return ServerClientContext::create(root, 1, {}, NetCompatibilityRules(15u),
+                                               Uuid(root.random()), "Pilot", "human", true,
+                                               {}, {"human"}, {});
+        };
+        auto first = makeClient();
+        ASSERT_TRUE(first);
+        auto firstWire = Access::connect(server, *first);
+        ASSERT_TRUE(firstWire);
+        ASSERT_TRUE(server.client_fly_ship(1, {}, {}));
+        ASSERT_TRUE(server.disconnect_client(1, "Leaving"));
+        ASSERT_TRUE(Access::reap(server));
+        ASSERT_FALSE(server.is_connected_client(1));
+
+        auto next = makeClient();
+        ASSERT_TRUE(next);
+        auto nextWire = Access::connect(server, *next);
+        ASSERT_TRUE(nextWire);
+        auto ship = ClientShipWorldId((*next)->player_uuid());
+        ASSERT_TRUE(Access::fly(server));
+        EXPECT_FALSE(server.is_world_active(ship));
+        ASSERT_TRUE(server.client_fly_ship(1, {}, {}));
+        ASSERT_TRUE(Access::fly(server));
+        EXPECT_TRUE(server.is_world_active(ship));
     });
 
 const GameTestRegistration WARP_PREPARATION(

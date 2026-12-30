@@ -38,6 +38,7 @@ import star.unicode;
 import star.audio;
 import star.buffer;
 import star.byte_array;
+import star.data_stream_devices;
 import star.main_mixer;
 import star.mixer;
 import star.frontend_test;
@@ -47,6 +48,43 @@ using namespace Star;
 using namespace Star::frontend_test;
 
 namespace {
+
+const GameTestRegistration VOICE_CAPTURE(
+    "VoiceSettings", "ChannelChangeDiscardsPartialFrameAndEncodesSingleSubmission",
+    [](GameTest& fixture) {
+        auto capture = [&](bool switchChannels, std::optional<DataStreamBuffer>& packet) {
+            auto created = Voice::create(fixture.root(), {});
+            ASSERT_TRUE(created);
+            auto& voice = **created;
+            ASSERT_TRUE(voice.load_json(JsonObject{{"inputMode", "VoiceActivity"}}, true));
+            ASSERT_TRUE(voice.init());
+            std::array<std::int16_t, 960> pcm;
+            auto bytes = std::span(reinterpret_cast<std::uint8_t*>(pcm.data()),
+                                   pcm.size() * sizeof(std::int16_t));
+            if (switchChannels) {
+                ASSERT_TRUE(voice.load_json(JsonObject{{"channelMode", "Stereo"}}, true));
+                pcm.fill(12000);
+                voice.read_audio_data(bytes.first(bytes.size() / 2));  // Partial stereo frame.
+                ASSERT_TRUE(voice.load_json(JsonObject{{"channelMode", "Mono"}}, true));
+            }
+            pcm.fill(-9000);
+            voice.read_audio_data(bytes);
+            auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+            do {
+                auto sent = voice.send(packet.emplace());
+                ASSERT_TRUE(sent);
+                if (*sent)
+                    return;
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            } while (std::chrono::steady_clock::now() < deadline);
+            FAIL() << "Single full capture frame was not encoded";
+        };
+        std::optional<DataStreamBuffer> reference;
+        std::optional<DataStreamBuffer> switched;
+        ASSERT_NO_FATAL_FAILURE(capture(false, reference));
+        ASSERT_NO_FATAL_FAILURE(capture(true, switched));
+        EXPECT_EQ(reference->data(), switched->data());
+    });
 
 const GameTestRegistration VOICE_SETTINGS(
     "VoiceSettings", "NamesPreserveSettingsRoundTripAndRejectBeforeMutation",

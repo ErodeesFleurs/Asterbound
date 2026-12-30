@@ -470,6 +470,8 @@ std::expected<void, StarException> UniverseServer::stop() {
 }
 
 std::expected<void, StarException> UniverseServer::set_pause(bool pause) {
+    std::unique_lock locker(mainLock_, std::defer_lock);
+    lock_with_diagnostics(locker);
     std::shared_lock clientsLocker(clientsLock_);
     // Pausing is disabled for multiplayer
     if (clients_.size() > 1)
@@ -485,8 +487,7 @@ std::expected<void, StarException> UniverseServer::set_pause(bool pause) {
     else
         universeClock_->start();
 
-    std::unique_lock locker(mainLock_, std::defer_lock);
-    lock_with_diagnostics(locker);
+    clientsLocker.unlock();
     for (auto const& worldId : worlds_.keys()) {
         auto world = get_world_(worldId);
         if (!world)
@@ -494,9 +495,8 @@ std::expected<void, StarException> UniverseServer::set_pause(bool pause) {
         if (*world) {
             locker.unlock();
             auto result = (*world)->execute_action(
-                [&pause](WorldServerThread&,
-                         WorldServer& world) -> std::expected<void, StarException> {
-                    world.set_pause(pause);
+                [this](WorldServerThread&, WorldServer& world) -> std::expected<void, StarException> {
+                    world.set_pause(*pause_);
                     return {};
                 });
             lock_with_diagnostics(locker);
@@ -506,6 +506,7 @@ std::expected<void, StarException> UniverseServer::set_pause(bool pause) {
     }
     locker.unlock();
 
+    clientsLocker.lock();
     for (auto& p : clients_) {
         if (auto result =
                 connectionServer_
@@ -648,6 +649,9 @@ std::expected<void, StarException> UniverseServer::admin_whisper(ConnectionId cl
 std::expected<ServerCommandResult, StarException>
 UniverseServer::admin_command(String const& command, String const& arguments) {
     auto binding = root_.content().pin();
+    std::lock_guard scripts(scriptLock_);
+    if (!commandProcessor_ || stopSource_.stop_requested())
+        return std::unexpected(UniverseServerException("Universe command processor is closed"));
     return commandProcessor_->admin_command(command, arguments);
 }
 
@@ -824,12 +828,19 @@ std::expected<bool, StarException> UniverseServer::execute_for_client(
     bool success = false;
     if (auto clientContext = clients_.value(clientId)) {
         if (auto currentWorld = clientContext->player_world()) {
+            clientsLocker.unlock();
             locker.unlock();
             if (auto result = currentWorld->execute_action(
-                    [clientId, action, &success,
-                     &locker](WorldServerThread&,
-                              WorldServer& worldServer) -> std::expected<void, StarException> {
+                    [&](WorldServerThread&,
+                        WorldServer& worldServer) -> std::expected<void, StarException> {
                         lock_with_diagnostics(locker);
+                        {
+                            std::shared_lock guard(clientsLock_);
+                            if (clients_.value(clientId) != clientContext ||
+                                disconnectingClients_.contains(clientId) ||
+                                clientContext->player_world() != currentWorld)
+                                return {};
+                        }
                         if (auto player = worldServer.client_player(clientId)) {
                             if (auto applied = action(worldServer, player); !applied)
                                 return applied;
@@ -1421,8 +1432,11 @@ std::expected<void, StarException> UniverseServer::shutdown_() {
             error = UniverseServerException("Universe shutdown still owns unjoined world threads");
         return std::unexpected(std::move(*error));
     }
-    commandProcessor_.reset();
-    chatProcessor_.clear_command_handler();
+    {
+        std::lock_guard scripts(scriptLock_);
+        chatProcessor_.clear_command_handler();
+        commandProcessor_.reset();
+    }
     record(stop_lua_());
     {
         std::unique_lock locker(mainLock_, std::defer_lock);
@@ -1541,6 +1555,7 @@ std::expected<void, StarException> UniverseServer::process_universe_flags_() {
             continue;
         }
 
+        clientsLocker.unlock();
         locker.unlock();
         auto placed = (**created)->execute_action(
             [&](WorldServerThread&, WorldServer& world) -> std::expected<void, StarException> {
@@ -1550,6 +1565,7 @@ std::expected<void, StarException> UniverseServer::process_universe_flags_() {
                 return {};
             });
         lock_with_diagnostics(locker);
+        clientsLocker.lock();
         if (!placed)
             return std::unexpected(std::move(placed.error()));
     }
@@ -1989,6 +2005,12 @@ std::expected<void, StarException> UniverseServer::warp_players_() {
     lock_with_diagnostics(locker);
     std::shared_lock clientsLocker(clientsLock_);
 
+    auto relockAfterWorld = [&] {
+        // A disconnect can already hold mainLock_ and await the exclusive registry lock.
+        clientsLocker.unlock();
+        lock_with_diagnostics(locker);
+        clientsLocker.lock();
+    };
     for (auto const& clientId : pendingPlayerWarps_.keys()) {
         auto warpEntry = pendingPlayerWarps_.find_ref(clientId);
         if (!warpEntry)
@@ -2196,8 +2218,9 @@ std::expected<void, StarException> UniverseServer::warp_players_() {
                         auto status = connectionServer_->connection_status(clientId);
                         if (status && status->open)
                             return std::unexpected(std::move(sent.error()));
-                        lock_with_diagnostics(locker);
-                        pendingPlayerWarps_.remove(clientId);
+                        relockAfterWorld();
+                        if (clients_.value(clientId) == clientContext)
+                            pendingPlayerWarps_.remove(clientId);
                         continue;
                     }
 
@@ -2207,11 +2230,16 @@ std::expected<void, StarException> UniverseServer::warp_players_() {
                     auto clientAdded = admit_warp_client(*toWorld, *clientContext,
                                                          space ? drop : warpToWorld.target);
 
-                    lock_with_diagnostics(locker);
+                    // Publish before releasing the registry so retirement sees the new world.
+                    if (clientAdded && *clientAdded)
+                        clientContext->set_player_world(toWorld);
+                    relockAfterWorld();
                     if (!clientAdded)
                         return std::unexpected(std::move(clientAdded.error()));
+                    if (clients_.value(clientId) != clientContext ||
+                        disconnectingClients_.contains(clientId))
+                        continue;
                     if (*clientAdded) {
-                        clientContext->set_player_world(toWorld);
                         auto name = Star::print_world_id(warpToWorld.world);
                         if (!name)
                             return std::unexpected(std::move(name.error()));
@@ -2268,13 +2296,6 @@ std::expected<void, StarException> UniverseServer::warp_players_() {
         }
     }
 
-    auto relockAfterWorld = [&] {
-        // Do not contend for the main lock while pinning the client registry:
-        // a disconnect can already hold mainLock_ and await its exclusive lock.
-        clientsLocker.unlock();
-        lock_with_diagnostics(locker);
-        clientsLocker.lock();
-    };
     auto changes = std::exchange(subWorldChanges_, {});
     for (auto&& [clientId, change] : changes) {
         for (auto&& [id, world] : change.requests) {
@@ -2425,13 +2446,13 @@ std::expected<void, StarException> UniverseServer::fly_ships_(ContentSnapshot co
         }
     }
 
-    for (auto it = pendingFlights_.begin(); it != pendingFlights_.end();) {
+    // New requests may rehash the flight table while a world action runs.
+    for (auto clientId : pendingFlights_.keys()) {
+        auto flight = pendingFlights_.find_ref(clientId);
+        if (!flight || disconnectingClients_.contains(clientId))
+            continue;
         auto process = [&]() -> std::expected<bool, StarException> {
-            auto const& p = *it;
-            ConnectionId clientId = p.first;
-            Vec3I system = std::get<0>(p.second);
-            SystemLocation location = std::get<1>(p.second);
-            Json settings = std::get<2>(p.second);
+            auto [system, location, settings] = flight->get();
 
             auto clientContext = clients_.value(clientId);
             if (!clientContext)
@@ -2500,9 +2521,13 @@ std::expected<void, StarException> UniverseServer::fly_ships_(ContentSnapshot co
                     return worldServer.start_flying_sky(interstellar, startInWarp, settings);
                 });
             auto ship = clientShip->snapshot();
+            clientsLocker.unlock();
             lock_with_diagnostics(locker);
+            clientsLocker.lock();
             if (!action)
                 return std::unexpected(std::move(action.error()));
+            if (clients_.value(clientId) != clientContext || disconnectingClients_.contains(clientId))
+                return false;
 
             clientContext->set_ship_coordinate(CelestialCoordinate(system));
             clientContext->set_orbit_warp_action({});
@@ -2518,9 +2543,7 @@ std::expected<void, StarException> UniverseServer::fly_ships_(ContentSnapshot co
         if (!process)
             return std::unexpected(std::move(process.error()));
         if (*process)
-            it = pendingFlights_.erase(it);
-        else
-            ++it;
+            pendingFlights_.remove(clientId);
     }
     return {};
 }
@@ -2530,11 +2553,12 @@ std::expected<void, StarException> UniverseServer::arrive_ships_() {
     lock_with_diagnostics(locker);
     std::shared_lock clientsLocker(clientsLock_);
 
-    for (auto it = pendingArrivals_.begin(); it != pendingArrivals_.end();) {
+    for (auto clientId : pendingArrivals_.keys()) {
+        auto arrival = pendingArrivals_.find_ref(clientId);
+        if (!arrival || disconnectingClients_.contains(clientId))
+            continue;
         auto process = [&]() -> std::expected<bool, StarException> {
-            auto&& p = *it;
-            auto& clientId = p.first;
-            auto& coordinate = p.second;
+            auto& coordinate = arrival->get();
 
             if (!coordinate) {
                 auto starter = next_starter_world_();
@@ -2602,9 +2626,14 @@ std::expected<void, StarException> UniverseServer::arrive_ships_() {
                             return worldServer.stop_flying_sky_at(*skyParameters);
                         });
                 auto ship = (*clientShip)->snapshot();
+                clientsLocker.unlock();
                 lock_with_diagnostics(locker);
+                clientsLocker.lock();
                 if (!action)
                     return std::unexpected(std::move(action.error()));
+                if (clients_.value(clientId) != clientContext ||
+                    disconnectingClients_.contains(clientId))
+                    return false;
 
                 for (auto shipClientId : ship.roster->registered) {
                     if (auto clientContext = clients_.value(shipClientId))
@@ -2617,9 +2646,7 @@ std::expected<void, StarException> UniverseServer::arrive_ships_() {
         if (!process)
             return std::unexpected(std::move(process.error()));
         if (*process)
-            it = pendingArrivals_.erase(it);
-        else
-            ++it;
+            pendingArrivals_.remove(clientId);
     }
     return {};
 }
@@ -2894,6 +2921,9 @@ std::expected<void, StarException> UniverseServer::handle_world_messages_() {
 }
 
 std::expected<void, StarException> UniverseServer::handle_universe_messages_() {
+    // Keep the sending session registered across dispatch, including lazy
+    // transforms. Retirement removes its queued and deferred replies.
+    std::lock_guard scripts(scriptLock_);
     for (auto const& uuid : universeMessagePromises_.keys()) {
         auto& entry = universeMessagePromises_[uuid];
         {
@@ -2903,34 +2933,15 @@ std::expected<void, StarException> UniverseServer::handle_universe_messages_() {
                 continue;
             }
         }
-        auto finished = entry.second.finished();
-        if (!finished)
-            return std::unexpected(std::move(finished.error()));
-        if (!*finished)
+        auto reply = entry.second.poll_result();
+        if (!reply)
+            return std::unexpected(std::move(reply.error()));
+        if (!*reply)
             continue;
-        auto result = entry.second.result();
-        if (!result)
-            return std::unexpected(std::move(result.error()));
-        if (*result) {
-            if (auto sent =
-                    connectionServer_
-                        ->send_packets(entry.first,
-                                       {std::make_shared<UniverseMessageResponse>(**result, uuid)});
-                !sent)
-                return sent;
-        } else {
-            auto error = entry.second.error();
-            if (!error)
-                return std::unexpected(std::move(error.error()));
-            if (auto sent =
-                    connectionServer_
-                        ->send_packets(entry.first,
-                                       {std::make_shared<UniverseMessageResponse>(std::unexpected(
-                                                                                      **error),
-                                                                                  uuid)});
-                !sent)
-                return sent;
-        }
+        if (auto sent = connectionServer_->send_packets(
+                entry.first, {std::make_shared<UniverseMessageResponse>(std::move(**reply), uuid)});
+            !sent)
+            return sent;
         universeMessagePromises_.remove(uuid);
     }
     std::unique_lock locker(messageLock_, std::defer_lock);
@@ -4057,6 +4068,18 @@ UniverseServer::packets_received_(UniverseConnectionServer&, ConnectionId client
         clientContext && !disconnectingClients_.contains(clientId)) {
         clientsLocker.unlock();
 
+        // Numeric IDs can be reused while the transport is dispatching this batch.
+        auto queueForSession = [&](auto&& enqueue) -> std::expected<void, StarException> {
+            std::unique_lock locker(mainLock_, std::defer_lock);
+            lock_with_diagnostics(locker);
+            {
+                std::shared_lock guard(clientsLock_);
+                if (clients_.value(clientId) != clientContext ||
+                    disconnectingClients_.contains(clientId))
+                    return {};
+            }
+            return enqueue();
+        };
         for (auto& packet : packets) {
             if (auto warpAction = as<PlayerWarpPacket>(packet)) {
                 auto const& action = warpAction->action;
@@ -4095,15 +4118,16 @@ UniverseServer::packets_received_(UniverseConnectionServer&, ConnectionId client
                     continue;
                 }
 
-                if (auto warped =
-                        client_warp_player(clientId, warpAction->action, warpAction->deploy);
-                    !warped)
+                if (auto warped = queueForSession([&] {
+                        return client_warp_player(clientId, warpAction->action, warpAction->deploy);
+                    }); !warped)
                     return warped;
 
             } else if (auto flyShip = as<FlyShipPacket>(packet)) {
-                if (auto flown = client_fly_ship(clientId, flyShip->system, flyShip->location,
-                                                 flyShip->settings);
-                    !flown)
+                if (auto flown = queueForSession([&] {
+                        return client_fly_ship(clientId, flyShip->system, flyShip->location,
+                                               flyShip->settings);
+                    }); !flown)
                     return flown;
 
             } else if (auto chatSend = as<ChatSendPacket>(packet)) {
@@ -4119,13 +4143,16 @@ UniverseServer::packets_received_(UniverseConnectionServer&, ConnectionId client
                     return updated;
 
             } else if (auto clientDisconnectPacket = as<ClientDisconnectRequestPacket>(packet)) {
-                if (auto disconnected = disconnect_client(clientId, String()); !disconnected)
+                if (auto disconnected =
+                        queueForSession([&] { return disconnect_client(clientId, String()); });
+                    !disconnected)
                     return disconnected;
 
             } else if (auto celestialRequest = as<CelestialRequestPacket>(packet)) {
-                if (auto added = add_celestial_requests_(binding.snapshot(), clientId,
-                                                         std::move(celestialRequest->requests));
-                    !added)
+                if (auto added = queueForSession([&] {
+                        return add_celestial_requests_(binding.snapshot(), clientId,
+                                                       std::move(celestialRequest->requests));
+                    }); !added)
                     return added;
 
             } else if (auto entityMessage = as<EntityMessagePacket>(packet)) {
@@ -4322,6 +4349,9 @@ UniverseServer::packets_received_(UniverseConnectionServer&, ConnectionId client
                     currentWorld->push_incoming_packets(main_to_sub_world_connection_id(clientId),
                                                         std::move(cwtPackets->packets));
             } else if (auto universeMessage = as<UniverseMessage>(packet)) {
+                std::shared_lock sessions(clientsLock_);
+                if (clients_.value(clientId) != clientContext || disconnectingClients_.contains(clientId))
+                    return {};
                 if (universeMessage->connection == SERVER_CONNECTION_ID) {
                     if (auto passed =
                             pass_message({universeMessage->message, universeMessage->args,
@@ -4329,10 +4359,8 @@ UniverseServer::packets_received_(UniverseConnectionServer&, ConnectionId client
                         !passed)
                         return passed;
                 } else {
-                    clientsLocker.lock();
                     if (auto client = clients_.value(universeMessage->connection);
                         client && !disconnectingClients_.contains(universeMessage->connection)) {
-                        clientsLocker.unlock();
                         if (client->net_rules().version() < 18) {
                             if (auto sent =
                                     connectionServer_
@@ -4355,17 +4383,20 @@ UniverseServer::packets_received_(UniverseConnectionServer&, ConnectionId client
                             std::unique_lock messageLocker(messageLock_, std::defer_lock);
                             lock_with_diagnostics(messageLocker);
                             auto const target = universeMessage->connection;
-                            universeMessageResponses_[universeMessage->uuid] = {target, clientId};
+                            auto const uuid = universeMessage->uuid;
+                            universeMessageResponses_[uuid] = {target, clientId};
                             messageLocker.unlock();
                             universeMessage->fromConnection = clientId;
                             if (auto sent =
                                     connectionServer_->send_packets(target,
                                                                     {std::move(universeMessage)});
-                                !sent)
+                                !sent) {
+                                lock_with_diagnostics(messageLocker);
+                                universeMessageResponses_.remove(uuid);
                                 return sent;
+                            }
                         }
                     } else {
-                        clientsLocker.unlock();
                         if (auto sent =
                                 connectionServer_
                                     ->send_packets(clientId,
@@ -4382,9 +4413,15 @@ UniverseServer::packets_received_(UniverseConnectionServer&, ConnectionId client
                     }
                 }
             } else if (auto universeMessageResponse = as<UniverseMessageResponse>(packet)) {
+                std::shared_lock sessions(clientsLock_);
+                if (clients_.value(clientId) != clientContext || disconnectingClients_.contains(clientId))
+                    return {};
                 std::unique_lock messageLocker(messageLock_, std::defer_lock);
                 lock_with_diagnostics(messageLocker);
-                if (!universeMessageResponses_.contains(universeMessageResponse->uuid)) {
+                auto pending = universeMessageResponses_.find(universeMessageResponse->uuid);
+                if (pending == universeMessageResponses_.end() || pending->second.first != clientId) {
+                    messageLocker.unlock();
+                    sessions.unlock();
                     if (auto logged =
                             root_.logger().warn("UniverseServer: UniverseMessageResponse received "
                                                 "for unknown context [{}]!",
@@ -4399,7 +4436,6 @@ UniverseServer::packets_received_(UniverseConnectionServer&, ConnectionId client
                     auto response = std::move(entry->second);
                     messageLocker.unlock();
                     if (std::holds_alternative<ConnectionId>(response)) {
-                        clientsLocker.lock();
                         if (auto client = clients_.value(std::get<ConnectionId>(response))) {
                             if (auto sent =
                                     connectionServer_
@@ -4408,8 +4444,8 @@ UniverseServer::packets_received_(UniverseConnectionServer&, ConnectionId client
                                 !sent)
                                 return sent;
                         }
-                        clientsLocker.unlock();
                     } else {
+                        sessions.unlock();
                         if (auto settled = universeMessageResponse->response.has_value()
                                                ? std::get<RpcPromiseKeeper<Json>>(response).fulfill(
                                                      *universeMessageResponse->response)
@@ -4436,6 +4472,7 @@ UniverseServer::accept_connection_(ContentSnapshot const& content, UniverseConne
                                    std::optional<HostAddress> remoteAddress) {
     auto binding = content.bind();
     std::optional<ConnectionId> registered;
+    std::shared_ptr<ServerClientContext> published;
     auto accepted = [&]() -> std::expected<void, StarException> {
         auto assetsResult = content.get<Assets>();
         if (!assetsResult)
@@ -4844,6 +4881,7 @@ UniverseServer::accept_connection_(ContentSnapshot const& content, UniverseConne
             return sent;
         if (auto added = clients_.try_emplace(clientId, client); !added)
             return added;
+        published = client;
         if (auto joined = chatProcessor_.connect_client(clientId, connect->playerName,
                                                         client->creation_time());
             !joined)
@@ -4903,19 +4941,14 @@ UniverseServer::accept_connection_(ContentSnapshot const& content, UniverseConne
         auto speciesIntro = intro->get<String>(connect->shipSpecies, *fallback);
         if (!speciesIntro)
             return std::unexpected(std::move(speciesIntro.error()));
+        WarpAction initialWarp = WarpAlias::OwnShip;
         if (!speciesIntro->empty() && !connect->introComplete) {
             if (auto logged =
                     root_.logger().info("UniverseServer: Spawning player in intro instance {}",
                                         *speciesIntro);
                 !logged)
                 return logged;
-            if (auto warped = client_warp_player(clientId,
-                                                 WarpToWorld{InstanceWorldId(*speciesIntro,
-                                                                             client->player_uuid()),
-                                                             {}},
-                                                 false);
-                !warped)
-                return warped;
+            initialWarp = WarpToWorld{InstanceWorldId(*speciesIntro, client->player_uuid()), {}};
         } else if (auto revive = client->player_revive_warp()) {
             bool useRevive = true;
             if (std::holds_alternative<InstanceWorldId>(revive.world)) {
@@ -4946,15 +4979,12 @@ UniverseServer::accept_connection_(ContentSnapshot const& content, UniverseConne
                         root_.logger().info("UniverseServer: Reviving player at {}", *name);
                     !logged)
                     return logged;
-                if (auto warped = client_warp_player(clientId, revive, false); !warped)
-                    return warped;
+                initialWarp = std::move(revive);
             } else {
                 if (auto logged = root_.logger().info("UniverseServer: Player revive position is "
                                                       "expired, spawning back at own ship");
                     !logged)
                     return logged;
-                if (auto warped = client_warp_player(clientId, WarpAlias::OwnShip, false); !warped)
-                    return warped;
             }
         } else {
             auto config = assets->json("/universe_server.config");
@@ -4971,20 +5001,26 @@ UniverseServer::accept_connection_(ContentSnapshot const& content, UniverseConne
                 auto warp = parse_warp_action(**defaultWarp);
                 if (!warp)
                     return std::unexpected(std::move(warp.error()));
-                if (auto warped = client_warp_player(clientId, *warp, false); !warped)
-                    return warped;
+                initialWarp = std::move(*warp);
             } else {
                 if (auto logged = root_.logger().info("UniverseServer: Spawning player at ship");
                     !logged)
                     return logged;
-                if (auto warped = client_warp_player(clientId, WarpAlias::OwnShip, false); !warped)
-                    return warped;
             }
         }
+        lock_with_diagnostics(mainLocker);
+        {
+            std::shared_lock guard(clientsLock_);
+            if (clients_.value(clientId) != client || disconnectingClients_.contains(clientId))
+                return {};
+        }
+        if (auto warped = client_warp_player(clientId, std::move(initialWarp), false); !warped)
+            return warped;
         if (auto flown = client_fly_ship(clientId, client->ship_coordinate().location(),
                                          client->ship_location(), {});
             !flown)
             return flown;
+        mainLocker.unlock();
         if (auto logged = root_.logger().info("UniverseServer: Client {} connected",
                                               client->descriptive_name());
             !logged)
@@ -5017,9 +5053,9 @@ UniverseServer::accept_connection_(ContentSnapshot const& content, UniverseConne
         return {};
     }();
     if (!accepted && registered) {
-        if (is_connected_client(*registered)) {
+        if (published) {
             if (auto disconnected =
-                    do_disconnection_(*registered, "Connection initialization failed");
+                    do_disconnection_(*registered, "Connection initialization failed", published);
                 !disconnected)
                 return std::unexpected(
                     accepted.error().with_related(disconnected.error(),
@@ -5183,11 +5219,20 @@ UniverseServer::do_disconnection_(ConnectionId clientId, String const& reason,
         pendingPlayerWarps_.remove(clientId);
         subWorldChanges_.remove(clientId);
         pendingSubWorlds_.remove(clientId);
+        pendingCelestialRequests_.remove(clientId);
         locker.unlock();
         for (auto&& script : scriptContexts_)
             record(recover_lua_script_error(script.second->invoke("doDisconnection", clientId)));
         lock_with_diagnostics(locker);
         teamManager_->player_disconnected(client->player_uuid());
+        Star::erase_if(universeMessagePromises_,
+                       [&](auto const& entry) { return entry.second.first == clientId; });
+        std::unique_lock messages(messageLock_, std::defer_lock);
+        lock_with_diagnostics(messages);
+        universeMessages_.filter([&](Universe::Message const& message) {
+            auto remote = std::get_if<std::pair<Uuid, ConnectionId>>(&message.keeper);
+            return !remote || remote->second != clientId;
+        });
     }
     scripts.unlock();
     {
@@ -5311,6 +5356,9 @@ UniverseServer::do_disconnection_(ConnectionId clientId, String const& reason,
                  std::get<ClientCustomWorldId>(id).uuid == client->player_uuid()))
                 disconnectedClientWorlds_.add(id);
         }
+        pendingFlights_.remove(clientId);
+        queuedFlights_.remove(clientId);
+        pendingArrivals_.remove(clientId);
         clients_.remove(clientId);
         disconnectingClients_.remove(clientId);
         pendingDisconnections_.remove(clientId);
@@ -6464,7 +6512,6 @@ UniverseServer::send_universe_message(ConnectionId const& connectionId, String c
         std::shared_lock clientsLocker(clientsLock_);
         if (auto client = clients_.value(connectionId);
             client && !disconnectingClients_.contains(connectionId)) {
-            clientsLocker.unlock();
             if (client->net_rules().version() < 18) {
                 return RpcPromise<Json>::make_failed("Client is not new enough");
             }
@@ -6481,6 +6528,7 @@ UniverseServer::send_universe_message(ConnectionId const& connectionId, String c
                                                                                        args,
                                                                                        uuid)});
                 !sent) {
+                lock_with_diagnostics(messageLocker);
                 universeMessageResponses_.remove(uuid);
                 return std::unexpected(std::move(sent.error()));
             }

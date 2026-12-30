@@ -447,6 +447,7 @@ ChatProcessor::handle_command_(std::unique_lock<std::recursive_mutex>& guard, Co
 }
 
 std::expected<void, StarException> ChatProcessor::update_promises() {
+    std::list<PendingCommand> retired;
     auto guard = lock_();
     if (commandPromises_.empty() || polling_)
         return {};
@@ -464,7 +465,12 @@ std::expected<void, StarException> ChatProcessor::update_promises() {
     for (auto it = batch.begin(); it != batch.end();) {
         auto entry = it++;
         if (!entry->recipient.expired()) {
+            // A lazy command can query the server registry, which takes the
+            // chat lock on login. Neither polling nor dropping its captures
+            // may hold that lock.
+            guard.unlock();
             auto status = entry->promise.status();
+            lock_with_diagnostics(guard);
             if (status && *status == RpcPromiseStatus::Pending)
                 continue;
             // A hook can abandon its own session even when it returns a diagnostic.
@@ -487,7 +493,7 @@ std::expected<void, StarException> ChatProcessor::update_promises() {
                                                        std::move(response)});
             }
         }
-        batch.erase(entry);
+        retired.splice(retired.end(), batch, entry);
     }
     return {};
 }

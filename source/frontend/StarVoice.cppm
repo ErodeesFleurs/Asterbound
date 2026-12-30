@@ -198,7 +198,7 @@ private:
     float outputVolume_ = 1.0f;
     float inputVolume_ = 1.0f;
 
-    float outputAmplitude_ = 1.0f;
+    std::atomic<float> outputAmplitude_ = 1.0f;
     float inputAmplitude_ = 1.0f;
 
     float threshold_ = -50.0f;
@@ -220,7 +220,6 @@ private:
     unsigned bitrate_ = 0;
 
     ThreadFunction<void> thread_;
-    std::mutex threadMutex_;
     std::condition_variable threadCond_;
     std::stop_source threadStopSource_{std::nostopstate};
 
@@ -234,11 +233,19 @@ private:
 
     std::mutex encodeMutex_;
     std::vector<ByteArray> encodedChunks_;
-    std::size_t encodedChunksLength_ = 0;
+    std::atomic<std::size_t> encodedChunksLength_ = 0;
 
+    // Capture settings, encoder, PCM queue and wait predicate share this lock.
+    // Never hold it while detaching SDL callbacks. Only nest encodeMutex_ inside it.
     std::mutex captureMutex_;
     std::queue<VoiceAudioChunk> capturedChunks_;
     std::size_t capturedChunksFrames_ = 0;
+
+    void clear_capture_() {
+        while (!capturedChunks_.empty())
+            capturedChunks_.pop();
+        capturedChunksFrames_ = 0;
+    }
 };
 
 }  // namespace Star

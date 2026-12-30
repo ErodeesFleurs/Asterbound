@@ -135,6 +135,8 @@ JsonRpcHandlers TeamManager::authenticated_rpc_handlers(Uuid const& callerUuid) 
 }
 
 void TeamManager::set_connected_players(StringMap<List<Uuid>> connectedPlayers) {
+    std::unique_lock lock(mutex_, std::defer_lock);
+    lock_with_diagnostics(lock);
     connectedPlayers_ = std::move(connectedPlayers);
 }
 
@@ -160,6 +162,8 @@ TeamNumber TeamManager::get_pvp_team(Uuid const& playerUuid) {
 }
 
 HashMap<Uuid, TeamManager::TeamMembership> TeamManager::get_team_memberships() const {
+    std::unique_lock lock(mutex_, std::defer_lock);
+    lock_with_diagnostics(lock);
     HashMap<Uuid, TeamMembership> result;
     for (auto const& [teamUuid, team] : teams_) {
         for (auto const& [playerUuid, member] : team.members)
@@ -169,6 +173,8 @@ HashMap<Uuid, TeamManager::TeamMembership> TeamManager::get_team_memberships() c
 }
 
 std::optional<Uuid> TeamManager::get_team(Uuid const& playerUuid) const {
+    std::unique_lock lock(mutex_, std::defer_lock);
+    lock_with_diagnostics(lock);
     for (auto const& teamPair : teams_) {
         if (teamPair.second.members.contains(playerUuid))
             return teamPair.first;

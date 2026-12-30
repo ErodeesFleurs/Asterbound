@@ -280,6 +280,27 @@ TEST(ChatRouting, ResultsBelongToSessionBeforeHandlerReentry) {
     }
 }
 
+TEST(ChatRouting, LazyCommandAllowsRetirementAndDoesNotReplyToReplacement) {
+    ChatProcessor chat;
+    ASSERT_TRUE(chat.connect_client(1, "old"));
+    std::future<bool> replace;
+    auto source = RpcPromise<String>::make_fulfilled("old reply");
+    auto wrapped = source.wrap([&](String reply) -> std::expected<String, StarException> {
+        replace = std::async(std::launch::async, [&] {
+            return chat.disconnect_client(1) && chat.connect_client(1, "new");
+        });
+        EXPECT_EQ(replace.wait_for(std::chrono::seconds(2)), std::future_status::ready);
+        return reply;
+    });
+    ASSERT_TRUE(wrapped);
+    chat.set_command_handler([&](ConnectionId, String, String) -> CommandResult { return *wrapped; });
+    ASSERT_TRUE(chat.broadcast(1, "/delay"));
+    ASSERT_TRUE(chat.update_promises());
+    ASSERT_TRUE(replace.valid());
+    ASSERT_TRUE(replace.get());
+    expect_inbox(chat, 1, {});
+}
+
 TEST(ChatRouting, PollCallbacksCanResetReuseAndQueueAnotherPoll) {
     ChatProcessor chat;
     ASSERT_TRUE(chat.connect_client(1));

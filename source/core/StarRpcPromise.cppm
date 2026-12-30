@@ -43,6 +43,9 @@ concept rpc_progress = std::same_as<Progress, std::monostate> ||
 // must be traversable across those type boundaries without polling any state.
 struct RpcPromiseNode {
     virtual ~RpcPromiseNode() = default;
+    // A callback may query itself or another in-flight callback, including
+    // one on a different thread. Nested polls must not form a wait cycle.
+    static inline thread_local bool gInCallback = false;
     // Called under mutex; a nonempty edge can disappear but is never retargeted.
     virtual std::shared_ptr<RpcPromiseNode> dependency() const = 0;
     std::mutex mutex;
@@ -234,11 +237,15 @@ private:
 
         [[nodiscard]] std::expected<void, StarException>
         poll(std::unique_lock<std::mutex>& lock) override {
+            if (evaluating && RpcPromiseNode::gInCallback)
+                return {};
             evaluated.wait(lock, [&] { return !evaluating || !this->pending(); });
             if (!this->pending())
                 return {};
             evaluating = true;
+            bool const nested = std::exchange(RpcPromiseNode::gInCallback, true);
             auto finish = make_scope_exit([&] {
+                RpcPromiseNode::gInCallback = nested;
                 if (!lock.owns_lock())
                     lock.lock();
                 evaluating = false;
@@ -338,12 +345,21 @@ private:
 
         [[nodiscard]] std::expected<void, StarException>
         poll(std::unique_lock<std::mutex>& lock) override {
+            // Polling is nonblocking. Only one observer drives the mutable
+            // progress hook; cancellation can still interrupt it independently.
+            if constexpr (!std::same_as<Progress, std::monostate>) {
+                if (std::exchange(polling, true))
+                    return {};
+            }
             auto sourceStatus = [&]() -> std::expected<RpcPromiseStatus, StarException> {
                 auto observed = source;
                 lock.unlock();
                 if constexpr (!std::same_as<Progress, std::monostate>) {
+                    bool const nested = std::exchange(RpcPromiseNode::gInCallback, true);
                     auto polled = progress.poll();
+                    RpcPromiseNode::gInCallback = nested;
                     std::lock_guard check(this->mutex);
+                    polling = false;
                     if (!this->pending())
                         return RpcPromiseStatus::
                             Pending;  // The concurrent decision is already published.
@@ -366,6 +382,7 @@ private:
         std::stop_token lifetime;
         Error reason;
         Progress progress;
+        bool polling = false;
         // Destroy/unregister before the source, reason, progress and base state.
         std::optional<std::stop_callback<Stop>> stop;
     };

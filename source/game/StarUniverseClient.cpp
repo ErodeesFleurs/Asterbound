@@ -2819,8 +2819,11 @@ UniverseClient::send_universe_message(ConnectionId const& connectionId, String c
     locker.unlock();
     if (auto submitted = connection_->push_single(
             std::make_shared<UniverseMessage>(connectionId, message, args, uuid));
-        !submitted)
+        !submitted) {
+        lock_with_diagnostics(locker);
+        universeMessageResponses_.remove(uuid);
         return std::unexpected(std::move(submitted.error()));
+    }
     return pair.first;
 }
 

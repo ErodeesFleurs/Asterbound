@@ -102,7 +102,7 @@ private:
     bool remove_from_team_(Uuid const& playerUuid, Uuid const& teamUuid);
 
     Root& root_;
-    std::recursive_mutex mutex_;
+    mutable std::recursive_mutex mutex_;
     Map<Uuid, Team> teams_;
     StringMap<List<Uuid>> connectedPlayers_;
     Map<Uuid, Uuid> invitations_;  // Invitee to inviter; never retain a supplied display name.

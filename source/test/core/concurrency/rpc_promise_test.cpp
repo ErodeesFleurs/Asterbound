@@ -1063,6 +1063,80 @@ TEST(JsonRpcTest, EndpointCopiesKeepIndependentCallableState) {
     EXPECT_EQ(visits, (std::vector<int>{1, 2, 2}));
 }
 
+static void expect_observation(RpcPromise<int> const& promise, std::optional<int> value) {
+    auto result = promise.result();
+    ASSERT_TRUE(result);
+    EXPECT_EQ(*result, value);
+}
+
+TEST(RpcPromiseTest, NestedObservationSeesPendingUntilTheTransformPublishes) {
+    RpcPromise<int> view;
+    auto wrapped = RpcPromise<int>::make_fulfilled(7).wrap(
+        [&](int value) -> std::expected<int, StarException> {
+            EXPECT_EQ(view.status(), RpcPromiseStatus::Pending);
+            expect_observation(view, std::nullopt);
+            return value + 1;
+        });
+    ASSERT_TRUE(wrapped);
+    view = *wrapped;
+    expect_observation(view, 8);
+}
+
+TEST(RpcPromiseTest, ReciprocalTransformsDoNotWaitForEachOther) {
+    RpcPromise<int> first, second;
+    std::barrier sync(2);
+    auto transform = [&](RpcPromise<int>& peer) {
+        return [&](int value) -> std::expected<int, StarException> {
+            sync.arrive_and_wait();
+            EXPECT_EQ(peer.status(), RpcPromiseStatus::Pending);
+            sync.arrive_and_wait();
+            return value;
+        };
+    };
+    auto left = RpcPromise<int>::make_fulfilled(1).wrap(transform(second));
+    auto right = RpcPromise<int>::make_fulfilled(2).wrap(transform(first));
+    ASSERT_TRUE(left && right);
+    first = *left;
+    second = *right;
+    std::thread observer([&] { expect_observation(first, 1); });
+    expect_observation(second, 2);
+    observer.join();
+}
+
+TEST(RpcPromiseTest, ScopedProgressHasOnlyOneDriverAcrossReentryAndConcurrentPolls) {
+    struct Progress {
+        RpcPromise<int>& view;
+        std::atomic<int>& calls;
+        std::latch& entered;
+        std::latch& resume;
+
+        std::expected<void, StarException> poll() {
+            if (++calls == 1) {
+                EXPECT_EQ(view.status(), RpcPromiseStatus::Pending);
+                entered.count_down();
+                resume.wait();
+            }
+            return {};
+        }
+        std::expected<void, StarException> cancel() { return {}; }
+    };
+    auto [source, keeper] = RpcPromise<int>::make_pair();
+    std::atomic<int> calls = 0;
+    std::latch entered(1), resume(1);
+    RpcPromise<int> view;
+    auto scoped = source.with_cancellation(std::stop_token{}, "closed",
+                                           Progress{view, calls, entered, resume});
+    ASSERT_TRUE(scoped);
+    view = *scoped;
+    std::thread driver([&] { expect_observation(view, 42); });
+    entered.wait();
+    EXPECT_EQ(view.status(), RpcPromiseStatus::Pending);
+    EXPECT_TRUE(keeper.fulfill(42));
+    resume.count_down();
+    driver.join();
+    EXPECT_EQ(calls.load(), 1);
+}
+
 TEST(RpcPromiseTest, ConcurrentObserversShareOneLazyEvaluation) {
     std::atomic<int> calls = 0;
     auto wrapped = RpcPromise<int>::make_fulfilled(7).wrap(
