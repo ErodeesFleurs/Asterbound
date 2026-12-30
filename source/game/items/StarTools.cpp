@@ -35,6 +35,7 @@ import star.logging;
 import star.listener;
 import star.image;
 import star.math_common;
+import star.animation_timing;
 import star.random;
 import star.weighted_pool;
 import star.net_compatibility;
@@ -145,6 +146,43 @@ import star.material_database;
 
 namespace Star {
 
+namespace {
+
+struct ToolTiming {
+    int frames;
+    float cycle;
+};
+
+std::expected<ToolTiming, StarException> tool_timing(Item const& item) {
+    auto frames = item.instance_value("frames", 1).and_then(&Json::as<std::int64_t>);
+    if (!frames)
+        return std::unexpected(std::move(frames.error()));
+    if (*frames <= 0 || !std::in_range<int>(*frames))
+        return std::unexpected(StarException("Tool frames must be a positive int"));
+    auto cycle = item.instance_value("animationCycle", 1.0f).and_then(&Json::as<double>);
+    if (!cycle)
+        return std::unexpected(std::move(cycle.error()));
+    auto checked = checked_animation_cycle(*cycle);
+    if (!checked || *checked <= 0)
+        return std::unexpected(StarException("Tool animationCycle must be finite and positive"));
+    return ToolTiming{static_cast<int>(*frames), *checked};
+}
+
+#pragma float_control(precise, on, push)
+float advance_tool_timer(float elapsed, float dt, float cycle) {
+    float next = elapsed + dt;
+    if (!is_finite(next))
+        return static_cast<float>(std::fmod(static_cast<double>(elapsed) + dt, cycle));
+    return std::fmod(next, cycle);
+}
+#pragma float_control(pop)
+
+unsigned tool_frame(float elapsed, float cycle, unsigned frames) {
+    return animation_frame_index(elapsed / cycle * static_cast<float>(frames), frames);
+}
+
+}  // namespace
+
 std::expected<std::shared_ptr<MiningTool>, StarException>
 MiningTool::create(Root& root, Json const& config, String const& directory,
                    Json const& parameters) {
@@ -160,14 +198,11 @@ MiningTool::create(Root& root, Json const& config, String const& directory,
     if (!image)
         return std::unexpected(std::move(image.error()));
     item->image_ = AssetPath::relative_to(directory, *image);
-    auto frames = item->instance_value("frames", 1).and_then(&Json::as<std::int64_t>);
-    if (!frames)
-        return std::unexpected(std::move(frames.error()));
-    item->frames_ = *frames;
-    auto cycle = item->instance_value("animationCycle", 1.0f).and_then(&Json::as<float>);
-    if (!cycle)
-        return std::unexpected(std::move(cycle.error()));
-    item->frameCycle_ = *cycle;
+    auto timing = tool_timing(*item);
+    if (!timing)
+        return std::unexpected(std::move(timing.error()));
+    item->frames_ = timing->frames;
+    item->frameCycle_ = timing->cycle;
     item->frameTiming_ = 0;
     for (std::size_t i = 0; i < static_cast<std::size_t>(item->frames_); i++) {
         auto frame = item->image_.replace("{frame}", Star::to_string(i));
@@ -223,12 +258,9 @@ std::expected<List<Drawable>, StarException> MiningTool::drawables() const {
     auto metadata = root().content().get<ImageMetadataDatabase>();
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
-    auto const& image =
-        frameTiming_ == 0
-            ? idleFrame_
-            : animationFrame_[std::max(0, std::min(frames_ - 1,
-                                                   static_cast<int>(std::floor(
-                                                       (frameTiming_ / frameCycle_) * frames_))))];
+    auto const& image = frameTiming_ == 0
+                            ? idleFrame_
+                            : animationFrame_[tool_frame(frameTiming_, frameCycle_, frames_)];
     auto drawable = Drawable::make_image(**metadata, image, 1.0f / TILE_PIXELS, true,
                                          -hand_position() / TILE_PIXELS);
     if (!drawable)
@@ -393,7 +425,7 @@ std::expected<void, StarException> MiningTool::update(float dt, FireMode mode, b
         return updated;
 
     if (!ready() && !cooling_down())
-        frameTiming_ = std::fmod((frameTiming_ + dt), frameCycle_);
+        frameTiming_ = advance_tool_timer(frameTiming_, dt, frameCycle_);
     else
         frameTiming_ = 0;
     return {};
@@ -453,14 +485,11 @@ HarvestToolAnimation::initialize(Root& root, Item const& item, String const& dir
     if (!image)
         return std::unexpected(std::move(image.error()));
     auto path = AssetPath::relative_to(directory, *image);
-    auto frames = item.instance_value("frames", 1).and_then(&Json::as<std::int64_t>);
-    if (!frames)
-        return std::unexpected(std::move(frames.error()));
-    auto cycle = item.instance_value("animationCycle", 1.0f).and_then(&Json::as<float>);
-    if (!cycle)
-        return std::unexpected(std::move(cycle.error()));
-    cycle_ = *cycle;
-    auto count = static_cast<int>(*frames);
+    auto timing = tool_timing(item);
+    if (!timing)
+        return std::unexpected(std::move(timing.error()));
+    cycle_ = timing->cycle;
+    auto count = timing->frames;
     for (std::size_t i = 0; i < static_cast<std::size_t>(count); ++i) {
         auto frame = path.replace("{frame}", Star::to_string(i));
         if (!frame)
@@ -512,10 +541,10 @@ HarvestToolAnimation::drawables(Root& root, Vec2F hand) const {
     auto metadata = root.content().get<ImageMetadataDatabase>();
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
-    auto count = static_cast<int>(frames_.size());
-    auto const& image = elapsed_ == 0
-        ? idle_
-        : frames_[std::max(0, std::min(count - 1, static_cast<int>(std::floor(elapsed_ / cycle_ * count))))];
+    auto const& image =
+        elapsed_ == 0
+            ? idle_
+            : frames_[tool_frame(elapsed_, cycle_, static_cast<unsigned>(frames_.size()))];
     auto drawable = Drawable::make_image(**metadata, image, 1.0f / TILE_PIXELS, true,
                                          -hand / TILE_PIXELS);
     if (!drawable)
@@ -524,7 +553,7 @@ HarvestToolAnimation::drawables(Root& root, Vec2F hand) const {
 }
 
 void HarvestToolAnimation::update(float dt, bool swinging) {
-    elapsed_ = swinging ? std::fmod(elapsed_ + dt, cycle_) : 0;
+    elapsed_ = swinging ? advance_tool_timer(elapsed_, dt, cycle_) : 0;
 }
 
 std::expected<List<Drawable>, StarException> HarvestingTool::drawables() const {

@@ -48,7 +48,7 @@ struct GameTimer {
         return remaining == 0.0f;
     }
     [[nodiscard]] constexpr float remaining_fraction() const noexcept {
-        return duration ? remaining / duration : 0.0f;
+        return duration != 0.0f ? remaining / duration : 0.0f;
     }
 };
 

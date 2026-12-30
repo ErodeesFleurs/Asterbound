@@ -407,7 +407,7 @@ int Humanoid::HumanoidTiming::generic_seq(float timer, float cycle, unsigned fra
             return 1;
         return frame >= last - 1 ? last : static_cast<int>(frame) + 1;
     }
-    float frame = timer * frames / cycle;
+    float frame = timer * static_cast<float>(frames) / cycle;
     // For nonnegative IEEE floats the bits are ordered by magnitude. One
     // comparison excludes negatives, nonfinite values and the int overflow
     // boundary (INT_MAX itself rounds up as a float).
@@ -2921,7 +2921,7 @@ std::expected<int, StarException> Humanoid::arm_frame_for_(int baseFrame) const 
 
 int Humanoid::body_frame_for_(int baseFrame) const {
     if (movingBackwards_ && (state_ == Walk || state_ == Run))
-        return config_.timing.stateFrames[state_] - baseFrame + 1;
+        return static_cast<int>(config_.timing.stateFrames[state_]) - baseFrame + 1;
     return baseFrame;
 }
 

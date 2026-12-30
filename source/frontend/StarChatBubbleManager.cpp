@@ -766,10 +766,12 @@ std::expected<void, StarException> ChatBubbleManager::add_chat_actions(List<Chat
             bubbleTexts.push_back(std::make_tuple(portraitAction.text, textStyle_, false,
                                                   Vec2F(portraitTextPosition_)));
 
+            auto const halfPixels = portraitBackgroundSize_[0] / 2;
+            Vec2F const shift(-static_cast<float>(halfPixels), 0);
             for (auto& backgroundImage : backgroundImages)
-                std::get<1>(backgroundImage) += Vec2F(-portraitBackgroundSize_[0] / 2, 0);
+                std::get<1>(backgroundImage) += shift;
             for (auto& bubbleText : bubbleTexts)
-                std::get<3>(bubbleText) += Vec2F(-portraitBackgroundSize_[0] / 2, 0);
+                std::get<3>(bubbleText) += shift;
 
             portraitBubbles_.push_front({.entity = portraitAction.entity,
                                          .portrait = std::move(portraitAction.portrait),

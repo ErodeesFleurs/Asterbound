@@ -207,7 +207,7 @@ struct Recorder {
                         out << ",\"step\":" << event.correlation;
                     out << ",\"args\":{\"value\":" << event.value;
                 } else
-                    out << ",\"ph\":\"X\",\"dur\":" << event.value / 1000.0
+                    out << ",\"ph\":\"X\",\"dur\":" << static_cast<double>(event.value) / 1000.0
                         << ",\"args\":{\"id\":" << event.correlation;
                 out << "}}";
             });

@@ -1478,7 +1478,7 @@ struct Frame {
         double msPerTick = device->properties.limits.timestampPeriod * 1e-6;
         for (std::uint32_t i = 1; i < count; ++i) {
             auto elapsed = (ticks[i] - ticks[i - 1]) & device->timestampMask;
-            double ms = elapsed * msPerTick;
+            double ms = static_cast<double>(elapsed) * msPerTick;
             sample.*timingGroups[i - 1] += ms;
             sample.total += ms;
         }
@@ -1502,8 +1502,8 @@ struct Frame {
             vkGetQueryPoolResults(device->logical, statsPool, 0, 3, sizeof(ticks), ticks.data(),
                                   sizeof(ticks[0]), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
             auto ms = device->properties.limits.timestampPeriod * 1e-6;
-            frontMs = ((ticks[1] - ticks[0]) & device->timestampMask) * ms;
-            totalMs = ((ticks[2] - ticks[0]) & device->timestampMask) * ms;
+            frontMs = static_cast<double>((ticks[1] - ticks[0]) & device->timestampMask) * ms;
+            totalMs = static_cast<double>((ticks[2] - ticks[0]) & device->timestampMask) * ms;
         }
         std::array<VmaBudget, VK_MAX_MEMORY_HEAPS> heaps{};
         vmaGetHeapBudgets(device->allocator, heaps.data());

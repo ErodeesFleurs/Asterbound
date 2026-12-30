@@ -243,20 +243,22 @@ std::expected<void, StarException> WirePane::initialize_() {
         return std::unexpected(std::move(config.error()));
     using json_fields::read_defaulted;
     using json_fields::read_required;
-    static constexpr auto WIRE = json_read_schema(
-        read_required("minWireWidth", &WirePane::minBeamWidth_),
-        read_required("maxWireWidth", &WirePane::maxBeamWidth_),
-        read_defaulted("wireWidthDev", &WirePane::beamWidthDev_, [](WirePane const& pane) {
-            return (pane.maxBeamWidth_ - pane.minBeamWidth_) / 3;
-        }),
-        read_required("minWireTrans", &WirePane::minBeamTrans_),
-        read_required("maxWireTrans", &WirePane::maxBeamTrans_),
-        read_defaulted("wireTransDev", &WirePane::beamTransDev_, [](WirePane const& pane) {
-            return (pane.maxBeamTrans_ - pane.minBeamTrans_) / 3;
-        }),
-        read_required("innerBrightnessScale", &WirePane::innerBrightnessScale_),
-        read_required("firstStripeThickness", &WirePane::firstStripeThickness_),
-        read_required("secondStripeThickness", &WirePane::secondStripeThickness_));
+    static constexpr auto WIRE =
+        json_read_schema(read_required("minWireWidth", &WirePane::minBeamWidth_),
+                         read_required("maxWireWidth", &WirePane::maxBeamWidth_),
+                         read_defaulted("wireWidthDev", &WirePane::beamWidthDev_,
+                                        [](WirePane const& pane) {
+                                            return (pane.maxBeamWidth_ - pane.minBeamWidth_) / 3;
+                                        }),
+                         read_required("minWireTrans", &WirePane::minBeamTrans_),
+                         read_required("maxWireTrans", &WirePane::maxBeamTrans_),
+                         read_defaulted("wireTransDev", &WirePane::beamTransDev_,
+                                        [](WirePane const& pane) {
+                                            return (pane.maxBeamTrans_ - pane.minBeamTrans_) / 3;
+                                        }),
+                         read_required("innerBrightnessScale", &WirePane::innerBrightnessScale_),
+                         read_required("firstStripeThickness", &WirePane::firstStripeThickness_),
+                         read_required("secondStripeThickness", &WirePane::secondStripeThickness_));
     if (auto read = WIRE.read_into(*config, *this); !read)
         return read;
     if (auto titled = set_title({}, "", "Wire you looking at me like that?"); !titled)
@@ -467,8 +469,8 @@ std::expected<void, StarException> WirePane::render_impl() {
             auto color = (*source)->node_color(node);
             if (!color)
                 return std::unexpected(std::move(color.error()));
-            float phase =
-                0.5f + 0.5f * std::sin(static_cast<double>(time::monotonic_milliseconds()) / 100.0);
+            auto phase = static_cast<float>(
+                0.5 + 0.5 * std::sin(static_cast<double>(time::monotonic_milliseconds()) / 100.0));
             auto aim = camera.screen_to_world(Vec2F(mousePos_) * context().interface_scale());
             return render_wire_(center_of_tile((*source)->tile_position() + *offset), aim,
                                 color->mix(Color::PALETTE_WHITE, phase));

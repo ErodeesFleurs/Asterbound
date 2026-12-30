@@ -352,7 +352,10 @@ float SystemWorld::orbit_interval(float distance, bool isMoon) const {
     float gravityConstant =
         isMoon ? config_.planetGravitationalConstant : config_.starGravitationalConstant;
     float speed = std::sqrt(gravityConstant / distance);
-    return (distance * 2 * std::numbers::pi) / speed;
+    double const interval = (distance * 2 * std::numbers::pi) / speed;
+    if (!is_finite(interval) || interval <= 0 || interval > std::numeric_limits<float>::max())
+        return 0.0f;
+    return static_cast<float>(interval);
 }
 
 std::expected<Vec2F, StarException> SystemWorld::orbit_position(CelestialOrbit const& orbit) const {
@@ -365,9 +368,13 @@ std::expected<Vec2F, StarException> SystemWorld::orbit_position(CelestialOrbit c
     }
     float distance = orbit.enterPosition.magnitude();
     float interval = orbit_interval(distance, false);
-    float timeOffset = std::fmod(time() - orbit.enterTime, interval) / interval;
-    float angle = (orbit.enterPosition * -1).angle() +
-                  (orbit.direction * timeOffset * (std::numbers::pi * 2));
+    double const elapsed = time() - orbit.enterTime;
+    if (interval <= 0 || !is_finite(elapsed))
+        return std::unexpected(StarException("Invalid orbit interval or elapsed time"));
+    float const timeOffset = static_cast<float>(std::fmod(elapsed, interval) / interval);
+    float const angle = static_cast<float>((orbit.enterPosition * -1).angle() +
+                                           static_cast<float>(orbit.direction) * timeOffset *
+                                               (std::numbers::pi * 2));
     return targetPosition + Vec2F::with_angle(angle, distance);
 }
 
@@ -461,9 +468,12 @@ SystemWorld::planet_position(CelestialCoordinate const& coordinate) const {
         return std::unexpected(std::move(distance.error()));
     float interval = orbit_interval(*distance, coordinate.is_satellite_body());
     double start = random.uniform_float();
-    double offset = std::fmod(universeClock_->time(), interval) / interval;
+    double const epoch = universeClock_->time();
+    if (interval <= 0 || !is_finite(epoch))
+        return std::unexpected(StarException("Invalid planet orbit interval or epoch"));
+    double offset = std::fmod(epoch, interval) / interval;
     int direction = random.uniform_float() > 0.5 ? 1 : -1;
-    float angle = (start + direction * offset) * (std::numbers::pi * 2);
+    float angle = static_cast<float>((start + direction * offset) * (std::numbers::pi * 2));
     return *parentPosition + Vec2F(std::cos(angle), std::sin(angle)) * *distance;
 }
 

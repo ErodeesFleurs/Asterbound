@@ -6,6 +6,7 @@ import star.json_schema;
 import star.json_extra;
 import star.list;
 import star.map;
+import star.math_common;
 import star.random;
 import star.string;
 import star.vector;
@@ -125,7 +126,12 @@ EffectSource::create(Root& root, String const& suggestedSpawnLocation, Json defi
     if (auto read = spec.read_into(definition, timing); !read)
         return std::unexpected(std::move(read.error()));
     // The timer draw historically precedes validation of the spawn location.
-    float timer = root.random().uniform_float() * (timing.duration + 0.5 * timing.variance);
+    auto initial = root.random().uniform_float() * (timing.duration + 0.5 * timing.variance);
+    if (!is_finite(initial) ||
+        std::abs(static_cast<double>(timing.duration)) + 0.5 * std::abs(timing.variance) >
+            std::numeric_limits<float>::max())
+        return std::unexpected(StarException("Effect source duration range must fit a float"));
+    float timer = static_cast<float>(initial);
     auto location = definition.get<String>("location", "normal");
     if (!location)
         return std::unexpected(std::move(location.error()));
@@ -329,7 +335,9 @@ prepare_sound(Root& root, Assets const& assets, Json const& entry, Vec2F const& 
                              read_defaulted("audioRangeMultiplier", &Sound::range, 1.0f));
         if (auto read = spec.read_into(entry, sound); !read)
             return std::unexpected(std::move(read.error()));
-        (*sample)->set_loops(sound.loops);
+        if (!std::in_range<int>(sound.loops))
+            return std::unexpected(StarException("Effect source sound loops must fit an int"));
+        (*sample)->set_loops(static_cast<int>(sound.loops));
         (*sample)->set_volume(sound.volume);
         auto randomPitch = root.random().uniform_float() * 2.0f - 1.0f;
         (*sample)->set_pitch_multiplier(sound.pitch + randomPitch * sound.variability);

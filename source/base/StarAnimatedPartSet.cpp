@@ -712,11 +712,12 @@ AnimatedPartSet::freshen_active_state_(StateType const& stateType,
     // Preserve the original float timing calculation, then bound before the integer conversion.
     // Non-positive cycles hold frame 0; upstream divided by the configured value and produced a
     // non-finite progress for these states.
-    double progress = state.cycle > 0 ? active.timer / state.cycle * state.frames : 0.0;
+    double progress =
+        state.cycle > 0 ? active.timer / state.cycle * static_cast<float>(state.frames) : 0.0;
     if (!is_finite(progress))
         return std::unexpected(AnimatedPartSetException("Animation frame progress must be finite"));
     unsigned last = state.frames - 1;
-    active.frameProgress = std::fmod(progress, 1.0);
+    active.frameProgress = static_cast<float>(std::fmod(progress, 1.0));
     active.frame = animation_frame_index(progress, state.frames);
     if (active.reverse) {
         active.frame = last - active.frame;

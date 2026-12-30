@@ -167,7 +167,7 @@ ObjectOrientation::parse_particle_emitter(Root& root, String const& path, Json c
     result.particleVariance = std::move(*varianceParticle);
 
     using namespace json_fields;
-    Vec2F origin(TILE_PIXELS / 2, TILE_PIXELS / 2);
+    auto origin = Vec2F::filled(TILE_PIXELS * 0.5f);
     if (auto read = read_fields(config, if_present("pixelOrigin", origin),
                                 defaulted("placeInSpaces", result.placeInSpaces, false));
         !read)

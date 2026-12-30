@@ -208,11 +208,12 @@ void Sky::apply_flight_transitions_(bool local) {
             }
 
             float maxVelocity = numericSettings_.flyMaxVelocity;
+            float const starVelocity = maxVelocity * numericSettings_.starVelocityFactor;
             worldMoveOffset_ =
-                Vec2F::with_angle(pathRotation_, maxVelocity / 2.0 * speedup_time_());
+                Vec2F::with_angle(pathRotation_,
+                                  static_cast<float>(maxVelocity / 2.0 * speedup_time_()));
             starMoveOffset_ =
-                Vec2F::with_angle(0, (maxVelocity * numericSettings_.starVelocityFactor) / 2.0 *
-                                         speedup_time_());
+                Vec2F::with_angle(0, static_cast<float>(starVelocity / 2.0 * speedup_time_()));
         } else if (flyingType_ == FlyingType::Arriving) {
             sentSfx_ = false;
             worldOffset_ = {};
@@ -256,21 +257,24 @@ std::expected<void, StarException> Sky::update(double dt) {
             return std::unexpected(SkyException("Sky flight timer is out of range"));
 
         if (flyingType_ == FlyingType::Disembarking) {
-            if (!flightPaths_.disembark->sample(flyingTimer, pose))
+            if (!flightPaths_.disembark->sample(static_cast<float>(flyingTimer), pose))
                 nextType = FlyingType::Warp;
         } else if (flyingType_ == FlyingType::Arriving) {
-            if (!flightPaths_.arrival->sample(flyingTimer, pose))
+            if (!flightPaths_.arrival->sample(static_cast<float>(flyingTimer), pose))
                 nextType = FlyingType::None;
 
             starOffset -= starOffset * numericSettings_.correctionPower;
             worldOffset -= worldOffset * numericSettings_.correctionPower;
         } else {
             float const direction = warpPhase_ == WarpPhase::SlowingDown ? -1.0f : 1.0f;
-            float fraction = 1.0f;
+            double progress = 1.0;
             if (warpPhase_ == WarpPhase::SpeedingUp)
-                fraction = flyingTimer / speedup_time_();
+                progress = flyingTimer / speedup_time_();
             else if (warpPhase_ == WarpPhase::SlowingDown)
-                fraction = 1 - flyingTimer / slowdown_time_();
+                progress = 1 - flyingTimer / slowdown_time_();
+
+            // Only the interior of the ramp uses the fraction. Round before testing its edge.
+            float const fraction = static_cast<float>(std::clamp(progress, -1.0, 1.0));
 
             if (std::abs(fraction) < 1.0f) {
                 float const percentage = fraction * fraction;
@@ -283,7 +287,8 @@ std::expected<void, StarException> Sky::update(double dt) {
                     numericSettings_.flyMaxVelocity * dt * numericSettings_.starVelocityFactor;
                 if (!is_finite(distance) || std::abs(distance) > std::numeric_limits<float>::max())
                     return std::unexpected(SkyException("Sky flight movement is out of range"));
-                starOffset += Vec2F::with_angle(-get_star_rotation_(), distance);
+                starOffset +=
+                    Vec2F::with_angle(-get_star_rotation_(), static_cast<float>(distance));
                 worldOffset = worldMoveOffset_;
             }
 
@@ -376,7 +381,7 @@ std::uint32_t Sky::day() const {
 float Sky::time_of_day() const {
     if (!definition_->parameters.dayLength)
         return 0;
-    return std::fmod(epoch_time(), static_cast<double>(day_length()));
+    return static_cast<float>(std::fmod(epoch_time(), static_cast<double>(day_length())));
 }
 
 double Sky::epoch_time() const {
@@ -498,7 +503,7 @@ bool in_orbit_or_warp(SkyType type) {
 }
 
 float sample_orbit_angle(float timeOfDay, float dayLength) {
-    return 2 * std::numbers::pi * timeOfDay / dayLength;
+    return static_cast<float>(2 * std::numbers::pi * timeOfDay / dayLength);
 }
 
 float sample_day_level(float cycle) {
@@ -507,7 +512,7 @@ float sample_day_level(float cycle) {
         return cycle / 2 + 0.5f;
     if (cycle > 3.0)
         return (cycle - 3) / 2;
-    return 1.0 - (cycle - 1.0) / 2;
+    return static_cast<float>(1.0 - (cycle - 1.0) / 2);
 }
 
 float sample_day_cycle(float transitionDuration, float dayLength, float timeOfDay) {
@@ -611,7 +616,8 @@ Color Sky::sky_flash_color() const {
 Color Sky::sky_flash_color_(double timer) const {
     Color res = Color::PALETTE_WHITE;
     float duration = numericSettings_.flashTimer;
-    res.set_alpha_f(duration == 0.0f ? 0.0 : std::clamp(timer / duration, 0.0, 1.0));
+    res.set_alpha_f(duration == 0.0f ? 0.0f
+                                     : static_cast<float>(std::clamp(timer / duration, 0.0, 1.0)));
     return res;
 }
 
@@ -632,7 +638,7 @@ float Sky::warp_progress() const {
         if (warpPhase_ < WarpPhase::Maintain)
             timer += numericSettings_.flyingTimer;
         constexpr double MAX_PROGRESS = std::numeric_limits<float>::max();
-        return std::clamp(timer / warpTime, -MAX_PROGRESS, MAX_PROGRESS);
+        return static_cast<float>(std::clamp(timer / warpTime, -MAX_PROGRESS, MAX_PROGRESS));
     }
     return 0.0;
 }
@@ -674,9 +680,10 @@ SkyRenderData Sky::render_data(float interpolation) const {
     // Evaluate the nonlinear fades at the same instant as the orbiters, not
     // from a blend of already quantized colors at the ends of the tick.
     auto const& parameters = sample.definition->parameters;
-    sample.timeOfDay = parameters.dayLength
-                           ? std::fmod(sample.epochTime, static_cast<double>(sample.dayLength))
-                           : 0.0f;
+    sample.timeOfDay =
+        parameters.dayLength
+            ? static_cast<float>(std::fmod(sample.epochTime, double(sample.dayLength)))
+            : 0.0f;
     sample.orbitAngle = sample_orbit_angle(sample.timeOfDay, sample.dayLength);
     sample.skyAlpha = sky_alpha_(altitude);
     sample.flashColor = sky_flash_color_(flashTimer);
@@ -837,9 +844,12 @@ void Sky::exit_hyperspace_() {
 
     float const maxVelocity = numericSettings_.flyMaxVelocity;
     float const starVelocity = maxVelocity * numericSettings_.starVelocityFactor;
-    worldOffset_ = worldMoveOffset_ = Vec2F::with_angle(0, maxVelocity / 2.0 * slowdown_time_());
-    starOffset_ = starMoveOffset_ = Vec2F::with_angle(0, starVelocity / 2.0 * slowdown_time_());
-    worldRotation_ = starRotation_ = 0;
+    worldOffset_ = worldMoveOffset_ =
+        Vec2F::with_angle(0, static_cast<float>(maxVelocity / 2.0 * slowdown_time_()));
+    starOffset_ = starMoveOffset_ =
+        Vec2F::with_angle(0, static_cast<float>(starVelocity / 2.0 * slowdown_time_()));
+    worldRotation_ = 0;
+    starRotation_ = 0;
 }
 
 std::expected<void, StarException>
@@ -948,7 +958,7 @@ Vec2F Sky::get_star_offset_() const {
 }
 
 float Sky::get_star_rotation_() const {
-    return starRotation_ + pathRotation_;
+    return static_cast<float>(starRotation_ + pathRotation_);
 }
 
 Vec2F Sky::get_world_offset_() const {

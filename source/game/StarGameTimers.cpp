@@ -32,7 +32,7 @@ SlidingWindow::create(float const& windowSize, std::size_t resolution, float con
     if (!is_finite(windowSize) || windowSize <= 0)
         return std::unexpected(
             StarException("Invalid immersionWindow: expected a positive finite duration"));
-    float period = windowSize / resolution;
+    float period = windowSize / static_cast<float>(resolution);
     if (period == 0)
         return std::unexpected(StarException(
             "Invalid immersionWindow / immersionResolution: sample period underflows"));
@@ -58,7 +58,7 @@ void SlidingWindow::record_sample_(float value) {
     float total = 0;
     for (float entry : window_)
         total += entry;
-    average_ = total / window_.size();
+    average_ = total / static_cast<float>(window_.size());
 }
 
 auto EpochTimer::save_fields_() {

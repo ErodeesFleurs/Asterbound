@@ -106,7 +106,8 @@ std::expected<Animation::Preparation, StarException> Animation::prepare_(Root& r
         if (!value)
             return std::unexpected(
                 std::move(value.error()).with_context("Reading Animation " + field.utf8()));
-        if (!is_finite(*value) || *value < 1 || *value > maximum || *value != std::trunc(*value))
+        if (!is_finite(*value) || *value < 1 || *value > static_cast<double>(maximum) ||
+            *value != std::trunc(*value))
             return std::unexpected(
                 JsonException::format("Animation {} must be an integer between 1 and {}", field,
                                       maximum));
@@ -124,7 +125,7 @@ std::expected<Animation::Preparation, StarException> Animation::prepare_(Root& r
         return std::unexpected(
             JsonException("Animation animationCycle must be finite and positive"));
     animation.cycle_ = *cycle;
-    animation.frameDuration_ = *cycle / animation.frameCount_;
+    animation.frameDuration_ = *cycle / static_cast<float>(animation.frameCount_);
     if (animation.frameDuration_ == 0)
         return std::unexpected(JsonException("Animation animationCycle / frameNumber underflows"));
     auto loops = config.get<float>("loops", 1.0);

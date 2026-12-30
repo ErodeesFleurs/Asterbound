@@ -32,7 +32,8 @@ template <celestial_integer_target T = int>
         if (!number)
             return std::unexpected(std::move(number.error()));
         // An exclusive power-of-two bound remains exact even for 64-bit destinations.
-        constexpr double UPPER = double(std::numeric_limits<T>::max() / 2 + 1) * 2;
+        constexpr auto HALF_RANGE = std::numeric_limits<T>::max() / 2 + 1;
+        constexpr double UPPER = static_cast<double>(HALF_RANGE) * 2;
         constexpr double LOWER = std::is_signed_v<T> ? -UPPER : 0;
         if (!is_finite(*number) || *number < LOWER || *number >= UPPER ||
             std::trunc(*number) != *number)

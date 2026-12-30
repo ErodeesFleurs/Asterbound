@@ -269,7 +269,7 @@ std::expected<void, StarException> Cinematic::load_definition_(Json const& defin
         if (*animationFrames <= 0 || *animationFrames > std::numeric_limits<int>::max())
             return std::unexpected(
                 StarException("Cinematic animationFrames must be a positive int"));
-        panel->animationFrames = *animationFrames;
+        panel->animationFrames = static_cast<int>(*animationFrames);
         auto text = panelDefinition.get<String>("text", "");
         if (!text)
             return std::unexpected(std::move(text.error()));
@@ -378,7 +378,9 @@ std::expected<void, StarException> Cinematic::load_definition_(Json const& defin
         auto loops = audioDefinition.get<std::int64_t>("loops", 0);
         if (!loops)
             return std::unexpected(std::move(loops.error()));
-        cue.loops = *loops;
+        if (!std::in_range<int>(*loops))
+            return std::unexpected(StarException("Cinematic audio loops must fit an int"));
+        cue.loops = static_cast<int>(*loops);
         auto endTimecode = audioDefinition.get<float>("endTimecode", 0);
         if (!endTimecode)
             return std::unexpected(std::move(endTimecode.error()));
@@ -496,20 +498,21 @@ std::expected<void, StarException> Cinematic::render() {
     scissorRect_ = RectI::with_size(Vec2I::floor((windowSize_ / 2) - (screenWindowSize / 2)),
                                     Vec2I::ceil(screenWindowSize));
 
-    update_camera_(timer_.time());
+    auto elapsed = timer_.time();
+    update_camera_(static_cast<float>(elapsed));
 
     float fadeFactor = 1.0;
     if (backgroundFadeTime_ > 0) {
-        if (timer_.time() < backgroundFadeTime_)
-            fadeFactor = timer_.time() / backgroundFadeTime_;
-        else if (completionTime_ - timer_.time() < backgroundFadeTime_)
+        if (elapsed < backgroundFadeTime_)
+            fadeFactor = static_cast<float>(std::max(0.0, elapsed) / backgroundFadeTime_);
+        else if (completionTime_ - elapsed < backgroundFadeTime_)
             fadeFactor =
-                std::max<float>(0.0f, completionTime_ - timer_.time()) / backgroundFadeTime_;
+                std::max(0.0f, static_cast<float>(completionTime_ - elapsed)) / backgroundFadeTime_;
     }
 
     if (backgroundColor_) {
         Vec4B backgroundColor = *backgroundColor_;
-        backgroundColor[3] *= fadeFactor;
+        backgroundColor[3] = static_cast<std::uint8_t>(backgroundColor[3] * fadeFactor);
         renderer.render(
             render_flat_rect(RectF::with_size(Vec2F(0, 0), windowSize_), backgroundColor, 0.0f));
     }
@@ -560,13 +563,15 @@ std::expected<void, StarException> Cinematic::render() {
             auto values = determine_panel_values_(panel, current_timecode_());
             if (values.completable)
                 completable_ = true;
-            if (!values.alpha)
+            if (values.alpha == 0)
                 continue;
-            if (!(values.frame >= std::numeric_limits<int>::min() &&
-                  static_cast<double>(values.frame) <= std::numeric_limits<int>::max()))
+            if (!is_finite(values.frame) ||
+                static_cast<double>(values.frame) < std::numeric_limits<int>::min() ||
+                static_cast<double>(values.frame) > std::numeric_limits<int>::max())
                 return std::unexpected(
                     CinematicContentError("Cinematic frame is outside the integer range"));
-            if (!(values.alpha >= 0 && values.alpha <= 1 && values.textPercentage >= 0 &&
+            if (!is_finite(values.alpha) || !is_finite(values.textPercentage) ||
+                !(values.alpha >= 0 && values.alpha <= 1 && values.textPercentage >= 0 &&
                   values.textPercentage <= 1))
                 return std::unexpected(
                     CinematicContentError("Invalid cinematic panel alpha or textPercentage"));
@@ -641,7 +646,8 @@ std::expected<void, StarException> Cinematic::render() {
                                 CinematicContentError("Invalid panel text", length.error()));
                         panel->revealLength = *length;
                     }
-                    tp.charLimit = std::floor(*panel->revealLength * values.textPercentage);
+                    tp.charLimit = static_cast<std::size_t>(
+                        static_cast<float>(*panel->revealLength) * values.textPercentage);
                 }
                 auto text = textPainter.render_text(panel->text, tp);
                 if (!text)

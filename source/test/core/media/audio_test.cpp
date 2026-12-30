@@ -432,6 +432,20 @@ TEST(MixerTest, PromotedVorbisResumesAtVirtualResampledFrame) {
     EXPECT_EQ(audio->promotion.use_count(), 1);
 }
 
+TEST(MixerTest, EchoFeedsBackSaturatedSamplesAcrossBlocks) {
+    Logger logger;
+    Mixer mixer(logger, 4, 2);
+    auto echo = mixer.echo(0.25f, 2.0f, 0.5f);
+    std::array<std::int16_t, 2> samples{20000, -20000};
+    ASSERT_TRUE(echo(samples, 1, 2));
+    EXPECT_EQ(samples[0], 32767);
+    EXPECT_EQ(samples[1], -32768);
+    samples.fill(0);
+    ASSERT_TRUE(echo(samples, 1, 2));
+    EXPECT_EQ(samples[0], 16383);
+    EXPECT_EQ(samples[1], -16384);
+}
+
 TEST(MixerTest, FiltersPreserveHistoryAcrossBlockBoundaries) {
     constexpr unsigned CHANNELS = 2;
     constexpr std::size_t FRAMES = 24;

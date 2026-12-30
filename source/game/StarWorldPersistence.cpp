@@ -358,9 +358,8 @@ WorldServer::WorldPersistence::update(WorldServer& world,
     if (!tick)
         return std::unexpected(std::move(tick.error()));
     if (auto delta = *tick) {
-        if (auto result = storage->tick(*delta * world.services().timing.time_step(),
-                                        std::cref(world.worldId_));
-            !result)
+        float const elapsed = static_cast<float>(*delta) * world.services().timing.time_step();
+        if (auto result = storage->tick(elapsed, std::cref(world.worldId_)); !result)
             return result;
     }
 

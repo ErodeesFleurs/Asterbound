@@ -819,8 +819,10 @@ void TilePainter::fill_covered_water_(std::size_t width) {
             auto const& cell = cells[i];
             if (fromOpen)
                 write_float_channel(liquidMap_, i, 1, -1.0f - cell.levelY);
-            else
-                top = std::max({top, cell.levelY, static_cast<float>(i / width) + cell.drawLevel});
+            else {
+                auto const row = i / width;
+                top = std::max({top, cell.levelY, static_cast<float>(row) + cell.drawLevel});
+            }
             neighbors(i, [&](std::size_t j) {
                 if (cells[j].reach == WaterReach::Pending) {
                     if (fromOpen)

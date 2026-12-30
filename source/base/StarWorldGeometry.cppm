@@ -290,7 +290,9 @@ inline int WorldGeometry::nearest_to(int source, int target) const {
 }
 
 inline float WorldGeometry::nearest_to(float source, float target) const {
-    if (width() == 0 || std::abs(target - source) < static_cast<float>(width() / 2))
+    // Keep the whole-tile fast path conservative for odd circumferences.
+    auto const halfTiles = width() / 2;
+    if (width() == 0 || std::abs(target - source) < static_cast<float>(halfTiles))
         return target;
     return diff(target, source) + source;
 }

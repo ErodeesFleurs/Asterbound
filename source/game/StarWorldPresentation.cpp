@@ -1148,7 +1148,11 @@ WorldClient::WorldPresentation::sample_parallax(ContentSnapshot const& content,
                     layerWindTime = windTimeSample[1] * *layer.windSpeedMultiplier;
                 }
 
-                sample.parallaxOffset[0] += horizontalSpeed * layerWindTime / sky.dayLength;
+                double const offset =
+                    sample.parallaxOffset[0] + horizontalSpeed * layerWindTime / sky.dayLength;
+                if (!is_finite(offset) || std::abs(offset) > std::numeric_limits<float>::max())
+                    return std::unexpected(StarException("Parallax wind offset is out of range"));
+                sample.parallaxOffset[0] = static_cast<float>(offset);
                 sample.speed[0] = 0.0f;
             }
 
@@ -1310,15 +1314,11 @@ WorldClient::render(WorldRenderData& renderData, unsigned bufferTiles,
     if (!pulse)
         return std::unexpected(std::move(pulse.error()));
     auto const& [pulseAmount, pulseRate] = *pulse;
-    float pulseLevel =
-        1 - pulseAmount * 0.5 *
-                (std::sin(2 * std::numbers::pi * pulseRate *
-                          std::chrono::time_point_cast<std::chrono::milliseconds>(
-                              std::chrono::steady_clock::now() + std::chrono::microseconds(500))
-                              .time_since_epoch()
-                              .count() /
-                          1000.0) +
-                 1);
+    auto const pulseTime = std::chrono::time_point_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() + std::chrono::microseconds(500));
+    double const pulseMillis = static_cast<double>(pulseTime.time_since_epoch().count());
+    double const phase = 2 * std::numbers::pi * pulseRate * pulseMillis / 1000.0;
+    float const pulseLevel = static_cast<float>(1 - pulseAmount * 0.5 * (std::sin(phase) + 1));
 
     bool inspecting = mainPlayer_->inspecting();
 

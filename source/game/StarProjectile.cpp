@@ -1307,12 +1307,16 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
         return {};
     };
 
-    auto runWorldAction = [&]<std::invocable<World&> Operation>(int delaySteps, Operation operation)
+    auto runWorldAction = [&]<std::invocable<World&> Operation>(std::uint64_t delaySteps,
+                                                                Operation operation)
         -> std::expected<void, StarException> {
         auto currentWorld = world();
         if (!currentWorld)
             return std::unexpected(std::move(currentWorld.error()));
         if (delaySteps != 0) {
+            if (!std::in_range<int>(delaySteps))
+                return std::unexpected(
+                    StarException("Projectile delaySteps exceeds the supported tick range"));
             queue_projectile_world_action(currentWorld->get(),
                                           static_cast<float>(delaySteps) / 60.0f,
                                           std::move(operation));

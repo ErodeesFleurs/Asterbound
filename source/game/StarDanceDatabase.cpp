@@ -157,7 +157,7 @@ std::optional<std::reference_wrapper<DanceStep const>> Dance::step_at(float time
     float scaled = timer * static_cast<float>(steps.size());
     double frame = scaled <= std::numeric_limits<float>::max()
                        ? static_cast<double>(scaled / cycle)
-                       : static_cast<double>(timer) * steps.size() / cycle;
+                       : static_cast<double>(timer) * static_cast<double>(steps.size()) / cycle;
     return std::cref(steps[std::min(static_cast<std::size_t>(frame), steps.size() - 1)]);
 }
 #pragma float_control(pop)

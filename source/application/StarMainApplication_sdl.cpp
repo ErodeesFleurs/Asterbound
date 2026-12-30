@@ -1224,7 +1224,7 @@ private:
         frame.timings.total = (presentEnd - frame.started).count();
         if (frame.gpuTimingEnabled)
             frame.timings.gpu = vulkanRenderer_->gpu_timings();
-        float rate = presented ? renderTicker_.tick() : completedRenderRate_;
+        float rate = presented ? static_cast<float>(renderTicker_.tick()) : completedRenderRate_;
         {
             // Input already polled used the previous frame's capture policy
             // and must see its camera too. One frame in flight means one cut
@@ -1309,7 +1309,7 @@ private:
                 for (; updateCount < updatesDue; ++updateCount) {
                     if (auto updated = application_->update(); !updated)
                         return updated;
-                    updateRate_ = updateTicker_.tick();
+                    updateRate_ = static_cast<float>(updateTicker_.tick());
                     if (scheduler_.update_epoch() != epoch) {
                         ++updateCount;
                         break;

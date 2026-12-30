@@ -206,7 +206,8 @@ std::expected<void, StarException> EnvironmentPainter::render_stars(float pixelR
     auto frameIndex = [&](float offset) -> std::size_t {
         if (frameCount == 1)
             return 0;
-        constexpr double FRAME_LIMIT = double(std::numeric_limits<std::size_t>::max() / 2 + 1) * 2;
+        constexpr auto HALF_RANGE = std::numeric_limits<std::size_t>::max() / 2 + 1;
+        constexpr double FRAME_LIMIT = static_cast<double>(HALF_RANGE) * 2;
         double phase = (sky.epochTime + offset) * stars.animationRate;
         // Keep legacy truncation followed by integer modulo in its defined domain.
         if (phase > -1.0 && phase < FRAME_LIMIT)

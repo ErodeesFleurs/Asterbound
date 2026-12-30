@@ -381,8 +381,15 @@ public:
             if (performance::ENABLED) {
                 auto count = performance::gAllocations - allocations;
                 performance::duration(M::Tick, begin, end, last_.step);
-                performance::counter(M::Allocations, count, last_.step);
-                performance::counter(M::ScratchBytes, tick.scratch.peak_bytes(), last_.step);
+                auto publishCount = [&](M metric, std::uint64_t value) {
+                    constexpr auto MAX_COUNT = std::numeric_limits<std::int64_t>::max();
+                    performance::counter(metric,
+                                         value > MAX_COUNT ? MAX_COUNT
+                                                           : static_cast<std::int64_t>(value),
+                                         last_.step);
+                };
+                publishCount(M::Allocations, count);
+                publishCount(M::ScratchBytes, tick.scratch.peak_bytes());
                 std::exchange(performance::gEntityWork, outer).publish(last_.step);
             }
         };

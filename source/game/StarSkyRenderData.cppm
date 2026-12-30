@@ -181,7 +181,8 @@ struct SkyRenderData {
             reserve(orbital->clouds.size());
             auto const center =
                 Vec2F(viewSize[0] / 2, 0) -
-                Vec2F::with_angle(worldRotation - std::numbers::pi / 2, orbital->yCenter) -
+                Vec2F::with_angle(static_cast<float>(worldRotation - std::numbers::pi / 2),
+                                  orbital->yCenter) -
                 worldOffset;
             std::optional<Mat3F> rotation;
             if (worldRotation != 0)
@@ -193,7 +194,8 @@ struct SkyRenderData {
                 if (definition->parameters.dayLength && dayLength > 0 &&
                     std::trunc(cloud.speed) != cloud.speed) {
                     double const period = double(dayLength) / cloud.speed;
-                    phase = std::fmod(epochTime, period) / period * (2 * std::numbers::pi);
+                    phase = static_cast<float>(std::fmod(epochTime, period) / period *
+                                               (2 * std::numbers::pi));
                 }
                 auto position = Vec2F::with_angle(cloud.startAngle + phase, cloud.radius) + center;
                 if (rotation)

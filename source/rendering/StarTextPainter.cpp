@@ -713,8 +713,10 @@ TextPainter::do_render_text_(StringView s, TextPositioning const& position, bool
             int offset = static_cast<int>(height) - static_cast<int>(size);
             if (position.vAnchor == VerticalAnchor::BottomAnchor)
                 pos[1] += offset;
-            else if (position.vAnchor == VerticalAnchor::VMidAnchor)
-                pos[1] += offset / 2;
+            else if (position.vAnchor == VerticalAnchor::VMidAnchor) {
+                auto const halfPixels = offset / 2;
+                pos[1] += static_cast<float>(halfPixels);
+            }
             advance = size * spacing;
         }
 

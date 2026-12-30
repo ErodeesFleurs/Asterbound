@@ -149,7 +149,9 @@ ServerWeather::write_update(std::uint64_t fromVersion, NetCompatibilityRules rul
 }
 
 std::expected<void, StarException> ServerWeather::update(double dt) {
-    if (auto spawned = spawn_weather_projectiles_(dt); !spawned)
+    if (!is_finite(dt) || std::abs(dt) > std::numeric_limits<float>::max())
+        return std::unexpected(StarException("Weather update duration is out of range"));
+    if (auto spawned = spawn_weather_projectiles_(static_cast<float>(dt)); !spawned)
         return spawned;
     if (referenceClock_) {
         double clockTime = referenceClock_->time();
@@ -198,11 +200,10 @@ std::expected<void, StarException> ServerWeather::update(double dt) {
             lastWeatherChangeTime_ = nextWeatherChangeTime_;
             nextWeatherChangeTime_ = currentTime_ + *duration;
         }
-        currentWeatherIntensity_ =
-            std::min(std::clamp((currentTime_ - lastWeatherChangeTime_) / timing_->warmup, 0.0,
-                                1.0),
-                     std::clamp((nextWeatherChangeTime_ - currentTime_) / timing_->cooldown, 0.0,
-                                1.0));
+        double const warmup = (currentTime_ - lastWeatherChangeTime_) / timing_->warmup;
+        double const cooldown = (nextWeatherChangeTime_ - currentTime_) / timing_->cooldown;
+        currentWeatherIntensity_ = static_cast<float>(
+            std::min(std::clamp(warmup, 0.0, 1.0), std::clamp(cooldown, 0.0, 1.0)));
     } else {
         currentWeatherIndex_ = npos;
         currentWeatherType_ = {};
@@ -447,12 +448,14 @@ std::expected<void, StarException> ServerWeather::spawn_weather_projectiles_(flo
             // sure to handle very low count values appropriately on average.
             float count =
                 projectileConfig.ratePerX * spawnRect.width() * dt * currentWeatherIntensity_;
+            if (!is_finite(count) || double(count) > std::numeric_limits<int>::max())
+                return std::unexpected(StarException("Weather projectile count is out of range"));
             if (root_.get().random().uniform_float() > fractional_part(count))
                 count = std::floor(count);
             else
                 count = std::ceil(count);
 
-            for (int i = 0; i < count; ++i) {
+            for (int i = 0, total = static_cast<int>(std::max(count, 0.0f)); i < total; ++i) {
                 Vec2F position = {root_.get().random().uniform_float() * spawnRect.width() +
                                       spawnRect.x_min(),
                                   root_.get().random().uniform_float() * spawnRect.height() +
@@ -569,8 +572,11 @@ std::expected<void, StarException> ClientWeather::update(double dt) {
                 resolvedWeatherBiomes_.reset();
             currentWeatherType_ = std::move(*value);
         }
-        if (hasVisibleRegion)
-            return spawn_weather_particles_(RectF(visibleRegion_), dt);
+        if (hasVisibleRegion) {
+            if (!is_finite(dt) || std::abs(dt) > std::numeric_limits<float>::max())
+                return std::unexpected(StarException("Weather update duration is out of range"));
+            return spawn_weather_particles_(RectF(visibleRegion_), static_cast<float>(dt));
+        }
     } else {
         currentWeatherType_.reset();
         resolvedWeatherBiomes_.reset();
@@ -671,12 +677,14 @@ std::expected<void, StarException> ClientWeather::spawn_weather_particles_(RectF
             float width = renderZone.width();
             float height = renderZone.height();
             float count = particleConfig.density * width * height * currentWeatherIntensity_;
+            if (!is_finite(count) || double(count) > std::numeric_limits<int>::max())
+                return std::unexpected(StarException("Weather particle count is out of range"));
             if (root_.get().random().uniform_float() > fractional_part(count))
                 count = std::floor(count);
             else
                 count = std::ceil(count);
 
-            for (int i = 0; i < count; ++i) {
+            for (int i = 0, total = static_cast<int>(std::max(count, 0.0f)); i < total; ++i) {
                 float x = root_.get().random().uniform_float() * width + renderZone.x_min();
                 float y = root_.get().random().uniform_float() * height + renderZone.y_min();
                 if (!(y > undergroundLevel_))

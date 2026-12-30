@@ -257,9 +257,9 @@ std::expected<void, StarException> MainMixer::read(std::span<std::int16_t> sampl
             gain -= std::min(gain, 20u);
         else
             gain += std::min(rate - gain, 10u);
-        float const scale = static_cast<float>(gain) / rate;
+        float const scale = static_cast<float>(gain) / static_cast<float>(rate);
         for (auto& sample : samples.first(channels))
-            sample = static_cast<std::int16_t>(sample * scale);
+            sample = static_cast<std::int16_t>(static_cast<float>(sample) * scale);
         samples = samples.subspan(channels);
     }
     if (muteOutput)

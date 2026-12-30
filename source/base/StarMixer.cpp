@@ -287,7 +287,8 @@ std::expected<void, StarException> Mixer::read_(std::span<std::int16_t> outBuffe
     outBuffer = outBuffer.first(bufferSize);
     mixBuffer_.resize(bufferSize);
     readChannelVolumes_.resize(channels_);
-    float const time = static_cast<float>(frameCount) / sampleRate_;
+    float const blockFrames = static_cast<float>(frameCount);
+    float const time = blockFrames / static_cast<float>(sampleRate_);
     float const speed = speed_;
     float beginVolume;
     float endVolume;
@@ -464,7 +465,8 @@ std::expected<void, StarException> Mixer::read_(std::span<std::int16_t> outBuffe
                                                 static_cast<float>(fadeOut);
                         for (std::size_t channel = 0; channel < channels_; ++channel) {
                             auto& sample = mixBuffer_[frame * channels_ + channel];
-                            sample = volume <= 0.0f ? 0 : sample * volume;
+                            sample = static_cast<std::int16_t>(
+                                volume <= 0.0f ? 0.0f : static_cast<float>(sample) * volume);
                         }
                     }
                 }
@@ -472,10 +474,12 @@ std::expected<void, StarException> Mixer::read_(std::span<std::int16_t> outBuffe
 
             auto mixFrame = [&](std::size_t frame, float volume) {
                 for (std::size_t channel = 0; channel < channels_; ++channel) {
-                    float const sample = mixBuffer_[frame * channels_ + channel] * volume *
+                    auto const index = frame * channels_ + channel;
+                    float const sample = static_cast<float>(mixBuffer_[index]) * volume *
                                          readChannelVolumes_[channel];
-                    auto& outSample = outBuffer[frame * channels_ + channel];
-                    outSample = std::clamp(sample + outSample, -32767.0f, 32767.0f);
+                    auto& outSample = outBuffer[index];
+                    outSample = static_cast<std::int16_t>(
+                        std::clamp(sample + static_cast<float>(outSample), -32767.0f, 32767.0f));
                 }
             };
             auto const frames = readAmount / channels_;
@@ -485,7 +489,7 @@ std::expected<void, StarException> Mixer::read_(std::span<std::int16_t> outBuffe
             } else {
                 for (std::size_t frame = 0; frame < frames; ++frame)
                     mixFrame(frame, std::lerp(firstGain, lastGain,
-                                              static_cast<float>(frame) / frameCount));
+                                              static_cast<float>(frame) / blockFrames));
             }
             return {};
         }();
@@ -550,7 +554,7 @@ std::expected<void, StarException> Mixer::read_(std::span<std::int16_t> outBuffe
         } else
             for (std::size_t frame = 0; frame < frameCount; ++frame) {
                 float const amount =
-                    std::lerp(effectBegin, effectEnd, static_cast<float>(frame) / frameCount);
+                    std::lerp(effectBegin, effectEnd, static_cast<float>(frame) / blockFrames);
                 for (std::size_t channel = 0; channel < channels_; ++channel) {
                     auto& sample = outBuffer[frame * channels_ + channel];
                     sample = lerp(amount, sample, mixBuffer_[frame * channels_ + channel]);
@@ -600,7 +604,8 @@ Mixer::EffectFunction Mixer::low_pass(std::size_t averageSize) const {
                         history.cursor = 0;
                     // Mathematical box average, with truncation toward zero. Integer state
                     // cannot drift; the old normalized-float fold may differ by one int16 LSB.
-                    sample = history.sum / static_cast<std::int64_t>(averageSize);
+                    sample = static_cast<std::int16_t>(history.sum /
+                                                       static_cast<std::int64_t>(averageSize));
                 }
             }
             return {};
@@ -637,7 +642,11 @@ Mixer::EffectFunction Mixer::echo(float time, float dry, float wet) const {
                 for (std::size_t channel = 0; channel < channels; ++channel) {
                     auto& history = filter[channel];
                     auto& sample = buffer[frame * channels + channel];
-                    sample = sample * dry + history.ring[history.cursor] * wet;
+                    float const mixed = static_cast<float>(sample) * dry +
+                                        static_cast<float>(history.ring[history.cursor]) * wet;
+                    if (!is_finite(mixed))
+                        return std::unexpected(AudioException("Nonfinite echo sample"));
+                    sample = static_cast<std::int16_t>(std::clamp(mixed, -32768.0f, 32767.0f));
                     // Feedback is the quantized processed output, not the dry input.
                     history.ring[history.cursor] = sample;
                     if (++history.cursor == echoLength)
@@ -649,7 +658,7 @@ Mixer::EffectFunction Mixer::echo(float time, float dry, float wet) const {
     };
 
     // Preserve float multiplication and truncation of the original unsigned delay.
-    float const delayFrames = time * sampleRate_;
+    float const delayFrames = time * static_cast<float>(sampleRate_);
     bool const validParameters =
         is_finite(time) && is_finite(dry) && is_finite(wet) && is_finite(delayFrames) &&
         time >= 0.0f &&

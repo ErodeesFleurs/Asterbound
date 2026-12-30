@@ -240,7 +240,7 @@ std::expected<void, StarException> FireableItem::end_fire(FireMode fireMode, boo
             return std::unexpected(std::move(invoked.error()));
     }
     attemptedFire = false;
-    if (fireOnRelease && timeFiring) {
+    if (fireOnRelease && timeFiring != 0.0f) {
         mode = fireMode;
         if (auto cooldown = trigger_cooldown(); !cooldown)
             return cooldown;
@@ -418,14 +418,19 @@ std::expected<void, StarException> FireableItem::set_params(Json const& params) 
         if (!fireTime)
             return std::unexpected(std::move(fireTime.error()));
         using namespace json_fields;
-        constexpr auto spec = json_read_schema(
-            read_defaulted("cooldown", &FireableItem::cooldownTime,
-                           [](FireableItem const& item, float time) { return time - item.windupTime; }),
-            read_if_present("handPosition", &FireableItem::handPosition),
-            read_defaulted("edgeTrigger", &FireableItem::requireEdgeTrigger, false),
-            read_defaulted("fireOnRelease", &FireableItem::fireOnRelease, false),
-            read_defaulted("walkWhileFiring", &FireableItem::walkWhileFiring, false),
-            read_defaulted("stopWhileFiring", &FireableItem::stopWhileFiring, false));
+        constexpr auto spec =
+            json_read_schema(read_defaulted("cooldown", &FireableItem::cooldownTime,
+                                            [](FireableItem const& item, float time) {
+                                                return time - item.windupTime;
+                                            }),
+                             read_if_present("handPosition", &FireableItem::handPosition),
+                             read_defaulted("edgeTrigger", &FireableItem::requireEdgeTrigger,
+                                            false),
+                             read_defaulted("fireOnRelease", &FireableItem::fireOnRelease, false),
+                             read_defaulted("walkWhileFiring", &FireableItem::walkWhileFiring,
+                                            false),
+                             read_defaulted("stopWhileFiring", &FireableItem::stopWhileFiring,
+                                            false));
         if (auto read = spec.read_into(params, *this, *fireTime); !read)
             return read;
         alreadyInit = true;

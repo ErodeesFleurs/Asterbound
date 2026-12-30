@@ -853,7 +853,7 @@ int object_animation_frame(float timer, ObjectOrientation const& orientation) {
         return 0;
     if (timer >= orientation.animationCycle)
         return last;
-    auto frame = timer / orientation.animationCycle * orientation.frames;
+    auto frame = timer / orientation.animationCycle * static_cast<float>(orientation.frames);
     return static_cast<int>(animation_frame_index(frame, orientation.frames));
 }
 

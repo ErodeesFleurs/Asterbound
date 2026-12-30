@@ -88,6 +88,18 @@ const GameTestRegistration PROJECTILE_SOURCE_TRACE(
             EXPECT_EQ((*replica)->operation_origin(), actor);
             ASSERT_TRUE((*replica)->uninit());
         }
+        auto excessive = Json::parse(R"({
+          "actionOnReap":[{"action":"projectile","type":"grenade","delaySteps":4294967296}],
+          "actionOnHit":[], "actionOnTimeout":[]
+        })");
+        ASSERT_TRUE(excessive);
+        auto invalid = (*database)->create_projectile("grenade", *excessive);
+        ASSERT_TRUE(invalid);
+        ASSERT_TRUE((*world)->add_entity(*invalid, 104));
+        auto rejected = (*invalid)->destroy({});
+        ASSERT_FALSE(rejected);
+        EXPECT_TRUE(std::string_view(rejected.error().what()).contains("delaySteps"));
+        ASSERT_TRUE((*world)->remove_entity(104, false));
         auto parameters = Json::parse(R"({
           "actionOnReap":[{"action":"projectile","type":"grenade","delaySteps":1,
                            "config":{"periodicActions":[{"time":"invalid"}]}}],
