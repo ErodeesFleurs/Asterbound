@@ -31,29 +31,34 @@ std::unexpected<StarException> invalid_field(std::string_view field, std::string
 std::expected<void, StarException> read_animation(Json const& settings, ParallaxLayer& layer,
                                                   bool allowStaticZero) {
     using namespace json_fields;
-    constexpr auto schema = json_read_schema(
-        read_defaulted("frameNumber", &ParallaxLayer::frameNumber, 1u,
-                       [](Json const& value, bool allowZero) -> std::expected<unsigned, StarException> {
-                           auto count = value.as<std::int64_t>();
-                           if (!count)
-                               return std::unexpected(std::move(count.error()));
-                           if (*count < (allowZero ? 0 : 1) || !std::in_range<int>(*count))
-                               return invalid_field("frameNumber", allowZero
-                                   ? "must be between 0 and INT_MAX"
-                                   : "must be between 1 and INT_MAX");
-                           return static_cast<unsigned>(*count);
-                       }),
-        read_defaulted("frameOffset", &ParallaxLayer::frameOffset, 0,
-                       [](Json const& value) -> std::expected<int, StarException> {
-                           auto offset = value.as<std::int64_t>();
-                           if (!offset)
-                               return std::unexpected(std::move(offset.error()));
-                           if (!std::in_range<int>(*offset))
-                               return invalid_field("frameOffset", "must fit in a signed int");
-                           return static_cast<int>(*offset);
-                       }),
-        read_defaulted("animationCycle", &ParallaxLayer::animationCycle, 1.0f));
-    if (auto read = schema.read_into(settings, layer, allowStaticZero); !read)
+    constexpr auto SCHEMA =
+        json_read_schema(read_defaulted("frameNumber", &ParallaxLayer::frameNumber, 1u,
+                                        [](Json const& value, bool allowZero)
+                                            -> std::expected<unsigned, StarException> {
+                                            auto count = value.as<std::int64_t>();
+                                            if (!count)
+                                                return std::unexpected(std::move(count.error()));
+                                            if (*count < (allowZero ? 0 : 1) ||
+                                                !std::in_range<int>(*count))
+                                                return invalid_field("frameNumber",
+                                                                     allowZero ? "must be between "
+                                                                                 "0 and INT_MAX"
+                                                                               : "must be between "
+                                                                                 "1 and INT_MAX");
+                                            return static_cast<unsigned>(*count);
+                                        }),
+                         read_defaulted("frameOffset", &ParallaxLayer::frameOffset, 0,
+                                        [](Json const& value) -> std::expected<int, StarException> {
+                                            auto offset = value.as<std::int64_t>();
+                                            if (!offset)
+                                                return std::unexpected(std::move(offset.error()));
+                                            if (!std::in_range<int>(*offset))
+                                                return invalid_field("frameOffset",
+                                                                     "must fit in a signed int");
+                                            return static_cast<int>(*offset);
+                                        }),
+                         read_defaulted("animationCycle", &ParallaxLayer::animationCycle, 1.0f));
+    if (auto read = SCHEMA.read_into(settings, layer, allowStaticZero); !read)
         return read;
     if (!is_finite(layer.animationCycle))
         return invalid_field("animationCycle", "must be finite");
@@ -134,29 +139,31 @@ auto legacy_wire_fields(Layer& layer) {
 std::expected<ParallaxLayer, StarException> ParallaxLayer::create(Json const& store) {
     using namespace json_fields;
     ParallaxLayer result;
-    constexpr auto imageSchema = json_read_schema(
-        read_required("textures", &ParallaxLayer::textures),
-        read_required("directives", &ParallaxLayer::directives, json_decode<String>));
-    if (auto images = imageSchema.read_into(store, result); !images)
+    constexpr auto IMAGE_SCHEMA =
+        json_read_schema(read_required("textures", &ParallaxLayer::textures),
+                         read_required("directives", &ParallaxLayer::directives,
+                                       json_decode<String>));
+    if (auto images = IMAGE_SCHEMA.read_into(store, result); !images)
         return std::unexpected(std::move(images.error()));
 
     // Existing saves with zero frames were rendered as static layers.
     if (auto animation = read_animation(store, result, true); !animation)
         return std::unexpected(std::move(animation.error()));
 
-    constexpr auto layerSchema = json_read_schema(
-        read_optional("tileLimitTop", &ParallaxLayer::tileLimitTop),
-        read_optional("tileLimitBottom", &ParallaxLayer::tileLimitBottom),
-        read_required("verticalOrigin", &ParallaxLayer::verticalOrigin),
-        read_required("zLevel", &ParallaxLayer::zLevel),
-        read_required("timeOfDayCorrelation", &ParallaxLayer::timeOfDayCorrelation),
-        read_defaulted("followsWind", &ParallaxLayer::followsWind, false),
-        read_optional("windSpeedMultiplier", &ParallaxLayer::windSpeedMultiplier),
-        read_required("unlit", &ParallaxLayer::unlit),
-        read_required("lightMapped", &ParallaxLayer::lightMapped),
-        read_required("fadePercent", &ParallaxLayer::fadePercent),
-        read_required("parallaxValue", &ParallaxLayer::parallaxValue));
-    if (auto fields = layerSchema.read_into(store, result); !fields)
+    constexpr auto LAYER_SCHEMA =
+        json_read_schema(read_optional("tileLimitTop", &ParallaxLayer::tileLimitTop),
+                         read_optional("tileLimitBottom", &ParallaxLayer::tileLimitBottom),
+                         read_required("verticalOrigin", &ParallaxLayer::verticalOrigin),
+                         read_required("zLevel", &ParallaxLayer::zLevel),
+                         read_required("timeOfDayCorrelation",
+                                       &ParallaxLayer::timeOfDayCorrelation),
+                         read_defaulted("followsWind", &ParallaxLayer::followsWind, false),
+                         read_optional("windSpeedMultiplier", &ParallaxLayer::windSpeedMultiplier),
+                         read_required("unlit", &ParallaxLayer::unlit),
+                         read_required("lightMapped", &ParallaxLayer::lightMapped),
+                         read_required("fadePercent", &ParallaxLayer::fadePercent),
+                         read_required("parallaxValue", &ParallaxLayer::parallaxValue));
+    if (auto fields = LAYER_SCHEMA.read_into(store, result); !fields)
         return std::unexpected(std::move(fields.error()));
     if (auto valid = validate_parallax_value(result.parallaxValue, "parallaxValue"); !valid)
         return std::unexpected(std::move(valid.error()));
@@ -322,12 +329,12 @@ Parallax::create(Root& root, String const& assetFile, std::uint64_t seed, float 
 std::expected<std::shared_ptr<Parallax>, StarException> Parallax::create(Root& root,
                                                                          Json const& store) {
     using namespace json_fields;
-    constexpr auto schema = json_read_schema(
-        read_required("seed", &Parallax::seed_),
-        read_required("verticalOrigin", &Parallax::verticalOrigin_),
-        read_required("hueShift", &Parallax::hueShift_));
+    constexpr auto SCHEMA =
+        json_read_schema(read_required("seed", &Parallax::seed_),
+                         read_required("verticalOrigin", &Parallax::verticalOrigin_),
+                         read_required("hueShift", &Parallax::hueShift_));
     auto result = std::make_shared<Parallax>(ConstructionKey{}, root);
-    if (auto fields = schema.read_into(store, *result); !fields)
+    if (auto fields = SCHEMA.read_into(store, *result); !fields)
         return std::unexpected(std::move(fields.error()));
     auto finite = classify_finite(result->verticalOrigin_, result->hueShift_);
     if (!finite[0])
@@ -479,10 +486,10 @@ Parallax::build_layer_(Json const& settings, String const& kind,
         return std::unexpected(std::move(repeatY.error()));
     layer.repeat = {true, *repeatY};
     if (*repeatY) {
-        constexpr auto tileLimits = json_read_schema(
-            read_optional("tileLimitTop", &ParallaxLayer::tileLimitTop),
-            read_optional("tileLimitBottom", &ParallaxLayer::tileLimitBottom));
-        if (auto limits = tileLimits.read_into(settings, layer); !limits)
+        constexpr auto TILE_LIMITS =
+            json_read_schema(read_optional("tileLimitTop", &ParallaxLayer::tileLimitTop),
+                             read_optional("tileLimitBottom", &ParallaxLayer::tileLimitBottom));
+        if (auto limits = TILE_LIMITS.read_into(settings, layer); !limits)
             return limits;
     }
 
@@ -522,13 +529,13 @@ Parallax::build_layer_(Json const& settings, String const& kind,
         return std::unexpected(std::move(speedY.error()));
     layer.speed = {*speedX, *speedY};
 
-    constexpr auto appearanceSchema = json_read_schema(
-        read_defaulted("followsWind", &ParallaxLayer::followsWind, false),
-        read_optional("windSpeedMultiplier", &ParallaxLayer::windSpeedMultiplier),
-        read_defaulted("unlit", &ParallaxLayer::unlit, false),
-        read_defaulted("lightMapped", &ParallaxLayer::lightMapped, false),
-        read_defaulted("fadePercent", &ParallaxLayer::fadePercent, 0.0f));
-    if (auto appearance = appearanceSchema.read_into(settings, layer); !appearance)
+    constexpr auto APPEARANCE_SCHEMA =
+        json_read_schema(read_defaulted("followsWind", &ParallaxLayer::followsWind, false),
+                         read_optional("windSpeedMultiplier", &ParallaxLayer::windSpeedMultiplier),
+                         read_defaulted("unlit", &ParallaxLayer::unlit, false),
+                         read_defaulted("lightMapped", &ParallaxLayer::lightMapped, false),
+                         read_defaulted("fadePercent", &ParallaxLayer::fadePercent, 0.0f));
+    if (auto appearance = APPEARANCE_SCHEMA.read_into(settings, layer); !appearance)
         return appearance;
     if (auto valid = validate_layer_geometry(layer, "offset"); !valid)
         return valid;

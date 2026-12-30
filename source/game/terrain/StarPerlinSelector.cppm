@@ -53,7 +53,7 @@ public:
                     fy *= function.beta();
                 }
             }
-            caveMargins = {16 * curvature + rounding, 4 * curvature + rounding};
+            caveMargins_ = {16 * curvature + rounding, 4 * curvature + rounding};
         }
     }
 
@@ -67,7 +67,7 @@ public:
     float xInfluence;
     float yInfluence;
 private:
-    std::array<float, 2> caveMargins{};
+    std::array<float, 2> caveMargins_{};
 };
 
 }  // namespace Star
@@ -89,14 +89,13 @@ PerlinSelector::create(Json const& config, TerrainSelectorParameters const& para
     struct Noise {
         double octaves, freq, amp, bias, alpha, beta;
     } noise;
-    constexpr auto spec = json_read_schema(
-        read_required("octaves", &Noise::octaves),
-        read_required("freq", &Noise::freq),
-        read_required("amp", &Noise::amp),
-        read_defaulted("bias", &Noise::bias, 0.0),
-        read_defaulted("alpha", &Noise::alpha, 2.0),
-        read_defaulted("beta", &Noise::beta, 2.0));
-    if (auto fields = spec.read_into(config, noise); !fields)
+    constexpr auto SPEC =
+        json_read_schema(read_required("octaves", &Noise::octaves),
+                         read_required("freq", &Noise::freq), read_required("amp", &Noise::amp),
+                         read_defaulted("bias", &Noise::bias, 0.0),
+                         read_defaulted("alpha", &Noise::alpha, 2.0),
+                         read_defaulted("beta", &Noise::beta, 2.0));
+    if (auto fields = SPEC.read_into(config, noise); !fields)
         return std::unexpected(std::move(fields.error()));
     auto function = PerlinF::create(*type, noise.octaves, noise.freq, noise.amp, noise.bias,
                                     noise.alpha, noise.beta, random.next_u64());
@@ -105,10 +104,9 @@ PerlinSelector::create(Json const& config, TerrainSelectorParameters const& para
     struct Influence {
         float x, y;
     } influence;
-    constexpr auto axes = json_read_schema(
-        read_defaulted("xInfluence", &Influence::x, 1.0f),
-        read_defaulted("yInfluence", &Influence::y, 1.0f));
-    if (auto fields = axes.read_into(config, influence); !fields)
+    constexpr auto AXES = json_read_schema(read_defaulted("xInfluence", &Influence::x, 1.0f),
+                                           read_defaulted("yInfluence", &Influence::y, 1.0f));
+    if (auto fields = AXES.read_into(config, influence); !fields)
         return std::unexpected(std::move(fields.error()));
     return std::make_shared<PerlinSelector>(ConstructionKey{}, config, parameters,
                                             std::move(*function), influence.x, influence.y);
@@ -133,7 +131,7 @@ PerlinSelector::get_cave(int x, int y, CaveContext& context) const {
     };
     // Bound coordinate rounding across the octave chain. Never approximate a
     // field that will be summed with another field or compared to a nonzero level.
-    if (!context.signOnly || caveMargins[0] == 0 || x < -16384 || x >= 16384 || y < -16384 ||
+    if (!context.signOnly || caveMargins_[0] == 0 || x < -16384 || x >= 16384 || y < -16384 ||
         y >= 16384) {
         if (!context.batch || function.type() != PerlinType::Perlin)
             return exact();
@@ -241,7 +239,7 @@ PerlinSelector::get_cave(int x, int y, CaveContext& context) const {
         float const ty = static_cast<float>(dy - v) / spacing;
         float lo = *a + tx * (*b - *a), hi = *c + tx * (*d - *c);
         float estimate = lo + ty * (hi - lo);
-        if (std::abs(estimate) > caveMargins[level]) {
+        if (std::abs(estimate) > caveMargins_[level]) {
             if (context.stats)
                 ++(level ? context.stats->get().refined : context.stats->get().coarse);
             return estimate;

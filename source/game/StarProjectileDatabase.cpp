@@ -66,9 +66,10 @@ auto periodic_actions(Json const& actions) {
             float time;
             bool repeat;
         } timing;
-        static constexpr auto spec = json_read_schema(read_required("time", &Timing::time),
-                                                      read_defaulted("repeat", &Timing::repeat, true));
-        if (auto read = spec.read_into(action, timing); !read)
+        static constexpr auto SPEC =
+            json_read_schema(read_required("time", &Timing::time),
+                             read_defaulted("repeat", &Timing::repeat, true));
+        if (auto read = SPEC.read_into(action, timing); !read)
             return std::unexpected(std::move(read.error()));
         return Action{timing.time, timing.repeat, action};
     };
@@ -291,11 +292,12 @@ ProjectileDatabase::read_config_(Assets const& assets, String const& path,
 
         using namespace json_fields;
         using C = ProjectileConfig;
-        static constexpr auto identity = json_read_schema(
-            read_required("projectileName", &C::typeName),
-            read_defaulted("description", &C::description, {}),
-            read_defaulted("boundBox", &C::boundBox, [](C const& c) { return c.boundBox; }));
-        if (auto read = identity.read_into(json, *config); !read)
+        static constexpr auto IDENTITY =
+            json_read_schema(read_required("projectileName", &C::typeName),
+                             read_defaulted("description", &C::description, {}),
+                             read_defaulted("boundBox", &C::boundBox,
+                                            [](C const& c) { return c.boundBox; }));
+        if (auto read = IDENTITY.read_into(json, *config); !read)
             return std::unexpected(std::move(read.error()));
         auto physicsType = json.get<String>("physics", "default");
         if (!physicsType)
@@ -354,28 +356,30 @@ ProjectileDatabase::read_config_(Assets const& assets, String const& path,
                     return movementError(std::move(error), "Reading projectile gravity");
                 });
 
-        constexpr auto damagePoly = [](Json const& value) {
+        constexpr auto DAMAGE_POLY = [](Json const& value) {
             auto poly = value.as<PolyF>();
             if (poly)
                 poly->scale(1.0f / TILE_PIXELS);
             return poly;
         };
-        static constexpr auto behavior = json_read_schema(
-            read_defaulted("speed", &C::initialSpeed, [](C const& c) { return c.initialSpeed; }),
-            read_defaulted("acceleration", &C::acceleration, 0.0f),
-            read_defaulted("power", &C::power, 1.0f),
-            read_if_present("damagePoly", &C::damagePoly, damagePoly),
-            read_defaulted("piercing", &C::piercing, false),
-            read_defaulted("falldown", &C::falldown, false),
-            read_defaulted("bounces", &C::bounces, 0, json_decode<std::int64_t>),
-            read_defaulted("actionOnCollide", &C::actionOnCollide, {}),
-            read_defaulted("actionOnReap", &C::actionOnReap, {}),
-            read_defaulted("actionOnHit", &C::actionOnHit, {}),
-            read_defaulted("actionOnTimeout", &C::actionOnTimeout, {}),
-            read_defaulted("periodicActions", &C::periodicActions, {}, periodic_actions),
-            read_required("image", &C::image),
-            frame_count("frameNumber", &C::frameNumber, 1));
-        if (auto read = behavior.read_into(json, *config); !read)
+        static constexpr auto BEHAVIOR =
+            json_read_schema(read_defaulted("speed", &C::initialSpeed,
+                                            [](C const& c) { return c.initialSpeed; }),
+                             read_defaulted("acceleration", &C::acceleration, 0.0f),
+                             read_defaulted("power", &C::power, 1.0f),
+                             read_if_present("damagePoly", &C::damagePoly, DAMAGE_POLY),
+                             read_defaulted("piercing", &C::piercing, false),
+                             read_defaulted("falldown", &C::falldown, false),
+                             read_defaulted("bounces", &C::bounces, 0, json_decode<std::int64_t>),
+                             read_defaulted("actionOnCollide", &C::actionOnCollide, {}),
+                             read_defaulted("actionOnReap", &C::actionOnReap, {}),
+                             read_defaulted("actionOnHit", &C::actionOnHit, {}),
+                             read_defaulted("actionOnTimeout", &C::actionOnTimeout, {}),
+                             read_defaulted("periodicActions", &C::periodicActions, {},
+                                            periodic_actions),
+                             read_required("image", &C::image),
+                             frame_count("frameNumber", &C::frameNumber, 1));
+        if (auto read = BEHAVIOR.read_into(json, *config); !read)
             return std::unexpected(std::move(read.error()));
         config->image = AssetPath::relative_to(path, config->image);
 
@@ -383,47 +387,50 @@ ProjectileDatabase::read_config_(Assets const& assets, String const& path,
         auto rawCycle = json.get<double>("animationCycle", config->animationCycle);
         if (!rawCycle)
             return std::unexpected(std::move(rawCycle.error()));
-        static constexpr auto animation = json_read_schema(
-            read_defaulted("animationLoops", &C::animationLoops, true),
-            frame_count("windupFrames", &C::windupFrames, 0),
-            read_defaulted("intangibleWindup", &C::intangibleWindup, false),
-            frame_count("winddownFrames", &C::winddownFrames, 0),
-            read_defaulted("intangibleWinddown", &C::intangibleWinddown, false),
-            read_defaulted("flippable", &C::flippable, false),
-            read_defaulted("orientationLocked", &C::orientationLocked, false));
-        if (auto read = animation.read_into(json, *config); !read)
+        static constexpr auto ANIMATION =
+            json_read_schema(read_defaulted("animationLoops", &C::animationLoops, true),
+                             frame_count("windupFrames", &C::windupFrames, 0),
+                             read_defaulted("intangibleWindup", &C::intangibleWindup, false),
+                             frame_count("winddownFrames", &C::winddownFrames, 0),
+                             read_defaulted("intangibleWinddown", &C::intangibleWinddown, false),
+                             read_defaulted("flippable", &C::flippable, false),
+                             read_defaulted("orientationLocked", &C::orientationLocked, false));
+        if (auto read = ANIMATION.read_into(json, *config); !read)
             return std::unexpected(std::move(read.error()));
         auto timing = config->animation_timing(*rawCycle);
         if (!timing)
             return std::unexpected(std::move(timing.error()));
         config->animationCycle = timing->cycle;
 
-        constexpr auto renderLayer = [](Json const& value) {
+        constexpr auto RENDER_LAYER = [](Json const& value) {
             return value.as<String>().and_then(
                 [](String const& name) { return parse_render_layer(name); });
         };
         // Only absence selects these defaults; explicit null must still decode.
         config->lightColor = Color::rgb(0, 0, 0);
-        static constexpr auto lighting = json_read_schema(
-            read_defaulted("fullbright", &C::fullbright, false),
-            read_defaulted("renderLayer", &C::renderLayer, RENDER_LAYER_PROJECTILE, renderLayer),
-            read_if_present("lightColor", &C::lightColor),
-            read_if_present("lightPosition", &C::lightPosition));
-        if (auto read = lighting.read_into(json, *config); !read)
+        static constexpr auto LIGHTING =
+            json_read_schema(read_defaulted("fullbright", &C::fullbright, false),
+                             read_defaulted("renderLayer", &C::renderLayer, RENDER_LAYER_PROJECTILE,
+                                            RENDER_LAYER),
+                             read_if_present("lightColor", &C::lightColor),
+                             read_if_present("lightPosition", &C::lightPosition));
+        if (auto read = LIGHTING.read_into(json, *config); !read)
             return std::unexpected(std::move(read.error()));
         auto lightType = parse_light_type(json);
         if (!lightType)
             return std::unexpected(std::move(lightType.error()));
         config->lightType = *lightType;
 
-        static constexpr auto lifetime = json_read_schema(
-            read_defaulted("persistentAudio", &C::persistentAudio, {}),
-            read_defaulted("timeToLive", &C::timeToLive, [](C const& c) {
-                return c.animationLoops ? c.timeToLive : c.animationCycle;
-            }),
-            read_defaulted("damageKindImage", &C::damageKindImage, {}),
-            read_defaulted("damageKind", &C::damageKind, {}));
-        if (auto read = lifetime.read_into(json, *config); !read)
+        static constexpr auto LIFETIME =
+            json_read_schema(read_defaulted("persistentAudio", &C::persistentAudio, {}),
+                             read_defaulted("timeToLive", &C::timeToLive,
+                                            [](C const& c) {
+                                                return c.animationLoops ? c.timeToLive
+                                                                        : c.animationCycle;
+                                            }),
+                             read_defaulted("damageKindImage", &C::damageKindImage, {}),
+                             read_defaulted("damageKind", &C::damageKind, {}));
+        if (auto read = LIFETIME.read_into(json, *config); !read)
             return std::unexpected(std::move(read.error()));
         if (!config->damageKindImage.empty())
             config->damageKindImage =
@@ -436,26 +443,27 @@ ProjectileDatabase::read_config_(Assets const& assets, String const& path,
                 return assets.with_asset_context(std::move(error), path,
                                                  "Reading projectile damage type");
             });
-        constexpr auto statusEffects = [](Json const& value) {
+        constexpr auto STATUS_EFFECTS = [](Json const& value) {
             return json_to_list<EphemeralStatusEffect>(value, json_to_ephemeral_status_effect);
         };
-        static constexpr auto combat = json_read_schema(
-            read_if_present("damageTeam", &C::damageTeam),
-            read_optional("damageRepeatGroup", &C::damageRepeatGroup),
-            read_optional("damageRepeatTimeout", &C::damageRepeatTimeout),
-            read_defaulted("statusEffects", &C::statusEffects, {}, statusEffects),
-            read_defaulted("emitters", &C::emitters, {}),
-            read_defaulted("hydrophobic", &C::hydrophobic, false),
-            read_defaulted("rayCheckToSource", &C::rayCheckToSource, false),
-            read_defaulted("knockback", &C::knockback, 0.0f),
-            read_defaulted("knockbackDirectional", &C::knockbackDirectional, false),
-            read_defaulted("onlyHitTerrain", &C::onlyHitTerrain, false),
-            read_defaulted("clientEntityMode", &C::clientEntityMode,
-                           ClientEntityMode::ClientMasterAllowed,
-                           enum_codec<CLIENT_ENTITY_MODE_NAMES>().decode),
-            read_defaulted("masterOnly", &C::masterOnly, false),
-            read_if_present("scripts", &C::scripts));
-        if (auto read = combat.read_into(json, *config); !read)
+        static constexpr auto COMBAT =
+            json_read_schema(read_if_present("damageTeam", &C::damageTeam),
+                             read_optional("damageRepeatGroup", &C::damageRepeatGroup),
+                             read_optional("damageRepeatTimeout", &C::damageRepeatTimeout),
+                             read_defaulted("statusEffects", &C::statusEffects, {}, STATUS_EFFECTS),
+                             read_defaulted("emitters", &C::emitters, {}),
+                             read_defaulted("hydrophobic", &C::hydrophobic, false),
+                             read_defaulted("rayCheckToSource", &C::rayCheckToSource, false),
+                             read_defaulted("knockback", &C::knockback, 0.0f),
+                             read_defaulted("knockbackDirectional", &C::knockbackDirectional,
+                                            false),
+                             read_defaulted("onlyHitTerrain", &C::onlyHitTerrain, false),
+                             read_defaulted("clientEntityMode", &C::clientEntityMode,
+                                            ClientEntityMode::ClientMasterAllowed,
+                                            enum_codec<CLIENT_ENTITY_MODE_NAMES>().decode),
+                             read_defaulted("masterOnly", &C::masterOnly, false),
+                             read_if_present("scripts", &C::scripts));
+        if (auto read = COMBAT.read_into(json, *config); !read)
             return std::unexpected(std::move(read.error()));
         for (auto& script : config->scripts)
             script = AssetPath::relative_to(path, script);
@@ -465,14 +473,14 @@ ProjectileDatabase::read_config_(Assets const& assets, String const& path,
                                              "Loading projectile force and collision templates");
         });
 
-        constexpr auto persistentEffects = [](Json const& value) {
+        constexpr auto PERSISTENT_EFFECTS = [](Json const& value) {
             return json_to_list<PersistentStatusEffect>(value, json_to_persistent_status_effect);
         };
-        static constexpr auto effects = json_read_schema(
-            read_defaulted("persistentStatusEffects", &C::persistentStatusEffects, {},
-                           persistentEffects),
-            read_if_present("statusEffectArea", &C::statusEffectArea));
-        if (auto read = effects.read_into(json, *config); !read)
+        static constexpr auto EFFECTS =
+            json_read_schema(read_defaulted("persistentStatusEffects", &C::persistentStatusEffects,
+                                            {}, PERSISTENT_EFFECTS),
+                             read_if_present("statusEffectArea", &C::statusEffectArea));
+        if (auto read = EFFECTS.read_into(json, *config); !read)
             return std::unexpected(std::move(read.error()));
 
         config->config = std::move(*document);

@@ -539,7 +539,7 @@ register_collision_performance_benchmarks(PerformanceBenchmarkSession& session) 
                                          }
                                      });
     }
-    auto sight = [&session]<bool Reuse>(benchmark::State& state) {
+    auto sight = [&session]<bool reuse>(benchmark::State& state) {
         WorldGeometry geometry(512, 32);
         ClientTile empty;
         empty.collision = CollisionKind::None;
@@ -567,7 +567,7 @@ register_collision_performance_benchmarks(PerformanceBenchmarkSession& session) 
                     return session.fail(state, "Sight ray missed the final blocker");
             }
         };
-        if constexpr (Reuse)
+        if constexpr (reuse)
             measure(tiles);
         else
             measure(Direct{tiles});

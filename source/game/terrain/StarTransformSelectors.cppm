@@ -164,22 +164,23 @@ DisplacementSelector::create(Json const& config, TerrainSelectorParameters const
         return std::unexpected(std::move(yFunction.error()));
     result->yDisplacementFunction = std::move(*yFunction);
     using namespace json_fields;
-    constexpr auto influences = json_read_schema(
-        read_defaulted("xXInfluence", &DisplacementSelector::xXInfluence, 1.0f),
-        read_defaulted("xYInfluence", &DisplacementSelector::xYInfluence, 1.0f),
-        read_defaulted("yXInfluence", &DisplacementSelector::yXInfluence, 1.0f),
-        read_defaulted("yYInfluence", &DisplacementSelector::yYInfluence, 1.0f));
-    if (auto fields = influences.read_into(config, *result); !fields)
+    constexpr auto INFLUENCES =
+        json_read_schema(read_defaulted("xXInfluence", &DisplacementSelector::xXInfluence, 1.0f),
+                         read_defaulted("xYInfluence", &DisplacementSelector::xYInfluence, 1.0f),
+                         read_defaulted("yXInfluence", &DisplacementSelector::yXInfluence, 1.0f),
+                         read_defaulted("yYInfluence", &DisplacementSelector::yYInfluence, 1.0f));
+    if (auto fields = INFLUENCES.read_into(config, *result); !fields)
         return std::unexpected(std::move(fields.error()));
     auto yClamp = config.contains("yClamp");
     if (!yClamp)
         return std::unexpected(std::move(yClamp.error()));
     result->yClamp = *yClamp;
     if (*yClamp) {
-        constexpr auto clamp = json_read_schema(
-            read_required("yClamp", &DisplacementSelector::yClampRange),
-            read_defaulted("yClampSmoothing", &DisplacementSelector::yClampSmoothing, 0.0f));
-        if (auto fields = clamp.read_into(config, *result); !fields)
+        constexpr auto CLAMP =
+            json_read_schema(read_required("yClamp", &DisplacementSelector::yClampRange),
+                             read_defaulted("yClampSmoothing",
+                                            &DisplacementSelector::yClampSmoothing, 0.0f));
+        if (auto fields = CLAMP.read_into(config, *result); !fields)
             return std::unexpected(std::move(fields.error()));
     }
     auto sourceConfig = config.get("source");

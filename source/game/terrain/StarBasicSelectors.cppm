@@ -91,10 +91,9 @@ FlatSurfaceSelector::create(Json const& config, TerrainSelectorParameters const&
         float adjustment;
         bool flip;
     } surface;
-    constexpr auto spec = json_read_schema(
-        read_defaulted("adjustment", &Surface::adjustment, 0.0f),
-        read_defaulted("flip", &Surface::flip, false));
-    if (auto fields = spec.read_into(config, surface); !fields)
+    constexpr auto SPEC = json_read_schema(read_defaulted("adjustment", &Surface::adjustment, 0.0f),
+                                           read_defaulted("flip", &Surface::flip, false));
+    if (auto fields = SPEC.read_into(config, surface); !fields)
         return std::unexpected(std::move(fields.error()));
     return std::make_shared<FlatSurfaceSelector>(ConstructionKey{}, config, parameters,
                                                  surface.adjustment, surface.flip ? -1.0f : 1.0f);

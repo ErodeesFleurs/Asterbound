@@ -670,7 +670,7 @@ WorldStorage::~WorldStorage() {
     if (generatorFacade_)
         generatorFacade_->stop_planning();
     (void)drain_prefetches_();
-    (void)discard_pending_saves_();
+    discard_pending_saves_();
 }
 
 std::expected<void, StarException> WorldStorage::close() {

@@ -487,11 +487,11 @@ const GameTestRegistration MAIN_MIXER_BACKGROUND(
         auto speaker = (*voice)->speaker(1);
         ASSERT_TRUE(speaker);
         // A mono 48 kHz Opus packet encoding two opposite impulses, no capture device.
-        static constexpr char packet[] = "\x01\x00\x13\x00\x00\x00"
+        static constexpr char PACKET[] = "\x01\x00\x13\x00\x00\x00"
                                          "\x48\x82\x8a\xd9\xf7\xf3\x32\x56\x3c\x1f"
                                          "\x2a\x4c\xf6\x76\xd5\xeb\x7e\x40\xa0";
         for (int i = 0; i < 6; ++i)
-            ASSERT_EQ((*voice)->receive(*speaker, {packet, sizeof(packet) - 1}), true);
+            ASSERT_EQ((*voice)->receive(*speaker, {PACKET, sizeof(PACKET) - 1}), true);
         ASSERT_TRUE((*speaker)->playing);
         MainMixer mixer(fixture.root(), 44100, 2);
         auto engine = mixer.mixer();

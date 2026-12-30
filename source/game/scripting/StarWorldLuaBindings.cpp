@@ -789,10 +789,10 @@ std::expected<Result, StarException> EntityQuery::run(World& world, LuaEngine& e
         actorFilter.excluded = withoutEntityId.value_or(NULL_ENTITY_ID);
         withoutEntityId.reset();
         if constexpr (TYPED_ACTOR) {
-            constexpr auto type = std::same_as<EntityT, Monster> ? EntityType::Monster
+            constexpr auto TYPE = std::same_as<EntityT, Monster> ? EntityType::Monster
                                   : std::same_as<EntityT, Npc>   ? EntityType::Npc
                                                                  : EntityType::Player;
-            actorFilter.types &= ActorFilter::Types(1u << std::to_underlying(type));
+            actorFilter.types &= ActorFilter::Types(1u << std::to_underlying(TYPE));
         }
     }
 
@@ -1250,13 +1250,13 @@ static std::expected<ConnectionId, StarException> permission_connection(LuaValue
 
 // Only adapt a leading borrowed host. The remaining parameters are already the Lua
 // signature (including any injected engine); the target is fixed at compile time.
-template <auto Callback, typename Host>
+template <auto callback, typename Host>
 static auto bind_world(String name, Host& host) {
     return [&]<typename Result, typename... Args>(Result (&)(Host&, Args...)) {
         return bind_callback(std::move(name), [&host](Args&&... args) -> Result {
-            return Callback(host, std::forward<Args>(args)...);
+            return callback(host, std::forward<Args>(args)...);
         });
-    }(*Callback);
+    }(*callback);
 }
 
 // Thread-safe callbacks that can be used from any thread under the world
@@ -2514,8 +2514,8 @@ world_collision_callbacks::rect_tile_supported(World& world, RectD const& bounds
                                                std::optional<double> liquidLimit) {
     // Use the same masks and cover as the two rectTileCollision calls. In Lua
     // the support strip is offset before conversion to single precision.
-    static CollisionSet const OBSTACLES{CollisionKind::Null, CollisionKind::Block};
-    static CollisionSet const SUPPORTS{CollisionKind::Null, CollisionKind::Block,
+    static CollisionSet const obstacles{CollisionKind::Null, CollisionKind::Block};
+    static CollisionSet const supports{CollisionKind::Null, CollisionKind::Block,
                                        CollisionKind::Dynamic, CollisionKind::Platform};
     // Keep the outward-rounded tile endpoints and their differences in int.
     constexpr double LIMIT = 1 << 29;
@@ -2524,13 +2524,13 @@ world_collision_callbacks::rect_tile_supported(World& world, RectD const& bounds
         bounds.is_empty())
         return false;
     RectF body(bounds);
-    auto blocked = world.rect_tile_collision(RectI::integral(body), OBSTACLES);
+    auto blocked = world.rect_tile_collision(RectI::integral(body), obstacles);
     if (!blocked)
         return blocked;
     if (*blocked)
         return false;
     RectF floor(body.x_min(), static_cast<float>(bounds.y_min() - 1.0), body.x_max(), body.y_min());
-    auto supported = world.rect_tile_collision(RectI::integral(floor), SUPPORTS);
+    auto supported = world.rect_tile_collision(RectI::integral(floor), supports);
     if (!supported || !*supported || !liquidLimit)
         return supported;
     auto liquid = world.liquid_level(body);

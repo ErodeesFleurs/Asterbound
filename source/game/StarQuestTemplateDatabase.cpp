@@ -16,11 +16,12 @@ QuestTemplate::create(Json const& config) {
     result->config = config;
     using namespace json_fields;
     using T = QuestTemplate;
-    constexpr auto header = json_read_schema(
-        read_required("id", &T::templateId), read_defaulted("title", &T::title),
-        read_defaulted("text", &T::text), read_defaulted("completionText", &T::completionText),
-        read_defaulted("failureText", &T::failureText));
-    if (auto read = header.read_into(config, *result); !read)
+    constexpr auto HEADER =
+        json_read_schema(read_required("id", &T::templateId), read_defaulted("title", &T::title),
+                         read_defaulted("text", &T::text),
+                         read_defaulted("completionText", &T::completionText),
+                         read_defaulted("failureText", &T::failureText));
+    if (auto read = HEADER.read_into(config, *result); !read)
         return std::unexpected(std::move(read.error()));
     auto parameters = config.find("parameters");
     if (!parameters)
@@ -66,22 +67,23 @@ QuestTemplate::create(Json const& config) {
             result->rewards.push_back(std::move(*items));
         }
     }
-    constexpr auto options = json_read_schema(
-        read_if_present("rewardParameters", &T::rewardParameters),
-        read_optional("completionCinema", &T::completionCinema),
-        read_defaulted("canBeAbandoned", &T::canBeAbandoned, true),
-        read_defaulted("ephemeral", &T::ephemeral, false),
-        read_defaulted("showInLog", &T::showInLog, true),
-        read_defaulted("showAcceptDialog", &T::showAcceptDialog, true),
-        read_defaulted("showCompleteDialog", &T::showCompleteDialog, true),
-        read_defaulted("showFailDialog", &T::showFailDialog, true),
-        read_defaulted("mainQuest", &T::mainQuest, false),
-        read_defaulted("hideCrossServer", &T::hideCrossServer, false),
-        read_defaulted("questGiverIndicator", &T::questGiverIndicator, std::string_view("questgiver")),
-        read_defaulted("questReceiverIndicator", &T::questReceiverIndicator,
-                       std::string_view("questreceiver")),
-        read_if_present("prerequisites", &T::prerequisiteQuests));
-    if (auto read = options.read_into(config, *result); !read)
+    constexpr auto OPTIONS =
+        json_read_schema(read_if_present("rewardParameters", &T::rewardParameters),
+                         read_optional("completionCinema", &T::completionCinema),
+                         read_defaulted("canBeAbandoned", &T::canBeAbandoned, true),
+                         read_defaulted("ephemeral", &T::ephemeral, false),
+                         read_defaulted("showInLog", &T::showInLog, true),
+                         read_defaulted("showAcceptDialog", &T::showAcceptDialog, true),
+                         read_defaulted("showCompleteDialog", &T::showCompleteDialog, true),
+                         read_defaulted("showFailDialog", &T::showFailDialog, true),
+                         read_defaulted("mainQuest", &T::mainQuest, false),
+                         read_defaulted("hideCrossServer", &T::hideCrossServer, false),
+                         read_defaulted("questGiverIndicator", &T::questGiverIndicator,
+                                        std::string_view("questgiver")),
+                         read_defaulted("questReceiverIndicator", &T::questReceiverIndicator,
+                                        std::string_view("questreceiver")),
+                         read_if_present("prerequisites", &T::prerequisiteQuests));
+    if (auto read = OPTIONS.read_into(config, *result); !read)
         return std::unexpected(std::move(read.error()));
     auto level = config.opt<std::uint64_t>("requiredShipLevel");
     if (!level)
@@ -133,11 +135,11 @@ QuestTemplate::create(Json const& config) {
     if (!gui)
         return std::unexpected(std::move(gui.error()));
     if (*gui) {
-        constexpr auto dialogs = json_read_schema(
-            read_optional("newQuest", &T::newQuestGuiConfig),
-            read_optional("questComplete", &T::questCompleteGuiConfig),
-            read_optional("questFailed", &T::questFailedGuiConfig));
-        if (auto read = dialogs.read_into(**gui, *result); !read)
+        constexpr auto DIALOGS =
+            json_read_schema(read_optional("newQuest", &T::newQuestGuiConfig),
+                             read_optional("questComplete", &T::questCompleteGuiConfig),
+                             read_optional("questFailed", &T::questFailedGuiConfig));
+        if (auto read = DIALOGS.read_into(**gui, *result); !read)
             return std::unexpected(std::move(read.error()));
     }
     return std::shared_ptr<QuestTemplate const>(std::move(result));

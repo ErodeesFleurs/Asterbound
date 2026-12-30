@@ -65,16 +65,17 @@ read_particles(Root& root, Json const& config, String const& path) {
         Root& root;
         String const& path;
     } context{root, path};
-    constexpr auto spec = json_read_schema(
-        read_required("particle", &Entry::particle, [](Json const& value, Context& ctx) {
-            return Particle::create(ctx.root, value, ctx.path);
-        }),
-        read_required("density", &Entry::density),
-        read_defaulted("autoRotate", &Entry::autoRotate, false));
+    constexpr auto SPEC =
+        json_read_schema(read_required("particle", &Entry::particle,
+                                       [](Json const& value, Context& ctx) {
+                                           return Particle::create(ctx.root, value, ctx.path);
+                                       }),
+                         read_required("density", &Entry::density),
+                         read_defaulted("autoRotate", &Entry::autoRotate, false));
     List<Entry> result;
     result.reserve(entries->size());
     for (auto const& entry : *entries) {
-        if (auto fields = spec.read_into(entry, result.emplace_back(), context); !fields)
+        if (auto fields = SPEC.read_into(entry, result.emplace_back(), context); !fields)
             return std::unexpected(std::move(fields.error()));
     }
     return result;
@@ -86,22 +87,22 @@ read_projectiles(Json const& config) {
     if (!entries)
         return std::unexpected(std::move(entries.error()));
     using Entry = WeatherType::ProjectileConfig;
-    constexpr auto narrow = [](Json const& value) {
+    constexpr auto NARROW = [](Json const& value) {
         return value.as<std::int64_t>().transform([](auto n) { return static_cast<int>(n); });
     };
-    constexpr auto spec = json_read_schema(
-        read_required("projectile", &Entry::projectile),
-        read_default_if_missing("parameters", &Entry::parameters,
-                                [](Entry const&) { return Json(JsonObject{}); }),
-        read_required("velocity", &Entry::velocity),
-        read_required("ratePerX", &Entry::ratePerX),
-        read_required("spawnAboveRegion", &Entry::spawnAboveRegion, narrow),
-        read_required("spawnHorizontalPad", &Entry::spawnHorizontalPad, narrow),
-        read_defaulted("windAffectAmount", &Entry::windAffectAmount, 0.0f));
+    constexpr auto SPEC =
+        json_read_schema(read_required("projectile", &Entry::projectile),
+                         read_default_if_missing("parameters", &Entry::parameters,
+                                                 [](Entry const&) { return Json(JsonObject{}); }),
+                         read_required("velocity", &Entry::velocity),
+                         read_required("ratePerX", &Entry::ratePerX),
+                         read_required("spawnAboveRegion", &Entry::spawnAboveRegion, NARROW),
+                         read_required("spawnHorizontalPad", &Entry::spawnHorizontalPad, NARROW),
+                         read_defaulted("windAffectAmount", &Entry::windAffectAmount, 0.0f));
     List<Entry> result;
     result.reserve(entries->size());
     for (auto const& entry : *entries) {
-        if (auto fields = spec.read_into(entry, result.emplace_back()); !fields)
+        if (auto fields = SPEC.read_into(entry, result.emplace_back()); !fields)
             return std::unexpected(std::move(fields.error()));
     }
     return result;
@@ -141,13 +142,13 @@ std::expected<WeatherType, StarException> WeatherType::create(Root& root, Json c
     if (!projectiles)
         return std::unexpected(std::move(projectiles.error()));
     result.projectiles = std::move(*projectiles);
-    constexpr auto spec = json_read_schema(
-        read_defaulted("maximumWind", &WeatherType::maximumWind, 0.0f),
-        read_required("duration", &WeatherType::duration),
-        read_default_if_missing("weatherNoises", &WeatherType::weatherNoises, {}),
-        read_default_if_missing("statusEffects", &WeatherType::statusEffects, {}),
-        read_optional("parallax", &WeatherType::parallax));
-    if (auto fields = spec.read_into(config, result); !fields)
+    constexpr auto SPEC =
+        json_read_schema(read_defaulted("maximumWind", &WeatherType::maximumWind, 0.0f),
+                         read_required("duration", &WeatherType::duration),
+                         read_default_if_missing("weatherNoises", &WeatherType::weatherNoises, {}),
+                         read_default_if_missing("statusEffects", &WeatherType::statusEffects, {}),
+                         read_optional("parallax", &WeatherType::parallax));
+    if (auto fields = SPEC.read_into(config, result); !fields)
         return std::unexpected(std::move(fields.error()));
     if (result.parallax && result.parallax->empty())
         result.parallax.reset();

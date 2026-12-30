@@ -159,14 +159,20 @@ std::expected<CelestialParameters, StarException> read_parameters(Json const& va
 }
 
 std::expected<CelestialPlanet, StarException> read_planet(Json const& value) {
-    constexpr auto schema = json_read_schema(
-        json_fields::read_required("parameters", &CelestialPlanet::planetParameters, read_parameters),
-        json_fields::read_required("satellites", &CelestialPlanet::satelliteParameters,
-                                   [](Json const& input) {
-                                       return read_entries<int, CelestialParameters>(input, read_parameters);
-                                   }));
+    constexpr auto SCHEMA =
+        json_read_schema(json_fields::read_required("parameters",
+                                                    &CelestialPlanet::planetParameters,
+                                                    read_parameters),
+                         json_fields::read_required("satellites",
+                                                    &CelestialPlanet::satelliteParameters,
+                                                    [](Json const& input) {
+                                                        return read_entries<
+                                                            int,
+                                                            CelestialParameters>(input,
+                                                                                 read_parameters);
+                                                    }));
     CelestialPlanet result;
-    if (auto read = schema.read_into(value, result); !read)
+    if (auto read = SCHEMA.read_into(value, result); !read)
         return std::unexpected(std::move(read.error()));
     return result;
 }

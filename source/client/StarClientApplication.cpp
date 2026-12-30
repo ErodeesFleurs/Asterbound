@@ -511,14 +511,14 @@ std::expected<void, StarException> ClientApplication::application_init() {
         bool controllerInput;
     } startup;
     using namespace json_fields;
-    static constexpr auto spec =
+    static constexpr auto SPEC =
         json_read_schema(read_required("windowedResolution", &Startup::windowedSize),
                          read_required("fullscreenResolution", &Startup::fullscreenSize),
                          read_required("fullscreen", &Startup::fullscreen),
                          read_required("borderless", &Startup::borderless),
                          read_required("maximized", &Startup::maximized),
                          read_defaulted("controllerInput", &Startup::controllerInput, false));
-    if (auto read = spec.read_into(settings, startup); !read)
+    if (auto read = SPEC.read_into(settings, startup); !read)
         return read;
     controllerInput_ = startup.controllerInput;
 #ifdef STAR_SYSTEM_WINDOWS
@@ -1313,12 +1313,12 @@ ClientApplication::surface_effects_(Json const& settings) {
         bool bounce;
     } toggles;
     using json_fields::read_defaulted;
-    static constexpr auto spec =
+    static constexpr auto SPEC =
         json_read_schema(read_defaulted("waterEffects", &Toggles::water, false),
                          read_defaulted("enhancedLighting", &Toggles::enhanced, false),
                          read_defaulted("terrainShadows", &Toggles::shadows, true),
                          read_defaulted("terrainBounce", &Toggles::bounce, true));
-    if (auto read = spec.read_into(settings, toggles); !read)
+    if (auto read = SPEC.read_into(settings, toggles); !read)
         return std::unexpected(std::move(read.error()));
     // Only the active target participates in reload decisions.
     unsigned shadowDivisor = 0;
@@ -3057,7 +3057,7 @@ ClientApplication::camera_smoothing_settings_() {
         return cameraSmoothingCache_->settings;
 
     using json_fields::read_required;
-    static constexpr auto spec =
+    static constexpr auto SPEC =
         json_read_schema(read_required("cameraSmoothRadius", &CameraSmoothingSettings::radius),
                          read_required("cameraSmoothFactor", &CameraSmoothingSettings::factor),
                          read_required("cameraSmoothDeadzone", &CameraSmoothingSettings::deadzone));
@@ -3067,7 +3067,7 @@ ClientApplication::camera_smoothing_settings_() {
         assets->read_json(path,
                           [&](Json const& config)
                               -> std::expected<std::shared_ptr<JsonObject const>, StarException> {
-                              if (auto read = spec.read_into(config, settings); !read)
+                              if (auto read = SPEC.read_into(config, settings); !read)
                                   return std::unexpected(std::move(read.error()));
                               return config.object_ptr();
                           });

@@ -801,15 +801,19 @@ WidgetParser::spinner_handler(String const& name, Json const& config) {
         cache.emplace(std::move(images));
     }
     Spinner images;
-    constexpr auto inherit = [](auto member) {
+    constexpr auto INHERIT = [](auto member) {
         return [member](Spinner const&, Spinner const& defaults) { return defaults.*member; };
     };
-    static constexpr auto OVERRIDES = json_read_schema(
-        read_defaulted("upOffset", &Spinner::offset, inherit(&Spinner::offset)),
-        read_defaulted("leftBase", &Spinner::leftBase, inherit(&Spinner::leftBase)),
-        read_defaulted("leftHover", &Spinner::leftHover, inherit(&Spinner::leftHover)),
-        read_defaulted("rightBase", &Spinner::rightBase, inherit(&Spinner::rightBase)),
-        read_defaulted("rightHover", &Spinner::rightHover, inherit(&Spinner::rightHover)));
+    static constexpr auto OVERRIDES =
+        json_read_schema(read_defaulted("upOffset", &Spinner::offset, INHERIT(&Spinner::offset)),
+                         read_defaulted("leftBase", &Spinner::leftBase,
+                                        INHERIT(&Spinner::leftBase)),
+                         read_defaulted("leftHover", &Spinner::leftHover,
+                                        INHERIT(&Spinner::leftHover)),
+                         read_defaulted("rightBase", &Spinner::rightBase,
+                                        INHERIT(&Spinner::rightBase)),
+                         read_defaulted("rightHover", &Spinner::rightHover,
+                                        INHERIT(&Spinner::rightHover)));
     if (auto result = OVERRIDES.read_into(config, images, *cache); !result)
         return std::unexpected(std::move(result.error()));
     auto& defaults = batch_->get().defaults();

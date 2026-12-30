@@ -78,14 +78,16 @@ LargeCharPlateWidget::create(GuiContext& context, WidgetCallbackFunc mainCallbac
     if (auto portraitChild = widget->add_child("portrait", widget->portrait_); !portraitChild)
         return std::unexpected(std::move(portraitChild.error()));
 
-    constexpr auto rgb = [](Json const& value) {
+    constexpr auto RGB = [](Json const& value) {
         return json_decode<Vec3B>(value).transform([](Vec3B color) { return Color::rgb(color); });
     };
-    static constexpr auto LABELS = json_read_schema(
-        read_required("noPlayerText", &LargeCharPlateWidget::createCharText_),
-        read_required("textColor", &LargeCharPlateWidget::regularTextColor_, rgb),
-        read_required("textColorDisabled", &LargeCharPlateWidget::disabledTextColor_, rgb),
-        read_required("noPlayerTextColor", &LargeCharPlateWidget::createCharTextColor_, rgb));
+    static constexpr auto LABELS =
+        json_read_schema(read_required("noPlayerText", &LargeCharPlateWidget::createCharText_),
+                         read_required("textColor", &LargeCharPlateWidget::regularTextColor_, RGB),
+                         read_required("textColorDisabled",
+                                       &LargeCharPlateWidget::disabledTextColor_, RGB),
+                         read_required("noPlayerTextColor",
+                                       &LargeCharPlateWidget::createCharTextColor_, RGB));
     if (auto read = LABELS.read_into(*config, *widget); !read)
         return std::unexpected(std::move(read.error()));
 

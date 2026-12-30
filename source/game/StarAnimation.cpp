@@ -156,13 +156,17 @@ std::expected<Animation::Preparation, StarException> Animation::prepare_(Root& r
         animation.offset_ = *offset;
     }
     using namespace json_fields;
-    constexpr auto appearance = json_read_schema(
-        read_defaulted("centered", &Animation::centered_, true),
-        read_defaulted("processing", &Animation::processing_, {}, [](Json const& value) {
-            return value.as<String>().transform([](String text) { return DirectivesGroup(std::move(text)); });
-        }),
-        read_defaulted("color", &Animation::color_, [](Animation const&) { return Color::PALETTE_WHITE; }));
-    if (auto parsed = appearance.read_into(config, animation); !parsed)
+    constexpr auto APPEARANCE =
+        json_read_schema(read_defaulted("centered", &Animation::centered_, true),
+                         read_defaulted("processing", &Animation::processing_, {},
+                                        [](Json const& value) {
+                                            return value.as<String>().transform([](String text) {
+                                                return DirectivesGroup(std::move(text));
+                                            });
+                                        }),
+                         read_defaulted("color", &Animation::color_,
+                                        [](Animation const&) { return Color::PALETTE_WHITE; }));
+    if (auto parsed = APPEARANCE.read_into(config, animation); !parsed)
         return std::unexpected(std::move(parsed.error()));
     // The largest representable frame index is variants * frame_count - 1.
     constexpr auto FRAME_LIMIT = std::int64_t{std::numeric_limits<int>::max()} + 1;

@@ -1007,9 +1007,9 @@ const GameTestRegistration WORLD_MOD_DATA(
             world.setProperty("public", true)
         )LUA");
         ASSERT_TRUE(result) << result.error().what();
-        constexpr auto id = MIN_CLIENT_CONNECTION_ID;
-        ASSERT_EQ(world.add_client(id, SpawnTargetPosition(Vec2F{1024, 1024}), false), true);
-        auto packets = world.get_outgoing_packets(id);
+        constexpr auto ID = MIN_CLIENT_CONNECTION_ID;
+        ASSERT_EQ(world.add_client(ID, SpawnTargetPosition(Vec2F{1024, 1024}), false), true);
+        auto packets = world.get_outgoing_packets(ID);
         ASSERT_TRUE(packets && !packets->empty());
         auto start = as<WorldStartPacket>(packets->front());
         ASSERT_TRUE(start);
@@ -1020,10 +1020,10 @@ const GameTestRegistration WORLD_MOD_DATA(
             assert(world.setModData("map:1", nil))
             assert(world.getModData("map:1") == nil)
         )LUA"));
-        auto updates = world.get_outgoing_packets(id);
+        auto updates = world.get_outgoing_packets(ID);
         ASSERT_TRUE(updates);
         EXPECT_TRUE(updates->empty());
-        ASSERT_TRUE(world.remove_client(id));
+        ASSERT_TRUE(world.remove_client(ID));
     });
 
 const GameTestRegistration WORLD_JOIN_HOOK_FAILURE(

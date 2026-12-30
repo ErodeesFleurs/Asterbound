@@ -49,14 +49,14 @@ std::expected<Particle, StarException> Particle::create(Root& root, Json const& 
                                                         String const& path) {
     using namespace json_fields;
     Particle particle;
-    static constexpr auto shape =
+    static constexpr auto SHAPE =
         json_read_schema(read_defaulted("type", particle_field(&Particle::type), Type::Variance,
                                         enum_codec<TYPE_NAMES>().decode),
                          read_defaulted("size", particle_field(&Particle::size),
                                         [](Particle const& p) {
                                             return p.type == Type::Variance ? 0.0f : 1.0f;
                                         }));
-    if (auto read = shape.read_into(config, particle); !read)
+    if (auto read = SHAPE.read_into(config, particle); !read)
         return std::unexpected(std::move(read.error()));
     particle.color = particle.type == Type::Variance ? Color::PALETTE_CLEAR : Color::PALETTE_WHITE;
     particle.baseSize = particle.size;
@@ -85,14 +85,14 @@ std::expected<Particle, StarException> Particle::create(Root& root, Json const& 
         if (auto initialized = particle.initialize_animation_(root); !initialized)
             return std::unexpected(std::move(initialized.error()));
     }
-    static constexpr auto appearance =
+    static constexpr auto APPEARANCE =
         json_read_schema(read_if_present("color", particle_field(&Particle::color)),
                          read_if_present("light", particle_field(&Particle::light)),
                          read_defaulted("fade", particle_field(&Particle::fade), 0.0f),
                          read_defaulted("fullbright", particle_field(&Particle::fullbright), false),
                          read_default_if_missing("position", particle_field(&Particle::position),
                                                  {}));
-    if (auto read = appearance.read_into(config, particle); !read)
+    if (auto read = APPEARANCE.read_into(config, particle); !read)
         return std::unexpected(std::move(read.error()));
 
     // A supplied initialVelocity shadows velocity even when the latter is malformed.
@@ -112,11 +112,11 @@ std::expected<Particle, StarException> Particle::create(Root& root, Json const& 
     } else {
         particle.velocity = Vec2F{};
     }
-    constexpr auto radians = [](Json const& value) {
+    constexpr auto RADIANS = [](Json const& value) {
         return value.as<float>().transform(
             [](float degrees) { return static_cast<float>(degrees * std::numbers::pi / 180.0f); });
     };
-    static constexpr auto motion =
+    static constexpr auto MOTION =
         json_read_schema(read_default_if_missing("finalVelocity",
                                                  particle_field(&Particle::finalVelocity),
                                                  [](Particle const& p) {
@@ -128,15 +128,15 @@ std::expected<Particle, StarException> Particle::create(Root& root, Json const& 
                          read_defaulted("flip", particle_field(&Particle::flip), false),
                          read_defaulted("flippable", particle_field(&Particle::flippable), true),
                          read_defaulted("rotation", particle_field(&Particle::rotation), 0.0f,
-                                        radians),
+                                        RADIANS),
                          read_defaulted("angularVelocity",
-                                        particle_field(&Particle::angularVelocity), 0.0f, radians),
+                                        particle_field(&Particle::angularVelocity), 0.0f, RADIANS),
                          read_defaulted("length", particle_field(&Particle::length), 10.0f),
                          read_defaulted("destructionAction",
                                         particle_field(&Particle::destructionAction),
                                         DestructionAction::None,
                                         enum_codec<DESTRUCTION_ACTION_NAMES>().decode));
-    if (auto read = motion.read_into(config, particle); !read)
+    if (auto read = MOTION.read_into(config, particle); !read)
         return std::unexpected(std::move(read.error()));
     auto destructionImage = config.get<String>("destructionImage", "");
     if (!destructionImage)
@@ -164,7 +164,7 @@ std::expected<Particle, StarException> Particle::create(Root& root, Json const& 
             particle.destructionImage.referrer = std::move(origin);
         }
     }
-    static constexpr auto lifetime =
+    static constexpr auto LIFETIME =
         json_read_schema(read_defaulted("destructionTime",
                                         particle_field(&Particle::destructionTime), 0.0f),
                          read_defaulted("timeToLive", particle_field(&Particle::timeToLive), 0.0f),
@@ -181,7 +181,7 @@ std::expected<Particle, StarException> Particle::create(Root& root, Json const& 
                                         [](Particle const& p) { return p.type == Type::Ember; }),
                          read_defaulted("ignoreWind", particle_field(&Particle::ignoreWind), true),
                          read_defaulted("trail", particle_field(&Particle::trail), false));
-    if (auto read = lifetime.read_into(config, particle); !read)
+    if (auto read = LIFETIME.read_into(config, particle); !read)
         return std::unexpected(std::move(read.error()));
     return particle;
 }

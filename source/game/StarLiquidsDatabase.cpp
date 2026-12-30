@@ -110,7 +110,7 @@ LiquidsDatabase::create(Assets const& assets, MaterialDatabase const& materialDa
             return std::unexpected(std::move(engine.error()));
         using namespace json_fields;
         using Params = LiquidCellEngineParameters;
-        constexpr auto fields =
+        constexpr auto FIELDS =
             json_read_schema(read_required("lateralMoveFactor", &Params::lateralMoveFactor),
                              read_required("spreadOverfillUpFactor",
                                            &Params::spreadOverfillUpFactor),
@@ -130,7 +130,7 @@ LiquidsDatabase::create(Assets const& assets, MaterialDatabase const& materialDa
                              read_required("minimumLiquidLevel", &Params::minimumLiquidLevel),
                              read_required("interactTransformationLevel",
                                            &Params::interactTransformationLevel));
-        if (auto read = fields.read_into(*engine, result->liquidEngineParameters_); !read)
+        if (auto read = FIELDS.read_into(*engine, result->liquidEngineParameters_); !read)
             return read;
         auto backgroundDrain = config->get<float>("backgroundDrain");
         if (!backgroundDrain)
@@ -158,7 +158,7 @@ LiquidsDatabase::create(Assets const& assets, MaterialDatabase const& materialDa
             if (!config)
                 return std::unexpected(std::move(config.error()));
             using namespace json_fields;
-            constexpr auto definition =
+            constexpr auto DEFINITION =
                 json_read_schema(read_required("liquidId", &LiquidSettings::id,
                                                [](Json const& value) {
                                                    return checked_unsigned<
@@ -182,7 +182,7 @@ LiquidsDatabase::create(Assets const& assets, MaterialDatabase const& materialDa
                                                         });
                                                 }));
             auto& entry = result->settings_.emplace_back();
-            if (auto read = definition.read_into(*config, entry); !read)
+            if (auto read = DEFINITION.read_into(*config, entry); !read)
                 return read;
             auto itemDrop = config->get("itemDrop", {}).and_then([](Json const& spec) {
                 return ItemDescriptor::create(spec);

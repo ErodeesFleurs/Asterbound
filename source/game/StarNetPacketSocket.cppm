@@ -63,8 +63,8 @@ struct PreparedPacketBatch {
     static constexpr std::size_t PACKET_SIZE_LIMIT = 64u << 20;
     // Leave room for the type, two lengths, entity ID and subworld framing.
     static constexpr bool fits_entity_create(std::size_t store, std::size_t state) {
-        constexpr auto payload = PACKET_SIZE_LIMIT - 64;
-        return store <= payload && state <= payload - store;
+        constexpr auto PAYLOAD = PACKET_SIZE_LIMIT - 64;
+        return store <= PAYLOAD && state <= PAYLOAD - store;
     }
     static constexpr std::size_t WORLD_CHUNK_BYTES = 512u << 10;
     static constexpr std::size_t WORLD_HEADER_BYTES = sizeof(std::uint64_t) + 1;
@@ -279,14 +279,14 @@ protected:
     static constexpr std::size_t WORLD_FRAGMENT_HEADER = PreparedPacketBatch::WORLD_HEADER_BYTES;
     static constexpr std::size_t WORLD_FRAGMENT_LIMIT =
         WORLD_FRAGMENT_HEADER + PreparedPacketBatch::WORLD_CHUNK_BYTES;
-    std::unique_ptr<IncomingWorld> incomingWorld_;
+    std::unique_ptr<IncomingWorld> incomingWorld;
 
     bool world_start_receive_enabled() const noexcept {
         return worldStartReceive_;
     }
 
     bool world_start_expired() const {
-        return incomingWorld_ && std::chrono::steady_clock::now() >= incomingWorld_->deadline;
+        return incomingWorld && std::chrono::steady_clock::now() >= incomingWorld->deadline;
     }
     [[nodiscard]] std::expected<void, StarException> restore_properties(Packet& packet);
     [[nodiscard]] std::expected<void, StarException> check_world_frame(PacketType type);
@@ -295,10 +295,10 @@ protected:
 
     // Direct users (without UniverseConnectionServer) also advance a large
     // entry only as write_data drains its predecessor.
-    Deque<PreparedPacketBatch> directQueue_;
-    [[nodiscard]] std::expected<void, StarException> queue_direct_(PreparedPacketBatch batch);
-    [[nodiscard]] std::expected<void, StarException> pump_direct_();
-    void note_direct_write_();
+    Deque<PreparedPacketBatch> directQueue;
+    [[nodiscard]] std::expected<void, StarException> queue_direct(PreparedPacketBatch batch);
+    [[nodiscard]] std::expected<void, StarException> pump_direct();
+    void note_direct_write();
     [[nodiscard]] std::expected<void, StarException> initialize_compression();
     std::optional<CompressionStream> compressionStream;
     std::optional<DecompressionStream> decompressionStream;

@@ -158,12 +158,11 @@ ConsumableItem::create(Root& root, Json const& config, String const& directory, 
         float aim;
     };
     using namespace json_fields;
-    constexpr auto spec = json_read_schema(
-        read_defaulted("swingStart", &Swing::start, -60.0f),
-        read_defaulted("swingFinish", &Swing::finish, 40.0f),
-        read_defaulted("swingAimFactor", &Swing::aim, 0.2f));
+    constexpr auto SPEC = json_read_schema(read_defaulted("swingStart", &Swing::start, -60.0f),
+                                           read_defaulted("swingFinish", &Swing::finish, 40.0f),
+                                           read_defaulted("swingAimFactor", &Swing::aim, 0.2f));
     Swing swing;
-    if (auto read = spec.read_into(config, swing); !read)
+    if (auto read = SPEC.read_into(config, swing); !read)
         return std::unexpected(std::move(read.error()));
     item->swingStart = swing.start * std::numbers::pi / 180;
     item->swingFinish = swing.finish * std::numbers::pi / 180;

@@ -124,12 +124,14 @@ std::expected<void, StarException> AiInterface::initialize_() {
         if (stack.get())
             stack.get()->set_pause_hidden_pages(true);
     using json_fields::read_required;
-    constexpr auto padding = [](Json const& value) {
+    constexpr auto READ_PADDING = [](Json const& value) {
         return value.as<std::int64_t>().transform([](auto n) { return static_cast<int>(n); });
     };
-    static constexpr auto PADDING = json_read_schema(
-        read_required("breadcrumbLeftPadding", &AiInterface::breadcrumbLeftPadding_, padding),
-        read_required("breadcrumbRightPadding", &AiInterface::breadcrumbRightPadding_, padding));
+    static constexpr auto PADDING =
+        json_read_schema(read_required("breadcrumbLeftPadding",
+                                       &AiInterface::breadcrumbLeftPadding_, READ_PADDING),
+                         read_required("breadcrumbRightPadding",
+                                       &AiInterface::breadcrumbRightPadding_, READ_PADDING));
     if (auto read = PADDING.read_into(*config, *this); !read)
         return read;
     auto homeBg = fetch_child<ImageStretchWidget>("homeBreadcrumbBg");

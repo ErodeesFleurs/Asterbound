@@ -119,15 +119,15 @@ PlayerConfig::create(Root& root, Json const& json, std::shared_ptr<AssetOrigin c
             return std::unexpected(std::move(blueprints.error()));
     }
     using namespace json_fields;
-    constexpr auto physical =
+    constexpr auto PHYSICAL =
         json_read_schema(read_required("metaBoundBox", &PlayerConfig::metaBoundBox),
                          read_required("movementParameters", &PlayerConfig::movementParameters));
-    if (auto parsed = physical.read_into(json, *config); !parsed)
+    if (auto parsed = PHYSICAL.read_into(json, *config); !parsed)
         return std::unexpected(std::move(parsed.error()));
     auto zeroGConfig = json.get("zeroGMovementParameters");
     if (!zeroGConfig)
         return std::unexpected(std::move(zeroGConfig.error()));
-    constexpr auto presentation =
+    constexpr auto PRESENTATION =
         json_read_schema(read_required("statusControllerSettings",
                                        &PlayerConfig::statusControllerSettings),
                          read_required("companionsConfig", &PlayerConfig::companionsConfig),
@@ -146,7 +146,7 @@ PlayerConfig::create(Root& root, Json const& json, std::shared_ptr<AssetOrigin c
                                        }),
                          read_required("effectsAnimator", &PlayerConfig::effectsAnimator),
                          read_required("bodyMaterialKind", &PlayerConfig::bodyMaterialKind));
-    if (auto parsed = presentation.read_into(json, *config, root); !parsed)
+    if (auto parsed = PRESENTATION.read_into(json, *config, root); !parsed)
         return std::unexpected(std::move(parsed.error()));
     auto contextConfig = json.get("genericScriptContexts");
     if (!contextConfig)

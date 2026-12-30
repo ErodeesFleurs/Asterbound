@@ -517,10 +517,10 @@ std::expected<void, StarException> FarmableObject::enter_stage_(int newStage) {
 
 constexpr auto FarmableObject::disk_growth_() {
     using namespace json_fields;
-    constexpr auto stage =
+    constexpr auto STAGE =
         converted(json_decode<std::int64_t>, [](int value) { return Json(value); });
-    return json_schema(required("stage", &FarmableObject::stage_, stage),
-                       required("stageAlt", &FarmableObject::stageAlt_, stage),
+    return json_schema(required("stage", &FarmableObject::stage_, STAGE),
+                       required("stageAlt", &FarmableObject::stageAlt_, STAGE),
                        required("stageEnterTime", &FarmableObject::stageEnterTime_),
                        required("nextStageTime", &FarmableObject::nextStageTime_));
 }

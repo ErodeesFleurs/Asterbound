@@ -186,10 +186,10 @@ std::expected<StringSet, StarException> categorize_object(Root& root, String con
         String race;
     } values;
     using namespace json_fields;
-    constexpr auto schema = json_read_schema(read_required("category", &Defaults::category),
+    constexpr auto SCHEMA = json_read_schema(read_required("category", &Defaults::category),
                                              read_required("objectType", &Defaults::type),
                                              read_required("race", &Defaults::race));
-    if (auto read = schema.read_into(*defaults, values); !read)
+    if (auto read = SCHEMA.read_into(*defaults, values); !read)
         return std::unexpected(std::move(read.error()));
     StringSet categories;
     if ((*config)->category != values.category)

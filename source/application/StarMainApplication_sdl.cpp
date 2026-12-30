@@ -1517,17 +1517,17 @@ private:
 
         std::optional<std::string> get_clipboard_image_bytes() override {
             // Prefer original animation to a clipboard provider's static preview.
-            return read_clipboard_media_({"image/gif", "image/webp", "image/png", "image/jpeg",
-                                          "image/bmp", "image/x-bmp", "image/x-ms-bmp"});
+            return read_clipboard_media({"image/gif", "image/webp", "image/png", "image/jpeg",
+                                         "image/bmp", "image/x-bmp", "image/x-ms-bmp"});
         }
 
         std::optional<std::string> get_clipboard_audio_bytes() override {
-            return read_clipboard_media_({"audio/wav", "audio/x-wav", "audio/wave",
-                                          "audio/vnd.wave", "audio/ogg", "audio/x-ogg",
-                                          "audio/x-vorbis+ogg", "application/ogg"});
+            return read_clipboard_media({"audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave",
+                                         "audio/ogg", "audio/x-ogg", "audio/x-vorbis+ogg",
+                                         "application/ogg"});
         }
 
-        std::optional<std::string> read_clipboard_media_(std::initializer_list<char const*> types) {
+        std::optional<std::string> read_clipboard_media(std::initializer_list<char const*> types) {
             return parent.dispatcher_.invoke([&]() -> std::optional<std::string> {
                 if (!parent.focused_.load(std::memory_order_relaxed))
                     return {};

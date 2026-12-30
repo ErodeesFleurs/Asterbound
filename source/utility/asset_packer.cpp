@@ -102,13 +102,14 @@ static std::expected<int, StarException> pack_assets(std::span<String const> arg
         }
 
         using namespace json_fields;
-        constexpr auto global = read_if_present("globalIgnore", &PackConfig::globalIgnore);
-        constexpr auto order = read_if_present("extensionOrdering", &PackConfig::extensionOrdering);
-        constexpr auto client = json_read_schema(global, order);
-        constexpr auto server = json_read_schema(
-            global, read_if_present("serverIgnore", &PackConfig::serverIgnore), order);
-        auto configRead = opts.switches.contains("s") ? server.read_into(*configFileJson, config)
-                                                      : client.read_into(*configFileJson, config);
+        constexpr auto GLOBAL = read_if_present("globalIgnore", &PackConfig::globalIgnore);
+        constexpr auto ORDER = read_if_present("extensionOrdering", &PackConfig::extensionOrdering);
+        constexpr auto CLIENT = json_read_schema(GLOBAL, ORDER);
+        constexpr auto SERVER =
+            json_read_schema(GLOBAL, read_if_present("serverIgnore", &PackConfig::serverIgnore),
+                             ORDER);
+        auto configRead = opts.switches.contains("s") ? SERVER.read_into(*configFileJson, config)
+                                                      : CLIENT.read_into(*configFileJson, config);
         if (!configRead) {
             if (!configRead.error().is<JsonException>())
                 return std::unexpected(std::move(configRead.error()));

@@ -376,7 +376,7 @@ void PlayerUniverseMap::set_server_uuid(std::optional<Uuid> serverUuid) {
 
 constexpr auto PlayerUniverseMap::SystemMap::disk_schema() {
     using Objects = decltype(mappedObjects);
-    constexpr auto decodeObjects = [](Json const& json) -> std::expected<Objects, StarException> {
+    constexpr auto DECODE_OBJECTS = [](Json const& json) -> std::expected<Objects, StarException> {
         auto entries = json.object_ref();
         if (!entries)
             return std::unexpected(std::move(entries.error()));
@@ -392,16 +392,16 @@ constexpr auto PlayerUniverseMap::SystemMap::disk_schema() {
         }
         return result;
     };
-    constexpr auto planets = json_fields::converted(
+    constexpr auto PLANETS = json_fields::converted(
         [](Json const& value) {
             return json_to_set<Set<CelestialCoordinate>>(value, CelestialCoordinate::create);
         },
         [](Set<CelestialCoordinate> const& values) {
             return json_from_set(values, &CelestialCoordinate::to_json);
         });
-    return json_schema(json_fields::required("mappedPlanets", &SystemMap::mappedPlanets, planets),
+    return json_schema(json_fields::required("mappedPlanets", &SystemMap::mappedPlanets, PLANETS),
                        json_fields::required("mappedObjects", &SystemMap::mappedObjects,
-                                             json_fields::converted(decodeObjects,
+                                             json_fields::converted(DECODE_OBJECTS,
                                                                     encode_objects<MappedObject>)),
                        json_fields::required("bookmarks", &SystemMap::bookmarks,
                                              BOOKMARK_SET<OrbitTarget>));
@@ -425,7 +425,7 @@ std::expected<Json, StarException> PlayerUniverseMap::SystemMap::to_json() const
 
 constexpr auto PlayerUniverseMap::UniverseMap::disk_schema() {
     using Systems = decltype(systems);
-    constexpr auto decode = [](Json const& json) -> std::expected<Systems, StarException> {
+    constexpr auto DECODE = [](Json const& json) -> std::expected<Systems, StarException> {
         auto entries = json.array_ref();
         if (!entries)
             return std::unexpected(std::move(entries.error()));
@@ -441,7 +441,7 @@ constexpr auto PlayerUniverseMap::UniverseMap::disk_schema() {
         }
         return result;
     };
-    constexpr auto encode = [](Systems const& values) -> std::expected<Json, StarException> {
+    constexpr auto ENCODE = [](Systems const& values) -> std::expected<Json, StarException> {
         JsonArray result;
         result.reserve(values.size());
         for (auto const& [location, value] : values) {
@@ -453,7 +453,7 @@ constexpr auto PlayerUniverseMap::UniverseMap::disk_schema() {
         return result;
     };
     return json_schema(json_fields::required("systems", &UniverseMap::systems,
-                                             json_fields::converted(decode, encode)),
+                                             json_fields::converted(DECODE, ENCODE)),
                        json_fields::required("teleportBookmarks", &UniverseMap::teleportBookmarks,
                                              BOOKMARK_SET<TeleportTarget>));
 }

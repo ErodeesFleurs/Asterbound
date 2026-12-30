@@ -167,11 +167,11 @@ SystemWorldServer::create(Root& root, Json const& diskStore,
         auto uuid = (*object)->uuid();
         server->objects_.set(uuid, std::move(*object));
     }
-    constexpr auto timing =
+    constexpr auto TIMING =
         json_read_schema(json_fields::read_required("lastSpawn", &SystemWorldServer::lastSpawn_),
                          json_fields::read_required("objectSpawnTime",
                                                     &SystemWorldServer::objectSpawnTime_));
-    if (auto read = timing.read_into(diskStore, *server); !read)
+    if (auto read = TIMING.read_into(diskStore, *server); !read)
         return std::unexpected(std::move(read.error()));
     if (auto spawned = server->spawn_objects_(binding.snapshot()); !spawned)
         return std::unexpected(std::move(spawned.error()));

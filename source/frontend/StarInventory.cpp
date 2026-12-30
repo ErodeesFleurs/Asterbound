@@ -1245,7 +1245,7 @@ std::expected<void, StarException> InventoryPane::update(float dt) {
             if (!*selectedBagAcceptsItem) {
                 for (auto& pair : itemGrids_) {
                     {
-                        bool canSelectBag = static_cast<bool>(pair.first != selectedTab_);
+                        bool canSelectBag = pair.first != selectedTab_;
                         if (canSelectBag) {
                             auto candidateBagAcceptsItem =
                                 inventory->item_allowed_in_bag(swapSlot, pair.first);

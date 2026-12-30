@@ -55,15 +55,15 @@ void expect_batch(PerlinF const& noise, std::array<float, 4> const& xs,
 }  // namespace
 
 TEST(PerlinTest, TerrainSamplesHaveArchitectureIndependentBits) {
-    constexpr std::array xs{-0x1.fdeb86p4f, 0x1.082eb8p10f, 0x1.72b852p9f, -0x1.fa147ap4f};
-    constexpr std::array ys{-0x1.d9999ap6f, -0x1.52ccccp5f, 511.875f, -0.275f};
+    constexpr std::array XS{-0x1.fdeb86p4f, 0x1.082eb8p10f, 0x1.72b852p9f, -0x1.fa147ap4f};
+    constexpr std::array YS{-0x1.d9999ap6f, -0x1.52ccccp5f, 511.875f, -0.275f};
     auto check = [&](PerlinType type, std::array<std::uint32_t, 4> const& expected) {
         auto noise = PerlinF::create(type, 5, -0.031, -3.7, 0.15, -1.9, 2.17, 913);
         ASSERT_TRUE(noise);
-        auto batch = noise->get4(xs, ys);
+        auto batch = noise->get4(XS, YS);
         ASSERT_TRUE(batch);
-        for (unsigned lane = 0; lane < xs.size(); ++lane) {
-            auto sample = noise->get(xs[lane], ys[lane]);
+        for (unsigned lane = 0; lane < XS.size(); ++lane) {
+            auto sample = noise->get(XS[lane], YS[lane]);
             ASSERT_TRUE(sample);
             EXPECT_EQ(std::bit_cast<std::uint32_t>(*sample), expected[lane]);
             EXPECT_EQ(std::bit_cast<std::uint32_t>((*batch)[lane]), expected[lane]);

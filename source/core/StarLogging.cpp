@@ -111,7 +111,7 @@ bool write_stdout_log(std::string_view line) {
 
 std::expected<void, StarException> StdoutLogSink::log(std::string_view msg, LogLevel level) {
     std::lock_guard locker(logMutex_);
-    if (disabled_)
+    if (disabled)
         return {};
     auto name = enum_name<LOG_LEVEL_NAMES>(level);
     if (!name)
@@ -119,7 +119,7 @@ std::expected<void, StarException> StdoutLogSink::log(std::string_view msg, LogL
     TextBuffer line;
     std::format_to(std::back_inserter(line), "[{}] {}\n", *name, msg);
     if (!write_stdout_log(line.view()))
-        disabled_ = true;
+        disabled = true;
     return {};
 }
 

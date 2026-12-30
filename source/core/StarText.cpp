@@ -41,23 +41,25 @@ std::expected<void, StarException> TextStyle::load_json(Json const& config) {
         std::optional<unsigned> size;
         std::optional<String> font, directives, backDirectives;
     } patch;
-    constexpr auto schema = json_read_schema(
-        read_optional("lineSpacing", &Patch::spacing),
-        read_optional("color", &Patch::color),
-        read_optional("shadow", &Patch::shadow),
-        read_optional("fontSize", &Patch::size,
-                      [](Json const& input) -> std::expected<unsigned, StarException> {
-                          auto size = input.as<std::uint64_t>();
-                          if (!size)
-                              return std::unexpected(std::move(size.error()));
-                          if (!std::in_range<unsigned>(*size))
-                              return std::unexpected(StarException("fontSize out of range"));
-                          return static_cast<unsigned>(*size);
-                      }),
-        read_optional("font", &Patch::font),
-        read_optional("directives", &Patch::directives),
-        read_optional("backDirectives", &Patch::backDirectives));
-    if (auto read = schema.read_into(config, patch); !read)
+    constexpr auto SCHEMA =
+        json_read_schema(read_optional("lineSpacing", &Patch::spacing),
+                         read_optional("color", &Patch::color),
+                         read_optional("shadow", &Patch::shadow),
+                         read_optional("fontSize", &Patch::size,
+                                       [](Json const& input)
+                                           -> std::expected<unsigned, StarException> {
+                                           auto size = input.as<std::uint64_t>();
+                                           if (!size)
+                                               return std::unexpected(std::move(size.error()));
+                                           if (!std::in_range<unsigned>(*size))
+                                               return std::unexpected(
+                                                   StarException("fontSize out of range"));
+                                           return static_cast<unsigned>(*size);
+                                       }),
+                         read_optional("font", &Patch::font),
+                         read_optional("directives", &Patch::directives),
+                         read_optional("backDirectives", &Patch::backDirectives));
+    if (auto read = SCHEMA.read_into(config, patch); !read)
         return read;
     if (patch.spacing)
         lineSpacing = *patch.spacing;

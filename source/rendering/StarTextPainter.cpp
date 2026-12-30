@@ -542,11 +542,11 @@ std::expected<void, StarException> TextPainter::reload_fonts() {
     struct FontNames {
         String primary, fallback, emoji;
     } names;
-    constexpr auto schema = json_read_schema(read_required("defaultFont", &FontNames::primary),
+    constexpr auto SCHEMA = json_read_schema(read_required("defaultFont", &FontNames::primary),
                                              read_required("fallbackFont", &FontNames::fallback),
                                              read_required("emojiFont", &FontNames::emoji));
     auto config = assets.read_json("/interface.config:font", [&](Json const& source) {
-        return schema.read_into(source, names).transform([&] { return source; });
+        return SCHEMA.read_into(source, names).transform([&] { return source; });
     });
     if (!config)
         return std::unexpected(std::move(config.error()));

@@ -404,8 +404,8 @@ std::expected<void, StarException> move_snapshot_window(SnapshotFixture& fixture
                 // Original baseline: four heavily overlapping groups alternating between
                 // overlapping and distant windows.
                 int offset = phase % 2 ? 512 : 0;
-                window = RectI::with_size(Vec2I(960 + offset + int(client.id % 4) * 8, 960),
-                                          Vec2I(128, 96));
+                window =
+                    RectI::with_size(Vec2I(960 + offset + client.id % 4 * 8, 960), Vec2I(128, 96));
                 break;
             }
         case SnapshotScenario::Concentrated:

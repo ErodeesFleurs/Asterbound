@@ -248,11 +248,11 @@ std::expected<void, StarException> Object::initialize(std::shared_ptr<ObjectConf
         set_team(config_->damageTeam);
     else
         set_team(EntityDamageTeam(TeamType::Environment));
-    static Json const EMPTY_ARRAY = JsonArray{};
-    static Json const EMPTY_OBJECT = JsonObject{};
+    static Json const emptyArray = JsonArray{};
+    static Json const emptyObject = JsonObject{};
     auto initializeNodes = [&](WireDirection direction, String const& positionsKey,
                                String const& configKey) -> std::expected<void, StarException> {
-        auto positions = config_value(positionsKey, EMPTY_ARRAY);
+        auto positions = config_value(positionsKey, emptyArray);
         if (!positions)
             return std::unexpected(std::move(positions.error()));
         auto count = positions->size();
@@ -260,7 +260,7 @@ std::expected<void, StarException> Object::initialize(std::shared_ptr<ObjectConf
             return std::unexpected(std::move(count.error()));
         if (!*count)
             return {};
-        auto configs = config_value(configKey, EMPTY_ARRAY);
+        auto configs = config_value(configKey, emptyArray);
         if (!configs)
             return std::unexpected(std::move(configs.error()));
         auto& entries = nodes_(direction);
@@ -269,7 +269,7 @@ std::expected<void, StarException> Object::initialize(std::shared_ptr<ObjectConf
             auto position = positions->get(i);
             if (!position)
                 return std::unexpected(std::move(position.error()));
-            auto config = configs->get(i, EMPTY_OBJECT);
+            auto config = configs->get(i, emptyObject);
             if (!config)
                 return std::unexpected(std::move(config.error()));
             auto entry = Node::create(*position, *config, direction);
@@ -285,7 +285,7 @@ std::expected<void, StarException> Object::initialize(std::shared_ptr<ObjectConf
     if (auto output = initializeNodes(WireDirection::Output, "outputNodes", "outputNodesConfig");
         !output)
         return output;
-    auto offeredConfigResult = config_value("offeredQuests", EMPTY_ARRAY);
+    auto offeredConfigResult = config_value("offeredQuests", emptyArray);
     if (!offeredConfigResult)
         return std::unexpected(std::move(offeredConfigResult.error()));
     auto offered = offeredConfigResult->array_ref();
@@ -300,7 +300,7 @@ std::expected<void, StarException> Object::initialize(std::shared_ptr<ObjectConf
         quests.push_back(std::move(*questResult));
     }
     offeredQuests_.set(std::move(quests));
-    auto turnInConfigResult = config_value("turnInQuests", EMPTY_ARRAY);
+    auto turnInConfigResult = config_value("turnInQuests", emptyArray);
     if (!turnInConfigResult)
         return std::unexpected(std::move(turnInConfigResult.error()));
     auto turnInResult = turnInConfigResult->as<StringSet>();
@@ -317,7 +317,7 @@ std::expected<void, StarException> Object::initialize(std::shared_ptr<ObjectConf
         return std::unexpected(std::move(colorResult.error()));
     auto color = std::move(*colorResult);
     imageKeys_.set("color", color.take_utf8());
-    auto keysConfigResult = config_value("imageKeys", EMPTY_OBJECT);
+    auto keysConfigResult = config_value("imageKeys", emptyObject);
     if (!keysConfigResult)
         return std::unexpected(std::move(keysConfigResult.error()));
     auto keys = keysConfigResult->object_ref();
@@ -453,8 +453,8 @@ std::expected<void, StarException> Object::init(World& world, EntityId entityId,
         }
         if (is_master()) {
             set_image_key("color", colorName);
-            static Json const EMPTY_OBJECT = JsonObject{};
-            auto keysConfigResult = config_value("imageKeys", EMPTY_OBJECT);
+            static Json const emptyObject = JsonObject{};
+            auto keysConfigResult = config_value("imageKeys", emptyObject);
             if (!keysConfigResult)
                 return std::unexpected(std::move(keysConfigResult.error()));
             auto keys = keysConfigResult->object_ref();
@@ -482,8 +482,8 @@ std::expected<void, StarException> Object::init(World& world, EntityId entityId,
             if (!keepAliveResult)
                 return std::unexpected(std::move(keepAliveResult.error()));
             set_keep_alive(*keepAliveResult);
-            static Json const EMPTY_ARRAY = JsonArray{};
-            auto scriptsConfigResult = config_value("scripts", EMPTY_ARRAY);
+            static Json const emptyArray = JsonArray{};
+            auto scriptsConfigResult = config_value("scripts", emptyArray);
             if (!scriptsConfigResult)
                 return std::unexpected(std::move(scriptsConfigResult.error()));
             auto scriptsConfig = std::move(*scriptsConfigResult);
@@ -508,7 +508,7 @@ std::expected<void, StarException> Object::init(World& world, EntityId entityId,
             if (!deltaResult)
                 return std::unexpected(std::move(deltaResult.error()));
             scriptComponent.set_update_delta(*deltaResult);
-            auto deferred = scriptComponent.defer_empty(world);
+            auto deferred = scriptComponent.defer_empty_(world);
             if (!deferred)
                 return std::unexpected(std::move(deferred.error()));
             if (!*deferred) {
@@ -652,7 +652,7 @@ std::expected<void, StarException> Object::init_master_script_(World& world) {
 }
 
 std::expected<void, StarException> Object::wake_master_script_() {
-    if (!scriptComponent.deferred())
+    if (!scriptComponent.deferred_())
         return {};
     if (root().content().validating())
         return std::unexpected(

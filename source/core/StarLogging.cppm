@@ -35,10 +35,10 @@ public:
     void set_level(LogLevel level);
     [[nodiscard]] LogLevel level() const noexcept;
     [[nodiscard]] bool accepts(LogLevel level) const noexcept {
-        return level_ <= level && !disabled_;
+        return level_ <= level && !disabled;
     }
 protected:
-    std::atomic<bool> disabled_{false};
+    std::atomic<bool> disabled{false};
 private:
     std::atomic<LogLevel> level_;
 };

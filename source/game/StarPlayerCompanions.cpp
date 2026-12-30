@@ -219,12 +219,12 @@ std::expected<void, StarException> PlayerCompanions::disk_load(Json const& store
         std::shared_ptr<JsonObject const> storage;
         std::shared_ptr<JsonObject const> categories;
     } saved;
-    constexpr auto object = [](Json const& value) { return value.object_ptr(); };
+    constexpr auto OBJECT = [](Json const& value) { return value.object_ptr(); };
     static constexpr auto FIELDS =
         json_read_schema(json_fields::read_defaulted("scriptStorage", &Saved::storage,
-                                                     std::monostate{}, object),
+                                                     std::monostate{}, OBJECT),
                          json_fields::read_defaulted("companions", &Saved::categories,
-                                                     std::monostate{}, object));
+                                                     std::monostate{}, OBJECT));
     if (auto read = FIELDS.read_into(store, saved); !read)
         return read;
 

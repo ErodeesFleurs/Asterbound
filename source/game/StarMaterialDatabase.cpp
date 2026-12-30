@@ -110,11 +110,11 @@ TileDamageParameters const& default_damage_parameters() {
 
 std::expected<void, StarException> MaterialDatabase::AssetInfo::load_descriptions() {
     using namespace json_fields;
-    constexpr auto descriptions = json_read_schema(
-        read_defaulted("itemDrop", &AssetInfo::itemDrop, {}),
-        read_defaulted("description", &AssetInfo::description, {}),
-        read_defaulted("shortdescription", &AssetInfo::shortDescription, {}));
-    return descriptions.read_into(asset.config, *this);
+    constexpr auto DESCRIPTIONS =
+        json_read_schema(read_defaulted("itemDrop", &AssetInfo::itemDrop, {}),
+                         read_defaulted("description", &AssetInfo::description, {}),
+                         read_defaulted("shortdescription", &AssetInfo::shortDescription, {}));
+    return DESCRIPTIONS.read_into(asset.config, *this);
 }
 
 std::expected<String, StarException>
@@ -363,14 +363,16 @@ MaterialDatabase::load_(Assets const& assets, ParticleDatabase const& particles,
             material->particleColor = *color;
 
             using namespace json_fields;
-            constexpr auto soilFields = json_read_schema(
-                read_defaulted("tillableMod", &MaterialInfo::tillableMod, NO_MOD_ID,
-                               [](Json const& value) {
-                                   return checked_unsigned<ModId>(value.as<std::int64_t>(),
-                                                                  "tillableMod");
-                               }),
-                read_defaulted("soil", &MaterialInfo::soil, false));
-            if (auto read = soilFields.read_into(config, *material); !read)
+            constexpr auto SOIL_FIELDS =
+                json_read_schema(read_defaulted("tillableMod", &MaterialInfo::tillableMod,
+                                                NO_MOD_ID,
+                                                [](Json const& value) {
+                                                    return checked_unsigned<
+                                                        ModId>(value.as<std::int64_t>(),
+                                                               "tillableMod");
+                                                }),
+                                 read_defaulted("soil", &MaterialInfo::soil, false));
+            if (auto read = SOIL_FIELDS.read_into(config, *material); !read)
                 return read;
             auto falling = config.get<bool>("falling", false);
             if (!falling)
@@ -388,24 +390,30 @@ MaterialDatabase::load_(Assets const& assets, ParticleDatabase const& particles,
                                                                         "requiredHarvestLevel");
                 !renderAndDamage)
                 return renderAndDamage;
-            constexpr auto physics = json_read_schema(
-                read_defaulted("collisionKind", &MaterialInfo::collisionKind, CollisionKind::Block,
-                               [](Json const& value) {
-                                   return value.as<String>().and_then([](String const& name) {
-                                       return enum_value<COLLISION_KIND_NAMES>(name);
-                                   });
-                               }),
-                read_defaulted("foregroundOnly", &MaterialInfo::foregroundOnly, false),
-                read_defaulted("supportsMods", &MaterialInfo::supportsMods,
-                               [](MaterialInfo const& info) {
-                                   return info.fallingBehavior == FallingBehavior::Stationary &&
-                                          info.collisionKind == CollisionKind::Block;
-                               }),
-                read_defaulted("blocksLiquidFlow", &MaterialInfo::blocksLiquidFlow,
-                               [](MaterialInfo const& info) {
-                                   return is_solid_colliding(info.collisionKind);
-                               }));
-            if (auto read = physics.read_into(config, *material); !read)
+            constexpr auto PHYSICS =
+                json_read_schema(read_defaulted("collisionKind", &MaterialInfo::collisionKind,
+                                                CollisionKind::Block,
+                                                [](Json const& value) {
+                                                    return value.as<String>().and_then(
+                                                        [](String const& name) {
+                                                            return enum_value<COLLISION_KIND_NAMES>(
+                                                                name);
+                                                        });
+                                                }),
+                                 read_defaulted("foregroundOnly", &MaterialInfo::foregroundOnly,
+                                                false),
+                                 read_defaulted("supportsMods", &MaterialInfo::supportsMods,
+                                                [](MaterialInfo const& info) {
+                                                    return info.fallingBehavior ==
+                                                               FallingBehavior::Stationary &&
+                                                           info.collisionKind ==
+                                                               CollisionKind::Block;
+                                                }),
+                                 read_defaulted("blocksLiquidFlow", &MaterialInfo::blocksLiquidFlow,
+                                                [](MaterialInfo const& info) {
+                                                    return is_solid_colliding(info.collisionKind);
+                                                }));
+            if (auto read = PHYSICS.read_into(config, *material); !read)
                 return read;
 
             if (auto registered = register_material_(assets, *id, std::move(material)); !registered)
@@ -447,10 +455,10 @@ MaterialDatabase::load_(Assets const& assets, ParticleDatabase const& particles,
             if (!color)
                 return std::unexpected(std::move(color.error()));
             using namespace json_fields;
-            constexpr auto flags = json_read_schema(
-                read_defaulted("tilled", &ModInfo::tilled, false),
-                read_defaulted("breaksWithTile", &ModInfo::breaksWithTile, false));
-            if (auto read = flags.read_into(config, *mod); !read)
+            constexpr auto FLAGS =
+                json_read_schema(read_defaulted("tilled", &ModInfo::tilled, false),
+                                 read_defaulted("breaksWithTile", &ModInfo::breaksWithTile, false));
+            if (auto read = FLAGS.read_into(config, *mod); !read)
                 return read;
 
             // Matmods resolve the render template from the asset root, not the declaring file.

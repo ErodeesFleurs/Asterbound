@@ -193,22 +193,25 @@ constexpr std::array<std::pair<Choice, std::string_view>, 2> CHOICES{{
 static_assert([] {
     using namespace json_metadata;
     using namespace json_fields;
-    static_assert(Type<StringMap<List<SchemaRange>>>::Element::Element::kind == Kind::Object);
+    static_assert(Type<StringMap<List<SchemaRange>>>::Element::Element::KIND == Kind::Object);
     static_assert(Type<Array<int, 3>>::extent == 3);
-    static_assert(Type<DerivedTable>::kind == Kind::Custom);
-    constexpr auto description = describe(SchemaRange::schema(),
-        Notes{.key = "label", .description = "Legacy label", .since = "1",
-              .deprecatedSince = "2", .converter = "one-based"});
+    static_assert(Type<DerivedTable>::KIND == Kind::Custom);
+    constexpr auto DESCRIPTION =
+        describe(SchemaRange::schema(), Notes{.key = "label",
+                                              .description = "Legacy label",
+                                              .since = "1",
+                                              .deprecatedSince = "2",
+                                              .converter = "one-based"});
     bool valid = true;
     std::size_t index = 0;
-    description.visit([&](auto field) {
+    DESCRIPTION.visit([&](auto field) {
         using F = decltype(field);
-        if constexpr (F::required)
+        if constexpr (F::REQUIRED)
             valid &= index == 0 && field.key == "min";
-        else if constexpr (F::defaultKind == DefaultKind::Literal)
+        else if constexpr (F::DEFAULT_KIND == DefaultKind::Literal)
             valid &= index == 1 && field.fallback == 10;
         else
-            valid &= index == 2 && F::custom && F::Target::nullable &&
+            valid &= index == 2 && F::CUSTOM && F::Target::NULLABLE &&
                      field.notes.converter == "one-based" && field.notes.deprecatedSince == "2";
         ++index;
     });
@@ -217,20 +220,22 @@ static_assert([] {
         Choice choice;
         String name;
     };
-    constexpr auto input = describe(json_read_schema(
-        read_required("count", &Config::count, bounded_value(1, 8)),
-        read_required("choice", &Config::choice, enum_codec<CHOICES>().decode),
-        read_defaulted("name", &Config::name)),
-        Notes{.key = "name", .pattern = "^[a-z]+$", .minLength = 1, .maxLength = 32});
-    input.visit([&](auto field) {
+    constexpr auto INPUT =
+        describe(json_read_schema(read_required("count", &Config::count, bounded_value(1, 8)),
+                                  read_required("choice", &Config::choice,
+                                                enum_codec<CHOICES>().decode),
+                                  read_defaulted("name", &Config::name)),
+                 Notes{.key = "name", .pattern = "^[a-z]+$", .minLength = 1, .maxLength = 32});
+    INPUT.visit([&](auto field) {
         using F = decltype(field);
-        static_assert(F::emission == Output::Never);
-        if constexpr (F::Target::kind == Kind::Enum)
-            valid &= field.decoder.choices[1].second == "second";
-        else if constexpr (F::Target::kind == Kind::Integer)
+        static_assert(F::EMISSION == Output::Never);
+        if constexpr (F::Target::KIND == Kind::Enum)
+            valid &= field.decoder.CHOICES[1].second == "second";
+        else if constexpr (F::Target::KIND == Kind::Integer)
             valid &= field.decoder.low == 1 && field.decoder.high == 8;
         else
-            valid &= field.notes.maxLength == 32 && F::defaultKind == DefaultKind::ValueInitialized;
+            valid &=
+                field.notes.maxLength == 32 && F::DEFAULT_KIND == DefaultKind::ValueInitialized;
         ++index;
     });
     return valid && index == 6;
@@ -253,29 +258,35 @@ TEST(JsonSchemaTest, ReadOnlyUsesContextLazyDefaultsAndOrderedValidation) {
         Json document;
     };
     using namespace json_fields;
-    constexpr auto schema = json_read_schema(
-        read_required("scale", member_path(&Config::child, &Child::scale), bounded_value(0., 2.)),
-        read_required("count", &Config::count, [](Json const& input, Context& context) {
-            context.document = Json();
-            return input.as<int>();
-        }),
-        read_defaulted("limit", &Config::limit, [](Config const& value, Context& context) {
-            ++context.defaults;
-            return value.count * 2;
-        }),
-        read_optional("tag", &Config::tag),
-        read_default_if_missing("revision", &Config::revision, 1));
+    constexpr auto SCHEMA =
+        json_read_schema(read_required("scale", member_path(&Config::child, &Child::scale),
+                                       bounded_value(0., 2.)),
+                         read_required("count", &Config::count,
+                                       [](Json const& input, Context& context) {
+                                           context.document = Json();
+                                           return input.as<int>();
+                                       }),
+                         read_defaulted("limit", &Config::limit,
+                                        [](Config const& value, Context& context) {
+                                            ++context.defaults;
+                                            return value.count * 2;
+                                        }),
+                         read_optional("tag", &Config::tag),
+                         read_default_if_missing("revision", &Config::revision, 1));
     Context context;
     Config config;
     context.document = JsonObject{{"scale", 0}, {"count", 3}, {"limit", 0}, {"tag", 5}};
-    ASSERT_TRUE(schema.read_into(context.document, config, context));
+    ASSERT_TRUE(SCHEMA.read_into(context.document, config, context));
     EXPECT_EQ(config.child.scale, 0);
     EXPECT_EQ(config.limit, 0);
     EXPECT_EQ(config.tag, 5);
     EXPECT_EQ(config.revision, 1);
     EXPECT_EQ(context.defaults, 0);
-    auto failed = schema.read_into(JsonObject{{"scale", 2}, {"count", 6}, {"limit", Json()},
-                                              {"revision", Json()}}, config, context);
+    auto failed = SCHEMA.read_into(JsonObject{{"scale", 2},
+                                              {"count", 6},
+                                              {"limit", Json()},
+                                              {"revision", Json()}},
+                                   config, context);
     ASSERT_FALSE(failed);
     ASSERT_TRUE(failed.error().diagnostic_summary()->json);
     EXPECT_EQ(failed.error().diagnostic_summary()->json->path(), "revision");
@@ -284,7 +295,7 @@ TEST(JsonSchemaTest, ReadOnlyUsesContextLazyDefaultsAndOrderedValidation) {
     EXPECT_EQ(context.defaults, 1);
     for (double invalid : {-1., 3., std::numeric_limits<double>::infinity(),
                            std::numeric_limits<double>::quiet_NaN()}) {
-        auto rejected = schema.read_into(JsonObject{{"scale", invalid}}, config, context);
+        auto rejected = SCHEMA.read_into(JsonObject{{"scale", invalid}}, config, context);
         ASSERT_FALSE(rejected);
         ASSERT_TRUE(rejected.error().diagnostic_summary()->json);
         EXPECT_EQ(rejected.error().diagnostic_summary()->json->path(), "scale");
@@ -301,27 +312,27 @@ TEST(JsonSchemaTest, SparseFieldsDistinguishOmissionNullAndReadOnlyInput) {
         std::optional<bool> legacy;
     };
     using namespace json_fields;
-    constexpr auto schema = json_schema(default_if_missing("count", &Settings::count, 5),
+    constexpr auto SCHEMA = json_schema(default_if_missing("count", &Settings::count, 5),
                                         if_present("offset", &Settings::offset),
                                         optional_omit("limit", &Settings::limit),
                                         optional_read_only("legacy", &Settings::legacy));
     Settings value;
-    ASSERT_TRUE(schema.read_into(JsonObject{{"offset", 7}, {"legacy", true}, {"limit", 0}}, value));
+    ASSERT_TRUE(SCHEMA.read_into(JsonObject{{"offset", 7}, {"legacy", true}, {"limit", 0}}, value));
     EXPECT_EQ(value.legacy, true);
     Json expected = JsonObject{{"count", 5}, {"offset", 7}, {"limit", 0}};
-    EXPECT_EQ(schema.encode_infallible(value), expected);
-    EXPECT_EQ(schema.encode(value), expected);
-    ASSERT_TRUE(schema.read_into(JsonObject{{"limit", Json()}}, value));
+    EXPECT_EQ(SCHEMA.encode_infallible(value), expected);
+    EXPECT_EQ(SCHEMA.encode(value), expected);
+    ASSERT_TRUE(SCHEMA.read_into(JsonObject{{"limit", Json()}}, value));
     EXPECT_FALSE(value.legacy);
-    EXPECT_EQ(schema.encode_infallible(value), (JsonObject{{"count", 5}, {"offset", 7}}));
+    EXPECT_EQ(SCHEMA.encode_infallible(value), (JsonObject{{"count", 5}, {"offset", 7}}));
     for (std::string_view key : {"count", "offset"}) {
-        auto error = schema.read_into(JsonObject{{String(key), Json()}}, value);
+        auto error = SCHEMA.read_into(JsonObject{{String(key), Json()}}, value);
         ASSERT_FALSE(error);
         ASSERT_TRUE(error.error().diagnostic_summary()->json);
         EXPECT_EQ(error.error().diagnostic_summary()->json->path(), key);
     }
     JsonObject output{{"offset", 42}};
-    EXPECT_FALSE(schema.encode_into(output, value));
+    EXPECT_FALSE(SCHEMA.encode_into(output, value));
     EXPECT_EQ(Json(output).get<int>("offset"), 42);
 }
 

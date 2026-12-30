@@ -434,15 +434,18 @@ BiomeItemDistribution::create(Root& root, Json const& config, std::uint64_t seed
     BiomeItemDistribution result;
     RandomSource rand(seed);
     using namespace json_fields;
-    constexpr auto placement = json_read_schema(
-        read_defaulted("mode", &BiomeItemDistribution::mode_, BiomePlacementMode::Floor,
-                       [](Json const& value) {
-                           return value.as<String>().and_then([](String const& name) {
-                               return enum_value<BIOME_PLACEMENT_MODE_NAMES>(name);
-                           });
-                       }),
-        read_defaulted("priority", &BiomeItemDistribution::priority_, 0.0f));
-    if (auto fields = placement.read_into(config, result); !fields)
+    constexpr auto PLACEMENT =
+        json_read_schema(read_defaulted("mode", &BiomeItemDistribution::mode_,
+                                        BiomePlacementMode::Floor,
+                                        [](Json const& value) {
+                                            return value.as<String>().and_then(
+                                                [](String const& name) {
+                                                    return enum_value<BIOME_PLACEMENT_MODE_NAMES>(
+                                                        name);
+                                                });
+                                        }),
+                         read_defaulted("priority", &BiomeItemDistribution::priority_, 0.0f));
+    if (auto fields = PLACEMENT.read_into(config, result); !fields)
         return std::unexpected(std::move(fields.error()));
     auto count = config.get<double>("variants", 1);
     if (!count)
@@ -499,7 +502,7 @@ BiomeItemDistribution::create(Root& root, Json const& config, std::uint64_t seed
             std::int64_t modulus;
         } periodic;
         // Round before multiplying variance or taking the reciprocal, as in the legacy formulas.
-        constexpr auto scalar = [](std::string_view key) {
+        constexpr auto SCALAR = [](std::string_view key) {
             return [key](Json const& input) -> std::expected<float, StarException> {
                 auto value = input.as<double>();
                 if (!value)
@@ -510,17 +513,19 @@ BiomeItemDistribution::create(Root& root, Json const& config, std::uint64_t seed
                 return static_cast<float>(*value);
             };
         };
-        constexpr auto spec = json_read_schema(
-            read_defaulted("octaves", &Periodic::octaves, 1.0),
-            read_defaulted("alpha", &Periodic::alpha, 2.0),
-            read_defaulted("beta", &Periodic::beta, 2.0),
-            read_defaulted("modulusVariance", &Periodic::modulusVariance, 0.0f,
-                           scalar("modulusVariance")),
-            read_defaulted("densityPeriod", &Periodic::densityPeriod, 10.0f, scalar("densityPeriod")),
-            read_defaulted("densityOffset", &Periodic::densityOffset, 2.0),
-            read_defaulted("typePeriod", &Periodic::typePeriod, 10.0f, scalar("typePeriod")),
-            read_defaulted("modulus", &Periodic::modulus, 1));
-        if (auto fields = spec.read_into(*settings, periodic); !fields)
+        constexpr auto SPEC =
+            json_read_schema(read_defaulted("octaves", &Periodic::octaves, 1.0),
+                             read_defaulted("alpha", &Periodic::alpha, 2.0),
+                             read_defaulted("beta", &Periodic::beta, 2.0),
+                             read_defaulted("modulusVariance", &Periodic::modulusVariance, 0.0f,
+                                            SCALAR("modulusVariance")),
+                             read_defaulted("densityPeriod", &Periodic::densityPeriod, 10.0f,
+                                            SCALAR("densityPeriod")),
+                             read_defaulted("densityOffset", &Periodic::densityOffset, 2.0),
+                             read_defaulted("typePeriod", &Periodic::typePeriod, 10.0f,
+                                            SCALAR("typePeriod")),
+                             read_defaulted("modulus", &Periodic::modulus, 1));
+        if (auto fields = SPEC.read_into(*settings, periodic); !fields)
             return std::unexpected(std::move(fields.error()));
         auto const& [octaves, alpha, beta, modulusVariance, densityPeriod, densityOffset,
                      typePeriod, modulus] = periodic;

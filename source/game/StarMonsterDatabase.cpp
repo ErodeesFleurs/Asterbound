@@ -190,27 +190,29 @@ std::expected<void, StarException> MonsterDatabase::initialize_(Assets const& as
             monsterType.typeName = std::move(*typeName);
             monsterType.origin = assets.origin(file);
             using namespace json_fields;
-            constexpr auto relativePath = [](Json const& value, String const& source) {
+            constexpr auto RELATIVE_PATH = [](Json const& value, String const& source) {
                 return value.as<String>().transform(
                     [&](String const& path) { return AssetPath::relative_to(source, path); });
             };
-            constexpr auto definition = json_read_schema(
-                read_optional("shortdescription", &MonsterType::shortDescription),
-                read_optional("description", &MonsterType::description),
-                read_required("categories", &MonsterType::categories),
-                read_required("parts", &MonsterType::partTypes),
-                read_required("animation", &MonsterType::animationConfigPath, relativePath),
-                read_defaulted("colors", &MonsterType::colors, std::string_view("default")),
-                read_defaulted("reversed", &MonsterType::reversed, false),
-                read_if_present("dropPools", &MonsterType::dropPools),
-                read_if_present("baseParameters", &MonsterType::baseParameters));
-            if (auto fields = definition.read_into(*config, monsterType, file); !fields)
+            constexpr auto DEFINITION =
+                json_read_schema(read_optional("shortdescription", &MonsterType::shortDescription),
+                                 read_optional("description", &MonsterType::description),
+                                 read_required("categories", &MonsterType::categories),
+                                 read_required("parts", &MonsterType::partTypes),
+                                 read_required("animation", &MonsterType::animationConfigPath,
+                                               RELATIVE_PATH),
+                                 read_defaulted("colors", &MonsterType::colors,
+                                                std::string_view("default")),
+                                 read_defaulted("reversed", &MonsterType::reversed, false),
+                                 read_if_present("dropPools", &MonsterType::dropPools),
+                                 read_if_present("baseParameters", &MonsterType::baseParameters));
+            if (auto fields = DEFINITION.read_into(*config, monsterType, file); !fields)
                 return fields;
             std::optional<String> partParametersPath;
             if (auto path = read_fields(*config, if_present("partParameters", partParametersPath,
-                                                           [&](Json const& value) {
-                                                               return relativePath(value, file);
-                                                           }));
+                                                            [&](Json const& value) {
+                                                                return RELATIVE_PATH(value, file);
+                                                            }));
                 !path)
                 return path;
 
@@ -220,12 +222,14 @@ std::expected<void, StarException> MonsterDatabase::initialize_(Assets const& as
                     auto source = assets.json(*partParametersPath);
                     if (!source)
                         return std::unexpected(std::move(source.error()));
-                    constexpr auto parameters = json_read_schema(
-                        read_required("partParameterDescription",
-                                      &MonsterType::partParameterDescription, checked_object),
-                        read_required("partParameters", &MonsterType::partParameterOverrides,
-                                      checked_object));
-                    return parameters.read_into(*source, monsterType);
+                    constexpr auto PARAMETERS =
+                        json_read_schema(read_required("partParameterDescription",
+                                                       &MonsterType::partParameterDescription,
+                                                       checked_object),
+                                         read_required("partParameters",
+                                                       &MonsterType::partParameterOverrides,
+                                                       checked_object));
+                    return PARAMETERS.read_into(*source, monsterType);
                 }();
                 if (!partParameters)
                     return std::unexpected(
@@ -234,11 +238,10 @@ std::expected<void, StarException> MonsterDatabase::initialize_(Assets const& as
                                                   "Loading monster part parameters"));
             } else {
                 // Older .monstertype files define the merge rules inline.
-                constexpr auto inlineRules = json_read_schema(
-                    read_defaulted("partParameterDescription", &MonsterType::partParameterDescription,
-                                   [](MonsterType const&) { return Json(JsonObject{}); },
-                                   checked_object));
-                if (auto description = inlineRules.read_into(*config, monsterType); !description)
+                constexpr auto INLINE_RULES = json_read_schema(read_defaulted(
+                    "partParameterDescription", &MonsterType::partParameterDescription,
+                    [](MonsterType const&) { return Json(JsonObject{}); }, checked_object));
+                if (auto description = INLINE_RULES.read_into(*config, monsterType); !description)
                     return description;
             }
             monsterType.compile_part_parameter_rules();
@@ -266,16 +269,21 @@ std::expected<void, StarException> MonsterDatabase::initialize_(Assets const& as
                 String category;
                 String type;
             } data;
-            constexpr auto definition = json_read_schema(
-                read_required("name", member_path(&PartConfig::part, &MonsterPart::name)),
-                read_required("category", &PartConfig::category),
-                read_required("type", &PartConfig::type),
-                read_required("frames", member_path(&PartConfig::part, &MonsterPart::frames),
-                              &Json::object_ptr),
-                read_default_if_missing("parameters",
-                                        member_path(&PartConfig::part, &MonsterPart::partParameters),
-                                        [](PartConfig const&) { return Json(JsonObject{}); }));
-            if (auto fields = definition.read_into(*config, data); !fields)
+            constexpr auto DEFINITION =
+                json_read_schema(read_required("name",
+                                               member_path(&PartConfig::part, &MonsterPart::name)),
+                                 read_required("category", &PartConfig::category),
+                                 read_required("type", &PartConfig::type),
+                                 read_required("frames",
+                                               member_path(&PartConfig::part, &MonsterPart::frames),
+                                               &Json::object_ptr),
+                                 read_default_if_missing("parameters",
+                                                         member_path(&PartConfig::part,
+                                                                     &MonsterPart::partParameters),
+                                                         [](PartConfig const&) {
+                                                             return Json(JsonObject{});
+                                                         }));
+            if (auto fields = DEFINITION.read_into(*config, data); !fields)
                 return fields;
 
             auto& part = data.part;
@@ -311,14 +319,15 @@ std::expected<void, StarException> MonsterDatabase::initialize_(Assets const& as
             using namespace json_fields;
             MonsterSkill skill;
             skill.config = skill.parameters = skill.animationParameters = JsonObject{};
-            constexpr auto definition = json_read_schema(
-                read_required("name", &MonsterSkill::name),
-                read_required("label", &MonsterSkill::label),
-                read_required("image", &MonsterSkill::image),
-                read_if_present("config", &MonsterSkill::config),
-                read_if_present("parameters", &MonsterSkill::parameters),
-                read_if_present("animationParameters", &MonsterSkill::animationParameters));
-            if (auto fields = definition.read_into(*config, skill); !fields)
+            constexpr auto DEFINITION =
+                json_read_schema(read_required("name", &MonsterSkill::name),
+                                 read_required("label", &MonsterSkill::label),
+                                 read_required("image", &MonsterSkill::image),
+                                 read_if_present("config", &MonsterSkill::config),
+                                 read_if_present("parameters", &MonsterSkill::parameters),
+                                 read_if_present("animationParameters",
+                                                 &MonsterSkill::animationParameters));
+            if (auto fields = DEFINITION.read_into(*config, skill); !fields)
                 return fields;
 
             if (!self.get().skills_.try_emplace(skill.name, std::move(skill)).second)
@@ -764,30 +773,35 @@ MonsterDatabase::read_common_parameters_(MonsterVariant& variant) {
     if (*shortDescription)
         variant.shortDescription = std::move(*shortDescription);
     using namespace json_fields;
-    constexpr auto scripts = json_read_schema(
-        read_if_present("dropPools", &MonsterVariant::dropPoolConfig),
-        read_required("scripts", &MonsterVariant::scripts),
-        read_defaulted("animationScripts", &MonsterVariant::animationScripts, {}));
-    if (auto fields = scripts.read_into(parameters, variant); !fields)
+    constexpr auto SCRIPTS =
+        json_read_schema(read_if_present("dropPools", &MonsterVariant::dropPoolConfig),
+                         read_required("scripts", &MonsterVariant::scripts),
+                         read_defaulted("animationScripts", &MonsterVariant::animationScripts, {}));
+    if (auto fields = SCRIPTS.read_into(parameters, variant); !fields)
         return fields;
     auto animationCustom = parameters.get("animationCustom", JsonObject{});
     if (!animationCustom)
         return std::unexpected(std::move(animationCustom.error()));
     variant.animatorConfig = json_merge(variant.animatorConfig, *animationCustom);
 
-    constexpr auto rendering = json_read_schema(
-        read_defaulted("initialScriptDelta", &MonsterVariant::initialScriptDelta, 5u,
-                       [](Json const& value) {
-                           return read_unsigned_field<unsigned>(value, "initialScriptDelta");
-                       }),
-        read_required("metaBoundBox", &MonsterVariant::metaBoundBox),
-        read_defaulted("renderLayer", &MonsterVariant::renderLayer, RENDER_LAYER_MONSTER,
-                       [](Json const& value) {
-                           return value.as<String>().and_then(
-                               [](String const& name) { return parse_render_layer(name); });
-                       }),
-        read_required("scale", &MonsterVariant::scale));
-    if (auto fields = rendering.read_into(parameters, variant); !fields)
+    constexpr auto RENDERING =
+        json_read_schema(read_defaulted("initialScriptDelta", &MonsterVariant::initialScriptDelta,
+                                        5u,
+                                        [](Json const& value) {
+                                            return read_unsigned_field<
+                                                unsigned>(value, "initialScriptDelta");
+                                        }),
+                         read_required("metaBoundBox", &MonsterVariant::metaBoundBox),
+                         read_defaulted("renderLayer", &MonsterVariant::renderLayer,
+                                        RENDER_LAYER_MONSTER,
+                                        [](Json const& value) {
+                                            return value.as<String>().and_then(
+                                                [](String const& name) {
+                                                    return parse_render_layer(name);
+                                                });
+                                        }),
+                         read_required("scale", &MonsterVariant::scale));
+    if (auto fields = RENDERING.read_into(parameters, variant); !fields)
         return fields;
     auto movement = parameters.get("movementSettings", {});
     if (!movement)
@@ -797,42 +811,53 @@ MonsterDatabase::read_common_parameters_(MonsterVariant& variant) {
         return std::unexpected(std::move(movementSettings.error()));
     variant.movementSettings = std::move(*movementSettings);
 
-    constexpr auto tileOffset = [](Json const& value) {
+    constexpr auto TILE_OFFSET = [](Json const& value) {
         return value.as<Vec2F>().transform([](Vec2F offset) { return offset / TILE_PIXELS; });
     };
-    constexpr auto combat = json_read_schema(
-        read_defaulted("walkMultiplier", &MonsterVariant::walkMultiplier, 1.0f),
-        read_defaulted("runMultiplier", &MonsterVariant::runMultiplier, 1.0f),
-        read_defaulted("jumpMultiplier", &MonsterVariant::jumpMultiplier, 1.0f),
-        read_defaulted("weightMultiplier", &MonsterVariant::weightMultiplier, 1.0f),
-        read_defaulted("healthMultiplier", &MonsterVariant::healthMultiplier, 1.0f),
-        read_defaulted("touchDamageMultiplier", &MonsterVariant::touchDamageMultiplier, 1.0f),
-        read_defaulted("touchDamage", &MonsterVariant::touchDamageConfig, {}),
-        read_defaulted("animationDamageParts", &MonsterVariant::animationDamageParts, {}),
-        read_required("statusSettings", &MonsterVariant::statusSettings),
-        read_required("mouthOffset", &MonsterVariant::mouthOffset, tileOffset),
-        read_required("feetOffset", &MonsterVariant::feetOffset, tileOffset),
-        read_defaulted("powerLevelFunction", &MonsterVariant::powerLevelFunction,
-                       std::string_view("monsterLevelPowerMultiplier")),
-        read_defaulted("healthLevelFunction", &MonsterVariant::healthLevelFunction,
-                       std::string_view("monsterLevelHealthMultiplier")),
-        read_defaulted("clientEntityMode", &MonsterVariant::clientEntityMode,
-                       ClientEntityMode::ClientSlaveOnly, [](Json const& value) {
-                           return value.as<String>().and_then([](String const& name) {
-                               return enum_value<CLIENT_ENTITY_MODE_NAMES>(name);
-                           });
-                       }),
-        read_defaulted("persistent", &MonsterVariant::persistent, false),
-        read_defaulted("damageTeamType", &MonsterVariant::damageTeamType, TeamType::Enemy,
-                       [](Json const& value) {
-                           return value.as<String>().and_then(
-                               [](String const& name) { return enum_value<TEAM_TYPE_NAMES>(name); });
-                       }),
-        read_defaulted("damageTeam", &MonsterVariant::damageTeam, std::uint8_t{2},
-                       [](Json const& value) {
-                           return read_unsigned_field<std::uint8_t>(value, "damageTeam");
-                       }));
-    if (auto fields = combat.read_into(parameters, variant); !fields)
+    constexpr auto COMBAT =
+        json_read_schema(read_defaulted("walkMultiplier", &MonsterVariant::walkMultiplier, 1.0f),
+                         read_defaulted("runMultiplier", &MonsterVariant::runMultiplier, 1.0f),
+                         read_defaulted("jumpMultiplier", &MonsterVariant::jumpMultiplier, 1.0f),
+                         read_defaulted("weightMultiplier", &MonsterVariant::weightMultiplier,
+                                        1.0f),
+                         read_defaulted("healthMultiplier", &MonsterVariant::healthMultiplier,
+                                        1.0f),
+                         read_defaulted("touchDamageMultiplier",
+                                        &MonsterVariant::touchDamageMultiplier, 1.0f),
+                         read_defaulted("touchDamage", &MonsterVariant::touchDamageConfig, {}),
+                         read_defaulted("animationDamageParts",
+                                        &MonsterVariant::animationDamageParts, {}),
+                         read_required("statusSettings", &MonsterVariant::statusSettings),
+                         read_required("mouthOffset", &MonsterVariant::mouthOffset, TILE_OFFSET),
+                         read_required("feetOffset", &MonsterVariant::feetOffset, TILE_OFFSET),
+                         read_defaulted("powerLevelFunction", &MonsterVariant::powerLevelFunction,
+                                        std::string_view("monsterLevelPowerMultiplier")),
+                         read_defaulted("healthLevelFunction", &MonsterVariant::healthLevelFunction,
+                                        std::string_view("monsterLevelHealthMultiplier")),
+                         read_defaulted("clientEntityMode", &MonsterVariant::clientEntityMode,
+                                        ClientEntityMode::ClientSlaveOnly,
+                                        [](Json const& value) {
+                                            return value.as<String>().and_then(
+                                                [](String const& name) {
+                                                    return enum_value<CLIENT_ENTITY_MODE_NAMES>(
+                                                        name);
+                                                });
+                                        }),
+                         read_defaulted("persistent", &MonsterVariant::persistent, false),
+                         read_defaulted("damageTeamType", &MonsterVariant::damageTeamType,
+                                        TeamType::Enemy,
+                                        [](Json const& value) {
+                                            return value.as<String>().and_then(
+                                                [](String const& name) {
+                                                    return enum_value<TEAM_TYPE_NAMES>(name);
+                                                });
+                                        }),
+                         read_defaulted("damageTeam", &MonsterVariant::damageTeam, std::uint8_t{2},
+                                        [](Json const& value) {
+                                            return read_unsigned_field<std::uint8_t>(value,
+                                                                                     "damageTeam");
+                                        }));
+    if (auto fields = COMBAT.read_into(parameters, variant); !fields)
         return fields;
 
     auto poly = parameters.get("selfDamagePoly", {});
@@ -849,16 +874,19 @@ MonsterDatabase::read_common_parameters_(MonsterVariant& variant) {
         variant.selfDamagePoly = *variant.movementSettings.standingPoly;
     }
 
-    constexpr auto appearance = json_read_schema(
-        read_optional("portraitIcon", &MonsterVariant::portraitIcon),
-        read_defaulted("damageReceivedAggressiveDuration",
-                       &MonsterVariant::damageReceivedAggressiveDuration, 1.0f),
-        read_defaulted("onDamagedOthersAggressiveDuration",
-                       &MonsterVariant::onDamagedOthersAggressiveDuration, 5.0f),
-        read_defaulted("onFireAggressiveDuration", &MonsterVariant::onFireAggressiveDuration, 5.0f),
-        read_default_if_missing("nametagColor", &MonsterVariant::nametagColor,
-                                [](MonsterVariant const&) { return Vec3B{255, 255, 255}; }));
-    if (auto fields = appearance.read_into(parameters, variant); !fields)
+    constexpr auto APPEARANCE =
+        json_read_schema(read_optional("portraitIcon", &MonsterVariant::portraitIcon),
+                         read_defaulted("damageReceivedAggressiveDuration",
+                                        &MonsterVariant::damageReceivedAggressiveDuration, 1.0f),
+                         read_defaulted("onDamagedOthersAggressiveDuration",
+                                        &MonsterVariant::onDamagedOthersAggressiveDuration, 5.0f),
+                         read_defaulted("onFireAggressiveDuration",
+                                        &MonsterVariant::onFireAggressiveDuration, 5.0f),
+                         read_default_if_missing("nametagColor", &MonsterVariant::nametagColor,
+                                                 [](MonsterVariant const&) {
+                                                     return Vec3B{255, 255, 255};
+                                                 }));
+    if (auto fields = APPEARANCE.read_into(parameters, variant); !fields)
         return fields;
     std::shared_ptr<JsonObject const> colorSwap;
     if (auto colors =
@@ -1025,11 +1053,11 @@ std::expected<void, StarException> MonsterDatabase::choose_skills_(MonsterVarian
     auto& [primarySkills, specialSkills, skillCount] = selection;
     if (*split) {
         using namespace json_fields;
-        constexpr auto skills = json_read_schema(
-            read_defaulted("skillCount", &SkillSelection::count, 2),
-            read_required("baseSkills", &SkillSelection::primary),
-            read_required("specialSkills", &SkillSelection::special));
-        if (auto fields = skills.read_into(parameters, selection); !fields)
+        constexpr auto SKILLS =
+            json_read_schema(read_defaulted("skillCount", &SkillSelection::count, 2),
+                             read_required("baseSkills", &SkillSelection::primary),
+                             read_required("specialSkills", &SkillSelection::special));
+        if (auto fields = SKILLS.read_into(parameters, selection); !fields)
             return fields;
     } else {
         auto skills = parameters.find("skills");

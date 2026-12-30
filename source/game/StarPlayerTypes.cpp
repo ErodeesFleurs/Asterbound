@@ -27,11 +27,13 @@ std::expected<PlayerModeConfig, StarException> PlayerModeConfig::create(Json con
         return PlayerModeConfig{};
     PlayerModeConfig result;
     using namespace json_fields;
-    constexpr auto mode = json_read_schema(
-        read_defaulted("hunger", &PlayerModeConfig::hunger, true),
-        read_defaulted("allowBeamUpUnderground", &PlayerModeConfig::allowBeamUpUnderground, false),
-        read_defaulted("reviveCostPercentile", &PlayerModeConfig::reviveCostPercentile, 0.0f));
-    if (auto parsed = mode.read_into(config, result); !parsed)
+    constexpr auto MODE =
+        json_read_schema(read_defaulted("hunger", &PlayerModeConfig::hunger, true),
+                         read_defaulted("allowBeamUpUnderground",
+                                        &PlayerModeConfig::allowBeamUpUnderground, false),
+                         read_defaulted("reviveCostPercentile",
+                                        &PlayerModeConfig::reviveCostPercentile, 0.0f));
+    if (auto parsed = MODE.read_into(config, result); !parsed)
         return std::unexpected(std::move(parsed.error()));
     auto dropTypes = config.find("deathDropItemTypes");
     if (!dropTypes)
@@ -118,12 +120,12 @@ static std::expected<bool, StarException> add_ship_capabilities(StringSet& targe
 namespace {
 constexpr auto SHIP_UPGRADES = [] {
     using namespace json_fields;
-    constexpr auto number = [](std::string_view key, unsigned ShipUpgrades::* member) {
+    constexpr auto NUMBER = [](std::string_view key, unsigned ShipUpgrades::* member) {
         return defaulted(key, member, 0u,
                          converted([key](Json const& value) { return ship_unsigned(value, key); },
                                    [](unsigned value) { return Json(value); }));
     };
-    constexpr auto capabilities = converted(
+    constexpr auto CAPABILITIES = converted(
         [](Json const& value) -> std::expected<StringSet, StarException> {
             StringSet result;
             if (auto added = add_ship_capabilities(result, value); !added)
@@ -137,12 +139,12 @@ constexpr auto SHIP_UPGRADES = [] {
                 output.push_back(value);
             return Json(std::move(output));
         });
-    return json_schema(number("shipLevel", &ShipUpgrades::shipLevel),
-                       number("maxFuel", &ShipUpgrades::maxFuel),
-                       number("crewSize", &ShipUpgrades::crewSize),
+    return json_schema(NUMBER("shipLevel", &ShipUpgrades::shipLevel),
+                       NUMBER("maxFuel", &ShipUpgrades::maxFuel),
+                       NUMBER("crewSize", &ShipUpgrades::crewSize),
                        defaulted("fuelEfficiency", &ShipUpgrades::fuelEfficiency, 1.0f),
                        defaulted("shipSpeed", &ShipUpgrades::shipSpeed, 0.0f),
-                       if_present("capabilities", &ShipUpgrades::capabilities, capabilities));
+                       if_present("capabilities", &ShipUpgrades::capabilities, CAPABILITIES));
 }();
 }  // namespace
 

@@ -18,12 +18,12 @@ std::expected<UniqueStatusEffectConfig, StarException> parse_unique_effect(Json 
                                                                            String const& path) {
     using namespace json_fields;
     using C = UniqueStatusEffectConfig;
-    constexpr auto assetPath = [](Json const& value, String const& source) {
+    constexpr auto ASSET_PATH = [](Json const& value, String const& source) {
         return value.string_ref().transform(
             [&](auto text) { return AssetPath::relative_to(source, text.get()); });
     };
-    constexpr auto scripts = [](Json const& value, String const& source)
-        -> std::expected<StringList, StarException> {
+    constexpr auto SCRIPTS = [](Json const& value,
+                                String const& source) -> std::expected<StringList, StarException> {
         auto entries = value.array_ref();
         if (!entries)
             return std::unexpected(std::move(entries.error()));
@@ -37,7 +37,7 @@ std::expected<UniqueStatusEffectConfig, StarException> parse_unique_effect(Json 
         }
         return paths;
     };
-    constexpr auto scriptDelta = [](Json const& value) -> std::expected<unsigned, StarException> {
+    constexpr auto SCRIPT_DELTA = [](Json const& value) -> std::expected<unsigned, StarException> {
         auto delta = value.as<std::uint64_t>();
         if (!delta)
             return std::unexpected(std::move(delta.error()));
@@ -46,23 +46,24 @@ std::expected<UniqueStatusEffectConfig, StarException> parse_unique_effect(Json 
                                                          std::numeric_limits<unsigned>::max()));
         return static_cast<unsigned>(*delta);
     };
-    static constexpr auto spec = json_read_schema(
-        read_required("name", &C::name),
-        read_optional("blockingStat", &C::blockingStat),
-        read_default_if_missing("effectConfig", &C::effectConfig, [](C const&) {
-            static Json const emptyConfig = JsonObject{};
-            return emptyConfig;
-        }),
-        read_defaulted("defaultDuration", &C::defaultDuration, 0.0f),
-        read_if_present("scripts", &C::scripts, scripts),
-        read_defaulted("scriptDelta", &C::scriptDelta, 1u, scriptDelta),
-        read_optional("animationConfig", &C::animationConfig, assetPath),
-        read_defaulted("label", &C::label, {}),
-        read_defaulted("description", &C::description, {}),
-        read_optional("icon", &C::icon, assetPath),
-        read_defaulted("includeBack", &C::includeBack, false));
+    static constexpr auto SPEC =
+        json_read_schema(read_required("name", &C::name),
+                         read_optional("blockingStat", &C::blockingStat),
+                         read_default_if_missing("effectConfig", &C::effectConfig,
+                                                 [](C const&) {
+                                                     static Json const emptyConfig = JsonObject{};
+                                                     return emptyConfig;
+                                                 }),
+                         read_defaulted("defaultDuration", &C::defaultDuration, 0.0f),
+                         read_if_present("scripts", &C::scripts, SCRIPTS),
+                         read_defaulted("scriptDelta", &C::scriptDelta, 1u, SCRIPT_DELTA),
+                         read_optional("animationConfig", &C::animationConfig, ASSET_PATH),
+                         read_defaulted("label", &C::label, {}),
+                         read_defaulted("description", &C::description, {}),
+                         read_optional("icon", &C::icon, ASSET_PATH),
+                         read_defaulted("includeBack", &C::includeBack, false));
     UniqueStatusEffectConfig effect;
-    if (auto read = spec.read_into(config, effect, path); !read)
+    if (auto read = SPEC.read_into(config, effect, path); !read)
         return std::unexpected(std::move(read.error()));
     return effect;
 }

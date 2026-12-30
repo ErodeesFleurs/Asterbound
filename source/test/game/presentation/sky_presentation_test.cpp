@@ -513,7 +513,7 @@ const GameTestRegistration SKY_FAILED_PREPARATION(
         auto unchanged = (*sky)->write_update(published->second);
         if (!fixture.check(bool(unchanged), "unchanged"))
             return;
-        fixture.check(bool(unchanged->first.empty()), "unchanged->first.empty()");
+        fixture.check(unchanged->first.empty(), "unchanged->first.empty()");
         fixture.check(unchanged->second == published->second,
                       "unchanged->second matches published->second");
 

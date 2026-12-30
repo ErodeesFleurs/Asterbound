@@ -45,10 +45,10 @@ ServerQueryThread::create(UniverseServer& universe, HostAddressWithPort const& b
         std::uint64_t maxPlayers;
         String serverName;
     } settings;
-    static constexpr auto spec = json_read_schema(
-        json_fields::read_required("maxPlayers", &QuerySettings::maxPlayers),
-        json_fields::read_required("serverName", &QuerySettings::serverName));
-    if (auto read = spec.read_into((*configuration)->current_configuration(), settings); !read)
+    static constexpr auto SPEC =
+        json_read_schema(json_fields::read_required("maxPlayers", &QuerySettings::maxPlayers),
+                         json_fields::read_required("serverName", &QuerySettings::serverName));
+    if (auto read = SPEC.read_into((*configuration)->current_configuration(), settings); !read)
         return std::unexpected(std::move(read.error()));
     return std::unique_ptr<ServerQueryThread>(
         new ServerQueryThread(universe, std::move(*server),

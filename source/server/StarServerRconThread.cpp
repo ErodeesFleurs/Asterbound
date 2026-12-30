@@ -322,7 +322,7 @@ ServerRconThread::create(UniverseServer& universe, HostAddressWithPort const& ad
         bool passwordEmpty;
     } settings;
     using json_fields::read_required;
-    static constexpr auto spec =
+    static constexpr auto SPEC =
         json_read_schema(read_required("rconServerTimeout", &ListenerSettings::timeout,
                                        [](Json const& value)
                                            -> std::expected<std::chrono::milliseconds,
@@ -343,7 +343,7 @@ ServerRconThread::create(UniverseServer& universe, HostAddressWithPort const& ad
                                            return value.string_ref().transform(
                                                [](auto text) { return text.get().empty(); });
                                        }));
-    if (auto read = spec.read_into((*configuration)->current_configuration(), settings); !read)
+    if (auto read = SPEC.read_into((*configuration)->current_configuration(), settings); !read)
         return std::unexpected(std::move(read.error()));
     if (settings.passwordEmpty) {
         if (auto logged = universe.root().logger().warn(

@@ -132,7 +132,7 @@ constexpr auto light_field(std::string_view key, auto member) {
 
 std::expected<LightParameters, StarException> parse_light_parameters(Json const& config) {
     using namespace json_fields;
-    constexpr auto passCount =
+    constexpr auto PASS_COUNT =
         checked_value<double>([](double const& passes) -> std::expected<void, StarException> {
             if (!is_finite(passes) || passes < 0 || passes > std::numeric_limits<unsigned>::max() ||
                 std::trunc(passes) != passes)
@@ -140,8 +140,8 @@ std::expected<LightParameters, StarException> parse_light_parameters(Json const&
                     LightmapException("spreadPasses must be a nonnegative integer in range"));
             return {};
         });
-    constexpr auto schema =
-        json_read_schema(read_required("spreadPasses", &LightConfig::passes, passCount),
+    constexpr auto SCHEMA =
+        json_read_schema(read_required("spreadPasses", &LightConfig::passes, PASS_COUNT),
                          light_field("spreadMaxAir", &LightConfig::spreadAir),
                          light_field("spreadMaxObstacle", &LightConfig::spreadObstacle),
                          light_field("pointMaxAir", &LightConfig::pointAir),
@@ -151,7 +151,7 @@ std::expected<LightParameters, StarException> parse_light_parameters(Json const&
                          light_field("pointMaxValue", &LightConfig::pointMaxValue),
                          light_field("spreadMaxValue", &LightConfig::spreadMaxValue));
     LightConfig values{};
-    if (auto read = schema.read_into(config, values); !read)
+    if (auto read = SCHEMA.read_into(config, values); !read)
         return std::unexpected(std::move(read.error()));
     return LightParameters::create(static_cast<std::int64_t>(values.passes), values.spreadAir,
                                    values.spreadObstacle, values.pointAir, values.pointObstacle,
@@ -209,10 +209,10 @@ std::expected<void, StarException> CellularLightingCalculator::set_parameters(Js
     auto parameters = parse_light_parameters(config);
     if (!parameters)
         return std::unexpected(std::move(parameters.error()));
-    constexpr auto limit =
+    constexpr auto LIMIT =
         json_read_schema(light_field("brightnessLimit", &LightConfig::brightnessLimit));
     LightConfig values{};
-    if (auto read = limit.read_into(config, values); !read)
+    if (auto read = LIMIT.read_into(config, values); !read)
         return read;
     std::visit([&](lighting_array auto& array) { array.set_parameters(*parameters); }, lightArray_);
     brightnessLimit_ = values.brightnessLimit;

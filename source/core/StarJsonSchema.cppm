@@ -71,8 +71,8 @@ struct Member {
     static constexpr bool INFALLIBLE = [] {
         if constexpr (std::same_as<Codec, Native>)
             return requires(T const& value) {
-                       { JsonCodec<T>::encode_infallible(value) } -> std::same_as<Json>;
-                   } || std::same_as<T, Json> || std::same_as<T, String> || std::same_as<T, bool> ||
+                { JsonCodec<T>::ENCODE_INFALLIBLE(value) } -> std::same_as<Json>;
+            } || std::same_as<T, Json> || std::same_as<T, String> || std::same_as<T, bool> ||
                    std::same_as<T, int> || std::same_as<T, unsigned> ||
                    std::same_as<T, std::int64_t> || std::same_as<T, std::uint64_t> ||
                    std::same_as<T, float> || std::same_as<T, double>;
@@ -86,8 +86,8 @@ struct Member {
         auto write = [&](T const& value) {
             if constexpr (!std::same_as<Codec, Native>)
                 return std::invoke(codec.encode, value);
-            else if constexpr (requires { JsonCodec<T>::encode_infallible(value); })
-                return JsonCodec<T>::encode_infallible(value);
+            else if constexpr (requires { JsonCodec<T>::ENCODE_INFALLIBLE(value); })
+                return JsonCodec<T>::ENCODE_INFALLIBLE(value);
             else
                 return Json(value);
         };
@@ -127,7 +127,7 @@ constexpr void check_keys(Fields const&... fields) {
 
 // Index repeated descriptor types without instantiating tuple constructors and
 // std::apply's invocation machinery for every schema and operation.
-template <std::size_t I, typename Field>
+template <std::size_t i, typename Field>
 struct Slot {
     Field field;
 };
@@ -135,12 +135,12 @@ struct Slot {
 template <typename Indices, typename... Fields>
 struct Descriptors;
 
-template <std::size_t... I, typename... Fields>
-struct Descriptors<std::index_sequence<I...>, Fields...> : Slot<I, Fields>... {
-    constexpr explicit Descriptors(Fields... fields) : Slot<I, Fields>{fields}... {}
+template <std::size_t... i, typename... Fields>
+struct Descriptors<std::index_sequence<i...>, Fields...> : Slot<i, Fields>... {
+    constexpr explicit Descriptors(Fields... fields) : Slot<i, Fields>{fields}... {}
 
     constexpr decltype(auto) apply(auto function) const {
-        return function(Slot<I, Fields>::field...);
+        return function(Slot<i, Fields>::field...);
     }
 };
 
@@ -450,7 +450,7 @@ template <typename Read, typename Write>
 
 template <auto const& names>
 struct EnumReader {
-    static constexpr auto& choices = names;
+    static constexpr auto& CHOICES = names;
 
     auto operator()(Json const& source) const {
         return source.string_ref().and_then([](auto text) { return enum_value<names>(text.get()); });
@@ -550,7 +550,7 @@ enum class DefaultKind { None, ValueInitialized, Literal, Computed };
 template <typename T>
 struct Type {
     using Value = T;
-    static constexpr Kind kind = [] {
+    static constexpr Kind KIND = [] {
         if constexpr (std::same_as<T, Json>)
             return Kind::Any;
         else if constexpr (std::same_as<T, bool>)
@@ -569,37 +569,37 @@ struct Type {
         }
         return Kind::Custom;
     }();
-    static constexpr bool nullable = std::same_as<T, Json>;
+    static constexpr bool NULLABLE = std::same_as<T, Json>;
 };
 
 template <typename T>
 struct Type<std::optional<T>> : Type<T> {
-    static constexpr bool nullable = true;
+    static constexpr bool NULLABLE = true;
 };
 
 template <typename T>
 struct Type<List<T>> {
     using Value = List<T>;
     using Element = Type<T>;
-    static constexpr Kind kind = Kind::Array;
-    static constexpr bool nullable = false;
+    static constexpr Kind KIND = Kind::Array;
+    static constexpr bool NULLABLE = false;
 };
 
 template <>
 struct Type<StringList> : Type<List<String>> {};
 
-template <typename T, std::size_t N>
-struct Type<Array<T, N>> : Type<List<T>> {
-    using Value = Array<T, N>;
-    static constexpr std::size_t extent = N;
+template <typename T, std::size_t n>
+struct Type<Array<T, n>> : Type<List<T>> {
+    using Value = Array<T, n>;
+    static constexpr std::size_t extent = n;
 };
 
 template <typename T>
 struct Type<StringMap<T>> {
     using Value = StringMap<T>;
     using Element = Type<T>;
-    static constexpr Kind kind = Kind::Dictionary;
-    static constexpr bool nullable = false;
+    static constexpr Kind KIND = Kind::Dictionary;
+    static constexpr bool NULLABLE = false;
 };
 
 // Descriptive only: converter contracts are not inferred from their C++ result.
@@ -619,11 +619,11 @@ struct Notes {
 template <typename T, Mode mode, Output output, typename Decoder, typename Default>
 struct Field {
     using Target = Type<T>;
-    static constexpr Mode input = mode;
-    static constexpr Output emission = output;
-    static constexpr bool required = mode == Mode::Required;
-    static constexpr bool custom = !std::same_as<Decoder, json_schema_detail::Native>;
-    static constexpr DefaultKind defaultKind = [] {
+    static constexpr Mode INPUT = mode;
+    static constexpr Output EMISSION = output;
+    static constexpr bool REQUIRED = mode == Mode::Required;
+    static constexpr bool CUSTOM = !std::same_as<Decoder, json_schema_detail::Native>;
+    static constexpr DefaultKind DEFAULT_KIND = [] {
         if constexpr (mode != Mode::Defaulted && mode != Mode::MissingDefault)
             return DefaultKind::None;
         else if constexpr (std::same_as<Default, std::monostate>)
@@ -639,28 +639,30 @@ struct Field {
     Notes notes;
 };
 
-template <Mode M, typename Owner, typename T, typename C, typename D, Output O>
-constexpr auto inspect(json_schema_detail::Member<M, Owner, T, C, D, O> const& member, Notes notes) {
-    using Target = typename json_schema_detail::Member<M, Owner, T, C, D, O>::Target;
+template <Mode m, typename Owner, typename T, typename C, typename D, Output o>
+constexpr auto inspect(json_schema_detail::Member<m, Owner, T, C, D, o> const& member,
+                       Notes notes) {
+    using Target = typename json_schema_detail::Member<m, Owner, T, C, D, o>::Target;
     if constexpr (std::same_as<C, json_schema_detail::Native>)
-        return Field<Target, M, O, C, D>{member.key, member.codec, member.fallback, notes};
+        return Field<Target, m, o, C, D>{member.key, member.codec, member.fallback, notes};
     else
-        return Field<Target, M, O, decltype(member.codec.decode), D>{
-            member.key, member.codec.decode, member.fallback, notes};
+        return Field<Target, m, o, decltype(member.codec.decode), D>{member.key,
+                                                                     member.codec.decode,
+                                                                     member.fallback, notes};
 }
 
-template <Mode M, typename Access, typename C, typename D>
-constexpr auto inspect(json_schema_detail::Input<M, Access, C, D> const& member, Notes notes) {
+template <Mode m, typename Access, typename C, typename D>
+constexpr auto inspect(json_schema_detail::Input<m, Access, C, D> const& member, Notes notes) {
     using T = std::remove_cvref_t<decltype(member.access.get(
         std::declval<typename Access::Object&>()))>;
-    return Field<T, M, Output::Never, C, D>{member.key, member.decoder, member.fallback, notes};
+    return Field<T, m, Output::Never, C, D>{member.key, member.decoder, member.fallback, notes};
 }
 
 // Sidecar annotations never enlarge the runtime descriptors.
-template <typename Schema, std::size_t N>
+template <typename Schema, std::size_t n>
 struct Description {
     Schema schema;
-    std::array<Notes, N> annotations;
+    std::array<Notes, n> annotations;
 
     constexpr void visit(auto&& visitor) const {
         schema.for_each_field([&](auto const& member) {

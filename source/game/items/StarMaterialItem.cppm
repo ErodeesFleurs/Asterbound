@@ -393,12 +393,12 @@ MaterialItem::create(Root& root, Json const& config, String const& directory,
     if (!collision)
         return std::unexpected(std::move(collision.error()));
     using namespace json_fields;
-    constexpr auto placement = json_read_schema(
-        read_defaulted("allowMultiplace", &MaterialItem::multiplace_,
-                       [](MaterialItem const&, bool allowed) { return allowed; }),
-        read_default_if_missing("placeSounds", &MaterialItem::placeSounds_, {}));
+    constexpr auto PLACEMENT =
+        json_read_schema(read_defaulted("allowMultiplace", &MaterialItem::multiplace_,
+                                        [](MaterialItem const&, bool allowed) { return allowed; }),
+                         read_default_if_missing("placeSounds", &MaterialItem::placeSounds_, {}));
     bool const allowMultiplace = BLOCK_COLLISION_SET.contains(*collision);
-    if (auto read = placement.read_into(config, *item, allowMultiplace); !read)
+    if (auto read = PLACEMENT.read_into(config, *item, allowMultiplace); !read)
         return std::unexpected(std::move(read.error()));
     if (item->placeSounds_.empty()) {
         auto mining = (*database)->mining_sound(item->material_);

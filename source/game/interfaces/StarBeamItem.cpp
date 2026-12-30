@@ -60,12 +60,12 @@ std::expected<void, StarException> BeamItem::initialize_beam(Json config) {
         return std::unexpected(std::move(merged.error()));
     config = std::move(*merged);
     using namespace json_fields;
-    constexpr auto images = json_read_schema(read_required("image", &BeamItem::image),
+    constexpr auto IMAGES = json_read_schema(read_required("image", &BeamItem::image),
                                              read_required("endImages", &BeamItem::endImages));
-    if (auto read = images.read_into(config, *this); !read)
+    if (auto read = IMAGES.read_into(config, *this); !read)
         return read;
     endType = EndType::Invalid;
-    constexpr auto geometry =
+    constexpr auto GEOMETRY =
         json_read_schema(read_required("segmentsPerUnit", &BeamItem::segmentsPerUnit),
                          read_required("nearControlPointElasticity",
                                        &BeamItem::nearControlPointElasticity),
@@ -75,10 +75,10 @@ std::expected<void, StarException> BeamItem::initialize_beam(Json config) {
                                        &BeamItem::nearControlPointDistance),
                          read_required("handPosition", &BeamItem::handPosition),
                          read_required("firePosition", &BeamItem::firePosition));
-    if (auto read = geometry.read_into(config, *this); !read)
+    if (auto read = GEOMETRY.read_into(config, *this); !read)
         return read;
     range = 1.0f;
-    constexpr auto lineCount = [](Json const& value) {
+    constexpr auto LINE_COUNT = [](Json const& value) {
         return value.as<std::int64_t>().and_then(
             [](std::int64_t count) -> std::expected<int, StarException> {
                 if (!std::in_range<int>(count))
@@ -86,7 +86,7 @@ std::expected<void, StarException> BeamItem::initialize_beam(Json config) {
                 return static_cast<int>(count);
             });
     };
-    constexpr auto appearance =
+    constexpr auto APPEARANCE =
         json_read_schema(read_required("targetSegmentRun", &BeamItem::targetSegmentRun),
                          read_required("minBeamWidth", &BeamItem::minBeamWidth),
                          read_required("maxBeamWidth", &BeamItem::maxBeamWidth),
@@ -106,12 +106,12 @@ std::expected<void, StarException> BeamItem::initialize_beam(Json config) {
                                         [](BeamItem const& beam) {
                                             return (beam.maxBeamTrans - beam.minBeamTrans) / 3;
                                         }),
-                         read_required("minBeamLines", &BeamItem::minBeamLines, lineCount),
-                         read_required("maxBeamLines", &BeamItem::maxBeamLines, lineCount),
+                         read_required("minBeamLines", &BeamItem::minBeamLines, LINE_COUNT),
+                         read_required("maxBeamLines", &BeamItem::maxBeamLines, LINE_COUNT),
                          read_required("innerBrightnessScale", &BeamItem::innerBrightnessScale),
                          read_required("firstStripeThickness", &BeamItem::firstStripeThickness),
                          read_required("secondStripeThickness", &BeamItem::secondStripeThickness));
-    if (auto read = appearance.read_into(config, *this); !read)
+    if (auto read = APPEARANCE.read_into(config, *this); !read)
         return read;
     color = Color::PALETTE_WHITE;
     inRangeLastUpdate = false;

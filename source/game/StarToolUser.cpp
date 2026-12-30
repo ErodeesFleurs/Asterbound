@@ -193,13 +193,13 @@ ToolUser::ToolUser(Root& root)
         float outer;
     };
     using namespace json_fields;
-    constexpr auto spec =
+    constexpr auto SPEC =
         json_read_schema(read_required("initialBeamGunRadius", &Preview::radius),
                          read_required("previewGlowBorder", &Preview::border),
                          read_required("objectPreviewInnerAlpha", &Preview::inner),
                          read_required("objectPreviewOuterAlpha", &Preview::outer));
     Preview preview;
-    if (auto read = spec.read_into(*config, preview); !read)
+    if (auto read = SPEC.read_into(*config, preview); !read)
         return read;
     beamGunRadius_ = preview.radius;
     beamGunGlowBorder_ = preview.border;

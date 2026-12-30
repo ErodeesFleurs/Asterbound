@@ -192,7 +192,7 @@ Json json_from_system_location(SystemLocation const& location) {
 std::expected<SystemWorldConfig, StarException> SystemWorldConfig::from_json(Json const& json) {
     using C = SystemWorldConfig;
     using json_fields::read_required;
-    constexpr auto sizes =
+    constexpr auto SIZES =
         [](Json const& value) -> std::expected<Map<unsigned, float>, StarException> {
         auto entries = value.array_ref();
         if (!entries)
@@ -209,11 +209,11 @@ std::expected<SystemWorldConfig, StarException> SystemWorldConfig::from_json(Jso
         }
         return result;
     };
-    constexpr auto schema =
+    constexpr auto SCHEMA =
         json_read_schema(read_required("starGravitationalConstant", &C::starGravitationalConstant),
                          read_required("planetGravitationalConstant",
                                        &C::planetGravitationalConstant),
-                         read_required("planetSizes", &C::planetSizes, sizes),
+                         read_required("planetSizes", &C::planetSizes, SIZES),
                          read_required("emptyOrbitSize", &C::emptyOrbitSize),
                          read_required("unvisitablePlanetSize", &C::unvisitablePlanetSize),
                          read_required("floatingDungeonWorldSizes", &C::floatingDungeonWorldSizes),
@@ -232,7 +232,7 @@ std::expected<SystemWorldConfig, StarException> SystemWorldConfig::from_json(Jso
                                            return SkyParameters::create(value);
                                        }));
     SystemWorldConfig config;
-    if (auto read = schema.read_into(json, config); !read)
+    if (auto read = SCHEMA.read_into(json, config); !read)
         return std::unexpected(std::move(read.error()));
     return config;
 }
@@ -488,15 +488,15 @@ SystemWorld::system_object_config(String const& name, Uuid const&) const {
     } ranges;
     using C = SystemObjectConfig;
     using json_fields::read_required;
-    constexpr auto rangeSchema = json_read_schema(read_required("orbitRange", &Ranges::orbit),
-                                                  read_required("lifeTime", &Ranges::lifetime));
-    if (auto read = rangeSchema.read_into(*config, ranges); !read)
+    constexpr auto RANGE_SCHEMA = json_read_schema(read_required("orbitRange", &Ranges::orbit),
+                                                   read_required("lifeTime", &Ranges::lifetime));
+    if (auto read = RANGE_SCHEMA.read_into(*config, ranges); !read)
         return std::unexpected(std::move(read.error()));
     SystemObjectConfig object;
     object.name = name;
-    constexpr auto motion =
+    constexpr auto MOTION =
         json_read_schema(read_required("moving", &C::moving), read_required("speed", &C::speed));
-    if (auto read = motion.read_into(*config, object); !read)
+    if (auto read = MOTION.read_into(*config, object); !read)
         return std::unexpected(std::move(read.error()));
     auto orbitDistance = root().random().uniform_float(ranges.orbit[0], ranges.orbit[1]);
     if (!orbitDistance)
@@ -506,7 +506,7 @@ SystemWorld::system_object_config(String const& name, Uuid const&) const {
     if (!lifeTime)
         return std::unexpected(std::move(lifeTime.error()));
     object.lifeTime = *lifeTime;
-    constexpr auto details =
+    constexpr auto DETAILS =
         json_read_schema(json_fields::read_defaulted("permanent", &C::permanent, false),
                          read_required("warpAction", &C::warpAction,
                                        [](Json const& value) {
@@ -522,7 +522,7 @@ SystemWorld::system_object_config(String const& name, Uuid const&) const {
                          read_required("parameters", &C::parameters),
                          json_fields::read_if_present("generatedParameters",
                                                       &C::generatedParameters));
-    if (auto read = details.read_into(*config, object); !read)
+    if (auto read = DETAILS.read_into(*config, object); !read)
         return std::unexpected(std::move(read.error()));
     return object;
 }
@@ -644,7 +644,7 @@ SystemObject::create(Root& root, SystemWorld& system, Json const& diskStore) {
         Uuid uuid = Uuid::nil();
         String name;
     } identity;
-    constexpr auto header =
+    constexpr auto HEADER =
         json_read_schema(json_fields::read_required("uuid", &Identity::uuid,
                                                     [](Json const& value) {
                                                         return value.string_ref().and_then(
@@ -654,7 +654,7 @@ SystemObject::create(Root& root, SystemWorld& system, Json const& diskStore) {
                                                             });
                                                     }),
                          json_fields::read_required("name", &Identity::name));
-    if (auto read = header.read_into(diskStore, identity); !read)
+    if (auto read = HEADER.read_into(diskStore, identity); !read)
         return std::unexpected(std::move(read.error()));
     object->uuid_ = identity.uuid;
     auto config = system.system_object_config(identity.name, object->uuid_);
@@ -668,7 +668,7 @@ SystemObject::create(Root& root, SystemWorld& system, Json const& diskStore) {
         double spawnTime;
         Vec2F position;
     } state;
-    constexpr auto body =
+    constexpr auto BODY =
         json_read_schema(json_fields::read_defaulted("parameters", &State::parameters),
                          json_fields::read_required("orbit", &State::orbit,
                                                     [](Json const& value) {
@@ -678,7 +678,7 @@ SystemObject::create(Root& root, SystemWorld& system, Json const& diskStore) {
                                                     }),
                          json_fields::read_required("spawnTime", &State::spawnTime),
                          json_fields::read_required("position", &State::position));
-    if (auto read = body.read_into(diskStore, state); !read)
+    if (auto read = BODY.read_into(diskStore, state); !read)
         return std::unexpected(std::move(read.error()));
     object->parameters_ = std::move(state.parameters);
     object->orbit_.set(state.orbit);
@@ -887,7 +887,7 @@ std::expected<void, StarException> SystemClientShip::initialize_(SystemWorld& sy
     auto assets = system.root().assets();
     if (!assets)
         return std::unexpected(std::move(assets.error()));
-    constexpr auto ship =
+    constexpr auto SHIP =
         json_read_schema(json_fields::read_required("orbitDistance",
                                                     &ClientShipConfig::orbitDistance),
                          json_fields::read_required("departTime", &ClientShipConfig::departTime),
@@ -895,7 +895,7 @@ std::expected<void, StarException> SystemClientShip::initialize_(SystemWorld& sy
                                                     &ClientShipConfig::spaceDepartTime));
     if (auto read =
             (*assets)->read_json("/systemworld.config:clientShip",
-                                 [&](Json const& input) { return ship.read_into(input, config_); });
+                                 [&](Json const& input) { return SHIP.read_into(input, config_); });
         !read)
         return read;
     speed_ = speed;

@@ -77,7 +77,7 @@ struct SocketTestAccess {
         return !locker.owns_lock();
     }
     static auto direct_transfer(CompressedPacketSocket& socket) {
-        return socket.directQueue_.front().transfer;
+        return socket.directQueue.front().transfer;
     }
     static void append_input(TcpPacketSocket& socket, std::span<char const> wire) {
         socket.inputBuffer_.append(wire);
@@ -96,14 +96,14 @@ struct SocketTestAccess {
     }
     static void age_world_start(CompressedPacketSocket& socket,
                                 std::chrono::steady_clock::duration elapsed) {
-        ASSERT_TRUE(socket.incomingWorld_);
-        socket.incomingWorld_->deadline -= elapsed;
+        ASSERT_TRUE(socket.incomingWorld);
+        socket.incomingWorld->deadline -= elapsed;
     }
     static std::optional<std::chrono::steady_clock::time_point>
     world_start_deadline(CompressedPacketSocket const& socket) {
-        if (!socket.incomingWorld_)
+        if (!socket.incomingWorld)
             return {};
-        return socket.incomingWorld_->deadline;
+        return socket.incomingWorld->deadline;
     }
     static std::span<char const> pending_plain(TcpPacketSocket const& socket) {
         return socket.outputBuffer_.span();

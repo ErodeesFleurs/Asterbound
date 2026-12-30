@@ -877,11 +877,11 @@ Sky::prepare_flight_path_(SkyRenderDefinition const& definition, NumericSettings
                              ? (space ? String("spaceDisembarkPath") : String("disembarkPath"))
                              : (space ? String("spaceArrivalPath") : String("arrivalPath"));
     auto parsePose = [](Json const& value) -> std::expected<PathPose, StarException> {
-        constexpr auto schema =
+        constexpr auto SCHEMA =
             json_read_schema(json_fields::read_required("offset", &PathPose::offset),
                              json_fields::read_required("rotation", &PathPose::rotation));
         PathPose pose;
-        if (auto read = schema.read_into(value, pose); !read)
+        if (auto read = SCHEMA.read_into(value, pose); !read)
             return std::unexpected(std::move(read.error()));
         if (classify_finite(pose.offset[0], pose.offset[1], pose.rotation) !=
             std::array{true, true, true})
@@ -1020,7 +1020,7 @@ std::expected<Sky::PreparedSky, StarException> Sky::prepare_sky_(SkyParameters p
             : json_merge(*config, parameters.settings);
 
     NumericSettings numeric{};
-    constexpr auto number = [](std::string_view key, float NumericSettings::* member) {
+    constexpr auto NUMBER = [](std::string_view key, float NumericSettings::* member) {
         return json_fields::
             read_required(key, member,
                           json_fields::checked_value<float>(
@@ -1032,19 +1032,19 @@ std::expected<Sky::PreparedSky, StarException> Sky::prepare_sky_(SkyParameters p
                                   return {};
                               }));
     };
-    constexpr auto schema =
-        json_read_schema(number("flyMaxVelocity", &NumericSettings::flyMaxVelocity),
-                         number("starVelocityFactor", &NumericSettings::starVelocityFactor),
-                         number("correctionPower", &NumericSettings::correctionPower),
-                         number("flyingTimer", &NumericSettings::flyingTimer),
-                         number("dayTransitionTime", &NumericSettings::dayTransitionTime),
-                         number("skyLevelExponent", &NumericSettings::skyLevelExponent),
-                         number("flashTimer", &NumericSettings::flashTimer),
-                         number("hyperspaceSpeedupTime", &NumericSettings::hyperspaceSpeedupTime),
-                         number("speedupTime", &NumericSettings::speedupTime),
-                         number("hyperspaceSlowdownTime", &NumericSettings::hyperspaceSlowdownTime),
-                         number("slowdownTime", &NumericSettings::slowdownTime));
-    if (auto read = schema.read_into(settings, numeric); !read)
+    constexpr auto SCHEMA =
+        json_read_schema(NUMBER("flyMaxVelocity", &NumericSettings::flyMaxVelocity),
+                         NUMBER("starVelocityFactor", &NumericSettings::starVelocityFactor),
+                         NUMBER("correctionPower", &NumericSettings::correctionPower),
+                         NUMBER("flyingTimer", &NumericSettings::flyingTimer),
+                         NUMBER("dayTransitionTime", &NumericSettings::dayTransitionTime),
+                         NUMBER("skyLevelExponent", &NumericSettings::skyLevelExponent),
+                         NUMBER("flashTimer", &NumericSettings::flashTimer),
+                         NUMBER("hyperspaceSpeedupTime", &NumericSettings::hyperspaceSpeedupTime),
+                         NUMBER("speedupTime", &NumericSettings::speedupTime),
+                         NUMBER("hyperspaceSlowdownTime", &NumericSettings::hyperspaceSlowdownTime),
+                         NUMBER("slowdownTime", &NumericSettings::slowdownTime));
+    if (auto read = SCHEMA.read_into(settings, numeric); !read)
         return std::unexpected(std::move(read.error()));
     if (numeric.flyingTimer < 0 || numeric.flashTimer < 0 || numeric.dayTransitionTime < 0 ||
         numeric.skyLevelExponent < 0)

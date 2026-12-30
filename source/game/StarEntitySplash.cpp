@@ -71,7 +71,7 @@ std::expected<EntitySplashConfig, StarException> EntitySplashConfig::create(Root
     };
     using namespace json_fields;
     using C = EntitySplashConfig;
-    constexpr auto scalar = [](std::string_view key, float C::* member) {
+    constexpr auto SCALAR = [](std::string_view key, float C::* member) {
         return read_required(key, member, checked_value<float>(
             [key](float const& value) -> std::expected<void, StarException> {
                 if (!is_finite(value))
@@ -79,7 +79,7 @@ std::expected<EntitySplashConfig, StarException> EntitySplashConfig::create(Root
                 return {};
             }));
     };
-    constexpr auto sensor = [](std::string_view key, Vec2F C::* member) {
+    constexpr auto SENSOR = [](std::string_view key, Vec2F C::* member) {
         return read_required(key, member, checked_value<Vec2F>(
             [key](Vec2F const& value) -> std::expected<void, StarException> {
                 if (!is_finite(value[0]) || !is_finite(value[1]))
@@ -87,7 +87,7 @@ std::expected<EntitySplashConfig, StarException> EntitySplashConfig::create(Root
                 return {};
             }));
     };
-    constexpr auto count = [](Json const& value) -> std::expected<int, StarException> {
+    constexpr auto COUNT = [](Json const& value) -> std::expected<int, StarException> {
         auto n = value.as<std::int64_t>();
         if (!n)
             return std::unexpected(std::move(n.error()));
@@ -95,15 +95,15 @@ std::expected<EntitySplashConfig, StarException> EntitySplashConfig::create(Root
             return std::unexpected(JsonException("numSplashParticles must be a nonnegative int"));
         return static_cast<int>(*n);
     };
-    static constexpr auto spec = json_read_schema(
-        scalar("splashSpeedMin", &C::splashSpeedMin),
-        scalar("splashMinWaterLevel", &C::splashMinWaterLevel),
-        sensor("splashBottomSensor", &C::splashBottomSensor),
-        sensor("splashTopSensor", &C::splashTopSensor),
-        read_required("numSplashParticles", &C::numSplashParticles, count),
-        scalar("splashYVelocityFactor", &C::splashYVelocityFactor));
+    static constexpr auto SPEC =
+        json_read_schema(SCALAR("splashSpeedMin", &C::splashSpeedMin),
+                         SCALAR("splashMinWaterLevel", &C::splashMinWaterLevel),
+                         SENSOR("splashBottomSensor", &C::splashBottomSensor),
+                         SENSOR("splashTopSensor", &C::splashTopSensor),
+                         read_required("numSplashParticles", &C::numSplashParticles, COUNT),
+                         SCALAR("splashYVelocityFactor", &C::splashYVelocityFactor));
     EntitySplashConfig result;
-    if (auto read = spec.read_into(config, result); !read)
+    if (auto read = SPEC.read_into(config, result); !read)
         return std::unexpected(std::move(read.error()));
     auto particle = readParticle("splashParticle");
     if (!particle)

@@ -2576,9 +2576,9 @@ struct CallbackAccount {
     void retire() && {}
 };
 
-template <auto Method, typename Object>
+template <auto method, typename Object>
 concept can_bind_method =
-    requires(Object&& object) { bind_method<Method>("method", std::forward<Object>(object)); };
+    requires(Object&& object) { bind_method<method>("method", std::forward<Object>(object)); };
 
 static_assert(can_bind_method<&CallbackAccount::label, CallbackAccount const&>);
 static_assert(!can_bind_method<&CallbackAccount::label, CallbackAccount>);

@@ -75,10 +75,11 @@ IslandSurfaceSelector::create(Json const& config, TerrainSelectorParameters cons
         return std::unexpected(TerrainException("Invalid island surface world width"));
     result->worldWidth = static_cast<int>(parameters.worldWidth);
     using namespace json_fields;
-    constexpr auto spec = json_read_schema(
-        read_required("islandElevation", &IslandSurfaceSelector::islandElevation),
-        read_required("islandTaperPoint", &IslandSurfaceSelector::islandTaperPoint));
-    if (auto fields = spec.read_into(config, *result); !fields)
+    constexpr auto SPEC =
+        json_read_schema(read_required("islandElevation", &IslandSurfaceSelector::islandElevation),
+                         read_required("islandTaperPoint",
+                                       &IslandSurfaceSelector::islandTaperPoint));
+    if (auto fields = SPEC.read_into(config, *result); !fields)
         return std::unexpected(std::move(fields.error()));
     auto readFunction = [&](String const& name) -> std::expected<PerlinF, StarException> {
         auto functionConfig = config.get<JsonObject>(name);

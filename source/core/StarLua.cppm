@@ -361,9 +361,6 @@ bool operator==(char const (&s1)[extent], LuaString const& s2) {
 bool operator==(std::string const& s1, LuaString const& s2);
 bool operator==(String const& s1, LuaString const& s2);
 
-// C++20 rewrites != from these.
-bool operator==(LuaString const& s1, LuaString const& s2);
-
 class LuaTable : public LuaReference {
 public:
     using LuaReference::LuaReference;
@@ -456,7 +453,7 @@ public:
 inline const LuaValue LUA_NIL = LuaValue();
 
 namespace lua_detail {
-template <typename Function, bool Image>
+template <typename Function, bool image>
 struct CallbackBinding {
     String name;
     Function function;
@@ -467,22 +464,22 @@ concept callback_function =
     signature_deducible<Function> && std::is_copy_constructible_v<std::decay_t<Function>> &&
     !std::is_member_pointer_v<std::decay_t<Function>>;
 
-template <auto Method, typename Object>
+template <auto method, typename Object>
 concept callback_method =
-    std::is_member_function_pointer_v<decltype(Method)> && (Method != nullptr) &&
+    std::is_member_function_pointer_v<decltype(method)> && (method != nullptr) &&
     std::derived_from<Object,
-                      std::remove_cvref_t<typename FunctionTraits<decltype(Method)>::OwnerType>> &&
-    std::convertible_to<Object&, typename FunctionTraits<decltype(Method)>::OwnerType>;
+                      std::remove_cvref_t<typename FunctionTraits<decltype(method)>::OwnerType>> &&
+    std::convertible_to<Object&, typename FunctionTraits<decltype(method)>::OwnerType>;
 
 // Borrow the receiver for the lifetime of the installed callbacks. The wrapper
 // owns converted arguments; collapse references here rather than copying them.
-template <auto Method, typename Object>
+template <auto method, typename Object>
 auto bound_method(Object& object) {
     return [&]<typename... Args>(std::type_identity<std::tuple<Args...>>) {
         return [&object](Args&&... args) -> decltype(auto) {
-            return std::invoke(Method, object, std::forward<Args>(args)...);
+            return std::invoke(method, object, std::forward<Args>(args)...);
         };
-    }(std::type_identity<typename FunctionTraits<decltype(Method)>::ArgumentTypes>{});
+    }(std::type_identity<typename FunctionTraits<decltype(method)>::ArgumentTypes>{});
 }
 }  // namespace lua_detail
 
@@ -500,16 +497,16 @@ template <lua_detail::callback_function Function>
                                                                          function)};
 }
 
-template <auto Method, typename Object>
-requires lua_detail::callback_method<Method, Object>
+template <auto method, typename Object>
+requires lua_detail::callback_method<method, Object>
 [[nodiscard]] auto bind_method(String name, Object& object) {
-    return bind_callback(std::move(name), lua_detail::bound_method<Method>(object));
+    return bind_callback(std::move(name), lua_detail::bound_method<method>(object));
 }
 
-template <auto Method, typename Object>
-requires lua_detail::callback_method<Method, Object>
+template <auto method, typename Object>
+requires lua_detail::callback_method<method, Object>
 [[nodiscard]] auto bind_image_method(String name, Object& object) {
-    return bind_image_callback(std::move(name), lua_detail::bound_method<Method>(object));
+    return bind_image_callback(std::move(name), lua_detail::bound_method<method>(object));
 }
 
 class LuaCallbacks {
@@ -526,12 +523,12 @@ public:
 
     // Register in declaration order. A failure leaves the successful prefix
     // installed and does not consume any later descriptions.
-    template <typename... Functions, bool... Images>
+    template <typename... Functions, bool... images>
     [[nodiscard]] std::expected<void, StarException>
-    register_all(lua_detail::CallbackBinding<Functions, Images>&&... bindings) {
+    register_all(lua_detail::CallbackBinding<Functions, images>&&... bindings) {
         std::expected<void, StarException> result;
-        auto add = [&]<typename F, bool Image>(lua_detail::CallbackBinding<F, Image>& binding) {
-            if constexpr (Image)
+        auto add = [&]<typename F, bool image>(lua_detail::CallbackBinding<F, image>& binding) {
+            if constexpr (image)
                 result =
                     register_image_callback(std::move(binding.name), std::move(binding.function));
             else

@@ -472,7 +472,7 @@ std::expected<void, StarException> MerchantPane::update(float dt) {
             auto reachable = worldClient_->player_can_reach_entity(sourceEntityId_);
             if (!reachable)
                 return std::unexpected(std::move(reachable.error()));
-            outOfReach = static_cast<bool>(!*reachable);
+            outOfReach = !*reachable;
         }
         if (outOfReach)
             dismiss();

@@ -438,16 +438,16 @@ std::expected<void, StarException> GraphicsMenu::init_(std::shared_ptr<UniverseC
         Json fps;
     } presets;
     using json_fields::read_required;
-    static constexpr auto spec = json_read_schema(
-        read_required("paneLayout", &Presets::layout),
-        read_required("interfaceScaleList", &Presets::scales),
-        read_required("zoomList", &Presets::zoom),
-        read_required("cameraSpeedList", &Presets::speeds),
-        read_required("renderFpsList", &Presets::fps));
+    static constexpr auto SPEC =
+        json_read_schema(read_required("paneLayout", &Presets::layout),
+                         read_required("interfaceScaleList", &Presets::scales),
+                         read_required("zoomList", &Presets::zoom),
+                         read_required("cameraSpeedList", &Presets::speeds),
+                         read_required("renderFpsList", &Presets::fps));
     auto config =
         (*assets)->read_json("/interface/windowconfig/graphicsmenu.config",
                              [&](Json const& document) -> std::expected<Json, StarException> {
-                                 if (auto read = spec.read_into(document, presets); !read)
+                                 if (auto read = SPEC.read_into(document, presets); !read)
                                      return std::unexpected(std::move(read.error()));
                                  return document;
                              });

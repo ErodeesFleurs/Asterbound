@@ -119,7 +119,8 @@ read_placeables(Root& root, MaterialDatabase const& materials, Json const& confi
         RandomSource& random;
         MaterialDatabase const& materials;
     } context{random, materials};
-    constexpr auto pickMod = [](Json const& value, Context& ctx) -> std::expected<ModId, StarException> {
+    constexpr auto PICK_MOD = [](Json const& value,
+                                 Context& ctx) -> std::expected<ModId, StarException> {
         auto options = value.array_ptr();
         if (!options)
             return std::unexpected(std::move(options.error()));
@@ -133,13 +134,16 @@ read_placeables(Root& root, MaterialDatabase const& materials, Json const& confi
             return std::unexpected(std::move(name.error()));
         return ctx.materials.mod_id(**name);
     };
-    constexpr auto spec = json_read_schema(
-        read_defaulted("grassMod", &BiomePlaceables::grassMod, NO_MOD_ID, pickMod),
-        read_defaulted("grassModDensity", &BiomePlaceables::grassModDensity, 0.0f),
-        read_defaulted("ceilingGrassMod", &BiomePlaceables::ceilingGrassMod, NO_MOD_ID, pickMod),
-        read_defaulted("ceilingGrassModDensity", &BiomePlaceables::ceilingGrassModDensity, 0.0f));
+    constexpr auto SPEC =
+        json_read_schema(read_defaulted("grassMod", &BiomePlaceables::grassMod, NO_MOD_ID,
+                                        PICK_MOD),
+                         read_defaulted("grassModDensity", &BiomePlaceables::grassModDensity, 0.0f),
+                         read_defaulted("ceilingGrassMod", &BiomePlaceables::ceilingGrassMod,
+                                        NO_MOD_ID, PICK_MOD),
+                         read_defaulted("ceilingGrassModDensity",
+                                        &BiomePlaceables::ceilingGrassModDensity, 0.0f));
     BiomePlaceables result;
-    if (auto fields = spec.read_into(config, result, context); !fields)
+    if (auto fields = SPEC.read_into(config, result, context); !fields)
         return std::unexpected(std::move(fields.error()));
     auto items = optional_array(config, "items");
     if (!items)

@@ -109,11 +109,11 @@ VehicleDatabase::load_disk_candidate_(Json const& store) const {
         String name;
         Json dynamicConfig;
     };
-    constexpr auto header = json_read_schema(
-        json_fields::read_required("name", &Header::name),
-        json_fields::read_required("dynamicConfig", &Header::dynamicConfig));
+    constexpr auto HEADER =
+        json_read_schema(json_fields::read_required("name", &Header::name),
+                         json_fields::read_required("dynamicConfig", &Header::dynamicConfig));
     Header saved;
-    if (auto read = header.read_into(store, saved); !read)
+    if (auto read = HEADER.read_into(store, saved); !read)
         return std::unexpected(std::move(read.error()));
     auto candidate = create(saved.name, std::move(saved.dynamicConfig));
     if (!candidate)

@@ -314,30 +314,30 @@ TEST(TileSectorArrayTest, WrappedLineCollisions) {
 }
 
 TEST(TileSectorArrayTest, RaysRespectSectorEditsAndPartialEdges) {
-    constexpr int side = ClientTileSectorArray::SECTOR_SIZE;
-    WorldGeometry geometry(3 * side + 2, side + 2);
+    constexpr int SIDE = ClientTileSectorArray::SECTOR_SIZE;
+    WorldGeometry geometry(3 * SIDE + 2, SIDE + 2);
     ClientTile missing;
     missing.collision = CollisionKind::Block;
     ClientTileSectorArray tiles(geometry.size(), missing);
     CollisionSet const solids{CollisionKind::Block};
-    Vec2F const begin(side - 2.5f, 1.5f), end(side + 2.5f, 1.5f);
+    Vec2F const begin(SIDE - 2.5f, 1.5f), end(SIDE + 2.5f, 1.5f);
     auto blocked = [&] {
         return world_impl::line_tile_collision(geometry, tiles, begin, end, solids);
     };
     tiles.load_default_sector({0, 0});
-    for (int x = side - 3; x < side; ++x)
+    for (int x = SIDE - 3; x < SIDE; ++x)
         tiles.modify_tile({x, 1})->get().collision = CollisionKind::None;
     EXPECT_EQ(blocked(), true);
     tiles.load_default_sector({1, 0});
-    for (int x = side; x <= side + 2; ++x)
+    for (int x = SIDE; x <= SIDE + 2; ++x)
         tiles.modify_tile({x, 1})->get().collision = CollisionKind::None;
     EXPECT_EQ(blocked(), false);
-    tiles.modify_tile({side, 1})->get().collision = CollisionKind::Block;
+    tiles.modify_tile({SIDE, 1})->get().collision = CollisionKind::Block;
     EXPECT_EQ(blocked(), true);
-    EXPECT_EQ(world_impl::line_tile_collision_excluding(geometry, tiles, begin, end, {side, 1}, {},
+    EXPECT_EQ(world_impl::line_tile_collision_excluding(geometry, tiles, begin, end, {SIDE, 1}, {},
                                                         solids),
               false);
-    tiles.modify_tile({side, 1})->get().collision = CollisionKind::None;
+    tiles.modify_tile({SIDE, 1})->get().collision = CollisionKind::None;
     EXPECT_EQ(blocked(), false);
     auto removed = tiles.unload_sector({1, 0});
     ASSERT_TRUE(removed);
@@ -345,9 +345,9 @@ TEST(TileSectorArrayTest, RaysRespectSectorEditsAndPartialEdges) {
 
     tiles.load_default_sector({3, 1});
     tiles.load_default_sector({0, 1});
-    Vec2F const last(3 * side + 1.5f, side + 1.5f);
-    tiles.modify_tile({3 * side + 1, side + 1})->get().collision = CollisionKind::None;
-    tiles.modify_tile({0, side + 1})->get().collision = CollisionKind::None;
+    Vec2F const last(3 * SIDE + 1.5f, SIDE + 1.5f);
+    tiles.modify_tile({3 * SIDE + 1, SIDE + 1})->get().collision = CollisionKind::None;
+    tiles.modify_tile({0, SIDE + 1})->get().collision = CollisionKind::None;
     EXPECT_EQ(world_impl::line_tile_collision(geometry, tiles, last, {0.5f, last[1]}, solids),
               false);
     EXPECT_EQ(world_impl::line_tile_collision(geometry, tiles, last, last + Vec2F(0, 1), solids),

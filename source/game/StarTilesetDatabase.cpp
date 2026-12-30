@@ -421,7 +421,7 @@ std::expected<Tile::Reuse, StarException> Tile::init_(Root& root, TileLayer laye
 
     // Only a present, non-null property invokes its getter. An explicit layer
     // overrides both callers; otherwise these definitions differ by layer.
-    auto on_layer = [&](auto getter) {
+    auto onLayer = [&](auto getter) {
         return [&, getter](String const& value, Properties const& props) {
             if (!*configuredLayer)
                 reuse = Reuse::None;
@@ -434,7 +434,7 @@ std::expected<Tile::Reuse, StarException> Tile::init_(Root& root, TileLayer laye
     };
     PropertyReader brushReader(brushes, properties);
     if (!(brushReader.read<bool>("clear", get_clear_brush) &&
-          brushReader.read("material", on_layer(get_layer_brush)) &&
+          brushReader.read("material", onLayer(get_layer_brush)) &&
           brushReader.read("front", std::bind_front(get_layer_brush, TileLayer::Foreground)) &&
           brushReader.read("back", std::bind_front(get_layer_brush, TileLayer::Background)) &&
           brushReader.read("playerstart", get_shared_definition<Brush, PlayerStartBrush>) &&
@@ -448,16 +448,16 @@ std::expected<Tile::Reuse, StarException> Tile::init_(Root& root, TileLayer laye
           brushReader.read("biomeitems", get_shared_definition<Brush, BiomeItemsBrush>) &&
           brushReader.read("biometree", get_shared_definition<Brush, BiomeTreeBrush>) &&
           brushReader.read("item", get_item_brush) &&
-          brushReader.read("surface", on_layer(get_surface_brush)) &&
+          brushReader.read("surface", onLayer(get_surface_brush)) &&
           brushReader.read("liquid", get_liquid_brush) &&
           brushReader.read<bool>("invalid", get_invalid_brush)))
         return brushReader.failure();
 
     PropertyReader ruleReader(rules, properties);
     if (!(ruleReader.read("worldGenMustContainAir",
-                          on_layer(get_layer_rule<WorldGenMustContainAirRule>)) &&
+                          onLayer(get_layer_rule<WorldGenMustContainAirRule>)) &&
           ruleReader.read("worldGenMustContainSolid",
-                          on_layer(get_layer_rule<WorldGenMustContainSolidRule>)) &&
+                          onLayer(get_layer_rule<WorldGenMustContainSolidRule>)) &&
           ruleReader.read("worldGenMustContainLiquid",
                           get_shared_definition<Rule, WorldGenMustContainLiquidRule>) &&
           ruleReader.read("worldGenMustNotContainLiquid",

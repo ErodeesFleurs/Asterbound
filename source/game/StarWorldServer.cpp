@@ -542,13 +542,12 @@ std::expected<void, StarException> WorldServer::remove_central_structure() {
             if (!objects)
                 return std::unexpected(std::move(objects.error()));
             for (auto const& objectEntity : std::move(*objects)) {
-                bool matchesStructure =
-                    static_cast<bool>(objectEntity->tile_position() == structureObject.position);
+                bool matchesStructure = objectEntity->tile_position() == structureObject.position;
                 if (matchesStructure) {
                     auto objectName = objectEntity->name();
                     if (!objectName)
                         return std::unexpected(std::move(objectName.error()));
-                    matchesStructure = static_cast<bool>(*objectName == structureObject.name);
+                    matchesStructure = *objectName == structureObject.name;
                 }
                 if (matchesStructure) {
                     if (auto removed = remove_entity(objectEntity->entity_id(), false); !removed)
@@ -2736,7 +2735,7 @@ WorldServer::damage_tiles(List<Vec2I> const& positions, TileLayer layer,
                         if (tileDamage.type == TileDamageType::Protected)
                             tileRes = TileDamageResult::Protected;
                         else {
-                            bool damaged = static_cast<bool>(broken);
+                            bool damaged = broken;
                             if (!damaged) {
                                 auto damageable = entity->can_be_damaged();
                                 if (!damageable)
@@ -4172,13 +4171,12 @@ WorldServer::destroy_block(TileLayer layer, Vec2I const& pos, bool genItems, boo
     List<ItemDescriptor> drops;
 
     if (layer == TileLayer::Background) {
-        bool removeModOnly =
-            static_cast<bool>(is_real_mod(tile->get().backgroundMod) && destroyModFirst);
+        bool removeModOnly = is_real_mod(tile->get().backgroundMod) && destroyModFirst;
         if (removeModOnly) {
             auto breaksWithTile = materialDatabase->mod_breaks_with_tile(tile->get().backgroundMod);
             if (!breaksWithTile)
                 return std::unexpected(std::move(breaksWithTile.error()));
-            removeModOnly = static_cast<bool>(!*breaksWithTile);
+            removeModOnly = !*breaksWithTile;
         }
         if (removeModOnly) {
             if (genItems) {
@@ -4210,13 +4208,12 @@ WorldServer::destroy_block(TileLayer layer, Vec2I const& pos, bool genItems, boo
 
         tile->get().backgroundDamage.reset();
     } else {
-        bool removeModOnly =
-            static_cast<bool>(is_real_mod(tile->get().foregroundMod) && destroyModFirst);
+        bool removeModOnly = is_real_mod(tile->get().foregroundMod) && destroyModFirst;
         if (removeModOnly) {
             auto breaksWithTile = materialDatabase->mod_breaks_with_tile(tile->get().foregroundMod);
             if (!breaksWithTile)
                 return std::unexpected(std::move(breaksWithTile.error()));
-            removeModOnly = static_cast<bool>(!*breaksWithTile);
+            removeModOnly = !*breaksWithTile;
         }
         if (removeModOnly) {
             if (genItems) {

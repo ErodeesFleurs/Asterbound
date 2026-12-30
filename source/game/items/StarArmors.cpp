@@ -114,13 +114,13 @@ std::expected<String, StarException> armor_image(Json const& value, String const
         [&](String const& path) { return AssetPath::relative_to(directory, path); });
 }
 
-template <auto Male, auto Female, typename Armor>
+template <auto male, auto female, typename Armor>
 std::expected<void, StarException> read_armor_frames(Json const& config, Armor& armor,
-                                                    String const& directory) {
+                                                     String const& directory) {
     using namespace json_fields;
-    constexpr auto frames = json_read_schema(read_required("maleFrames", Male, armor_image),
-                                             read_required("femaleFrames", Female, armor_image));
-    return frames.read_into(config, armor, directory);
+    constexpr auto FRAMES = json_read_schema(read_required("maleFrames", male, armor_image),
+                                             read_required("femaleFrames", female, armor_image));
+    return FRAMES.read_into(config, armor, directory);
 }
 }  // namespace
 
@@ -220,10 +220,11 @@ ArmorItem::initialize_armor(Json const& config, String const& directory, Json co
         }
     }
     using namespace json_fields;
-    constexpr auto flags = json_read_schema(
-        read_defaulted("hideBody", &ArmorItem::hideBody_, false),
-        read_defaulted("statusEffectsInCosmeticSlots", &ArmorItem::statusEffectsInCosmeticSlot_, false));
-    return flags.read_into(config, *this);
+    constexpr auto FLAGS =
+        json_read_schema(read_defaulted("hideBody", &ArmorItem::hideBody_, false),
+                         read_defaulted("statusEffectsInCosmeticSlots",
+                                        &ArmorItem::statusEffectsInCosmeticSlot_, false));
+    return FLAGS.read_into(config, *this);
 }
 
 std::expected<List<PersistentStatusEffect>, StarException> ArmorItem::status_effects() const {
@@ -464,20 +465,24 @@ ChestArmor::create(Root& root, Json const& config, String const& directory, Json
     if (!male)
         return std::unexpected(std::move(male.error()));
     using namespace json_fields;
-    constexpr auto maleFrames = json_read_schema(
-        read_required("body", &ChestArmor::maleBodyImage_, armor_image),
-        read_required("frontSleeve", &ChestArmor::maleFrontSleeveImage_, armor_image),
-        read_required("backSleeve", &ChestArmor::maleBackSleeveImage_, armor_image));
-    if (auto read = maleFrames.read_into(*male, *item, directory); !read)
+    constexpr auto MALE_FRAMES =
+        json_read_schema(read_required("body", &ChestArmor::maleBodyImage_, armor_image),
+                         read_required("frontSleeve", &ChestArmor::maleFrontSleeveImage_,
+                                       armor_image),
+                         read_required("backSleeve", &ChestArmor::maleBackSleeveImage_,
+                                       armor_image));
+    if (auto read = MALE_FRAMES.read_into(*male, *item, directory); !read)
         return std::unexpected(std::move(read.error()));
     auto female = config.get("femaleFrames");
     if (!female)
         return std::unexpected(std::move(female.error()));
-    constexpr auto femaleFrames = json_read_schema(
-        read_required("body", &ChestArmor::femaleBodyImage_, armor_image),
-        read_required("frontSleeve", &ChestArmor::femaleFrontSleeveImage_, armor_image),
-        read_required("backSleeve", &ChestArmor::femaleBackSleeveImage_, armor_image));
-    if (auto read = femaleFrames.read_into(*female, *item, directory); !read)
+    constexpr auto FEMALE_FRAMES =
+        json_read_schema(read_required("body", &ChestArmor::femaleBodyImage_, armor_image),
+                         read_required("frontSleeve", &ChestArmor::femaleFrontSleeveImage_,
+                                       armor_image),
+                         read_required("backSleeve", &ChestArmor::femaleBackSleeveImage_,
+                                       armor_image));
+    if (auto read = FEMALE_FRAMES.read_into(*female, *item, directory); !read)
         return std::unexpected(std::move(read.error()));
     return item;
 }

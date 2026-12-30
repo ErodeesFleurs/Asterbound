@@ -74,17 +74,17 @@ WormCaveSelector::create_sector_(Vec2I sector) const {
         float turnChance, turnRate, speed;
         std::int64_t radius;
     } settings;
-    constexpr auto spec = json_read_schema(
-        read_required("numberOfWormsPerSectorRange", &WormSettings::countRange),
-        read_required("wormSizeRange", &WormSettings::sizeRange),
-        read_required("wormLengthRange", &WormSettings::lengthRange),
-        read_required("wormTaperDistance", &WormSettings::taperDistance),
-        read_required("wormAngleRange", &WormSettings::angleRange),
-        read_required("wormTurnChance", &WormSettings::turnChance),
-        read_required("wormTurnRate", &WormSettings::turnRate),
-        read_defaulted("wormSpeed", &WormSettings::speed, 1.0f),
-        read_required("sectorRadius", &WormSettings::radius));
-    if (auto fields = spec.read_into(config, settings); !fields)
+    constexpr auto SPEC =
+        json_read_schema(read_required("numberOfWormsPerSectorRange", &WormSettings::countRange),
+                         read_required("wormSizeRange", &WormSettings::sizeRange),
+                         read_required("wormLengthRange", &WormSettings::lengthRange),
+                         read_required("wormTaperDistance", &WormSettings::taperDistance),
+                         read_required("wormAngleRange", &WormSettings::angleRange),
+                         read_required("wormTurnChance", &WormSettings::turnChance),
+                         read_required("wormTurnRate", &WormSettings::turnRate),
+                         read_defaulted("wormSpeed", &WormSettings::speed, 1.0f),
+                         read_required("sectorRadius", &WormSettings::radius));
+    if (auto fields = SPEC.read_into(config, settings); !fields)
         return std::unexpected(std::move(fields.error()));
     auto const& [numberOfWormsPerSectorRange, wormSizeRange, wormLengthRange, wormTaperDistance,
                  wormAngleRange, wormTurnChance, wormTurnRate, wormSpeed, configuredRadius] = settings;

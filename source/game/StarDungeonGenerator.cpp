@@ -1045,14 +1045,14 @@ public:
         cachedKey_ = NO_BLOCK;
         while (!offsets.empty()) {
             auto const first = origin + offsets.front();
-            auto const key = block(first);
-            auto bits = bit(first);
+            auto const key = block_(first);
+            auto bits = bit_(first);
             offsets = offsets.subspan(1);
             while (!offsets.empty()) {
                 auto const next = origin + offsets.front();
-                if (block(next) != key)
+                if (block_(next) != key)
                     break;
-                bits |= bit(next);
+                bits |= bit_(next);
                 offsets = offsets.subspan(1);
             }
             blocks_[key] |= bits;
@@ -1061,19 +1061,19 @@ public:
     }
 
     bool overlaps(Vec2I origin, RectI const& offsets) const {
-        auto const min = block(origin + offsets.min());
-        auto const max = block(origin + offsets.max());
+        auto const min = block_(origin + offsets.min());
+        auto const max = block_(origin + offsets.max());
         return min.x() <= bounds_.x_max() && min.y() <= bounds_.y_max() &&
                max.x() >= bounds_.x_min() && max.y() >= bounds_.y_min();
     }
 
     bool contains(Vec2I position) {
-        auto const key = block(position);
+        auto const key = block_(position);
         if (key != cachedKey_) {
             cachedKey_ = key;
             cachedBits_ = blocks_.value(key, 0);
         }
-        return (cachedBits_ & bit(position)) != 0;
+        return (cachedBits_ & bit_(position)) != 0;
     }
 
     void clear() {
@@ -1082,10 +1082,10 @@ public:
         cachedKey_ = NO_BLOCK;
     }
 private:
-    static Vec2I block(Vec2I pos) {
+    static Vec2I block_(Vec2I pos) {
         return {pos.x() >> 3, pos.y() >> 3};
     }
-    static std::uint64_t bit(Vec2I pos) {
+    static std::uint64_t bit_(Vec2I pos) {
         return std::uint64_t{1} << ((pos.y() & 7) * 8 + (pos.x() & 7));
     }
 

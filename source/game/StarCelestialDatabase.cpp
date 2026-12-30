@@ -155,7 +155,7 @@ CelestialMasterDatabase::init_(std::optional<String> const& databaseFile) {
         if (!save)
             return std::unexpected(std::move(save.error()));
         chunksAlwaysPersistent_ = *save;
-        constexpr auto base =
+        constexpr auto BASE =
             json_read_schema(read_required("planetOrbitalLevels", &B::planetOrbitalLevels,
                                            celestial_integer<>),
                              read_required("satelliteOrbitalLevels", &B::satelliteOrbitalLevels,
@@ -166,12 +166,12 @@ CelestialMasterDatabase::init_(std::optional<String> const& databaseFile) {
                              read_required("zCoordRange", &B::zCoordRange,
                                            celestial_integer_vector<2>),
                              read_defaulted("enforceCoordRange", &B::enforceCoordRange, false));
-        if (auto read = base.read_into(config, baseInformation); !read)
+        if (auto read = BASE.read_into(config, baseInformation); !read)
             return read;
         if (auto validated = validate_base_information(baseInformation); !validated)
             return validated;
 
-        constexpr auto generation =
+        constexpr auto GENERATION =
             json_read_schema(read_required("systemProbability", &G::systemProbability),
                              read_required("constellationProbability",
                                            &G::constellationProbability),
@@ -188,7 +188,7 @@ CelestialMasterDatabase::init_(std::optional<String> const& databaseFile) {
                                            &G::minimumConstellationMagnitude),
                              read_required("minimumConstellationLineCloseness",
                                            &G::minimumConstellationLineCloseness));
-        if (auto read = generation.read_into(config, generationInformation_); !read)
+        if (auto read = GENERATION.read_into(config, generationInformation_); !read)
             return read;
 
         // Sorted maps preserve weighted-pool population order and deterministic generation.
@@ -197,17 +197,17 @@ CelestialMasterDatabase::init_(std::optional<String> const& databaseFile) {
             return std::unexpected(std::move(systemTypes.error()));
         for (auto const& pair : Map<String, Json>::from(*systemTypes)) {
             SystemType type;
-            constexpr auto system =
+            constexpr auto SYSTEM =
                 json_read_schema(read_required("baseParameters", &SystemType::baseParameters),
                                  read_defaulted("variationParameters",
                                                 &SystemType::variationParameters));
-            if (auto read = system.read_into(pair.second, type); !read)
+            if (auto read = SYSTEM.read_into(pair.second, type); !read)
                 return read;
             auto regions = pair.second.get<JsonArray>("orbitRegions", JsonArray());
             if (!regions)
                 return std::unexpected(std::move(regions.error()));
             using R = CelestialOrbitRegion;
-            constexpr auto orbit =
+            constexpr auto ORBIT =
                 json_read_schema(read_required("regionName", &R::regionName),
                                  read_required("orbitRange", &R::orbitRange,
                                                celestial_integer_vector<2>),
@@ -217,7 +217,7 @@ CelestialMasterDatabase::init_(std::optional<String> const& databaseFile) {
             type.orbitRegions.reserve(regions->size());
             for (auto const& regionJson : *regions) {
                 CelestialOrbitRegion region;
-                if (auto read = orbit.read_into(regionJson, region); !read)
+                if (auto read = ORBIT.read_into(regionJson, region); !read)
                     return read;
                 type.orbitRegions.push_back(std::move(region));
             }
@@ -225,7 +225,7 @@ CelestialMasterDatabase::init_(std::optional<String> const& databaseFile) {
                 !added)
                 return std::unexpected(std::move(added.error()));
         }
-        constexpr auto distribution =
+        constexpr auto DISTRIBUTION =
             json_read_schema(read_required("systemTypePerlin", &G::systemTypePerlin,
                                            [](Json const& value) {
                                                return PerlinD::create(value,
@@ -233,13 +233,13 @@ CelestialMasterDatabase::init_(std::optional<String> const& databaseFile) {
                                                                           "SystemTypePerlin"));
                                            }),
                              read_required("systemTypeBins", &G::systemTypeBins));
-        if (auto read = distribution.read_into(config, generationInformation_); !read)
+        if (auto read = DISTRIBUTION.read_into(config, generationInformation_); !read)
             return read;
         auto planetaryTypes = config.get<JsonObject>("planetaryTypes");
         if (!planetaryTypes)
             return std::unexpected(std::move(planetaryTypes.error()));
         for (auto const& pair : Map<String, Json>::from(*planetaryTypes)) {
-            constexpr auto planet =
+            constexpr auto PLANET =
                 json_read_schema(read_required("satelliteProbability",
                                                &PlanetaryType::satelliteProbability),
                                  read_defaulted(
@@ -253,7 +253,7 @@ CelestialMasterDatabase::init_(std::optional<String> const& databaseFile) {
                                  read_defaulted("variationParameters",
                                                 &PlanetaryType::variationParameters));
             PlanetaryType type;
-            if (auto read = planet.read_into(pair.second, type, baseInformation); !read)
+            if (auto read = PLANET.read_into(pair.second, type, baseInformation); !read)
                 return read;
             generationInformation_.planetaryTypes[pair.first] = std::move(type);
         }
@@ -261,14 +261,14 @@ CelestialMasterDatabase::init_(std::optional<String> const& databaseFile) {
         if (!satelliteTypes)
             return std::unexpected(std::move(satelliteTypes.error()));
         for (auto const& pair : Map<String, Json>::from(*satelliteTypes)) {
-            constexpr auto satellite =
+            constexpr auto SATELLITE =
                 json_read_schema(read_required("baseParameters", &SatelliteType::baseParameters),
                                  read_defaulted("variationParameters",
                                                 &SatelliteType::variationParameters),
                                  read_defaulted("orbitParameters",
                                                 &SatelliteType::orbitParameters));
             SatelliteType type;
-            if (auto read = satellite.read_into(pair.second, type); !read)
+            if (auto read = SATELLITE.read_into(pair.second, type); !read)
                 return read;
             generationInformation_.satelliteTypes[pair.first] = std::move(type);
         }
@@ -282,7 +282,7 @@ CelestialMasterDatabase::init_(std::optional<String> const& databaseFile) {
         auto namesResult = assets->json("/celestial/names.config");
         if (!namesResult)
             return std::unexpected(std::move(namesResult.error()));
-        constexpr auto pool =
+        constexpr auto POOL =
             [](Json const& value) -> std::expected<WeightedPool<String>, StarException> {
             auto entries = value.array_ref();
             if (!entries)
@@ -300,13 +300,13 @@ CelestialMasterDatabase::init_(std::optional<String> const& databaseFile) {
             }
             return result;
         };
-        constexpr auto names =
+        constexpr auto NAMES =
             json_read_schema(read_required("planetarySuffixes", &G::planetarySuffixes),
                              read_required("satelliteSuffixes", &G::satelliteSuffixes),
-                             read_required("systemPrefixNames", &G::systemPrefixNames, pool),
-                             read_required("systemNames", &G::systemNames, pool),
-                             read_required("systemSuffixNames", &G::systemSuffixNames, pool));
-        return names.read_into(*namesResult, generationInformation_);
+                             read_required("systemPrefixNames", &G::systemPrefixNames, POOL),
+                             read_required("systemNames", &G::systemNames, POOL),
+                             read_required("systemSuffixNames", &G::systemSuffixNames, POOL));
+        return NAMES.read_into(*namesResult, generationInformation_);
     }();
     if (!named)
         return std::unexpected(assets->with_asset_context(std::move(named.error()),

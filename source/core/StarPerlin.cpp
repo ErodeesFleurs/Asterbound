@@ -187,11 +187,11 @@ Float Perlin<Float>::noise_(std::array<LatticeAxis, 2> const& axes) const {
     auto const& t = *tables_;
     int i = t.p[x.lo], j = t.p[x.hi];
     Float sx = s_curve_(x.nearOffset);
-    constexpr bool packed = std::same_as<Float, float>;
+    constexpr bool PACKED = std::same_as<Float, float>;
     auto row = [&](int by, Float ry) {
         auto const& g = t.g2[t.p[i + by]];
         auto const& h = t.g2[t.p[j + by]];
-        if constexpr (packed) {
+        if constexpr (PACKED) {
             return perlin_detail::gradient_row(sx, x.nearOffset, x.farOffset, ry, g, h);
         } else {
             Float u = x.nearOffset * g[0] + ry * g[1];
@@ -200,7 +200,7 @@ Float Perlin<Float>::noise_(std::array<LatticeAxis, 2> const& axes) const {
         }
     };
     auto lower = row(y.lo, y.nearOffset), upper = row(y.hi, y.farOffset);
-    if constexpr (packed) {
+    if constexpr (PACKED) {
         return perlin_detail::blend_rows(s_curve_(y.nearOffset), lower, upper);
     } else {
         // Preserve the legacy double kernel's grouping of the final cubic blend.

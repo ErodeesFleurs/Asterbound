@@ -232,11 +232,12 @@ WorldTemplate::create_from_config(Root& root, Json const& worldConfig,
             world.threatLevel = *instance->level;
         // An explicit null beamUpRule is invalid in an instance, absent in Lua.
         using namespace json_fields;
-        static constexpr auto rules = json_read_schema(
-            read_if_present("beamUpRule", &VisitableWorldParameters::beamUpRule,
-                            enum_codec<BEAM_UP_RULE_NAMES>().decode),
-            read_defaulted("disableDeathDrops", &VisitableWorldParameters::disableDeathDrops, false));
-        if (auto read = rules.read_into(worldConfig, world); !read)
+        static constexpr auto RULES =
+            json_read_schema(read_if_present("beamUpRule", &VisitableWorldParameters::beamUpRule,
+                                             enum_codec<BEAM_UP_RULE_NAMES>().decode),
+                             read_defaulted("disableDeathDrops",
+                                            &VisitableWorldParameters::disableDeathDrops, false));
+        if (auto read = RULES.read_into(worldConfig, world); !read)
             return std::unexpected(std::move(read.error()));
     } else {
         auto level = worldConfig.opt<float>("level");
@@ -280,20 +281,24 @@ WorldTemplate::create(Root& root, Json const& store) {
         return std::unexpected(StarException("Unknown terrain sampling version"));
     result->terrainSamplingVersion_ = *version == 2 ? 2 : *version == 1 ? 1 : 0;
     using namespace json_fields;
-    constexpr auto fields = json_read_schema(
-        read_optional("celestialParameters", &WorldTemplate::celestialParameters_,
-                      [](Json const& value) { return CelestialParameters::create(value); }),
-        read_defaulted("worldParameters", &WorldTemplate::worldParameters_, {},
-                       disk_load_visitable_world_parameters),
-        read_required("skyParameters", &WorldTemplate::skyParameters_,
-                      [](Json const& value) { return SkyParameters::create(value); }),
-        read_required("seed", &WorldTemplate::seed_),
-        read_required("size", &WorldTemplate::geometry_, json_decode<Vec2U>),
-        read_defaulted("regionData", &WorldTemplate::layout_, {},
-                       [](Json const& value, Root& context) {
-                           return WorldLayout::create(context, value);
-                       }));
-    if (auto read = fields.read_into(store, *result, root); !read)
+    constexpr auto FIELDS =
+        json_read_schema(read_optional("celestialParameters", &WorldTemplate::celestialParameters_,
+                                       [](Json const& value) {
+                                           return CelestialParameters::create(value);
+                                       }),
+                         read_defaulted("worldParameters", &WorldTemplate::worldParameters_, {},
+                                        disk_load_visitable_world_parameters),
+                         read_required("skyParameters", &WorldTemplate::skyParameters_,
+                                       [](Json const& value) {
+                                           return SkyParameters::create(value);
+                                       }),
+                         read_required("seed", &WorldTemplate::seed_),
+                         read_required("size", &WorldTemplate::geometry_, json_decode<Vec2U>),
+                         read_defaulted("regionData", &WorldTemplate::layout_, {},
+                                        [](Json const& value, Root& context) {
+                                            return WorldLayout::create(context, value);
+                                        }));
+    if (auto read = FIELDS.read_into(store, *result, root); !read)
         return std::unexpected(std::move(read.error()));
 
     auto customRegions = store.get<JsonArray>("customTerrainRegions", JsonArray());
@@ -716,8 +721,8 @@ class BlockWeightingSamples {
     std::array<WorldLayout::RegionWeightings, 3> samples_;
     using Window = std::optional<std::reference_wrapper<WorldLayout::SamplingWindow>>;
 
-    static WorldLayout::RegionWeightings weights(WorldLayout const& layout, Vec2I pos,
-                                                 Window window) {
+    static WorldLayout::RegionWeightings weights_(WorldLayout const& layout, Vec2I pos,
+                                                  Window window) {
         return window ? window->get().get_weighting(layout, pos[0], pos[1])
                       : layout.get_weighting(pos[0], pos[1]);
     }
@@ -728,10 +733,10 @@ public:
           transition_(blockPos == flatPos      ? Flat
                       : blockPos == blendedPos ? block_
                                                : Displaced),
-          samples_{weights(layout, flatPos, window),
-                   block_ == Blended ? weights(layout, blendedPos, window)
+          samples_{weights_(layout, flatPos, window),
+                   block_ == Blended ? weights_(layout, blendedPos, window)
                                      : WorldLayout::RegionWeightings{},
-                   transition_ == Displaced ? weights(layout, blockPos, window)
+                   transition_ == Displaced ? weights_(layout, blockPos, window)
                                             : WorldLayout::RegionWeightings{}},
           blockPos(blockPos),
           blendNoiseOffset(blendNoiseOffset) {}

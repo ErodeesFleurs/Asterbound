@@ -73,13 +73,17 @@ std::expected<AmbientNoisesDescription, StarException>
 AmbientNoisesDescription::create(Json const& config, String const& directory) {
     AmbientNoisesDescription result;
     using namespace json_fields;
-    constexpr auto schema = json_read_schema(
-        read_defaulted("day", &AmbientNoisesDescription::daySounds, {}, AmbientTrackGroup::create),
-        read_defaulted("night", &AmbientNoisesDescription::nightSounds, {}, AmbientTrackGroup::create),
-        read_defaulted("loops", &AmbientNoisesDescription::trackLoops, -1, [](Json const& value) {
-            return value.as<std::int64_t>().transform([](auto n) { return static_cast<int>(n); });
-        }));
-    if (auto read = schema.read_into(config, result, directory); !read)
+    constexpr auto SCHEMA =
+        json_read_schema(read_defaulted("day", &AmbientNoisesDescription::daySounds, {},
+                                        AmbientTrackGroup::create),
+                         read_defaulted("night", &AmbientNoisesDescription::nightSounds, {},
+                                        AmbientTrackGroup::create),
+                         read_defaulted("loops", &AmbientNoisesDescription::trackLoops, -1,
+                                        [](Json const& value) {
+                                            return value.as<std::int64_t>().transform(
+                                                [](auto n) { return static_cast<int>(n); });
+                                        }));
+    if (auto read = SCHEMA.read_into(config, result, directory); !read)
         return std::unexpected(std::move(read.error()));
     return result;
 }

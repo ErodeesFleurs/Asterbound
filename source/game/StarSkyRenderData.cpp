@@ -20,15 +20,17 @@ std::expected<SkyRenderDefinition::BackOrbiterSettings, StarException> const&
 SkyRenderDefinition::back_orbiter_settings_() const {
     std::call_once(backOrbiterInit_, [this] {
         cachedBackOrbiterSettings_ = [this]() -> std::expected<BackOrbiterSettings, StarException> {
-            constexpr auto schema = json_read_schema(
-                json_fields::read_required("planetScale", &BackOrbiterSettings::planetScale),
-                json_fields::read_required("moonScale", &BackOrbiterSettings::moonScale),
-                json_fields::read_required("area", &BackOrbiterSettings::area));
+            constexpr auto SCHEMA =
+                json_read_schema(json_fields::read_required("planetScale",
+                                                            &BackOrbiterSettings::planetScale),
+                                 json_fields::read_required("moonScale",
+                                                            &BackOrbiterSettings::moonScale),
+                                 json_fields::read_required("area", &BackOrbiterSettings::area));
             BackOrbiterSettings result{};
             auto satellite = settings.get("satellite");
             if (!satellite)
                 return std::unexpected(std::move(satellite.error()));
-            if (auto read = schema.read_into(*satellite, result); !read)
+            if (auto read = SCHEMA.read_into(*satellite, result); !read)
                 return std::unexpected(std::move(read.error()).with_context("satellite"));
             if (parameters.nearbyPlanet)
                 result.layerCount = parameters.nearbyPlanet->layers.size();
@@ -87,15 +89,16 @@ SkyRenderDefinition::orbital_cloud_settings_() const {
                     Vec2F radius, speed;
                     StringList images;
                 } ranges;
-                constexpr auto schema = json_read_schema(
-                    json_fields::read_required("cloudCount", &CloudRanges::count),
-                    json_fields::read_required("cloudRadius", &CloudRanges::radius),
-                    json_fields::read_required("cloudSpeed", &CloudRanges::speed),
-                    json_fields::read_required("clouds", &CloudRanges::images));
+                constexpr auto SCHEMA =
+                    json_read_schema(json_fields::read_required("cloudCount", &CloudRanges::count),
+                                     json_fields::read_required("cloudRadius",
+                                                                &CloudRanges::radius),
+                                     json_fields::read_required("cloudSpeed", &CloudRanges::speed),
+                                     json_fields::read_required("clouds", &CloudRanges::images));
                 auto horizon = settings.get("planetHorizon");
                 if (!horizon)
                     return std::unexpected(std::move(horizon.error()));
-                if (auto read = schema.read_into(*horizon, ranges); !read)
+                if (auto read = SCHEMA.read_into(*horizon, ranges); !read)
                     return std::unexpected(std::move(read.error()).with_context("planetHorizon"));
 
                 // These keys and the iteration order are independent of the world seed.

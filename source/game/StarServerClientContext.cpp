@@ -837,7 +837,7 @@ std::expected<void, StarException> ServerClientContext::load_server_data(Json co
         WarpToWorld revive;
         WarpToWorld returnWarp;
     } saved;
-    constexpr auto schema =
+    constexpr auto SCHEMA =
         json_read_schema(json_fields::read_required("shipCoordinate", &Saved::coordinate,
                                                     CelestialCoordinate::create),
                          json_fields::read_required("systemLocation", &Saved::location,
@@ -848,7 +848,7 @@ std::expected<void, StarException> ServerClientContext::load_server_data(Json co
                                                     WarpToWorld::create),
                          json_fields::read_required("returnWarp", &Saved::returnWarp,
                                                     WarpToWorld::create));
-    if (auto read = schema.read_into(store, saved); !read)
+    if (auto read = SCHEMA.read_into(store, saved); !read)
         return read;
 
     std::unique_lock locker(mutex_, std::defer_lock);

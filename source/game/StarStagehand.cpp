@@ -344,7 +344,7 @@ std::expected<void, StarException> Stagehand::read_config_() {
 
     if (scripted_) {
         using namespace json_fields;
-        constexpr auto delta = [](Json const& value) -> std::expected<unsigned, StarException> {
+        constexpr auto DELTA = [](Json const& value) -> std::expected<unsigned, StarException> {
             auto ticks = value.as<std::int64_t>();
             if (!ticks)
                 return std::unexpected(std::move(ticks.error()));
@@ -353,11 +353,11 @@ std::expected<void, StarException> Stagehand::read_config_() {
                                                              std::numeric_limits<unsigned>::max()));
             return static_cast<unsigned>(*ticks);
         };
-        constexpr auto script = json_read_schema(
-            read_defaulted("scripts", &Stagehand::scripts_),
-            read_defaulted("scriptDelta", &Stagehand::scriptDelta_, 5u, delta),
-            read_optional("scriptStorage", &Stagehand::scriptStorage_));
-        if (auto read = script.read_into(config_, *this); !read)
+        constexpr auto SCRIPT =
+            json_read_schema(read_defaulted("scripts", &Stagehand::scripts_),
+                             read_defaulted("scriptDelta", &Stagehand::scriptDelta_, 5u, DELTA),
+                             read_optional("scriptStorage", &Stagehand::scriptStorage_));
+        if (auto read = SCRIPT.read_into(config_, *this); !read)
             return read;
     }
     auto keepAlive = config_.get<bool>("keepAlive", false);

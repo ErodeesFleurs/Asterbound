@@ -141,15 +141,15 @@ constexpr auto NPC_DISK_FLAGS =
 std::expected<void, StarException> read_script_config(NpcVariant& variant, Json const& config,
                                                       bool generating = false) {
     using namespace json_fields;
-    constexpr auto scripts = read_required("scripts", &NpcVariant::scripts);
-    constexpr auto settings = read_required("scriptConfig", &NpcVariant::scriptConfig);
-    constexpr auto generation =
-        json_read_schema(scripts,
+    constexpr auto SCRIPTS = read_required("scripts", &NpcVariant::scripts);
+    constexpr auto SETTINGS = read_required("scriptConfig", &NpcVariant::scriptConfig);
+    constexpr auto GENERATION =
+        json_read_schema(SCRIPTS,
                          read_defaulted("initialScriptDelta", &NpcVariant::initialScriptDelta, 5u,
                                         json_decode<std::uint64_t>),
-                         settings);
-    constexpr auto restored = json_read_schema(scripts, settings);
-    return generating ? generation.read_into(config, variant) : restored.read_into(config, variant);
+                         SETTINGS);
+    constexpr auto RESTORED = json_read_schema(SCRIPTS, SETTINGS);
+    return generating ? GENERATION.read_into(config, variant) : RESTORED.read_into(config, variant);
 }
 
 std::expected<void, StarException> read_movement_and_status(ContentSnapshot const& content,
@@ -162,13 +162,13 @@ std::expected<void, StarException> read_movement_and_status(ContentSnapshot cons
         List<PersistentStatusEffect> effects;
         Json touchDamage;
     } data;
-    constexpr auto movement = read_if_present("movementParameters", &Settings::movement);
-    constexpr auto restored =
-        json_read_schema(movement, read_if_present("statusControllerSettings", &Settings::status));
-    constexpr auto generation =
-        json_read_schema(movement, read_required("statusControllerSettings", &Settings::status));
+    constexpr auto MOVEMENT = read_if_present("movementParameters", &Settings::movement);
+    constexpr auto RESTORED =
+        json_read_schema(MOVEMENT, read_if_present("statusControllerSettings", &Settings::status));
+    constexpr auto GENERATION =
+        json_read_schema(MOVEMENT, read_required("statusControllerSettings", &Settings::status));
     if (auto settings =
-            disk ? restored.read_into(config, data) : generation.read_into(config, data);
+            disk ? RESTORED.read_into(config, data) : GENERATION.read_into(config, data);
         !settings)
         return settings;
     auto functions = content.get<FunctionDatabase>();
@@ -189,14 +189,14 @@ std::expected<void, StarException> read_movement_and_status(ContentSnapshot cons
     auto energy = multiplier("npcLevelEnergyMultiplier");
     if (!energy)
         return std::unexpected(std::move(energy.error()));
-    constexpr auto combat =
+    constexpr auto COMBAT =
         json_read_schema(read_if_present("innateStatusEffects", &Settings::effects,
                                          [](Json const& value) {
                                              return json_to_list<PersistentStatusEffect>(
                                                  value, json_to_persistent_status_effect);
                                          }),
                          read_if_present("touchDamage", &Settings::touchDamage));
-    if (auto fields = combat.read_into(config, data); !fields)
+    if (auto fields = COMBAT.read_into(config, data); !fields)
         return fields;
 
     auto& effects = data.effects;
@@ -214,16 +214,16 @@ std::expected<void, StarException> read_movement_and_status(ContentSnapshot cons
 
 std::expected<void, StarException> read_appearance(NpcVariant& variant, Json const& config) {
     using namespace json_fields;
-    constexpr auto appearance =
+    constexpr auto APPEARANCE =
         json_read_schema(read_defaulted("disableWornArmor", &NpcVariant::disableWornArmor, true),
                          read_default_if_missing("dropPools", &NpcVariant::dropPools, {}));
-    return appearance.read_into(config, variant);
+    return APPEARANCE.read_into(config, variant);
 }
 
 std::expected<void, StarException> read_display(Root& root, NpcVariant& variant,
                                                 Json const& config) {
     using namespace json_fields;
-    constexpr auto display =
+    constexpr auto DISPLAY =
         json_read_schema(read_default_if_missing("nametagColor", &NpcVariant::nametagColor,
                                                  [](NpcVariant const&) {
                                                      return Vec3B{255, 255, 255};
@@ -232,7 +232,7 @@ std::expected<void, StarException> read_display(Root& root, NpcVariant& variant,
                                        [](Json const& value, Root& owner) {
                                            return EntitySplashConfig::create(owner, value);
                                        }));
-    return display.read_into(config, variant, root);
+    return DISPLAY.read_into(config, variant, root);
 }
 
 std::expected<void, StarException> read_humanoid_config(ContentSnapshot const& content,
@@ -351,11 +351,11 @@ std::expected<NpcVariant, StarException> NpcDatabase::generate_npc_variant(
         std::optional<String> description;
         Vec2F levelVariance;
     } metadata;
-    constexpr auto header =
+    constexpr auto HEADER =
         json_read_schema(read_optional("description", &Metadata::description),
                          read_defaulted("levelVariance", &Metadata::levelVariance,
                                         [](Metadata const&) { return Vec2F{0, 0}; }));
-    if (auto fields = header.read_into(config, metadata); !fields)
+    if (auto fields = HEADER.read_into(config, metadata); !fields)
         return std::unexpected(std::move(fields.error()));
     variant.description = std::move(metadata.description);
     auto const& levelVariance = metadata.levelVariance;
@@ -603,7 +603,7 @@ std::expected<NpcVariant, StarException> NpcDatabase::generate_npc_variant(
     if (auto appearance = read_appearance(variant, config); !appearance)
         return std::unexpected(std::move(appearance.error()));
 
-    constexpr auto team =
+    constexpr auto TEAM =
         json_read_schema(read_defaulted("persistent", &NpcVariant::persistent, false),
                          read_defaulted("keepAlive", &NpcVariant::keepAlive, false),
                          read_defaulted("damageTeam", &NpcVariant::damageTeam, 0,
@@ -615,7 +615,7 @@ std::expected<NpcVariant, StarException> NpcDatabase::generate_npc_variant(
                                                     return enum_value<TEAM_TYPE_NAMES>(name);
                                                 });
                                         }));
-    if (auto fields = team.read_into(config, variant); !fields)
+    if (auto fields = TEAM.read_into(config, variant); !fields)
         return std::unexpected(std::move(fields.error()));
 
     if (auto display = read_display(root_, variant, config); !display)
@@ -680,11 +680,11 @@ NpcDatabase::read_npc_variant(ByteArray const& data, NetCompatibilityRules rules
 
     } else {
         using namespace json_fields;
-        constexpr auto legacy =
+        constexpr auto LEGACY =
             json_read_schema(read_defaulted("humanoidParameters", &NpcVariant::humanoidParameters,
                                             {}),
                              read_optional("description", &NpcVariant::description));
-        if (auto fields = legacy.read_into(config, variant); !fields)
+        if (auto fields = LEGACY.read_into(config, variant); !fields)
             return std::unexpected(std::move(fields.error()));
     }
 
@@ -773,7 +773,7 @@ NpcDatabase::read_npc_variant_from_json(Json const& data) const {
     if (auto scripts = read_script_config(variant, config); !scripts)
         return std::unexpected(std::move(scripts.error()));
 
-    constexpr auto identityFields =
+    constexpr auto IDENTITY_FIELDS =
         json_read_schema(read_required("initialScriptDelta", &NpcVariant::initialScriptDelta,
                                        json_decode<std::int64_t>),
                          read_required("humanoidIdentity", &NpcVariant::humanoidIdentity,
@@ -781,7 +781,7 @@ NpcDatabase::read_npc_variant_from_json(Json const& data) const {
                                            return HumanoidIdentity::create(value);
                                        }),
                          read_defaulted("humanoidParameters", &NpcVariant::humanoidParameters));
-    if (auto identity = identityFields.read_into(data, variant); !identity)
+    if (auto identity = IDENTITY_FIELDS.read_into(data, variant); !identity)
         return std::unexpected(std::move(identity.error()));
 
     auto binding = root_.content().pin();

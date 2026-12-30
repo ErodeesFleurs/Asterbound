@@ -88,27 +88,29 @@ KarstCaveSelector::create(Json const& config, TerrainSelectorParameters const& p
         return std::unexpected(TerrainException("Invalid karst cave layer resolution"));
     result->layerResolution_ = static_cast<int>(*layerResolution);
     using namespace json_fields;
-    constexpr auto geometry = json_read_schema(
-        read_required("layerDensity", &KarstCaveSelector::layerDensity_),
-        read_required("bufferHeight", &KarstCaveSelector::bufferHeight_, [](Json const& value) {
-            return value.as<std::int64_t>().transform([](auto n) { return static_cast<int>(n); });
-        }),
-        read_required("caveTaperPoint", &KarstCaveSelector::caveTaperPoint_));
-    if (auto fields = geometry.read_into(config, *result); !fields)
+    constexpr auto GEOMETRY =
+        json_read_schema(read_required("layerDensity", &KarstCaveSelector::layerDensity_),
+                         read_required("bufferHeight", &KarstCaveSelector::bufferHeight_,
+                                       [](Json const& value) {
+                                           return value.as<std::int64_t>().transform(
+                                               [](auto n) { return static_cast<int>(n); });
+                                       }),
+                         read_required("caveTaperPoint", &KarstCaveSelector::caveTaperPoint_));
+    if (auto fields = GEOMETRY.read_into(config, *result); !fields)
         return std::unexpected(std::move(fields.error()));
 
     struct Layers {
         Json decision, layerHeight, caveHeight, caveFloor;
         std::uint64_t layerCacheSize, sectorCacheSize;
     } layers;
-    constexpr auto spec = json_read_schema(
-        read_required("caveDecision", &Layers::decision),
-        read_required("layerHeightVariation", &Layers::layerHeight),
-        read_required("caveHeightVariation", &Layers::caveHeight),
-        read_required("caveFloorVariation", &Layers::caveFloor),
-        read_defaulted("layerPerlinsCacheSize", &Layers::layerCacheSize, 16),
-        read_defaulted("sectorCacheSize", &Layers::sectorCacheSize, 16));
-    if (auto fields = spec.read_into(config, layers); !fields)
+    constexpr auto SPEC =
+        json_read_schema(read_required("caveDecision", &Layers::decision),
+                         read_required("layerHeightVariation", &Layers::layerHeight),
+                         read_required("caveHeightVariation", &Layers::caveHeight),
+                         read_required("caveFloorVariation", &Layers::caveFloor),
+                         read_defaulted("layerPerlinsCacheSize", &Layers::layerCacheSize, 16),
+                         read_defaulted("sectorCacheSize", &Layers::sectorCacheSize, 16));
+    if (auto fields = SPEC.read_into(config, layers); !fields)
         return std::unexpected(std::move(fields.error()));
     if (!parameters.worldWidth || !std::in_range<int>(parameters.worldWidth))
         return std::unexpected(TerrainException("Invalid karst cave world width"));

@@ -62,9 +62,9 @@ repair_tileset(Json tileset, String const& mapPath, String const& tilesetPath) {
         String name;
     } record;
     using namespace json_fields;
-    constexpr auto schema = json_read_schema(read_required("firstgid", &Embedded::firstGid),
+    constexpr auto SCHEMA = json_read_schema(read_required("firstgid", &Embedded::firstGid),
                                              read_required("name", &Embedded::name));
-    if (auto read = schema.read_into(tileset, record); !read)
+    if (auto read = SCHEMA.read_into(tileset, record); !read)
         return std::unexpected(std::move(read.error()));
     String filename = File::relative_to(tilesetPath, record.name + ".json");
     auto exists = File::exists(filename);

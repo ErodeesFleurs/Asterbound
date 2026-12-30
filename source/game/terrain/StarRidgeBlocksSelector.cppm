@@ -54,13 +54,12 @@ RidgeBlocksSelector::create(Json const& config, TerrainSelectorParameters const&
         float bias;
         double noiseAmplitude, noiseFrequency;
     } settings;
-    constexpr auto spec = json_read_schema(
-        read_required("amplitude", &Ridge::amplitude),
-        read_required("frequency", &Ridge::frequency),
-        read_required("bias", &Ridge::bias),
-        read_required("noiseAmplitude", &Ridge::noiseAmplitude),
-        read_required("noiseFrequency", &Ridge::noiseFrequency));
-    if (auto fields = spec.read_into(config, settings); !fields)
+    constexpr auto SPEC = json_read_schema(read_required("amplitude", &Ridge::amplitude),
+                                           read_required("frequency", &Ridge::frequency),
+                                           read_required("bias", &Ridge::bias),
+                                           read_required("noiseAmplitude", &Ridge::noiseAmplitude),
+                                           read_required("noiseFrequency", &Ridge::noiseFrequency));
+    if (auto fields = SPEC.read_into(config, settings); !fields)
         return std::unexpected(std::move(fields.error()));
     result->bias = settings.bias;
     RandomSource random(parameters.seed);

@@ -115,22 +115,22 @@ std::expected<WorldRegion, StarException> read_world_region(Json const& store, B
         TerrainSelectorIndex selector;
     } limits{maxBiome, maxSelector};
 
-    constexpr auto catalogIndex = []<typename Index>(std::string_view key,
-                                                     Index WorldRegion::* field,
-                                                     Index Catalog::* limit) {
+    constexpr auto CATALOG_INDEX = []<typename Index>(std::string_view key,
+                                                      Index WorldRegion::* field,
+                                                      Index Catalog::* limit) {
         return read_required(key, field, [key, limit](Json const& value, Catalog const& catalog) {
             return layout_integer<Index>(value, key, std::numeric_limits<Index>::min(),
                                          catalog.*limit);
         });
     };
-    constexpr auto liquidInteger =
+    constexpr auto LIQUID_INTEGER =
         []<typename Integer>(std::string_view key, Integer WorldRegionLiquids::* field) consteval {
             return read_required(key, member_path(&WorldRegion::regionLiquids, field),
                                  [key](Json const& value) {
                                      return layout_integer<Integer>(value, key);
                                  });
         };
-    constexpr auto selectors = [](std::string_view key,
+    constexpr auto SELECTORS = [](std::string_view key,
                                   List<TerrainSelectorIndex> WorldRegion::* field) {
         return read_required(key, field, [key](Json const& value, Catalog const& catalog) {
             return json_to_list<TerrainSelectorIndex>(value, [&](Json const& entry) {
@@ -138,39 +138,39 @@ std::expected<WorldRegion, StarException> read_world_region(Json const& store, B
             });
         });
     };
-    constexpr auto fields =
-        json_read_schema(catalogIndex("terrainSelectorIndex", &WorldRegion::terrainSelectorIndex,
-                                      &Catalog::selector),
-                         catalogIndex("foregroundCaveSelectorIndex",
-                                      &WorldRegion::foregroundCaveSelectorIndex,
-                                      &Catalog::selector),
-                         catalogIndex("backgroundCaveSelectorIndex",
-                                      &WorldRegion::backgroundCaveSelectorIndex,
-                                      &Catalog::selector),
-                         catalogIndex("blockBiomeIndex", &WorldRegion::blockBiomeIndex,
-                                      &Catalog::biome),
-                         catalogIndex("environmentBiomeIndex", &WorldRegion::environmentBiomeIndex,
-                                      &Catalog::biome),
-                         liquidInteger("caveLiquid", &WorldRegionLiquids::caveLiquid),
+    constexpr auto FIELDS =
+        json_read_schema(CATALOG_INDEX("terrainSelectorIndex", &WorldRegion::terrainSelectorIndex,
+                                       &Catalog::selector),
+                         CATALOG_INDEX("foregroundCaveSelectorIndex",
+                                       &WorldRegion::foregroundCaveSelectorIndex,
+                                       &Catalog::selector),
+                         CATALOG_INDEX("backgroundCaveSelectorIndex",
+                                       &WorldRegion::backgroundCaveSelectorIndex,
+                                       &Catalog::selector),
+                         CATALOG_INDEX("blockBiomeIndex", &WorldRegion::blockBiomeIndex,
+                                       &Catalog::biome),
+                         CATALOG_INDEX("environmentBiomeIndex", &WorldRegion::environmentBiomeIndex,
+                                       &Catalog::biome),
+                         LIQUID_INTEGER("caveLiquid", &WorldRegionLiquids::caveLiquid),
                          read_required("caveLiquidSeedDensity",
                                        member_path(&WorldRegion::regionLiquids,
                                                    &WorldRegionLiquids::caveLiquidSeedDensity)),
-                         liquidInteger("oceanLiquid", &WorldRegionLiquids::oceanLiquid),
-                         liquidInteger("oceanLiquidLevel", &WorldRegionLiquids::oceanLiquidLevel),
+                         LIQUID_INTEGER("oceanLiquid", &WorldRegionLiquids::oceanLiquid),
+                         LIQUID_INTEGER("oceanLiquidLevel", &WorldRegionLiquids::oceanLiquidLevel),
                          read_required("encloseLiquids",
                                        member_path(&WorldRegion::regionLiquids,
                                                    &WorldRegionLiquids::encloseLiquids)),
                          read_required("fillMicrodungeons",
                                        member_path(&WorldRegion::regionLiquids,
                                                    &WorldRegionLiquids::fillMicrodungeons)),
-                         selectors("subBlockSelectorIndexes",
+                         SELECTORS("subBlockSelectorIndexes",
                                    &WorldRegion::subBlockSelectorIndexes),
-                         selectors("foregroundOreSelectorIndexes",
+                         SELECTORS("foregroundOreSelectorIndexes",
                                    &WorldRegion::foregroundOreSelectorIndexes),
-                         selectors("backgroundOreSelectorIndexes",
+                         SELECTORS("backgroundOreSelectorIndexes",
                                    &WorldRegion::backgroundOreSelectorIndexes));
     WorldRegion result;
-    if (auto read = fields.read_into(store, result, limits); !read)
+    if (auto read = FIELDS.read_into(store, result, limits); !read)
         return std::unexpected(std::move(read.error()));
     return result;
 }
@@ -423,13 +423,13 @@ WorldLayout::build_asteroids_layout(Root& root, AsteroidsWorldParameters const& 
         struct Selectors {
             String terrain, fgCave, bgCave, ore, subBlock;
         } selectors;
-        constexpr auto spec =
+        constexpr auto SPEC =
             json_read_schema(read_required("terrainSelector", &Selectors::terrain),
                              read_required("caveSelector", &Selectors::fgCave),
                              read_required("bgCaveSelector", &Selectors::bgCave),
                              read_required("oreSelector", &Selectors::ore),
                              read_required("subBlockSelector", &Selectors::subBlock));
-        if (auto fields = spec.read_into(terrain, selectors); !fields)
+        if (auto fields = SPEC.read_into(terrain, selectors); !fields)
             return std::unexpected(std::move(fields.error()));
         return RegionParams{.baseHeight = static_cast<int>(asteroidParameters.worldSize[1]) / 2,
                             .threatLevel = asteroidParameters.threatLevel,
@@ -631,7 +631,7 @@ std::expected<std::shared_ptr<WorldLayout>, StarException> WorldLayout::create(R
             layer.cells.push_back(layer.cells[0]);
         result->layers_.push_back(std::move(layer));
     }
-    constexpr auto fields =
+    constexpr auto FIELDS =
         json_read_schema(json_fields::read_required("regionBlending",
                                                     &WorldLayout::regionBlending_),
                          json_fields::read_optional("blockNoise", &WorldLayout::blockNoise_,
@@ -640,7 +640,7 @@ std::expected<std::shared_ptr<WorldLayout>, StarException> WorldLayout::create(R
                                                     PERLIN_CODEC.decode),
                          json_fields::read_required("playerStartSearchRegions",
                                                     &WorldLayout::playerStartSearchRegions_));
-    if (auto read = fields.read_into(store, *result); !read)
+    if (auto read = FIELDS.read_into(store, *result); !read)
         return std::unexpected(std::move(read.error()));
     return result;
 }

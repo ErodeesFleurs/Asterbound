@@ -766,7 +766,7 @@ public:
     }
     template <typename Ret = LuaValue, typename... V>
     [[nodiscard]] std::expected<std::optional<Ret>, StarException> update(V&&... args) {
-        if (deferred()) {
+        if (deferred_()) {
             // No producer or handler exists yet, but the first injected update
             // must observe the phase it would have had since world attachment.
             (void)update_.updatePeriodic_.tick();
@@ -811,10 +811,10 @@ private:
     // Object mediates every external script call. Other users of init() need
     // immediate access to context(), including before their first eval.
     friend class Object;
-    [[nodiscard]] std::expected<bool, StarException> defer_empty(World& world) {
+    [[nodiscard]] std::expected<bool, StarException> defer_empty_(World& world) {
         return world_.defer_empty_(world);
     }
-    bool deferred() const {
+    bool deferred_() const {
         return world_.deferred_;
     }
 

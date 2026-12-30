@@ -142,11 +142,12 @@ struct ItemMetadata {
 
     std::expected<void, StarException> read(Json const& config) {
         using namespace json_fields;
-        constexpr auto spec = json_read_schema(
-            read_defaulted("shortdescription", &ItemMetadata::friendlyName, {}),
-            read_default_if_missing("itemTags", &ItemMetadata::tags, {}),
-            read_default_if_missing("itemAgingScripts", &ItemMetadata::scripts, {}));
-        return spec.read_into(config, *this);
+        constexpr auto SPEC =
+            json_read_schema(read_defaulted("shortdescription", &ItemMetadata::friendlyName, {}),
+                             read_default_if_missing("itemTags", &ItemMetadata::tags, {}),
+                             read_default_if_missing("itemAgingScripts", &ItemMetadata::scripts,
+                                                     {}));
+        return SPEC.read_into(config, *this);
     }
 };
 
@@ -680,14 +681,17 @@ ItemDatabase::parse_recipe_(Json const& config, RecipeDefaultDuration& defaultDu
             return std::unexpected(std::move(filter.error()));
         res.guiFilterString = std::move(*filter);
         using namespace json_fields;
-        constexpr auto options = json_read_schema(
-            read_default_if_missing("collectables", &ItemRecipe::collectables, {},
-                                    [](Json const& value) {
-                                        return json_to_map_v<StringMap<String>>(
-                                            value, [](Json const& entry) { return entry.as<String>(); });
-                                    }),
-            read_defaulted("matchInputParameters", &ItemRecipe::matchInputParameters, false));
-        if (auto loaded = options.read_into(config, res); !loaded)
+        constexpr auto OPTIONS =
+            json_read_schema(read_default_if_missing("collectables", &ItemRecipe::collectables, {},
+                                                     [](Json const& value) {
+                                                         return json_to_map_v<StringMap<
+                                                             String>>(value, [](Json const& entry) {
+                                                             return entry.as<String>();
+                                                         });
+                                                     }),
+                             read_defaulted("matchInputParameters",
+                                            &ItemRecipe::matchInputParameters, false));
+        if (auto loaded = OPTIONS.read_into(config, res); !loaded)
             return std::unexpected(std::move(loaded.error()));
         return res;
     }();
@@ -1187,14 +1191,18 @@ std::expected<void, StarException> ItemDatabase::add_blueprints_(Assets const& a
         if (!config)
             return std::unexpected(std::move(config.error()));
         using namespace json_fields;
-        constexpr auto spec = json_read_schema(
-            read_required("description", &BlueprintDefaults::description),
-            read_required("shortdescription", &BlueprintDefaults::shortDescription),
-            read_required("category", &BlueprintDefaults::category, [](Json const& value) {
-                return value.as<String>().transform([](String name) { return Json(std::move(name)); });
-            }));
+        constexpr auto SPEC =
+            json_read_schema(read_required("description", &BlueprintDefaults::description),
+                             read_required("shortdescription",
+                                           &BlueprintDefaults::shortDescription),
+                             read_required("category", &BlueprintDefaults::category,
+                                           [](Json const& value) {
+                                               return value.as<String>().transform([](String name) {
+                                                   return Json(std::move(name));
+                                               });
+                                           }));
         BlueprintDefaults result;
-        if (auto read = spec.read_into(*config, result); !read)
+        if (auto read = SPEC.read_into(*config, result); !read)
             return std::unexpected(std::move(read.error()));
         return result;
     };

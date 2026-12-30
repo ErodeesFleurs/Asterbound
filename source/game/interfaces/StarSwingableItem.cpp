@@ -71,17 +71,20 @@ std::expected<void, StarException> SwingableItem::initialize_swingable(Json cons
 
 std::expected<void, StarException> SwingableItem::set_params(Json const& params) {
     using namespace json_fields;
-    constexpr auto radians = [](Json const& value) {
+    constexpr auto RADIANS = [](Json const& value) {
         return value.as<float>().transform([](float degrees) {
             return static_cast<float>(degrees * std::numbers::pi / 180);
         });
     };
-    constexpr auto spec = json_read_schema(
-        read_defaulted("swingStart", &SwingableItem::swingStart, 60 * std::numbers::pi / 180, radians),
-        read_defaulted("swingFinish", &SwingableItem::swingFinish, -40 * std::numbers::pi / 180, radians),
-        read_defaulted("swingAimFactor", &SwingableItem::swingAimFactor, 1.0f),
-        read_optional("coolingDownAngle", &SwingableItem::coolingDownAngle, radians));
-    if (auto read = spec.read_into(params, *this); !read)
+    constexpr auto SPEC =
+        json_read_schema(read_defaulted("swingStart", &SwingableItem::swingStart,
+                                        60 * std::numbers::pi / 180, RADIANS),
+                         read_defaulted("swingFinish", &SwingableItem::swingFinish,
+                                        -40 * std::numbers::pi / 180, RADIANS),
+                         read_defaulted("swingAimFactor", &SwingableItem::swingAimFactor, 1.0f),
+                         read_optional("coolingDownAngle", &SwingableItem::coolingDownAngle,
+                                       RADIANS));
+    if (auto read = SPEC.read_into(params, *this); !read)
         return read;
     return FireableItem::set_params(params);
 }

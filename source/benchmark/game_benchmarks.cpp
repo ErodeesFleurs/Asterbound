@@ -194,33 +194,33 @@ void benchmark_activity(benchmark::State& state, BenchmarkSession& session, bool
         std::size_t damage = 0, events = 0;
         bool operator==(Result const&) const = default;
     };
-    auto scan = [&]<bool Indexed>() {
+    auto scan = [&]<bool indexed>() {
         Result result;
         auto damage = map.for_each_live(
             [&](EntityHandle handle, auto const& entity) -> std::expected<void, StarException> {
-                if (Indexed || entity->tick_activity().damage) {
+                if (indexed || entity->tick_activity().damage) {
                     ++result.damage;
                     result.digest = result.digest * 31 + handle.id;
                 }
                 return {};
             },
-            {}, Indexed ? C::Damage : C::Any);
+            {}, indexed ? C::Damage : C::Any);
         if (!damage)
             session.fail(state, damage.error());
         std::optional<TickEntitySet> retiring;
-        if constexpr (Indexed)
+        if constexpr (indexed)
             retiring.emplace(deaths);
         auto events = map.for_each_live(
             [&](EntityHandle handle, auto const& entity) -> std::expected<void, StarException> {
                 bool removed =
-                    Indexed ? retiring->contains(handle) : std::ranges::contains(deaths, handle);
-                if (!removed && (Indexed || entity->tick_activity().renderEvents)) {
+                    indexed ? retiring->contains(handle) : std::ranges::contains(deaths, handle);
+                if (!removed && (indexed || entity->tick_activity().renderEvents)) {
                     ++result.events;
                     result.digest = result.digest * 31 + handle.id;
                 }
                 return {};
             },
-            {}, Indexed ? C::RenderEvents : C::Any);
+            {}, indexed ? C::RenderEvents : C::Any);
         if (!events)
             session.fail(state, events.error());
         return result;
@@ -873,17 +873,17 @@ void benchmark_actor_perception(benchmark::State& state, BenchmarkSession& sessi
         unsigned count = 0;
         bool operator==(Result const&) const = default;
     };
-    auto scan = [&]<bool Indexed>() {
+    auto scan = [&]<bool indexed>() {
         Result result;
         auto collect = [&](auto const& entity) -> std::expected<void, StarException> {
-            if (Indexed || is_actor_type(entity->entity_type())) {
+            if (indexed || is_actor_type(entity->entity_type())) {
                 ++result.count;
                 result.digest = result.digest * 31 + entity->entity_id();
             }
             return {};
         };
         auto visited =
-            Indexed ? map.for_each_actor(bounds, collect) : map.for_each_entity(bounds, collect);
+            indexed ? map.for_each_actor(bounds, collect) : map.for_each_entity(bounds, collect);
         if (!visited)
             session.fail(state, visited.error());
         return result;
@@ -1260,7 +1260,7 @@ void benchmark_motion(benchmark::State& state, BenchmarkSession& session, Motion
         block.vx[i % LANES] = vx[i];
         block.vy[i % LANES] = vy[i];
     }
-    constexpr auto project = [](float x, float y, float vx, float vy) {
+    constexpr auto PROJECT = [](float x, float y, float vx, float vy) {
         return (x + vx * 0.125f) + (y + vy * 0.125f);
     };
     for (auto _ : state) {
@@ -1269,12 +1269,12 @@ void benchmark_motion(benchmark::State& state, BenchmarkSession& session, Motion
             case Layout::AoS:
                 for (std::size_t i = 0; i < count; ++i) {
                     auto const& b = bodies[i];
-                    output[i] = project(b.x, b.y, b.vx, b.vy);
+                    output[i] = PROJECT(b.x, b.y, b.vx, b.vy);
                 }
                 break;
             case Layout::SoA:
                 for (std::size_t i = 0; i < count; ++i)
-                    output[i] = project(flatX[i], flatY[i], flatVx[i], flatVy[i]);
+                    output[i] = PROJECT(flatX[i], flatY[i], flatVx[i], flatVy[i]);
                 break;
             case Layout::Chunk:
                 motion.each_chunk<MotionScalar::X, MotionScalar::Y, MotionScalar::Vx,
@@ -1283,14 +1283,14 @@ void benchmark_motion(benchmark::State& state, BenchmarkSession& session, Motion
                         if (base >= count)
                             return;
                         for (std::size_t j = 0; j < std::min(px.size(), count - base); ++j)
-                            output[base + j] = project(px[j], py[j], u[j], v[j]);
+                            output[base + j] = PROJECT(px[j], py[j], u[j], v[j]);
                     });
                 break;
             case Layout::AoSoA:
                 for (std::size_t i = 0; i < count; i += LANES) {
                     auto const& b = blocks[i / LANES];
                     for (std::size_t j = 0; j < std::min(LANES, count - i); ++j)
-                        output[i + j] = project(b.x[j], b.y[j], b.vx[j], b.vy[j]);
+                        output[i + j] = PROJECT(b.x[j], b.y[j], b.vx[j], b.vy[j]);
                 }
                 break;
         }
@@ -1298,7 +1298,7 @@ void benchmark_motion(benchmark::State& state, BenchmarkSession& session, Motion
         benchmark::ClobberMemory();
     }
     for (std::size_t i = 0; i < count; ++i)
-        if (output[i] != project(x[i], y[i], vx[i], vy[i]))
+        if (output[i] != PROJECT(x[i], y[i], vx[i], vy[i]))
             return session.fail(state, "Layout changed predicted position");
     state.SetItemsProcessed(state.iterations() * count);
 }
@@ -2052,17 +2052,17 @@ far_fresh_sector(WorldStorage& storage, List<WorldStorage::Sector> const& occupi
     auto size = tiles->size();
     auto columns = (size[0] + WORLD_SECTOR_SIZE - 1) / WORLD_SECTOR_SIZE;
     auto rows = (size[1] + WORLD_SECTOR_SIZE - 1) / WORLD_SECTOR_SIZE;
-    auto horizontal_distance = [columns](WorldStorage::Sector const& left,
-                                         WorldStorage::Sector const& right) {
+    auto horizontalDistance = [columns](WorldStorage::Sector const& left,
+                                        WorldStorage::Sector const& right) {
         auto lx = static_cast<std::uint64_t>(left[0]);
         auto rx = static_cast<std::uint64_t>(right[0]);
         auto dx = lx > rx ? lx - rx : rx - lx;
         return static_cast<unsigned>(
             std::min<std::uint64_t>(dx, static_cast<std::uint64_t>(columns) - dx));
     };
-    auto distance_squared = [&](WorldStorage::Sector const& left,
-                                WorldStorage::Sector const& right) {
-        auto dx = horizontal_distance(left, right);
+    auto distanceSquared = [&](WorldStorage::Sector const& left,
+                               WorldStorage::Sector const& right) {
+        auto dx = horizontalDistance(left, right);
         auto ly = static_cast<std::uint64_t>(left[1]);
         auto ry = static_cast<std::uint64_t>(right[1]);
         auto dy = ly > ry ? ly - ry : ry - ly;
@@ -2077,9 +2077,9 @@ far_fresh_sector(WorldStorage& storage, List<WorldStorage::Sector> const& occupi
                 continue;
             unsigned nearest = std::numeric_limits<unsigned>::max();
             for (auto const& other : occupied)
-                nearest = std::min(nearest, distance_squared(sector, other));
+                nearest = std::min(nearest, distanceSquared(sector, other));
             if (avoid)
-                nearest = std::min(nearest, distance_squared(sector, *avoid));
+                nearest = std::min(nearest, distanceSquared(sector, *avoid));
             if (!best || nearest > bestDistance) {
                 best = sector;
                 bestDistance = nearest;

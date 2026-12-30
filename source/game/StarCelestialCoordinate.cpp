@@ -84,16 +84,16 @@ std::expected<CelestialCoordinate, StarException> parse_coordinate(String const&
 }  // namespace
 
 constexpr auto CelestialCoordinate::disk_schema_() {
-    constexpr auto orbit =
+    constexpr auto ORBIT =
         json_fields::converted(celestial_integer<>, [](int n) { return Json(n); });
     return json_schema(json_fields::required("location", &CelestialCoordinate::location_,
                                              json_fields::converted(celestial_integer_vector<3>,
                                                                     json_from_vec3i)),
                        json_fields::defaulted("planet", &CelestialCoordinate::planetaryOrbitNumber_,
-                                              0, orbit),
+                                              0, ORBIT),
                        json_fields::defaulted("satellite",
                                               &CelestialCoordinate::satelliteOrbitNumber_, 0,
-                                              orbit));
+                                              ORBIT));
 }
 
 std::expected<CelestialCoordinate, StarException> CelestialCoordinate::create(Json const& value) {

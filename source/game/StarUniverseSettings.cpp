@@ -39,7 +39,7 @@ std::expected<PlaceDungeonFlagAction, StarException> parse_flag_action(Json cons
     if (*actionType != "placeDungeon")
         return std::unexpected(
             StarException::format("Unsupported universe flag action type {}", *actionType));
-    constexpr auto action =
+    constexpr auto ACTION =
         json_read_schema(json_fields::read_required("dungeonId",
                                                     &PlaceDungeonFlagAction::dungeonId),
                          json_fields::read_required("targetInstance",
@@ -47,7 +47,7 @@ std::expected<PlaceDungeonFlagAction, StarException> parse_flag_action(Json cons
                          json_fields::read_required("targetPosition",
                                                     &PlaceDungeonFlagAction::targetPosition));
     PlaceDungeonFlagAction result;
-    if (auto read = action.read_into(json, result); !read)
+    if (auto read = ACTION.read_into(json, result); !read)
         return std::unexpected(std::move(read.error()));
     return result;
 }
@@ -98,7 +98,7 @@ UniverseSettings::create(Root& root) {
 }
 
 std::expected<UniverseSettings::Stored, StarException> UniverseSettings::decode(Json const& json) {
-    constexpr auto settings =
+    constexpr auto SETTINGS =
         json_read_schema(json_fields::read_required("uuid", &Stored::uuid,
                                                     [](Json const& value) {
                                                         return value.string_ref().and_then(
@@ -109,7 +109,7 @@ std::expected<UniverseSettings::Stored, StarException> UniverseSettings::decode(
                                                     }),
                          json_fields::read_required("flags", &Stored::flags));
     Stored result{Uuid::nil(), {}};
-    if (auto read = settings.read_into(json, result); !read)
+    if (auto read = SETTINGS.read_into(json, result); !read)
         return std::unexpected(std::move(read.error()));
     return result;
 }

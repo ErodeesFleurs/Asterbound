@@ -1656,9 +1656,9 @@ std::expected<LuaCallbacks, StarException> Npc::make_npc_callbacks_() {
                                            currentWorld->get().get<LoungeableEntity>(
                                                loungeableEntityId);
                                        {
-                                           bool occupiedOrInvalid = static_cast<bool>(
+                                           bool occupiedOrInvalid =
                                                !loungeableEntity ||
-                                               anchorIndex >= loungeableEntity->anchor_count());
+                                               anchorIndex >= loungeableEntity->anchor_count();
                                            if (!occupiedOrInvalid) {
                                                auto occupants =
                                                    loungeableEntity->entities_lounging_in(
@@ -1666,17 +1666,16 @@ std::expected<LuaCallbacks, StarException> Npc::make_npc_callbacks_() {
                                                if (!occupants)
                                                    return std::unexpected(
                                                        std::move(occupants.error()));
-                                               occupiedOrInvalid = static_cast<bool>(
-                                                   !std::move(*occupants).empty());
+                                               occupiedOrInvalid = !std::move(*occupants).empty();
                                            }
-                                           bool unavailable = static_cast<bool>(occupiedOrInvalid);
+                                           bool unavailable = occupiedOrInvalid;
                                            if (!unavailable) {
                                                auto anchor =
                                                    loungeableEntity->lounge_anchor(anchorIndex);
                                                if (!anchor)
                                                    return std::unexpected(
                                                        std::move(anchor.error()));
-                                               unavailable = static_cast<bool>(!std::move(*anchor));
+                                               unavailable = !std::move(*anchor);
                                            }
                                            if (unavailable)
                                                return false;

@@ -1405,24 +1405,29 @@ void PlayerInventory::set_equipment_visibility(EquipmentSlot slot, bool visible)
         std::shared_ptr<Item> trash;
         StringMap<std::uint64_t> balances;
     } slots;
-    constexpr auto slotItem = [](Json const& value, auto& decode) { return decode(value); };
-    static constexpr auto FIELDS = json_read_schema(
-        json_fields::read_required("swapSlot", &SavedSlots::swap, slotItem),
-        json_fields::read_required("trashSlot", &SavedSlots::trash, slotItem),
-        json_fields::read_required("currencies", &SavedSlots::balances,
-            [](Json const& value) -> std::expected<StringMap<std::uint64_t>, StarException> {
-                auto currencies = value.iterate_object();
-                if (!currencies)
-                    return std::unexpected(std::move(currencies.error()));
-                StringMap<std::uint64_t> balances;
-                for (auto const& [name, amount] : *currencies) {
-                    auto count = amount.as<std::uint64_t>();
-                    if (!count)
-                        return std::unexpected(std::move(count.error()));
-                    balances[name] = *count;
-                }
-                return balances;
-            }));
+    constexpr auto SLOT_ITEM = [](Json const& value, auto& decode) { return decode(value); };
+    static constexpr auto FIELDS =
+        json_read_schema(json_fields::read_required("swapSlot", &SavedSlots::swap, SLOT_ITEM),
+                         json_fields::read_required("trashSlot", &SavedSlots::trash, SLOT_ITEM),
+                         json_fields::read_required("currencies", &SavedSlots::balances,
+                                                    [](Json const& value)
+                                                        -> std::expected<StringMap<std::uint64_t>,
+                                                                         StarException> {
+                                                        auto currencies = value.iterate_object();
+                                                        if (!currencies)
+                                                            return std::unexpected(
+                                                                std::move(currencies.error()));
+                                                        StringMap<std::uint64_t> balances;
+                                                        for (auto const& [name, amount] :
+                                                             *currencies) {
+                                                            auto count = amount.as<std::uint64_t>();
+                                                            if (!count)
+                                                                return std::unexpected(
+                                                                    std::move(count.error()));
+                                                            balances[name] = *count;
+                                                        }
+                                                        return balances;
+                                                    }));
     if (auto read = FIELDS.read_into(store, slots, decodeItem); !read)
         return read;
     auto group = bounded_integer(store, "customBarGroup", 0, SLOT_CAPACITY - 1);

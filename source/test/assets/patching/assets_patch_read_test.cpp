@@ -2004,10 +2004,11 @@ const GameTestRegistration JSON_FIELD_PROVENANCE(
         struct Profile {
             float speed = 7;
         } profile;
-        constexpr auto schema = json_read_schema(json_fields::read_required("speed", &Profile::speed));
+        constexpr auto SCHEMA =
+            json_read_schema(json_fields::read_required("speed", &Profile::speed));
         auto read = (*assets)->read_json("/outer.json", [&](Json const&) {
             return (*assets)->read_json("/profile.json:active", [&](Json const& config) {
-                return schema.read_into(config, profile);
+                return SCHEMA.read_into(config, profile);
             });
         });
         ASSERT_FALSE(read);

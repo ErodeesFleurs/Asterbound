@@ -118,12 +118,12 @@ EffectSource::create(Root& root, String const& suggestedSpawnLocation, Json defi
         float variance;
         bool loops;
     } timing;
-    static constexpr auto spec =
+    static constexpr auto SPEC =
         json_read_schema(read_defaulted("duration", &Timing::duration, 0.0f),
                          read_defaulted("durationVariance", &Timing::variance, 0.0f),
                          read_defaulted("loops", &Timing::loops,
                                         [](Timing const& t) { return t.duration != 0; }));
-    if (auto read = spec.read_into(definition, timing); !read)
+    if (auto read = SPEC.read_into(definition, timing); !read)
         return std::unexpected(std::move(read.error()));
     // The timer draw historically precedes validation of the spawn location.
     auto initial = root.random().uniform_float() * (timing.duration + 0.5 * timing.variance);
@@ -327,13 +327,13 @@ prepare_sound(Root& root, Assets const& assets, Json const& entry, Vec2F const& 
             float variability;
             float range;
         } sound;
-        static constexpr auto spec =
+        static constexpr auto SPEC =
             json_read_schema(read_defaulted("loops", &Sound::loops, 0),
                              read_defaulted("volume", &Sound::volume, 1.0f),
                              read_defaulted("pitch", &Sound::pitch, 1.0f),
                              read_defaulted("pitchVariability", &Sound::variability, 0.0f),
                              read_defaulted("audioRangeMultiplier", &Sound::range, 1.0f));
-        if (auto read = spec.read_into(entry, sound); !read)
+        if (auto read = SPEC.read_into(entry, sound); !read)
             return std::unexpected(std::move(read.error()));
         if (!std::in_range<int>(sound.loops))
             return std::unexpected(StarException("Effect source sound loops must fit an int"));

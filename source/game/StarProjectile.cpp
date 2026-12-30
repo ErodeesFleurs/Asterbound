@@ -1784,12 +1784,12 @@ Projectile::process_action_(Json const& action, ActionProgress& progress, Action
         projectile->set_power_multiplier(flight_.get().multiplier);
 
         // if the entity no longer exists and no explicit damage team is set, inherit damage team
-        bool inheritTeam = static_cast<bool>(!projectile->damageTeam_);
+        bool inheritTeam = !projectile->damageTeam_;
         if (inheritTeam) {
             auto currentWorld = world();
             if (!currentWorld)
                 return std::unexpected(std::move(currentWorld.error()));
-            inheritTeam = static_cast<bool>(!currentWorld->get().entity(sourceEntity_));
+            inheritTeam = !currentWorld->get().entity(sourceEntity_);
         }
         if (inheritTeam)
             projectile->set_damage_team(get_team());

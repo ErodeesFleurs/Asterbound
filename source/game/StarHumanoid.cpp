@@ -133,7 +133,7 @@ parse_personality(Personality& personality, Json const& config) {
         personality.armIdle = std::move(**armIdle);
 
     using namespace json_fields;
-    constexpr auto offsetFields =
+    constexpr auto OFFSET_FIELDS =
         json_read_schema(read_defaulted("headOffset", &Personality::headOffset,
                                         [](Personality const& current) {
                                             return current.headOffset;
@@ -142,7 +142,7 @@ parse_personality(Personality& personality, Json const& config) {
                                         [](Personality const& current) {
                                             return current.armOffset;
                                         }));
-    if (auto offsets = offsetFields.read_into(config, personality); !offsets)
+    if (auto offsets = OFFSET_FIELDS.read_into(config, personality); !offsets)
         return std::unexpected(std::move(offsets.error()));
     return std::ref(personality);
 }
@@ -326,17 +326,17 @@ Humanoid::HumanoidTiming::create(Root& root, Json config) {
 
     using namespace json_fields;
     // Require both emote tables before decoding either one.
-    constexpr auto states =
+    constexpr auto STATES =
         json_read_schema(read_if_present("stateCycle", &HumanoidTiming::stateCycle),
                          read_if_present("stateFrames", &HumanoidTiming::stateFrames));
-    if (auto fields = states.read_into(config, timing); !fields)
+    if (auto fields = STATES.read_into(config, timing); !fields)
         return std::unexpected(std::move(fields.error()));
     struct EmoteTables {
         Json cycles, frames;
     } tables;
-    constexpr auto emotes = json_read_schema(read_required("emoteCycle", &EmoteTables::cycles),
+    constexpr auto EMOTES = json_read_schema(read_required("emoteCycle", &EmoteTables::cycles),
                                              read_required("emoteFrames", &EmoteTables::frames));
-    if (auto fields = emotes.read_into(config, tables); !fields)
+    if (auto fields = EMOTES.read_into(config, tables); !fields)
         return std::unexpected(std::move(fields.error()));
     auto const& [cycles, frames] = tables;
     auto cycleValues = cycles.as<Array<double, EMOTE_SIZE>>();
@@ -755,61 +755,61 @@ std::expected<bool, StarException> Humanoid::load_config(Json merger,
 
 std::expected<bool, StarException> Humanoid::apply_config_(Json const& config) {
     using namespace json_fields;
-    constexpr auto timing = [](Json const& value,
+    constexpr auto TIMING = [](Json const& value,
                                Root& root) -> std::expected<HumanoidTiming, StarException> {
         // Reject non-objects here instead of falling back to root assets.
         if (auto object = value.object_ref(); !object)
             return std::unexpected(std::move(object.error()));
         return HumanoidTiming::create(root, value);
     };
-    constexpr auto pixelVector = [](Json const& value) {
+    constexpr auto PIXEL_VECTOR = [](Json const& value) {
         return value.as<Vec2F>().transform([](Vec2F offset) { return offset / TILE_PIXELS; });
     };
-    constexpr auto scalar = [](Json const& value) {
+    constexpr auto SCALAR = [](Json const& value) {
         return value.as<double>().transform(
             [](double pixels) { return static_cast<float>(pixels / TILE_PIXELS); });
     };
-    constexpr auto pixelsList = [scalar](Json const& value) {
-        return json_to_list<float>(value, scalar);
+    constexpr auto PIXELS_LIST = [SCALAR](Json const& value) {
+        return json_to_list<float>(value, SCALAR);
     };
 
     Config next;
-    constexpr auto layout =
-        json_read_schema(read_required("humanoidTiming", &Config::timing, timing),
-                         read_required("globalOffset", &Config::globalOffset, pixelVector),
-                         read_required("headRunOffset", &Config::headRunOffset, pixelVector),
-                         read_required("headSwimOffset", &Config::headSwimOffset, pixelVector),
-                         read_required("runFallOffset", &Config::runFallOffset, scalar),
-                         read_required("duckOffset", &Config::duckOffset, scalar),
-                         read_required("headDuckOffset", &Config::headDuckOffset, pixelVector),
-                         read_required("sitOffset", &Config::sitOffset, scalar),
-                         read_required("layOffset", &Config::layOffset, scalar),
-                         read_required("headSitOffset", &Config::headSitOffset, pixelVector),
-                         read_required("headLayOffset", &Config::headLayOffset, pixelVector),
-                         read_required("recoilOffset", &Config::recoilOffset, pixelVector),
-                         read_required("mouthOffset", &Config::mouthOffset, pixelVector),
-                         read_required("feetOffset", &Config::feetOffset, pixelVector),
+    constexpr auto LAYOUT =
+        json_read_schema(read_required("humanoidTiming", &Config::timing, TIMING),
+                         read_required("globalOffset", &Config::globalOffset, PIXEL_VECTOR),
+                         read_required("headRunOffset", &Config::headRunOffset, PIXEL_VECTOR),
+                         read_required("headSwimOffset", &Config::headSwimOffset, PIXEL_VECTOR),
+                         read_required("runFallOffset", &Config::runFallOffset, SCALAR),
+                         read_required("duckOffset", &Config::duckOffset, SCALAR),
+                         read_required("headDuckOffset", &Config::headDuckOffset, PIXEL_VECTOR),
+                         read_required("sitOffset", &Config::sitOffset, SCALAR),
+                         read_required("layOffset", &Config::layOffset, SCALAR),
+                         read_required("headSitOffset", &Config::headSitOffset, PIXEL_VECTOR),
+                         read_required("headLayOffset", &Config::headLayOffset, PIXEL_VECTOR),
+                         read_required("recoilOffset", &Config::recoilOffset, PIXEL_VECTOR),
+                         read_required("mouthOffset", &Config::mouthOffset, PIXEL_VECTOR),
+                         read_required("feetOffset", &Config::feetOffset, PIXEL_VECTOR),
                          read_defaulted("bodyFullbright", &Config::bodyFullbright, false),
                          read_defaulted("useBodyMask", &Config::useBodyMask, false),
                          read_defaulted("useBodyHeadMask", &Config::useBodyHeadMask, false),
-                         read_required("headArmorOffset", &Config::headArmorOffset, pixelVector),
-                         read_required("chestArmorOffset", &Config::chestArmorOffset, pixelVector),
-                         read_required("legsArmorOffset", &Config::legsArmorOffset, pixelVector),
-                         read_required("backArmorOffset", &Config::backArmorOffset, pixelVector),
+                         read_required("headArmorOffset", &Config::headArmorOffset, PIXEL_VECTOR),
+                         read_required("chestArmorOffset", &Config::chestArmorOffset, PIXEL_VECTOR),
+                         read_required("legsArmorOffset", &Config::legsArmorOffset, PIXEL_VECTOR),
+                         read_required("backArmorOffset", &Config::backArmorOffset, PIXEL_VECTOR),
                          read_defaulted("bodyHidden", &Config::bodyHidden, false),
                          read_required("armWalkSeq", &Config::armWalkSeq),
                          read_required("armRunSeq", &Config::armRunSeq),
-                         read_required("walkBob", &Config::walkBob, pixelsList),
-                         read_required("runBob", &Config::runBob, pixelsList),
-                         read_required("swimBob", &Config::swimBob, pixelsList),
-                         read_required("jumpBob", &Config::jumpBob, scalar),
+                         read_required("walkBob", &Config::walkBob, PIXELS_LIST),
+                         read_required("runBob", &Config::runBob, PIXELS_LIST),
+                         read_required("swimBob", &Config::swimBob, PIXELS_LIST),
+                         read_required("jumpBob", &Config::jumpBob, SCALAR),
                          read_required("frontArmRotationCenter", &Config::frontArmRotationCenter,
-                                       pixelVector),
+                                       PIXEL_VECTOR),
                          read_required("backArmRotationCenter", &Config::backArmRotationCenter,
-                                       pixelVector),
+                                       PIXEL_VECTOR),
                          read_required("frontHandPosition", &Config::frontHandPosition,
-                                       pixelVector),
-                         read_required("backArmOffset", &Config::backArmOffset, pixelVector),
+                                       PIXEL_VECTOR),
+                         read_required("backArmOffset", &Config::backArmOffset, PIXEL_VECTOR),
                          read_required("vaporTrailFrames", &Config::vaporTrailFrames,
                                        [](Json const& value) {
                                            return value.as<std::int64_t>().transform(
@@ -826,16 +826,16 @@ std::expected<bool, StarException> Humanoid::apply_config_(Json const& config) {
                          read_defaulted(
                              "headRotationCenter", &Config::headRotationCenter,
                              [](Config const&) { return Vec2F(0, -2) / TILE_PIXELS; },
-                             pixelVector));
-    auto fields = layout.read_into(config, next, root_);
+                             PIXEL_VECTOR));
+    auto fields = LAYOUT.read_into(config, next, root_);
     if (!fields)
         return std::unexpected(std::move(fields.error()));
 
     IdentityTemplates templates;
-    constexpr auto identityFields =
+    constexpr auto IDENTITY_FIELDS =
         json_read_schema(read_defaulted("identityTags", &IdentityTemplates::tags, {}),
                          read_defaulted("identityFramesetTags", &IdentityTemplates::framesets, {}));
-    if (auto parsed = identityFields.read_into(config, templates); !parsed)
+    if (auto parsed = IDENTITY_FIELDS.read_into(config, templates); !parsed)
         return std::unexpected(std::move(parsed.error()));
     if (templates.tags != templates_.tags || templates.framesets != templates_.framesets) {
         auto retain = [](auto const& values, auto const& oldValues, auto& sources,
@@ -899,12 +899,12 @@ std::expected<void, StarException> Humanoid::load_animation() {
     animationDirectory_ = std::move(animationPath);
     networkedAnimator_->set_flipped(facingDirection_ == Direction::Left);
 
-    constexpr auto handFields =
+    constexpr auto HAND_FIELDS =
         json_read_schema(read_defaulted("frontHandItemPart", &Humanoid::frontItemPart_,
                                         std::string_view("frontHandItem")),
                          read_defaulted("backHandItemPart", &Humanoid::backItemPart_,
                                         std::string_view("backHandItem")));
-    if (auto hands = handFields.read_into(baseConfig_, *this); !hands)
+    if (auto hands = HAND_FIELDS.read_into(baseConfig_, *this); !hands)
         return hands;
 
     struct PointBinding {
@@ -2641,8 +2641,8 @@ std::expected<List<Drawable>, StarException> Humanoid::render_skull() const {
     auto speciesDefinition = (*speciesDatabase)->species(identity_.species);
     if (!speciesDefinition)
         return std::unexpected(std::move(speciesDefinition.error()));
-    static auto const SKULL_PART = asset_render_part("skull");
-    AssetRenderScope scope(SKULL_PART);
+    static auto const skullPart = asset_render_part("skull");
+    AssetRenderScope scope(skullPart);
     auto skullResult = Drawable::make_image(*std::move(*metadata), (*speciesDefinition)->skull(),
                                             1.0f, true, Vec2F());
     if (!skullResult)
@@ -2667,13 +2667,13 @@ std::expected<std::shared_ptr<Humanoid>, StarException> Humanoid::make_dummy(Roo
                 ->read_json("/humanoid/any/dummy.config",
                             [&](Json const& dummy) {
                                 using namespace json_fields;
-                                constexpr auto paths =
+                                constexpr auto PATHS =
                                     json_read_schema(read_required("head", &Framesets::head),
                                                      read_required("body", &Framesets::body),
                                                      read_required("frontArm",
                                                                    &Framesets::frontArm),
                                                      read_required("backArm", &Framesets::backArm));
-                                if (auto parsed = paths.read_into(dummy, (*humanoid)->framesets_);
+                                if (auto parsed = PATHS.read_into(dummy, (*humanoid)->framesets_);
                                     !parsed)
                                     return parsed;
                                 return read_fields(dummy,

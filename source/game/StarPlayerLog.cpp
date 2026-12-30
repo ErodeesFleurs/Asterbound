@@ -13,7 +13,7 @@ namespace Star {
 
 auto PlayerLog::save_fields_() {
     using namespace json_fields;
-    constexpr auto deaths = converted(
+    constexpr auto DEATHS = converted(
         [](Json const& value) -> std::expected<std::int64_t, StarException> {
             auto count = value.exact_int();
             if (!count || *count < 0)
@@ -22,22 +22,21 @@ auto PlayerLog::save_fields_() {
             return *count;
         },
         [](std::int64_t count) { return Json(count); });
-    constexpr auto collections = converted(
-        json_decode<StringMap<StringSet>>,
-        [](StringMap<StringSet> const& values) {
+    constexpr auto COLLECTIONS =
+        converted(json_decode<StringMap<StringSet>>, [](StringMap<StringSet> const& values) {
             JsonObject result;
             result.reserve(values.size());
             for (auto const& [name, entries] : values)
                 result.emplace(name, json_from_string_set(entries));
             return Json(std::move(result));
         });
-    return json_schema(required("deathCount", &PlayerLog::deathCount_, deaths),
+    return json_schema(required("deathCount", &PlayerLog::deathCount_, DEATHS),
                        required("playTime", &PlayerLog::playTime_),
                        required("introComplete", &PlayerLog::introComplete_),
                        required("scannedObjects", &PlayerLog::scannedObjects_),
                        required("radioMessages", &PlayerLog::radioMessages_),
                        required("cinematics", &PlayerLog::cinematics_),
-                       required("collections", &PlayerLog::collections_, collections));
+                       required("collections", &PlayerLog::collections_, COLLECTIONS));
 }
 
 std::expected<PlayerLog, StarException> PlayerLog::create(Json const& json) {

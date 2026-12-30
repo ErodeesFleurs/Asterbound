@@ -129,17 +129,17 @@ std::expected<ResourceBudget, StarException> decode_budget(Json const& limits) {
     if (!limits.is_type(Json::Type::Object))
         return std::unexpected(JsonException("budget must be an object"));
     using B = ResourceBudget;
-    constexpr auto limit = []<typename T>(std::string_view key, T B::* member) {
+    constexpr auto LIMIT = []<typename T>(std::string_view key, T B::* member) {
         return json_fields::read_defaulted(key, member, B{}.*member, read_count<T>);
     };
-    static constexpr auto spec = json_read_schema(
-        limit("rawBytes", &B::rawBytes), limit("jsonBytes", &B::jsonBytes),
-        limit("imageBytes", &B::imageBytes), limit("audioBytes", &B::audioBytes),
-        limit("fontBytes", &B::fontBytes), limit("textureBytes", &B::textureBytes),
-        limit("glyphBytes", &B::glyphBytes), limit("atlasBytes", &B::atlasBytes),
-        limit("retirePerFrame", &B::retirePerFrame));
+    static constexpr auto SPEC =
+        json_read_schema(LIMIT("rawBytes", &B::rawBytes), LIMIT("jsonBytes", &B::jsonBytes),
+                         LIMIT("imageBytes", &B::imageBytes), LIMIT("audioBytes", &B::audioBytes),
+                         LIMIT("fontBytes", &B::fontBytes), LIMIT("textureBytes", &B::textureBytes),
+                         LIMIT("glyphBytes", &B::glyphBytes), LIMIT("atlasBytes", &B::atlasBytes),
+                         LIMIT("retirePerFrame", &B::retirePerFrame));
     ResourceBudget result;
-    if (auto read = spec.read_into(limits, result); !read)
+    if (auto read = SPEC.read_into(limits, result); !read)
         return std::unexpected(std::move(read.error()));
     if (!result.retirePerFrame)
         return std::unexpected(JsonException("retirePerFrame must be positive"));
@@ -149,22 +149,24 @@ std::expected<ResourceBudget, StarException> decode_budget(Json const& limits) {
 std::expected<Assets::Settings, StarException> decode_assets_settings(Json const& settings) {
     using namespace json_fields;
     using S = Assets::Settings;
-    static constexpr auto spec = json_read_schema(
-        read_required("assetTimeToLive", &S::assetTimeToLive, read_seconds),
-        read_required("referenceImageTimeToLive", &S::referenceImageTimeToLive, read_seconds),
-        read_required("referenceImagePixelBudget", &S::referenceImagePixelBudget,
-                      read_count<std::uint64_t>),
-        read_required("audioDecompressLimit", &S::audioDecompressLimit, read_seconds),
-        read_required("workerPoolSize", &S::workerPoolSize, read_count<unsigned>),
-        read_optional("missingImage", &S::missingImage),
-        read_optional("missingAudio", &S::missingAudio),
-        read_required("pathIgnore", &S::pathIgnore),
-        read_required("digestIgnore", &S::digestIgnore),
-        read_if_present("budget", &S::budget, decode_budget),
-        read_defaulted("incrementalDiscovery", &S::incrementalDiscovery, true),
-        read_defaulted("autoReload", &S::autoReload, false));
+    static constexpr auto SPEC =
+        json_read_schema(read_required("assetTimeToLive", &S::assetTimeToLive, read_seconds),
+                         read_required("referenceImageTimeToLive", &S::referenceImageTimeToLive,
+                                       read_seconds),
+                         read_required("referenceImagePixelBudget", &S::referenceImagePixelBudget,
+                                       read_count<std::uint64_t>),
+                         read_required("audioDecompressLimit", &S::audioDecompressLimit,
+                                       read_seconds),
+                         read_required("workerPoolSize", &S::workerPoolSize, read_count<unsigned>),
+                         read_optional("missingImage", &S::missingImage),
+                         read_optional("missingAudio", &S::missingAudio),
+                         read_required("pathIgnore", &S::pathIgnore),
+                         read_required("digestIgnore", &S::digestIgnore),
+                         read_if_present("budget", &S::budget, decode_budget),
+                         read_defaulted("incrementalDiscovery", &S::incrementalDiscovery, true),
+                         read_defaulted("autoReload", &S::autoReload, false));
     S result;
-    if (auto read = spec.read_into(settings, result); !read)
+    if (auto read = SPEC.read_into(settings, result); !read)
         return std::unexpected(std::move(read.error()));
     return result;
 }
@@ -181,20 +183,22 @@ decode_boot_settings(Json const& boot, RootLoader::Defaults const& defaults,
         return std::unexpected(std::move(assets.error()).with_context("assetsSettings"));
     using namespace json_fields;
     using S = Root::Settings;
-    static constexpr auto spec = json_read_schema(
-        read_if_present("assetDirectories", &S::assetDirectories),
-        read_if_present("assetSources", &S::assetSources),
-        read_if_present("defaultConfiguration", &S::defaultConfiguration),
-        read_required("storageDirectory", &S::storageDirectory),
-        read_optional("logDirectory", &S::logDirectory),
-        read_defaulted("logFileBackups", &S::logFileBackups, 10u, read_count<unsigned>),
-        read_defaulted("logFileSizeLimit", &S::logFileSizeLimit,
-                       [](S const& settings) { return settings.logFileSizeLimit; },
-                       read_count<std::uint64_t>),
-        read_defaulted("includeUGC", &S::includeUGC, true));
+    static constexpr auto SPEC =
+        json_read_schema(read_if_present("assetDirectories", &S::assetDirectories),
+                         read_if_present("assetSources", &S::assetSources),
+                         read_if_present("defaultConfiguration", &S::defaultConfiguration),
+                         read_required("storageDirectory", &S::storageDirectory),
+                         read_optional("logDirectory", &S::logDirectory),
+                         read_defaulted("logFileBackups", &S::logFileBackups, 10u,
+                                        read_count<unsigned>),
+                         read_defaulted(
+                             "logFileSizeLimit", &S::logFileSizeLimit,
+                             [](S const& settings) { return settings.logFileSizeLimit; },
+                             read_count<std::uint64_t>),
+                         read_defaulted("includeUGC", &S::includeUGC, true));
     S result;
     result.assetsSettings = std::move(*assets);
-    if (auto read = spec.read_into(boot, result); !read)
+    if (auto read = SPEC.read_into(boot, result); !read)
         return std::unexpected(std::move(read.error()));
     result.defaultConfiguration =
         json_merge(base_default_configuration(), defaults.additionalDefaultConfiguration,

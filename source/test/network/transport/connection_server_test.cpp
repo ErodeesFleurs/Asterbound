@@ -751,7 +751,7 @@ TEST(UniverseConnections, WorldTransferBudgetFollowsPausedDatagramsThroughHandof
 
 TEST(UniverseConnections, DirectWorldStreamRetainsTheAcceptedSnapshotAndBoundsWireBacklog) {
     Logger logger;
-    constexpr auto chunk = PreparedPacketBatch::WORLD_CHUNK_BYTES;
+    constexpr auto CHUNK = PreparedPacketBatch::WORLD_CHUNK_BYTES;
     for (bool native : {true, false}) {
         PacketDatagramWire wire;
         wire.sendLimit = 32;
@@ -766,7 +766,7 @@ TEST(UniverseConnections, DirectWorldStreamRetainsTheAcceptedSnapshotAndBoundsWi
         start->set_compression_mode(PacketCompressionMode::Disabled);
         JsonObject properties;
         for (unsigned i = 0; i < 25; ++i)
-            properties[String(std::to_string(i))] = std::string(chunk / 4, 'a' + i);
+            properties[String(std::to_string(i))] = std::string(CHUNK / 4, 'a' + i);
         if (native) {
             properties["key"] = "";
             start->worldProperties = properties;
@@ -775,7 +775,7 @@ TEST(UniverseConnections, DirectWorldStreamRetainsTheAcceptedSnapshotAndBoundsWi
             ASSERT_TRUE(start->write(size));
             // A multi-frame value ending the entire packet exactly on a
             // chunk boundary must not require an empty trailing fragment.
-            auto padding = 11 * chunk - size.size() - 3;
+            auto padding = 11 * CHUNK - size.size() - 3;
             properties["key"] = std::string(padding, 'z');
         }
         auto expected = Json(std::move(properties));
@@ -797,12 +797,13 @@ TEST(UniverseConnections, DirectWorldStreamRetainsTheAcceptedSnapshotAndBoundsWi
         }
         while ((*socket)->sent_packets_pending()) {
             EXPECT_LE((*socket)->pending_send_bytes(),
-                      chunk + PreparedPacketBatch::WORLD_HEADER_BYTES + 2);
+                      CHUNK + PreparedPacketBatch::WORLD_HEADER_BYTES + 2);
             ASSERT_EQ((*socket)->write_data(), true);
         }
         if (native) {
             ASSERT_EQ(wire.messages.size(), 12u);
-            EXPECT_EQ(wire.messages[10].size(), chunk + PreparedPacketBatch::WORLD_HEADER_BYTES + 2);
+            EXPECT_EQ(wire.messages[10].size(),
+                      CHUNK + PreparedPacketBatch::WORLD_HEADER_BYTES + 2);
         }
         UniverseConnection client(std::move(*socket));
         ASSERT_EQ(client.receive_any(5000), true);

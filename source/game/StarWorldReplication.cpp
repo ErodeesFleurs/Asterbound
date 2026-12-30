@@ -509,12 +509,12 @@ bool WorldServer::WorldReplication::ClientInfo::admit_delta(std::size_t bytes) {
         return true;
     // Only full creates can use the large transfer slot. Leave the other
     // half of the ordinary queue for creates, tile changes and messages.
-    constexpr auto limit = UniverseConnectionServer::SendLimits{}.hardLimitBytes / 2;
-    constexpr std::size_t overhead = 32;
-    auto available = limit - queuedDeltaBytes;
-    if (available < overhead || bytes > available - overhead)
+    constexpr auto LIMIT = UniverseConnectionServer::SendLimits{}.hardLimitBytes / 2;
+    constexpr std::size_t OVERHEAD = 32;
+    auto available = LIMIT - queuedDeltaBytes;
+    if (available < OVERHEAD || bytes > available - OVERHEAD)
         return false;
-    queuedDeltaBytes += bytes + overhead;
+    queuedDeltaBytes += bytes + OVERHEAD;
     return true;
 }
 

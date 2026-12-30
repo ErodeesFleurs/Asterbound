@@ -63,7 +63,7 @@ std::expected<void, StarException> migrate_bindings(Configuration& config) {
                                          : groups.error());
     JsonObject remaining = **legacy;
     JsonObject merged = **active;
-    static String const ACTIONS[] = {"zoomIn",
+    static String const actions[] = {"zoomIn",
                                      "zoomOut",
                                      "pushToTalk",
                                      "takeAll",
@@ -73,7 +73,7 @@ std::expected<void, StarException> migrate_bindings(Configuration& config) {
                                      "blockSwapToggle",
                                      "editingCopyItemJson",
                                      "editingPasteItemJson"};
-    for (auto const& id : ACTIONS) {
+    for (auto const& id : actions) {
         if (auto it = remaining.find(id); it != remaining.end()) {
             merged.try_emplace(id, it->second);
             remaining.erase(it);

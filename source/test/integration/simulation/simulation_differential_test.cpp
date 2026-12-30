@@ -294,13 +294,13 @@ TEST(SimulationDifferential, ConcurrentWorldsDrainNestedWorkWithoutSharingResult
 TEST(SimulationDifferential, GuidedClaimsDrainEarlierErrorsBeforePublishingAndRecover) {
     using R = TickResource;
     static_assert(!Graph::valid({Stage::Plan, 0, 0, RESOURCES<R::PerceptionInputs>, WORKER}));
-    constexpr Graph pipeline{{Stage::Plan, 0, RESOURCES<R::PerceptionInputs>,
+    constexpr Graph PIPELINE{{Stage::Plan, 0, RESOURCES<R::PerceptionInputs>,
                               RESOURCES<R::PerceptionResults>, WORKER},
                              {Stage::Reduce, 0, RESOURCES<R::PerceptionResults>,
                               RESOURCES<R::CombatResults>, WORKER},
                              {Stage::Publish, 0, RESOURCES<R::CombatResults>, ALL_TICK_RESOURCES,
                               SystemThread::Owner, true}};
-    static_assert(pipeline.waves == 3);
+    static_assert(PIPELINE.waves == 3);
     for_each_parallel_runtime([&](unsigned, SimulationBatches pool) {
         auto batches = pool.shared_world();
         std::array<unsigned, 513> rows{};
@@ -333,12 +333,12 @@ TEST(SimulationDifferential, GuidedClaimsDrainEarlierErrorsBeforePublishingAndRe
                 published = sum;
             return {};
         };
-        auto result = pipeline.run(batches, execute);
+        auto result = PIPELINE.run(batches, execute);
         ASSERT_FALSE(result);
         EXPECT_EQ(result.error().what(), StarException("earliest claim").what());
         EXPECT_EQ(published, 0u);
         fail = false;
-        ASSERT_TRUE(pipeline.run(batches, execute));
+        ASSERT_TRUE(PIPELINE.run(batches, execute));
         EXPECT_EQ(published, rows.size() * (rows.size() + 1) / 2);
         for (unsigned i = 0; i < rows.size(); ++i)
             ASSERT_EQ(rows[i], i + 1);
@@ -1503,7 +1503,7 @@ ExecutorObservation run_executor_scenario(SimulationBatches batches, std::size_t
     };
     for (unsigned tickIndex = 0; tickIndex < scenario.ticks; ++tickIndex) {
         TickContext tickContext(tickIndex + 1, tickIndex + 10, 0.25f);
-        failCollision = static_cast<int>(scenario.failCollisionTick) == static_cast<int>(tickIndex);
+        failCollision = scenario.failCollisionTick == static_cast<int>(tickIndex);
         auto result =
             executor.execute(GRAPH, tickContext,
                              [&](P phase) -> std::expected<void, StarException> {
@@ -1519,7 +1519,7 @@ ExecutorObservation run_executor_scenario(SimulationBatches batches, std::size_t
                                                  return updated;
                                              observation.liquidSnapshots.push_back(
                                                  capture_liquid_state(engine, *basin, WATER, LAVA));
-                                             if (static_cast<int>(scenario.interruptEntitiesTick) ==
+                                             if (scenario.interruptEntitiesTick ==
                                                  static_cast<int>(tickIndex))
                                                  tickContext.interrupt();
                                              return {};

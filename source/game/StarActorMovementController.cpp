@@ -193,7 +193,7 @@ ActorMovementParameters::create(Json const& config) {
     if (config.is_null())
         return value;
 
-    constexpr auto physics =
+    constexpr auto PHYSICS =
         json_read_schema(read_optional("mass", &ActorMovementParameters::mass),
                          read_optional("gravityMultiplier",
                                        &ActorMovementParameters::gravityMultiplier),
@@ -211,16 +211,16 @@ ActorMovementParameters::create(Json const& config) {
                          read_optional("maximumCorrection",
                                        &ActorMovementParameters::maximumCorrection),
                          read_optional("speedLimit", &ActorMovementParameters::speedLimit));
-    if (auto result = physics.read_into(config, value); !result)
+    if (auto result = PHYSICS.read_into(config, value); !result)
         return std::unexpected(std::move(result.error()));
     struct Polygons {
         Json collision, standing, crouching;
     } polygons;
-    constexpr auto shapes =
+    constexpr auto SHAPES =
         json_read_schema(read_if_present("collisionPoly", &Polygons::collision),
                          read_if_present("standingPoly", &Polygons::standing),
                          read_if_present("crouchingPoly", &Polygons::crouching));
-    if (auto result = shapes.read_into(config, polygons); !result)
+    if (auto result = SHAPES.read_into(config, polygons); !result)
         return std::unexpected(std::move(result.error()));
     auto const& [collision, standing, crouching] = polygons;
 
@@ -238,7 +238,7 @@ ActorMovementParameters::create(Json const& config) {
         value.crouchingPoly = std::move(*crouchingPoly);
     }
 
-    constexpr auto movement =
+    constexpr auto MOVEMENT =
         json_read_schema(read_optional("stickyCollision",
                                        &ActorMovementParameters::stickyCollision),
                          read_optional("stickyForce", &ActorMovementParameters::stickyForce),
@@ -287,7 +287,7 @@ ActorMovementParameters::create(Json const& config) {
                          read_optional("gravityEnabled", &ActorMovementParameters::gravityEnabled),
                          read_optional("pathExploreRate",
                                        &ActorMovementParameters::pathExploreRate));
-    if (auto result = movement.read_into(config, value); !result)
+    if (auto result = MOVEMENT.read_into(config, value); !result)
         return std::unexpected(std::move(result.error()));
     return value;
 }

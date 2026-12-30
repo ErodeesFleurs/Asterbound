@@ -71,8 +71,8 @@ struct ActorSystem::AiTurn : Turn {
 
     template <typename Actor>
     Result decide(Actor& actor) const {
-        constexpr bool monster = std::same_as<Actor, Monster>;
-        if constexpr (monster) {
+        constexpr bool MONSTER = std::same_as<Actor, Monster>;
+        if constexpr (MONSTER) {
             actor.networkedAnimator_->set_flipped(
                 (movement.facing_direction() == Direction::Left) != actor.monsterVariant_.reversed);
             if (actor.life_.knockedOut.get()) {
@@ -86,10 +86,10 @@ struct ActorSystem::AiTurn : Turn {
             auto run = actor.scriptComponent_.advance(dt, [&](LuaScriptUpdate::Turn turn) {
                 using enum LuaScriptUpdate::Turn;
                 if (turn == Decision) {
-                    if constexpr (monster)
+                    if constexpr (MONSTER)
                         actor.physicsForces_.set({});
                     if (performance::ENABLED)
-                        ai.emplace(monster ? performance::Metric::MonsterAI
+                        ai.emplace(MONSTER ? performance::Metric::MonsterAI
                                            : performance::Metric::NpcAI);
                     count(&Work::decisions);
                 } else {
@@ -99,7 +99,7 @@ struct ActorSystem::AiTurn : Turn {
             if (!run || !live(actor))
                 return run;
         }
-        if constexpr (monster) {
+        if constexpr (MONSTER) {
             // Death can be requested between decisions. Start the countdown
             // now, but do not subtract the opening turn from its duration.
             auto dying = actor.should_die();
@@ -290,8 +290,8 @@ struct ActorSystem::AiTurn : Turn {
 
     template <typename Actor>
     Result present(Actor& actor, bool master) const {
-        constexpr bool npc = std::same_as<Actor, Npc>;
-        if constexpr (npc) {
+        constexpr bool NPC = std::same_as<Actor, Npc>;
+        if constexpr (NPC) {
             if (auto equipped = equipment(actor); !equipped || !live(actor))
                 return equipped;
         }
@@ -301,13 +301,13 @@ struct ActorSystem::AiTurn : Turn {
         bool const client = world->get().is_client();
         std::optional<std::reference_wrapper<NetworkedAnimator::DynamicTarget>> target;
         if (client) {
-            if constexpr (npc)
+            if constexpr (NPC)
                 target = actor.humanoidDynamicTarget_;
             else
                 target = actor.networkedAnimatorDynamicTarget_;
         }
         count(&Work::animations);
-        if constexpr (npc) {
+        if constexpr (NPC) {
             auto body = actor.humanoid();
             if (!body)
                 return std::unexpected(std::move(body.error()));
@@ -325,7 +325,7 @@ struct ActorSystem::AiTurn : Turn {
             if (!live(actor))
                 return {};
         }
-        if constexpr (npc) {
+        if constexpr (NPC) {
             if (master) {
                 if (auto applied = pose(actor); !applied)
                     return applied;
@@ -335,7 +335,7 @@ struct ActorSystem::AiTurn : Turn {
             auto& log = actor.root().spatial_logger();
             if (log.observed())
                 log.log_poly("world", movement.collision_body(),
-                             npc ? Vec4B{0, 255, 0, 255} : Vec4B{255, 0, 0, 255});
+                             NPC ? Vec4B{0, 255, 0, 255} : Vec4B{255, 0, 0, 255});
         }
         return {};
     }

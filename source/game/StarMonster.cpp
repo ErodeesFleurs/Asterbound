@@ -733,7 +733,7 @@ std::expected<List<DamageSource>, StarException> Monster::damage_sources() const
         auto& part = animationDamageSourceTemplates_[index];
         if (!part) {
             using namespace json_fields;
-            constexpr auto damage =
+            constexpr auto DAMAGE =
                 json_read_schema(read_required("anchorPart",
                                                &AnimationDamageSourceTemplate::anchorPart),
                                  read_required("damageSource",
@@ -742,7 +742,7 @@ std::expected<List<DamageSource>, StarException> Monster::damage_sources() const
                                                    return DamageSource::create(value);
                                                }));
             AnimationDamageSourceTemplate parsed;
-            if (auto fields = damage.read_into(config, parsed); !fields)
+            if (auto fields = DAMAGE.read_into(config, parsed); !fields)
                 return std::unexpected(std::move(fields.error()));
             part.emplace(std::move(parsed));
         }

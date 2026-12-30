@@ -181,11 +181,11 @@ ItemDrop::create(Root& rootContext, std::shared_ptr<Item> item) {
 
 constexpr auto ItemDrop::disk_timers_() {
     using namespace json_fields;
-    constexpr auto timer = converted(EpochTimer::from_json,
-                                     [](EpochTimer const& value) { return value.to_json(); });
+    constexpr auto TIMER =
+        converted(EpochTimer::from_json, [](EpochTimer const& value) { return value.to_json(); });
     return json_schema(required("eternal", &ItemDrop::eternal_),
-                       required("dropAge", &ItemDrop::dropAge_, timer),
-                       required("ageItemsTimer", &ItemDrop::ageItemsTimer_, timer));
+                       required("dropAge", &ItemDrop::dropAge_, TIMER),
+                       required("ageItemsTimer", &ItemDrop::ageItemsTimer_, TIMER));
 }
 
 std::expected<std::shared_ptr<ItemDrop>, StarException> ItemDrop::create(Root& rootContext,
@@ -842,26 +842,26 @@ std::expected<void, StarException> ItemDrop::initialize_() {
         !added)
         return added;
     using namespace json_fields;
-    constexpr auto pickup = json_read_schema(
-        read_required("afterTakenLife", &ItemDrop::afterTakenLife_),
-        read_required("overheadTime", &ItemDrop::overheadTime_),
-        read_required("pickupDistance", &ItemDrop::pickupDistance_),
-        read_required("velocity", &ItemDrop::velocity_),
-        read_required("velocityApproach", &ItemDrop::velocityApproach_),
-        read_required("overheadApproach", &ItemDrop::overheadApproach_));
-    if (auto loaded = pickup.read_into(config_, *this); !loaded)
+    constexpr auto PICKUP =
+        json_read_schema(read_required("afterTakenLife", &ItemDrop::afterTakenLife_),
+                         read_required("overheadTime", &ItemDrop::overheadTime_),
+                         read_required("pickupDistance", &ItemDrop::pickupDistance_),
+                         read_required("velocity", &ItemDrop::velocity_),
+                         read_required("velocityApproach", &ItemDrop::velocityApproach_),
+                         read_required("overheadApproach", &ItemDrop::overheadApproach_));
+    if (auto loaded = PICKUP.read_into(config_, *this); !loaded)
         return loaded;
     auto overheadDistance = config_.get<float>("overheadRandomizedDistance");
     if (!overheadDistance)
         return std::unexpected(std::move(overheadDistance.error()));
     overheadOffset_ = Vec2F(*overheadDistance, 0)
                           .rotate(std::numbers::pi * 2.0 * root().random().uniform_float());
-    constexpr auto lifetime = json_read_schema(
-        read_required("combineChance", &ItemDrop::combineChance_),
-        read_required("combineRadius", &ItemDrop::combineRadius_),
-        read_defaulted("ageItemsEvery", &ItemDrop::ageItemsEvery_, 10.0),
-        read_defaulted("drawRarityBeam", &ItemDrop::drawRarityBeam_, false));
-    if (auto loaded = lifetime.read_into(config_, *this); !loaded)
+    constexpr auto LIFETIME =
+        json_read_schema(read_required("combineChance", &ItemDrop::combineChance_),
+                         read_required("combineRadius", &ItemDrop::combineRadius_),
+                         read_defaulted("ageItemsEvery", &ItemDrop::ageItemsEvery_, 10.0),
+                         read_defaulted("drawRarityBeam", &ItemDrop::drawRarityBeam_, false));
+    if (auto loaded = LIFETIME.read_into(config_, *this); !loaded)
         return loaded;
     eternal_ = false;
     overForeground_ = false;

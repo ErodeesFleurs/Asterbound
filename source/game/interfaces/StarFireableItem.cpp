@@ -418,7 +418,7 @@ std::expected<void, StarException> FireableItem::set_params(Json const& params) 
         if (!fireTime)
             return std::unexpected(std::move(fireTime.error()));
         using namespace json_fields;
-        constexpr auto spec =
+        constexpr auto SPEC =
             json_read_schema(read_defaulted("cooldown", &FireableItem::cooldownTime,
                                             [](FireableItem const& item, float time) {
                                                 return time - item.windupTime;
@@ -431,7 +431,7 @@ std::expected<void, StarException> FireableItem::set_params(Json const& params) 
                                             false),
                              read_defaulted("stopWhileFiring", &FireableItem::stopWhileFiring,
                                             false));
-        if (auto read = spec.read_into(params, *this, *fireTime); !read)
+        if (auto read = SPEC.read_into(params, *this, *fireTime); !read)
             return read;
         alreadyInit = true;
     }

@@ -78,9 +78,9 @@ CurrencyItem::create(Root& root, Json const& config, String const& directory) {
     if (auto initialized = item->initialize(config, directory); !initialized)
         return std::unexpected(std::move(initialized.error()));
     using namespace json_fields;
-    constexpr auto spec = json_read_schema(read_required("currency", &CurrencyItem::currency_),
+    constexpr auto SPEC = json_read_schema(read_required("currency", &CurrencyItem::currency_),
                                            read_required("value", &CurrencyItem::value_));
-    if (auto read = spec.read_into(config, *item); !read)
+    if (auto read = SPEC.read_into(config, *item); !read)
         return std::unexpected(std::move(read.error()));
     return item;
 }

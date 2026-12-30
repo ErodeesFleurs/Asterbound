@@ -162,14 +162,17 @@ LiquidItem::create(Root& root, Json const& config, String const& directory, Json
         bool twoHanded;
     };
     using namespace json_fields;
-    constexpr auto spec = json_read_schema(
-        read_required("liquid", &Placement::id, [](Json const& value, LiquidsDatabase const& liquids) {
-            return value.as<String>().and_then(
-                [&](String const& name) { return liquids.liquid_id(name); });
-        }),
-        read_defaulted("twoHanded", &Placement::twoHanded, true));
+    constexpr auto SPEC =
+        json_read_schema(read_required("liquid", &Placement::id,
+                                       [](Json const& value, LiquidsDatabase const& liquids) {
+                                           return value.as<String>().and_then(
+                                               [&](String const& name) {
+                                                   return liquids.liquid_id(name);
+                                               });
+                                       }),
+                         read_defaulted("twoHanded", &Placement::twoHanded, true));
     Placement placement;
-    if (auto read = spec.read_into(config, placement, **database); !read)
+    if (auto read = SPEC.read_into(config, placement, **database); !read)
         return std::unexpected(std::move(read.error()));
     item->liquidId_ = placement.id;
     item->set_two_handed(placement.twoHanded);
