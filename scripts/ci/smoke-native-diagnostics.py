@@ -113,6 +113,18 @@ class GateTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             gate.compare(self.report, 1, self.summary, ci_inputs=inputs)
 
+    def test_new_lifetime_and_correctness_errors_block_even_without_inventory(self):
+        for check in ('bugprone-capturing-this-in-member-variable',
+                      'cppcoreguidelines-avoid-capturing-lambda-coroutines',
+                      'bugprone-misplaced-pointer-arithmetic-in-alloc',
+                      'bugprone-suspicious-memset-usage', 'bugprone-optional-value-conversion',
+                      'bugprone-chained-comparison', 'bugprone-suspicious-semicolon'):
+            report = dict(self.report, full=False, findings=[dict(self.move, check=check)])
+            with self.subTest(check=check), self.assertRaises(SystemExit):
+                gate.compare(report, 1, self.summary, ci_inputs={})
+        report = dict(self.report, findings=[dict(self.move, check='bugprone-return-const-ref-from-parameter')])
+        gate.compare(report, 1, self.summary, ci_inputs={})
+
     def test_rejects_incomplete_reports(self):
         for bad in (dict(checkedTus=2), dict(failedTus=1), dict(interrupted=True),
                     dict(completed=False), dict(unsaved=True), dict(exitCode=2),

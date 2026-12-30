@@ -26,6 +26,11 @@ ERRORS = {
     'bugprone-incorrect-enable-shared-from-this', 'bugprone-undefined-memory-manipulation',
     'bugprone-shared-ptr-array-mismatch', 'bugprone-unique-ptr-array-mismatch',
     'bugprone-infinite-loop', 'bugprone-inaccurate-erase',
+    'bugprone-capturing-this-in-member-variable',
+    'cppcoreguidelines-avoid-capturing-lambda-coroutines',
+    'bugprone-misplaced-pointer-arithmetic-in-alloc', 'bugprone-suspicious-memset-usage',
+    'bugprone-optional-value-conversion', 'bugprone-chained-comparison',
+    'bugprone-suspicious-semicolon',
 }
 NUMERIC = {
     'bugprone-narrowing-conversions', 'bugprone-integer-division',

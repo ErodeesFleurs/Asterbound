@@ -53,6 +53,20 @@ analysis and new error-level findings block the gate. A full scan also blocks
 on stale error entries. Warnings and advice are review queues, not merge
 blockers. Incremental results cannot establish that an issue was resolved.
 
+The native job also runs `nix develop .#lint -c python3 -B scripts/ide/check-borrows.py --gate`
+with the same optional `--base <revision>`. This separate Clang Static Analyzer
+pass blocks division by zero, null dereferences, escaping stack addresses,
+invalid calls, uninitialized branches or array indices and pure virtual calls.
+It uses no accepted-findings baseline. See the job log for failing paths.
+The clice gate also blocks unsafe member and coroutine captures, misplaced
+allocation arithmetic, suspicious memset calls, optional value conversions,
+chained comparisons and suspicious semicolons.
+
+For local review, omit `--gate` to generate `build/borrows.json`, or replace
+it with `--analyzer` for the broader `build/analyzer.json` path report.
+Unchecked optional access, reference returns, analyzer move diagnostics,
+dead stores and model-sensitive assignment/return paths require manual review.
+
 The shared move gate uses `scripts/ide/moves.baseline`. Other snapshots live
 locally in `build/lint-baselines/<check>.tsv` and are not committed.
 Successful weekly and manual full scans of the default branch publish a

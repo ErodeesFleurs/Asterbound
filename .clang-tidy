@@ -4,6 +4,8 @@ Checks:
   - readability-identifier-naming
   - bugprone-use-after-move
   - bugprone-dangling-handle
+  - bugprone-capturing-this-in-member-variable
+  - cppcoreguidelines-avoid-capturing-lambda-coroutines
   - bugprone-return-const-ref-from-parameter
   - bugprone-move-forwarding-reference
   - bugprone-incorrect-enable-shared-from-this

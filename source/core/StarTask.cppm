@@ -177,7 +177,7 @@ public:
             return Task(std::in_place, std::move(start));
         else
             return Task(std::in_place, [start = std::move(start)](TaskReceiver<T> receiver,
-                                                                  std::stop_token) mutable {
+                                                                  const std::stop_token&) mutable {
                 start(std::move(receiver));
             });
     }
@@ -320,6 +320,12 @@ public:
     }
     bool done() const noexcept {
         return state_->ready.load(std::memory_order_acquire);
+    }
+    bool stopped() const noexcept {
+        if (!done())
+            return false;
+        auto const& result = *state_->result;
+        return !result && std::holds_alternative<TaskStopped>(result.error());
     }
     [[nodiscard]] std::expected<bool, StarException> poll() const {
         if (!done())

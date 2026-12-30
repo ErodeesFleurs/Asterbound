@@ -1060,6 +1060,22 @@ const GameTestRegistration
         EXPECT_TRUE(closed) << closed.error().what();
     });
 
+const GameTestRegistration STOPPED_WORLD_LOAD(
+    "ContextSession", "StoppedWorldLoadDoesNotFailShutdown", [](GameTest& fixture) {
+        TestDirectory directory(fixture.root().random());
+        ASSERT_TRUE(directory);
+        auto universe = UniverseServer::create(fixture.root(), *directory);
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto& server = **universe;
+        // Force cancellation before admission instead of racing the scheduler.
+        ASSERT_TRUE(server.stop());
+        auto started = UniverseServerPersistenceTestAccess::trigger_world(
+            server, CustomWorldId("cancelled-world"));
+        ASSERT_TRUE(started && !*started);
+        auto closed = server.close();
+        EXPECT_TRUE(closed) << closed.error().what();
+    });
+
 const GameTestRegistration FAILED_WORLD_LOAD(
     "ContextSession", "RetiredWorldLoadFailureDoesNotFailShutdown", [](GameTest& fixture) {
         using Access = UniverseServerPersistenceTestAccess;

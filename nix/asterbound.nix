@@ -387,6 +387,13 @@ stdenv.mkDerivation {
       export CXXFLAGS="''${CXXFLAGS-} $sanitizerFlags"
       export LDFLAGS="''${LDFLAGS-} $sanitizerFlags"
     ''
+    + lib.optionalString threadSanitizer ''
+      # libc++'s inline call_once fast path acquires a flag published by the
+      # out-of-line runtime. TSan must see the release store as well.
+      "$CXX" -std=c++26 -O1 -fPIC -fsanitize=thread -D_LIBCPP_BUILDING_LIBRARY \
+        -c "$XCLANG_ROOT/libc++/src/libcxx/src/call_once.cpp" -o "$PWD/tsan-call-once.o"
+      cmakeFlagsArray+=("-DCMAKE_CXX_STANDARD_LIBRARIES=$PWD/tsan-call-once.o")
+    ''
     + lib.optionalString (threadSanitizer || copyProf) ''
       cmakeFlagsArray+=(
         "-DCMAKE_C_FLAGS_RELWITHDEBINFO=-O${if copyProf then "2" else "1"} -DNDEBUG -fno-omit-frame-pointer"

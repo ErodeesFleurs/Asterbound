@@ -23,7 +23,7 @@ concurrency:
 jobs:
   diagnostics:
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 360
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -51,6 +51,15 @@ jobs:
             args+=(--base "$PR_BASE")
           fi
           nix develop .#lint -c bash scripts/ide/check-native.sh "${args[@]}"
+      - name: Check high-confidence analyzer paths
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          args=(--gate)
+          if [[ -n "$PR_BASE" ]]; then
+            args+=(--base "$PR_BASE")
+          fi
+          nix develop .#lint -c python3 -B scripts/ide/check-borrows.py "${args[@]}"
       - name: Publish full default-branch baseline
         if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -74,4 +83,5 @@ jobs:
           path: |
             build/lint.json
             build/lint.md
+            build/analyzer-gate.json
           retention-days: 7

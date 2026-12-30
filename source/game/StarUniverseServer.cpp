@@ -231,21 +231,6 @@ snapshot_client_world(WorldServerThread& world, ClientWorldSample phase) {
 }
 }  // namespace
 
-UniverseServer::UniverseServer(ConstructionKey, Root& root, String const& storageDir, bool isLocal,
-                               LockFile&& directoryLock)
-    : Thread("UniverseServer"),
-      root_(root),
-      isLocal_(isLocal),
-      storageDirectory_(storageDir),
-      storageDirectoryLock_(std::move(directoryLock)),
-      workerPool_("UniverseServerWorkerPool"),
-      storageTriggerDeadline_(),
-      clearBrokenWorldsDeadline_(),
-      lastClockUpdateSent_(),
-      tcpState_(TcpState::No),
-      maxPlayers_(0),
-      secureWarps_(true) {}
-
 std::expected<std::shared_ptr<UniverseServer>, StarException>
 UniverseServer::create(Root& root, String const& storageDir, bool isLocal) {
     if (auto result = File::create_directories(storageDir); !result)
@@ -266,140 +251,20 @@ UniverseServer::create(Root& root, String const& storageDir, bool isLocal) {
     return server;
 }
 
-std::expected<void, StarException> UniverseServer::initialize_() {
-    auto binding = root_.content().pin();
-    auto assetsResult = binding.snapshot().get<Assets>();
-    if (!assetsResult)
-        return std::unexpected(std::move(assetsResult.error()));
-    auto assets = std::move(*assetsResult);
-    auto configurationResult = root_.configuration();
-    if (!configurationResult)
-        return std::unexpected(std::move(configurationResult.error()));
-    auto configuration = std::move(*configurationResult);
-    auto digestConfig = configuration->get("serverOverrideAssetsDigest");
-    if (!digestConfig)
-        return std::unexpected(std::move(digestConfig.error()));
-    auto digestOverride = digestConfig->opt<String>();
-    if (!digestOverride)
-        return std::unexpected(std::move(digestOverride.error()));
-    if (*digestOverride) {
-        assetsDigestOverride_ = hex_decode((**digestOverride).utf8());
-        if (auto result = root_.logger().info("UniverseServer: Overriding assets digest as '{}'",
-                                              **digestOverride);
-            !result)
-            return result;
-    }
-    auto clear = configuration->get("clearUniverseFiles").and_then(&Json::as<bool>);
-    if (!clear)
-        return std::unexpected(std::move(clear.error()));
-    if (*clear) {
-        if (auto result = root_.logger().info("UniverseServer: Clearing all universe files");
-            !result)
-            return result;
-        auto files = File::directory_entries(storageDirectory_);
-        if (!files)
-            return std::unexpected(std::move(files.error()));
-        for (auto const& file : *files) {
-            if (!file.second && file.first != UNIVERSE_LOCK_FILENAME) {
-                if (auto result = File::remove(File::relative_to(storageDirectory_, file.first));
-                    !result)
-                    return result;
-            }
-        }
-    }
-    auto celestial = CelestialMasterDatabase::create(root_, File::relative_to(storageDirectory_,
-                                                                              "universe.chunks"));
-    if (!celestial)
-        return std::unexpected(std::move(celestial.error()));
-    celestialDatabase_ = std::move(*celestial);
-    if (auto result = root_.logger().info("UniverseServer: Loading settings"); !result)
-        return result;
-    if (auto result = load_settings_(binding.snapshot()); !result)
-        return result;
-    if (auto result = load_temp_world_index_(binding.snapshot()); !result)
-        return result;
-    auto players = configuration->get("maxPlayers").and_then(&Json::as<std::uint64_t>);
-    if (!players)
-        return std::unexpected(std::move(players.error()));
-    maxPlayers_ = *players;
-    auto universeConfig = assets->json("/universe_server.config");
-    if (!universeConfig)
-        return std::unexpected(std::move(universeConfig.error()));
-    auto speciesShips = universeConfig->get<JsonObject>("speciesShips");
-    if (!speciesShips)
-        return std::unexpected(std::move(speciesShips.error()));
-    for (auto const& pair : *speciesShips) {
-        auto ships = json_decode<StringList>(pair.second);
-        if (!ships)
-            return std::unexpected(std::move(ships.error()));
-        speciesShips_[pair.first] = std::move(*ships);
-    }
-    auto teamManager = TeamManager::create(root_);
-    if (!teamManager)
-        return std::unexpected(std::move(teamManager.error()));
-    teamManager_ = std::move(*teamManager);
-    auto workerThreads = universeConfig->get<std::uint64_t>("workerPoolThreads");
-    if (!workerThreads)
-        return std::unexpected(std::move(workerThreads.error()));
-    if (auto result = workerPool_.start(*workerThreads); !result)
-        return result;
-    auto scheduler = WorkerScheduler::from(workerPool_);
-    if (!scheduler)
-        return std::unexpected(std::move(scheduler.error()));
-    worldLoads_.emplace(*scheduler, stopSource_.get_token());
-    auto networkThreads = universeConfig->opt<std::uint64_t>("networkWorkerThreads");
-    if (!networkThreads)
-        return std::unexpected(std::move(networkThreads.error()));
-    auto networkScheduler = root_.kernel().execution().scheduler(ExecutionDomain::Cpu);
-    if (!networkScheduler)
-        return std::unexpected(std::move(networkScheduler.error()));
-    auto connections = UniverseConnectionServer::create(
-        root_.logger(),
-        [this](UniverseConnectionServer& connectionServer, ConnectionId clientId,
-               List<std::shared_ptr<Packet>> packets) {
-            return packets_received_(connectionServer, clientId, std::move(packets));
-        },
-        networkThreads->value_or(0), UniverseConnectionServer::SendLimits{}, *networkScheduler);
-    if (!connections)
-        return std::unexpected(std::move(connections.error()));
-    connectionServer_ = std::move(*connections);
-    pause_ = std::make_shared<std::atomic<bool>>(false);
-    auto secureConfig = configuration->get_path("security.secureWarps");
-    if (!secureConfig)
-        return std::unexpected(std::move(secureConfig.error()));
-    auto secureWarps = secureConfig->opt<bool>();
-    if (!secureWarps)
-        return std::unexpected(std::move(secureWarps.error()));
-    secureWarps_ = secureWarps->value_or(true);
-
-    // Both Lua init callbacks can start custom worlds immediately. Publish
-    // their execution scope, settings, clock and pause state before either runs.
-    if (auto result = start_lua_scripts_(binding.snapshot()); !result)
-        return result;
-    auto commands = CommandProcessor::create(root_, *this);
-    if (!commands)
-        return std::unexpected(std::move(commands.error()));
-    commandProcessor_ = std::move(*commands);
-    chatProcessor_.set_command_handler([processor = commandProcessor_](ConnectionId clientId,
-                                                                       String const& command,
-                                                                       String const& arguments) {
-        return processor->user_command(clientId, command, arguments);
-    });
-    return {};
-}
-
-Root& UniverseServer::root() const {
-    return root_;
-}
-
-UniverseServer::~UniverseServer() {
-    if (auto result = close(); !result && (!is_joined() || !closed_))
-        EmergencyLog::error("UniverseServer: final shutdown failed: {}",
-                            Star::output_exception(ExceptionDiagnostic(result.error()), true));
-    if (!shutdown_threads_joined_())
-        Star::fatal_error("Cannot destroy UniverseServer with unjoined borrowed-state threads",
-                          false);
-}
+UniverseServer::UniverseServer(ConstructionKey, Root& root, String const& storageDir, bool isLocal,
+                               LockFile&& directoryLock)
+    : Thread("UniverseServer"),
+      root_(root),
+      isLocal_(isLocal),
+      storageDirectory_(storageDir),
+      storageDirectoryLock_(std::move(directoryLock)),
+      workerPool_("UniverseServerWorkerPool"),
+      storageTriggerDeadline_(),
+      clearBrokenWorldsDeadline_(),
+      lastClockUpdateSent_(),
+      tcpState_(TcpState::No),
+      maxPlayers_(0),
+      secureWarps_(true) {}
 
 std::expected<void, StarException> UniverseServer::close() {
     if (workerPool_.is_worker_thread())
@@ -421,13 +286,17 @@ std::expected<void, StarException> UniverseServer::close() {
     return {};
 }
 
-void UniverseServer::record_lifecycle_error_(StarException error) {
-    if (lifecycleError_) {
-        *lifecycleError_ =
-            std::move(*lifecycleError_).with_related(error, "Additional universe shutdown failure");
-    } else {
-        lifecycleError_ = std::move(error);
-    }
+UniverseServer::~UniverseServer() {
+    if (auto result = close(); !result && (!is_joined() || !closed_))
+        EmergencyLog::error("UniverseServer: final shutdown failed: {}",
+                            Star::output_exception(ExceptionDiagnostic(result.error()), true));
+    if (!shutdown_threads_joined_())
+        Star::fatal_error("Cannot destroy UniverseServer with unjoined borrowed-state threads",
+                          false);
+}
+
+Root& UniverseServer::root() const {
+    return root_;
 }
 
 void UniverseServer::set_listening_tcp(bool listenTcp) {
@@ -880,39 +749,6 @@ std::expected<void, StarException> UniverseServer::ban_user(ConnectionId clientI
     return {};
 }
 
-std::expected<bool, StarException> UniverseServer::unban_uuid(String const& uuidString) {
-    std::unique_lock locker(mainLock_, std::defer_lock);
-    lock_with_diagnostics(locker);
-    auto config = root_.configuration();
-    if (!config)
-        return std::unexpected(std::move(config.error()));
-    auto entries = (*config)->get("bannedUuids").and_then(&Json::as<JsonArray>);
-    if (!entries)
-        return std::unexpected(std::move(entries.error()));
-    bool found = false;
-    for (auto it = entries->begin(); it != entries->end();) {
-        auto uuid = it->get<String>("uuid");
-        if (!uuid)
-            return std::unexpected(std::move(uuid.error()));
-        if (*uuid == uuidString) {
-            found = true;
-            it = entries->erase(it);
-        } else {
-            ++it;
-        }
-    }
-    if (auto stored = (*config)->set("bannedUuids", *entries); !stored)
-        return std::unexpected(std::move(stored.error()));
-    tempBans_.filter([&](TimeoutBan const& ban) {
-        if (ban.uuid && ban.uuid->hex() == uuidString) {
-            found = true;
-            return false;
-        }
-        return true;
-    });
-    return found;
-}
-
 std::expected<bool, StarException> UniverseServer::unban_ip(String const& addressString) {
     std::unique_lock locker(mainLock_, std::defer_lock);
     lock_with_diagnostics(locker);
@@ -942,6 +778,39 @@ std::expected<bool, StarException> UniverseServer::unban_ip(String const& addres
         return std::unexpected(std::move(stored.error()));
     tempBans_.filter([&](TimeoutBan const& ban) {
         if (ban.ip && *ban.ip == *address) {
+            found = true;
+            return false;
+        }
+        return true;
+    });
+    return found;
+}
+
+std::expected<bool, StarException> UniverseServer::unban_uuid(String const& uuidString) {
+    std::unique_lock locker(mainLock_, std::defer_lock);
+    lock_with_diagnostics(locker);
+    auto config = root_.configuration();
+    if (!config)
+        return std::unexpected(std::move(config.error()));
+    auto entries = (*config)->get("bannedUuids").and_then(&Json::as<JsonArray>);
+    if (!entries)
+        return std::unexpected(std::move(entries.error()));
+    bool found = false;
+    for (auto it = entries->begin(); it != entries->end();) {
+        auto uuid = it->get<String>("uuid");
+        if (!uuid)
+            return std::unexpected(std::move(uuid.error()));
+        if (*uuid == uuidString) {
+            found = true;
+            it = entries->erase(it);
+        } else {
+            ++it;
+        }
+    }
+    if (auto stored = (*config)->set("bannedUuids", *entries); !stored)
+        return std::unexpected(std::move(stored.error()));
+    tempBans_.filter([&](TimeoutBan const& ban) {
+        if (ban.uuid && ban.uuid->hex() == uuidString) {
             found = true;
             return false;
         }
@@ -1053,6 +922,23 @@ UniverseServer::weather_list(CelestialCoordinate const& coordinate) {
     return names;
 }
 
+std::expected<void, StarException>
+UniverseServer::create_custom_world(CustomWorldId const& customWorld,
+                                    std::shared_ptr<WorldTemplate> worldTemplate) {
+    std::unique_lock locker(mainLock_, std::defer_lock);
+    lock_with_diagnostics(locker);
+    if (!worlds_.contains(customWorld)) {
+        auto promise = custom_world_promise_(customWorld, std::move(worldTemplate));
+        if (!promise)
+            return std::unexpected(std::move(promise.error()));
+        if (*promise) {
+            if (auto added = worlds_.add(customWorld, std::move(*promise)); !added)
+                return std::unexpected(std::move(added.error()));
+        }
+    }
+    return {};
+}
+
 std::expected<bool, StarException> UniverseServer::send_packet(ConnectionId clientId,
                                                                std::shared_ptr<Packet> packet) {
     std::unique_lock locker(mainLock_, std::defer_lock);
@@ -1066,6 +952,64 @@ std::expected<bool, StarException> UniverseServer::send_packet(ConnectionId clie
     return true;
 }
 
+std::expected<void, StarException> UniverseServer::pass_message(Universe::Message&& message) {
+    std::unique_lock locker(messageLock_, std::defer_lock);
+    lock_with_diagnostics(locker);
+    universeMessages_.push_back(std::move(message));
+    return {};
+}
+
+std::expected<RpcPromise<Json>, StarException>
+UniverseServer::send_universe_message(ConnectionId const& connectionId, String const& message,
+                                      JsonArray const& args) {
+    if (connectionId == SERVER_CONNECTION_ID) {
+        auto pair = RpcPromise<Json>::make_pair();
+        if (auto passed = pass_message({message, args, pair.second}); !passed)
+            return std::unexpected(std::move(passed.error()));
+        return pair.first;
+    } else {
+        std::shared_lock clientsLocker(clientsLock_);
+        if (auto client = clients_.value(connectionId);
+            client && !disconnectingClients_.contains(connectionId)) {
+            if (client->net_rules().version() < 18) {
+                return RpcPromise<Json>::make_failed("Client is not new enough");
+            }
+            auto pair = RpcPromise<Json>::make_pair();
+            Uuid uuid(root_.random());
+            std::unique_lock messageLocker(messageLock_, std::defer_lock);
+            lock_with_diagnostics(messageLocker);
+            universeMessageResponses_[uuid] = {connectionId, pair.second};
+            messageLocker.unlock();
+            if (auto sent =
+                    connectionServer_->send_packets(connectionId,
+                                                    {std::make_shared<UniverseMessage>(connectionId,
+                                                                                       message,
+                                                                                       args,
+                                                                                       uuid)});
+                !sent) {
+                lock_with_diagnostics(messageLocker);
+                universeMessageResponses_.remove(uuid);
+                return std::unexpected(std::move(sent.error()));
+            }
+            return pair.first;
+        }
+        return RpcPromise<Json>::make_failed("Client does not exist");
+    }
+}
+
+MessageResponseResult UniverseServer::receive_message(String const& message, bool const& local,
+                                                      JsonArray const& args) {
+    auto binding = root_.content().pin();
+    std::lock_guard scripts(scriptLock_);
+    for (auto&& context : scriptContexts_) {
+        auto response =
+            recover_lua_script_error(context.second->handle_message(message, local, args));
+        if (!response || *response)
+            return response;
+    }
+    return std::nullopt;
+}
+
 std::expected<void, StarException> UniverseServer::run() {
     if (auto result = run_loop_(stopSource_.get_token()); !result)
         record_lifecycle_error_(std::move(result.error()));
@@ -1074,6 +1018,170 @@ std::expected<void, StarException> UniverseServer::run() {
     if (lifecycleError_)
         return std::unexpected(*lifecycleError_);
     return {};
+}
+
+std::expected<void, StarException> UniverseServer::initialize_() {
+    auto binding = root_.content().pin();
+    auto assetsResult = binding.snapshot().get<Assets>();
+    if (!assetsResult)
+        return std::unexpected(std::move(assetsResult.error()));
+    auto assets = std::move(*assetsResult);
+    auto configurationResult = root_.configuration();
+    if (!configurationResult)
+        return std::unexpected(std::move(configurationResult.error()));
+    auto configuration = std::move(*configurationResult);
+    auto digestConfig = configuration->get("serverOverrideAssetsDigest");
+    if (!digestConfig)
+        return std::unexpected(std::move(digestConfig.error()));
+    auto digestOverride = digestConfig->opt<String>();
+    if (!digestOverride)
+        return std::unexpected(std::move(digestOverride.error()));
+    if (*digestOverride) {
+        assetsDigestOverride_ = hex_decode((**digestOverride).utf8());
+        if (auto result = root_.logger().info("UniverseServer: Overriding assets digest as '{}'",
+                                              **digestOverride);
+            !result)
+            return result;
+    }
+    auto clear = configuration->get("clearUniverseFiles").and_then(&Json::as<bool>);
+    if (!clear)
+        return std::unexpected(std::move(clear.error()));
+    if (*clear) {
+        if (auto result = root_.logger().info("UniverseServer: Clearing all universe files");
+            !result)
+            return result;
+        auto files = File::directory_entries(storageDirectory_);
+        if (!files)
+            return std::unexpected(std::move(files.error()));
+        for (auto const& file : *files) {
+            if (!file.second && file.first != UNIVERSE_LOCK_FILENAME) {
+                if (auto result = File::remove(File::relative_to(storageDirectory_, file.first));
+                    !result)
+                    return result;
+            }
+        }
+    }
+    auto celestial = CelestialMasterDatabase::create(root_, File::relative_to(storageDirectory_,
+                                                                              "universe.chunks"));
+    if (!celestial)
+        return std::unexpected(std::move(celestial.error()));
+    celestialDatabase_ = std::move(*celestial);
+    if (auto result = root_.logger().info("UniverseServer: Loading settings"); !result)
+        return result;
+    if (auto result = load_settings_(binding.snapshot()); !result)
+        return result;
+    if (auto result = load_temp_world_index_(binding.snapshot()); !result)
+        return result;
+    auto players = configuration->get("maxPlayers").and_then(&Json::as<std::uint64_t>);
+    if (!players)
+        return std::unexpected(std::move(players.error()));
+    maxPlayers_ = *players;
+    auto universeConfig = assets->json("/universe_server.config");
+    if (!universeConfig)
+        return std::unexpected(std::move(universeConfig.error()));
+    auto speciesShips = universeConfig->get<JsonObject>("speciesShips");
+    if (!speciesShips)
+        return std::unexpected(std::move(speciesShips.error()));
+    for (auto const& pair : *speciesShips) {
+        auto ships = json_decode<StringList>(pair.second);
+        if (!ships)
+            return std::unexpected(std::move(ships.error()));
+        speciesShips_[pair.first] = std::move(*ships);
+    }
+    auto teamManager = TeamManager::create(root_);
+    if (!teamManager)
+        return std::unexpected(std::move(teamManager.error()));
+    teamManager_ = std::move(*teamManager);
+    auto workerThreads = universeConfig->get<std::uint64_t>("workerPoolThreads");
+    if (!workerThreads)
+        return std::unexpected(std::move(workerThreads.error()));
+    if (auto result = workerPool_.start(*workerThreads); !result)
+        return result;
+    auto scheduler = WorkerScheduler::from(workerPool_);
+    if (!scheduler)
+        return std::unexpected(std::move(scheduler.error()));
+    worldLoads_.emplace(*scheduler, stopSource_.get_token());
+    auto networkThreads = universeConfig->opt<std::uint64_t>("networkWorkerThreads");
+    if (!networkThreads)
+        return std::unexpected(std::move(networkThreads.error()));
+    auto networkScheduler = root_.kernel().execution().scheduler(ExecutionDomain::Cpu);
+    if (!networkScheduler)
+        return std::unexpected(std::move(networkScheduler.error()));
+    auto connections = UniverseConnectionServer::create(
+        root_.logger(),
+        [this](UniverseConnectionServer& connectionServer, ConnectionId clientId,
+               List<std::shared_ptr<Packet>> packets) {
+            return packets_received_(connectionServer, clientId, std::move(packets));
+        },
+        networkThreads->value_or(0), UniverseConnectionServer::SendLimits{}, *networkScheduler);
+    if (!connections)
+        return std::unexpected(std::move(connections.error()));
+    connectionServer_ = std::move(*connections);
+    pause_ = std::make_shared<std::atomic<bool>>(false);
+    auto secureConfig = configuration->get_path("security.secureWarps");
+    if (!secureConfig)
+        return std::unexpected(std::move(secureConfig.error()));
+    auto secureWarps = secureConfig->opt<bool>();
+    if (!secureWarps)
+        return std::unexpected(std::move(secureWarps.error()));
+    secureWarps_ = secureWarps->value_or(true);
+
+    // Both Lua init callbacks can start custom worlds immediately. Publish
+    // their execution scope, settings, clock and pause state before either runs.
+    if (auto result = start_lua_scripts_(binding.snapshot()); !result)
+        return result;
+    auto commands = CommandProcessor::create(root_, *this);
+    if (!commands)
+        return std::unexpected(std::move(commands.error()));
+    commandProcessor_ = std::move(*commands);
+    chatProcessor_.set_command_handler([processor = commandProcessor_](ConnectionId clientId,
+                                                                       String const& command,
+                                                                       String const& arguments) {
+        return processor->user_command(clientId, command, arguments);
+    });
+    return {};
+}
+
+UniverseServer::WorldServerPromise::WorldServerPromise(Producer producer,
+                                                       RpcPromise<Snapshot> response)
+    : currentPromise(WaitingForChunks{std::move(response), std::move(producer)}) {}
+
+UniverseServer::WorldServerPromise::WorldServerPromise(Load load)
+    : currentPromise(std::in_place_type<Worker>, std::move(load)) {}
+
+bool UniverseServer::WorldServerPromise::done() const {
+    // Shutdown only needs to retrieve finished native workers, not RPC replies
+    // that were never dispatched to the worker pool.
+    return std::holds_alternative<Worker>(currentPromise) &&
+           std::get<Worker>(currentPromise).done();
+}
+
+std::expected<bool, StarException> UniverseServer::WorldServerPromise::poll() {
+    if (std::holds_alternative<Worker>(currentPromise))
+        return std::get<Worker>(currentPromise).poll();
+    auto& waiting = std::get<WaitingForChunks>(currentPromise);
+    auto result = waiting.response.poll_result();
+    if (!result)
+        return std::unexpected(std::move(result.error()));
+    if (!*result)
+        return false;
+    auto& reply = **result;
+    if (!reply)
+        return std::unexpected(UniverseServerException(
+            Star::format("UniverseServer: World server promise failed! {}", reply.error())));
+    currentPromise.emplace<Worker>(waiting.producer(std::move(*reply)));
+    return false;
+}
+
+std::expected<std::shared_ptr<WorldServerThread>, StarException>
+UniverseServer::WorldServerPromise::get() const {
+    if (std::holds_alternative<Worker>(currentPromise)) {
+        auto result = std::get<Worker>(currentPromise).get();
+        if (!result)
+            return std::unexpected(std::move(result.error()));
+        return result->get();
+    }
+    return nullptr;
 }
 
 std::expected<void, StarException> UniverseServer::run_loop_(std::stop_token stopToken) {
@@ -1098,10 +1206,10 @@ std::expected<void, StarException> UniverseServer::run_loop_(std::stop_token sto
                     String bind;
                     std::uint64_t port;
                 } listener;
-                static constexpr auto spec =
+                static constexpr auto SPEC =
                     json_read_schema(json_fields::read_required("gameServerBind", &Listener::bind),
                                      json_fields::read_required("gameServerPort", &Listener::port));
-                if (auto read = spec.read_into((*configuration)->current_configuration(), listener);
+                if (auto read = SPEC.read_into((*configuration)->current_configuration(), listener);
                     !read)
                     return read;
                 if (!std::in_range<std::uint16_t>(listener.port))
@@ -1266,43 +1374,6 @@ std::expected<void, StarException> UniverseServer::run_loop_(std::stop_token sto
     return {};
 }
 
-bool UniverseServer::shutdown_threads_joined_() const {
-    if (!is_joined() || workerPool_.worker_count() != 0 ||
-        (storageWrites_ && storageWrites_->stats().pending) ||
-        (tcpServer_ && !tcpServer_->is_closed()) ||
-        (connectionServer_ && !connectionServer_->is_closed()))
-        return false;
-    for (auto const& thread : connectionAcceptThreads_) {
-        if (!thread.is_finished())
-            return false;
-    }
-    for (auto const& world : worlds_) {
-        if (!world.second)
-            continue;
-        if (std::holds_alternative<WorldServerPromise::Worker>(world.second->currentPromise)) {
-            auto const& promise =
-                std::get<WorldServerPromise::Worker>(world.second->currentPromise);
-            if (!promise.done())
-                return false;
-            auto server = promise.get();
-            if (!server)
-                EmergencyLog::error("UniverseServer: completed world producer failed: {}",
-                                    server.error().what());
-            else if (server->get() && !server->get()->is_joined())
-                return false;
-        }
-    }
-    for (auto const& world : retiringWorlds_) {
-        if (!world->is_joined())
-            return false;
-    }
-    for (auto const& system : systemWorlds_) {
-        if (!system.second->is_joined())
-            return false;
-    }
-    return true;
-}
-
 std::expected<void, StarException> UniverseServer::shutdown_() {
     auto binding = root_.content().pin();
     stopSource_.request_stop();
@@ -1411,6 +1482,10 @@ std::expected<void, StarException> UniverseServer::shutdown_() {
     for (auto& world : worlds_) {
         if (!world.second || !world.second->done())
             continue;
+        // Shutdown cancels queued loads before they can produce a world.
+        // A completed producer error still belongs to this future.
+        if (std::get<WorldServerPromise::Worker>(world.second->currentPromise).stopped())
+            continue;
         auto server = world.second->get();
         if (!server) {
             record(server);
@@ -1457,46 +1532,52 @@ std::expected<void, StarException> UniverseServer::shutdown_() {
     return {};
 }
 
-UniverseServer::WorldServerPromise::WorldServerPromise(Producer producer,
-                                                       RpcPromise<Snapshot> response)
-    : currentPromise(WaitingForChunks{std::move(response), std::move(producer)}) {}
-
-UniverseServer::WorldServerPromise::WorldServerPromise(Load load)
-    : currentPromise(std::in_place_type<Worker>, std::move(load)) {}
-
-bool UniverseServer::WorldServerPromise::done() const {
-    // Shutdown only needs to retrieve finished native workers, not RPC replies
-    // that were never dispatched to the worker pool.
-    return std::holds_alternative<Worker>(currentPromise) &&
-           std::get<Worker>(currentPromise).done();
-}
-
-std::expected<bool, StarException> UniverseServer::WorldServerPromise::poll() {
-    if (std::holds_alternative<Worker>(currentPromise))
-        return std::get<Worker>(currentPromise).poll();
-    auto& waiting = std::get<WaitingForChunks>(currentPromise);
-    auto result = waiting.response.poll_result();
-    if (!result)
-        return std::unexpected(std::move(result.error()));
-    if (!*result)
-        return false;
-    auto& reply = **result;
-    if (!reply)
-        return std::unexpected(UniverseServerException(
-            Star::format("UniverseServer: World server promise failed! {}", reply.error())));
-    currentPromise.emplace<Worker>(waiting.producer(std::move(*reply)));
-    return false;
-}
-
-std::expected<std::shared_ptr<WorldServerThread>, StarException>
-UniverseServer::WorldServerPromise::get() const {
-    if (std::holds_alternative<Worker>(currentPromise)) {
-        auto result = std::get<Worker>(currentPromise).get();
-        if (!result)
-            return std::unexpected(std::move(result.error()));
-        return result->get();
+void UniverseServer::record_lifecycle_error_(StarException error) {
+    if (lifecycleError_) {
+        *lifecycleError_ =
+            std::move(*lifecycleError_).with_related(error, "Additional universe shutdown failure");
+    } else {
+        lifecycleError_ = std::move(error);
     }
-    return nullptr;
+}
+
+bool UniverseServer::shutdown_threads_joined_() const {
+    if (!is_joined() || workerPool_.worker_count() != 0 ||
+        (storageWrites_ && storageWrites_->stats().pending) ||
+        (tcpServer_ && !tcpServer_->is_closed()) ||
+        (connectionServer_ && !connectionServer_->is_closed()))
+        return false;
+    for (auto const& thread : connectionAcceptThreads_) {
+        if (!thread.is_finished())
+            return false;
+    }
+    for (auto const& world : worlds_) {
+        if (!world.second)
+            continue;
+        if (std::holds_alternative<WorldServerPromise::Worker>(world.second->currentPromise)) {
+            auto const& promise =
+                std::get<WorldServerPromise::Worker>(world.second->currentPromise);
+            if (!promise.done())
+                return false;
+            if (promise.stopped())
+                continue;
+            auto server = promise.get();
+            if (!server)
+                EmergencyLog::error("UniverseServer: completed world producer failed: {}",
+                                    server.error().what());
+            else if (server->get() && !server->get()->is_joined())
+                return false;
+        }
+    }
+    for (auto const& world : retiringWorlds_) {
+        if (!world->is_joined())
+            return false;
+    }
+    for (auto const& system : systemWorlds_) {
+        if (!system.second->is_joined())
+            return false;
+    }
+    return true;
 }
 
 std::expected<void, StarException> UniverseServer::process_universe_flags_() {
@@ -1635,6 +1716,14 @@ std::expected<void, StarException> UniverseServer::update_teams_() {
     teamManager_->set_connected_players(std::move(connectedPlayers));
     return {};
 }
+
+namespace {
+ConnectionId world_transport(ConnectionId clientId) {
+    return clientId >= MIN_CLIENT_SUB_WORLD_CONNECTION_ID
+               ? sub_world_to_main_connection_id(clientId)
+               : clientId;
+}
+}  // namespace
 
 std::expected<void, StarException> UniverseServer::update_ships_() {
     struct ShipWork {
@@ -1830,14 +1919,6 @@ std::expected<void, StarException> UniverseServer::send_client_context_updates_(
     return {};
 }
 
-namespace {
-ConnectionId world_transport(ConnectionId clientId) {
-    return clientId >= MIN_CLIENT_SUB_WORLD_CONNECTION_ID
-               ? sub_world_to_main_connection_id(clientId)
-               : clientId;
-}
-}  // namespace
-
 std::expected<void, StarException> UniverseServer::kick_errored_players_() {
     std::unique_lock locker(mainLock_, std::defer_lock);
     lock_with_diagnostics(locker);
@@ -1999,6 +2080,45 @@ std::expected<void, StarException> UniverseServer::process_planet_type_changes_(
     }
     return {};
 }
+
+namespace {
+
+// Validate the entire edit before publishing any field to the next script.
+std::expected<bool, StarException> apply_chat_edit(Json const& edit, String& message,
+                                                   ChatSendMode& mode, JsonObject& data) {
+    auto discard = edit.get<bool>("discard", false);
+    if (!discard || *discard)
+        return discard;
+    struct ChatEdit {
+        std::optional<String> message;
+        std::optional<ChatSendMode> mode;
+        std::optional<JsonObject> data;
+    } changes;
+    using namespace json_fields;
+    static constexpr auto SPEC =
+        json_read_schema(read_optional("message", &ChatEdit::message,
+                                       checked_value<String>(
+                                           [](String const& text)
+                                               -> std::expected<void, StarException> {
+                                               if (auto size = text.size(); !size)
+                                                   return std::unexpected(std::move(size.error()));
+                                               return {};
+                                           })),
+                         read_optional("sendMode", &ChatEdit::mode,
+                                       enum_codec<CHAT_SEND_MODE_NAMES>().decode),
+                         read_optional("data", &ChatEdit::data));
+    if (auto read = SPEC.read_into(edit, changes); !read)
+        return std::unexpected(std::move(read.error()));
+    if (changes.message)
+        message = std::move(*changes.message);
+    if (changes.mode)
+        mode = *changes.mode;
+    if (changes.data)
+        data = std::move(*changes.data);
+    return false;
+}
+
+}  // namespace
 
 std::expected<void, StarException> UniverseServer::warp_players_() {
     std::unique_lock locker(mainLock_, std::defer_lock);
@@ -2701,99 +2821,6 @@ std::expected<void, StarException> UniverseServer::respond_to_celestial_requests
     return {};
 }
 
-namespace {
-
-// Validate the entire edit before publishing any field to the next script.
-std::expected<bool, StarException> apply_chat_edit(Json const& edit, String& message,
-                                                   ChatSendMode& mode, JsonObject& data) {
-    auto discard = edit.get<bool>("discard", false);
-    if (!discard || *discard)
-        return discard;
-    struct ChatEdit {
-        std::optional<String> message;
-        std::optional<ChatSendMode> mode;
-        std::optional<JsonObject> data;
-    } changes;
-    using namespace json_fields;
-    static constexpr auto spec =
-        json_read_schema(read_optional("message", &ChatEdit::message,
-                                       checked_value<String>(
-                                           [](String const& text)
-                                               -> std::expected<void, StarException> {
-                                               if (auto size = text.size(); !size)
-                                                   return std::unexpected(std::move(size.error()));
-                                               return {};
-                                           })),
-                         read_optional("sendMode", &ChatEdit::mode,
-                                       enum_codec<CHAT_SEND_MODE_NAMES>().decode),
-                         read_optional("data", &ChatEdit::data));
-    if (auto read = spec.read_into(edit, changes); !read)
-        return std::unexpected(std::move(read.error()));
-    if (changes.message)
-        message = std::move(*changes.message);
-    if (changes.mode)
-        mode = *changes.mode;
-    if (changes.data)
-        data = std::move(*changes.data);
-    return false;
-}
-
-}  // namespace
-
-std::expected<bool, StarException> UniverseServer::filter_chat_(ConnectionId clientId,
-                                                                PendingChat& chat) {
-    auto text = ChatProcessor::chat_text(chat.message.utf8());
-    if (!text)
-        return false;  // Commands, including private /w, never enter the hook chain.
-
-    auto generation = std::pair{root_.content().publication(), luaRoot_->generation()};
-    if (chatHookGeneration_ != generation) {
-        chatHooks_.clear();
-        for (auto const& entry : scriptContexts_) {
-            auto present = recover_lua_script_error(entry.second->has_method("chatMessage"));
-            if (!present)
-                return present;
-            if (*present)
-                chatHooks_.push_back({entry.first.utf8(), *entry.second});
-        }
-        std::ranges::sort(chatHooks_, {}, &ChatHook::name);
-        chatHookGeneration_ = generation;
-    }
-    if (chatHooks_.empty())
-        return false;
-
-    if (text->size() != chat.message.utf8().size())
-        chat.message = String(*text);
-    // Binary peers can send an unknown mode byte. Match the router's local fallback.
-    if (chat.sendMode != ChatSendMode::Broadcast && chat.sendMode != ChatSendMode::Party)
-        chat.sendMode = ChatSendMode::Local;
-    for (auto const& [name, script] : chatHooks_) {
-        auto mode = enum_name<CHAT_SEND_MODE_NAMES>(chat.sendMode);
-        if (!mode)
-            return std::unexpected(std::move(mode.error()));
-        auto result = recover_lua_script_error(script.get().invoke<Json>("chatMessage", clientId,
-                                                                         chat.message,
-                                                                         String(*mode), chat.data));
-        if (!result)
-            return std::unexpected(std::move(result.error()));
-        if (!*result || (**result).is_null())
-            continue;
-        auto discard = apply_chat_edit(**result, chat.message, chat.sendMode, chat.data);
-        if (!discard) {
-            if (auto logged = root_.logger().warn("UniverseServer: Ignoring invalid chatMessage "
-                                                  "result from '{}': {}",
-                                                  name, discard.error().what());
-                !logged)
-                return std::unexpected(std::move(logged.error()));
-        } else if (*discard)
-            return true;
-    }
-    // The router parses leading slashes. Hook output is always literal chat.
-    if (chat.message.utf8().starts_with('/'))
-        chat.message.prepend("/");
-    return false;
-}
-
 std::expected<void, StarException> UniverseServer::process_chat_() {
     std::unique_lock locker(mainLock_, std::defer_lock);
     lock_with_diagnostics(locker);
@@ -3291,14 +3318,6 @@ std::expected<void, StarException> UniverseServer::expire_temp_worlds_() {
     return {};
 }
 
-std::expected<void, StarException> UniverseServer::flush_periodic_storage_() {
-    if (!pendingStorage_)
-        return {};
-    auto saved = pendingStorage_->get();
-    pendingStorage_.reset();
-    return saved;
-}
-
 std::expected<void, StarException> UniverseServer::do_triggered_storage_() {
     // Never queue a second writer. If a deadline passes during a slow write,
     // the first tick after completion captures the latest state.
@@ -3344,7 +3363,7 @@ std::expected<void, StarException> UniverseServer::do_triggered_storage_() {
         return std::unexpected(std::move(index.error()));
     pendingStorage_.emplace(
         schedule<void>(*storageWrites_, [settings = std::move(*settings),
-                                         index = std::move(*index)](std::stop_token) {
+                                         index = std::move(*index)](const std::stop_token&) {
             if (auto saved = settings.write(); !saved)
                 return saved;
             return index.write();
@@ -3393,11 +3412,11 @@ UniverseServer::refresh_client_world_chunks_(std::shared_ptr<ServerClientContext
                                              ClientStoragePhase phase) {
     bool retiring = phase == ClientStoragePhase::Disconnecting;
     std::optional<StarException> error;
-    auto record = [&](StarException failure) {
+    auto record = [&](const StarException& failure) {
         if (error)
             *error = error->with_related(failure, "Additional client world snapshot failure");
         else
-            error = std::move(failure);
+            error = failure;
     };
     List<std::pair<WorldId, std::shared_ptr<WorldServerThread>>> worlds;
     {
@@ -3409,7 +3428,7 @@ UniverseServer::refresh_client_world_chunks_(std::shared_ptr<ServerClientContext
         auto collect = [&](WorldId id) {
             auto world = get_world_(id);
             if (!world)
-                record(std::move(world.error()));
+                record(world.error());
             else if (*world)
                 worlds.emplace_back(std::move(id), std::move(*world));
         };
@@ -3442,7 +3461,7 @@ UniverseServer::refresh_client_world_chunks_(std::shared_ptr<ServerClientContext
         if (!snapshot) {
             if (!retiring)
                 return std::unexpected(std::move(snapshot.error()));
-            record(std::move(snapshot.error()));
+            record(snapshot.error());
             continue;
         }
         if (!*snapshot)
@@ -3462,7 +3481,7 @@ UniverseServer::refresh_client_world_chunks_(std::shared_ptr<ServerClientContext
             clientsLock.unlock();
             mainLock.unlock();
             if (auto stopped = world->stop(); !stopped)
-                record(std::move(stopped.error()));
+                record(stopped.error());
         }
     }
 
@@ -3504,6 +3523,14 @@ UniverseServer::save_client_context_(ContentSnapshot const& content,
                                                                     client->player_uuid().hex())));
 }
 
+std::expected<void, StarException> UniverseServer::flush_periodic_storage_() {
+    if (!pendingStorage_)
+        return {};
+    auto saved = pendingStorage_->get();
+    pendingStorage_.reset();
+    return saved;
+}
+
 std::expected<UniverseServer::StorageSnapshot, StarException>
 UniverseServer::settings_snapshot_(ContentSnapshot const& content) {
     std::unique_lock locker(mainLock_, std::defer_lock);
@@ -3520,6 +3547,28 @@ UniverseServer::settings_snapshot_(ContentSnapshot const& content) {
         return std::unexpected(std::move(versioned.error()));
     return StorageSnapshot{std::move(*versioned),
                            File::relative_to(storageDirectory_, "universe.dat")};
+}
+
+std::expected<UniverseServer::StorageSnapshot, StarException>
+UniverseServer::temp_world_index_snapshot_(ContentSnapshot const& content) {
+    JsonObject index;
+    {
+        std::lock_guard indexLock(tempWorldIndexMutex_);
+        for (auto const& [id, expiration] : tempWorldIndex_) {
+            auto name = Star::print_world_id(id);
+            if (!name)
+                return std::unexpected(std::move(name.error()));
+            index.set(*name, JsonArray{expiration.first, expiration.second});
+        }
+    }
+    auto database = content.get<VersioningDatabase>();
+    if (!database)
+        return std::unexpected(std::move(database.error()));
+    auto versioned = (*database)->make_current_versioned_json("TempWorldIndex", std::move(index));
+    if (!versioned)
+        return std::unexpected(std::move(versioned.error()));
+    return StorageSnapshot{std::move(*versioned),
+                           File::relative_to(storageDirectory_, "tempworlds.index")};
 }
 
 std::expected<void, StarException> UniverseServer::load_settings_(ContentSnapshot const& content) {
@@ -3580,6 +3629,93 @@ std::expected<void, StarException> UniverseServer::load_settings_(ContentSnapsho
     clock->start();
     universeSettings_ = std::move(*settings);
     universeClock_ = std::move(clock);
+    return {};
+}
+
+std::expected<void, StarException>
+UniverseServer::start_lua_scripts_(ContentSnapshot const& content) {
+    auto assets = content.get<Assets>();
+    if (!assets)
+        return std::unexpected(std::move(assets.error()));
+    auto config = (*assets)->json("/universe_server.config");
+    if (!config)
+        return std::unexpected(std::move(config.error()));
+    auto root = LuaRoot::create(root_);
+    if (!root)
+        return std::unexpected(std::move(root.error()));
+    luaRoot_ = std::move(*root);
+    struct GarbageCollection {
+        float pause;
+        float multiplier;
+    } gc;
+    static constexpr auto SPEC =
+        json_read_schema(json_fields::read_required("luaGcPause", &GarbageCollection::pause),
+                         json_fields::read_required("luaGcStepMultiplier",
+                                                    &GarbageCollection::multiplier));
+    if (auto read = SPEC.read_into(*config, gc); !read)
+        return read;
+    luaRoot_->tune_auto_garbage_collection(gc.pause, gc.multiplier);
+    auto contexts = config->get<JsonObject>("scriptContexts");
+    if (!contexts)
+        return std::unexpected(std::move(contexts.error()));
+    for (auto const& context : *contexts) {
+        auto script = std::make_shared<ScriptComponent>(root_);
+        if (auto set = script->set_lua_root(luaRoot_); !set)
+            return set;
+        auto universe = lua_bindings::make_universe_server_callbacks(root_, *this);
+        if (!universe)
+            return std::unexpected(std::move(universe.error()));
+        auto celestial = lua_bindings::make_celestial_callbacks(root_, *this);
+        if (!celestial)
+            return std::unexpected(std::move(celestial.error()));
+        if (auto added = script->add_callbacks("universe", *universe); !added)
+            return added;
+        if (auto added = script->add_callbacks("celestial", *celestial); !added)
+            return added;
+        if (auto added = script->add_thread_callbacks("universe", *universe); !added)
+            return added;
+        if (auto added = script->add_thread_callbacks("celestial", *celestial); !added)
+            return added;
+        auto scripts = json_decode<StringList>(context.second);
+        if (!scripts)
+            return std::unexpected(std::move(scripts.error()));
+        if (auto set = script->set_scripts(std::move(*scripts)); !set)
+            return set;
+        scriptContexts_.set(context.first, script);
+        if (auto initialized = recover_lua_script_error(script->init()); !initialized)
+            return std::unexpected(std::move(initialized.error()));
+    }
+    return {};
+}
+
+std::expected<void, StarException> UniverseServer::update_lua_() {
+    if (scriptContexts_.empty())
+        return {};
+    std::lock_guard scripts(scriptLock_);
+    for (auto&& context : scriptContexts_) {
+        if (auto updated = recover_lua_script_error(context.second->update()); !updated)
+            return std::unexpected(std::move(updated.error()));
+    }
+    return {};
+}
+
+std::expected<void, StarException> UniverseServer::stop_lua_() {
+    std::lock_guard scripts(scriptLock_);
+    chatHooks_.clear();
+    chatHookGeneration_.reset();
+    std::optional<StarException> error;
+    for (auto&& context : scriptContexts_) {
+        if (auto stopped = recover_lua_script_error(context.second->uninit()); !stopped) {
+            if (error)
+                *error = error->with_related(stopped.error(),
+                                             "Additional universe Lua shutdown failure");
+            else
+                error = std::move(stopped.error());
+        }
+    }
+    scriptContexts_.clear();
+    if (error)
+        return std::unexpected(std::move(*error));
     return {};
 }
 
@@ -3657,13 +3793,13 @@ UniverseServer::next_starter_world_() {
                     std::uint64_t tries;
                     std::uint64_t range;
                 } search;
-                static constexpr auto spec =
+                static constexpr auto SPEC =
                     json_read_schema(json_fields::read_required("tries", &Search::tries),
                                      json_fields::read_required("range", &Search::range));
                 auto config =
                     assets->read_json("/universe_server.config:findStarterWorldParameters",
                                       [&](Json const& value) -> std::expected<Json, StarException> {
-                                          if (auto read = spec.read_into(value, search); !read)
+                                          if (auto read = SPEC.read_into(value, search); !read)
                                               return std::unexpected(std::move(read.error()));
                                           return value;
                                       });
@@ -3835,28 +3971,6 @@ UniverseServer::load_temp_world_index_(ContentSnapshot const& content) {
 std::expected<void, StarException> UniverseServer::save_temp_world_index_() {
     auto binding = root_.content().pin();
     return temp_world_index_snapshot_(binding.snapshot()).and_then(&StorageSnapshot::write);
-}
-
-std::expected<UniverseServer::StorageSnapshot, StarException>
-UniverseServer::temp_world_index_snapshot_(ContentSnapshot const& content) {
-    JsonObject index;
-    {
-        std::lock_guard indexLock(tempWorldIndexMutex_);
-        for (auto const& [id, expiration] : tempWorldIndex_) {
-            auto name = Star::print_world_id(id);
-            if (!name)
-                return std::unexpected(std::move(name.error()));
-            index.set(*name, JsonArray{expiration.first, expiration.second});
-        }
-    }
-    auto database = content.get<VersioningDatabase>();
-    if (!database)
-        return std::unexpected(std::move(database.error()));
-    auto versioned = (*database)->make_current_versioned_json("TempWorldIndex", std::move(index));
-    if (!versioned)
-        return std::unexpected(std::move(versioned.error()));
-    return StorageSnapshot{std::move(*versioned),
-                           File::relative_to(storageDirectory_, "tempworlds.index")};
 }
 
 String UniverseServer::temp_world_file_(InstanceWorldId const& worldId) const {
@@ -4699,12 +4813,12 @@ UniverseServer::accept_connection_(ContentSnapshot const& content, UniverseConne
                         bool admin;
                         String password;
                     } credentials;
-                    static constexpr auto spec =
+                    static constexpr auto SPEC =
                         json_read_schema(json_fields::read_defaulted("admin", &Account::admin,
                                                                      false),
                                          json_fields::read_required("password",
                                                                     &Account::password));
-                    if (auto read = spec.read_into(*account, credentials); !read)
+                    if (auto read = SPEC.read_into(*account, credentials); !read)
                         return read;
                     administrator = credentials.admin;
                     success = HandshakeResponsePacket::password_digest(credentials.password,
@@ -5424,6 +5538,10 @@ UniverseServer::get_world_(WorldId const& worldId, bool includeDisconnected) {
     return nullptr;
 }
 
+static StarException unknown_instance_type(String const& type) {
+    return UniverseServerException(Star::format("Unknown world type: '{}'\n", type));
+}
+
 std::expected<std::shared_ptr<WorldServerThread>, StarException>
 UniverseServer::create_world_(WorldId const& worldId) {
     if (disconnectedClientWorlds_.contains(worldId))
@@ -5542,7 +5660,7 @@ UniverseServer::ship_world_promise_(ClientShipWorldId const& id) {
                                 [&universe = *this, &mRoot = root_,
                                  &mUniverseSettings = universeSettings_, &mPause = pause_, id,
                                  client = std::move(client),
-                                 content = root_.content().capture()](std::stop_token)
+                                 content = root_.content().capture()](const std::stop_token&)
                                     -> std::expected<std::shared_ptr<WorldServerThread>,
                                                      StarException> {
                                     auto binding = content.bind();
@@ -5713,7 +5831,7 @@ UniverseServer::celestial_world_promise_(CelestialWorldId const& id) {
         [&universe = *this, &mRoot = root_, &mUniverseSettings = universeSettings_,
          &mPause = pause_, id, directory = storageDirectory_, database = celestialDatabase_,
          clock = universeClock_, content = root_.content().capture()](
-            std::stop_token) -> std::expected<std::shared_ptr<WorldServerThread>, StarException> {
+            const std::stop_token&) -> std::expected<std::shared_ptr<WorldServerThread>, StarException> {
             auto binding = content.bind();
             std::shared_ptr<WorldServer> world;
             auto path = File::relative_to(directory, Star::format("{}.world", id.filename()));
@@ -5781,17 +5899,13 @@ UniverseServer::celestial_world_promise_(CelestialWorldId const& id) {
         }));
 }
 
-static StarException unknown_instance_type(String const& type) {
-    return UniverseServerException(Star::format("Unknown world type: '{}'\n", type));
-}
-
 std::expected<std::optional<UniverseServer::WorldServerPromise>, StarException>
 UniverseServer::instance_world_promise_(InstanceWorldId const& id) {
     auto load =
         [&universe = *this, &mRoot = root_, &mUniverseSettings = universeSettings_,
          &mPause = pause_, id, directory = storageDirectory_, clock = universeClock_,
          content = root_.content().capture()](
-            std::stop_token) -> std::expected<std::shared_ptr<WorldServerThread>, StarException> {
+            const std::stop_token&) -> std::expected<std::shared_ptr<WorldServerThread>, StarException> {
         auto binding = content.bind();
         auto assets = content.get<Assets>();
         if (!assets)
@@ -5815,13 +5929,13 @@ UniverseServer::instance_world_promise_(InstanceWorldId const& id) {
             bool persistent;
             bool useClock;
         } settings;
-        static constexpr auto spec =
+        static constexpr auto SPEC =
             json_read_schema(read_defaulted("worldProperties", &InstanceSettings::properties),
                              read_defaulted("spawningEnabled", &InstanceSettings::spawning, true),
                              read_defaulted("persistent", &InstanceSettings::persistent, false),
                              read_defaulted("useUniverseClock", &InstanceSettings::useClock,
                                             false));
-        if (auto read = spec.read_into(*config, settings); !read)
+        if (auto read = SPEC.read_into(*config, settings); !read)
             return std::unexpected(std::move(read.error()));
 
         std::shared_ptr<WorldServer> world;
@@ -5996,7 +6110,7 @@ UniverseServer::custom_world_promise_(CustomWorldId const& id,
                                  &mUniverseSettings = universeSettings_, &mPause = pause_, id,
                                  worldTemplate = std::move(worldTemplate),
                                  directory = storageDirectory_, clock = universeClock_,
-                                 content = root_.content().capture()](std::stop_token)
+                                 content = root_.content().capture()](const std::stop_token&)
                                     -> std::expected<std::shared_ptr<WorldServerThread>,
                                                      StarException> {
                                     auto binding = content.bind();
@@ -6109,7 +6223,7 @@ UniverseServer::client_custom_world_promise_(
                                  &settings = universe.universeSettings_, &pause = universe.pause_,
                                  id = std::move(id), worldTemplate = std::move(worldTemplate),
                                  client = std::move(client), content = std::move(content),
-                                 snapshot = std::move(snapshot)](std::stop_token)
+                                 snapshot = std::move(snapshot)](const std::stop_token&)
                                     -> std::expected<std::shared_ptr<WorldServerThread>,
                                                      StarException> {
                                     auto binding = content.bind();
@@ -6277,23 +6391,6 @@ std::expected<void, StarException> UniverseServer::notify_world_created_(WorldId
     return {};
 }
 
-std::expected<void, StarException>
-UniverseServer::create_custom_world(CustomWorldId const& customWorld,
-                                    std::shared_ptr<WorldTemplate> worldTemplate) {
-    std::unique_lock locker(mainLock_, std::defer_lock);
-    lock_with_diagnostics(locker);
-    if (!worlds_.contains(customWorld)) {
-        auto promise = custom_world_promise_(customWorld, std::move(worldTemplate));
-        if (!promise)
-            return std::unexpected(std::move(promise.error()));
-        if (*promise) {
-            if (auto added = worlds_.add(customWorld, std::move(*promise)); !added)
-                return std::unexpected(std::move(added.error()));
-        }
-    }
-    return {};
-}
-
 std::expected<std::shared_ptr<SystemWorldServerThread>, StarException>
 UniverseServer::create_system_world_(Vec3I const& location) {
     auto binding = root_.content().pin();
@@ -6406,148 +6503,57 @@ UniverseServer::celestial_sky_parameters_(CelestialCoordinate const& coordinate)
     return SkyParameters();
 }
 
-std::expected<void, StarException>
-UniverseServer::start_lua_scripts_(ContentSnapshot const& content) {
-    auto assets = content.get<Assets>();
-    if (!assets)
-        return std::unexpected(std::move(assets.error()));
-    auto config = (*assets)->json("/universe_server.config");
-    if (!config)
-        return std::unexpected(std::move(config.error()));
-    auto root = LuaRoot::create(root_);
-    if (!root)
-        return std::unexpected(std::move(root.error()));
-    luaRoot_ = std::move(*root);
-    struct GarbageCollection {
-        float pause;
-        float multiplier;
-    } gc;
-    static constexpr auto spec =
-        json_read_schema(json_fields::read_required("luaGcPause", &GarbageCollection::pause),
-                         json_fields::read_required("luaGcStepMultiplier",
-                                                    &GarbageCollection::multiplier));
-    if (auto read = spec.read_into(*config, gc); !read)
-        return read;
-    luaRoot_->tune_auto_garbage_collection(gc.pause, gc.multiplier);
-    auto contexts = config->get<JsonObject>("scriptContexts");
-    if (!contexts)
-        return std::unexpected(std::move(contexts.error()));
-    for (auto const& context : *contexts) {
-        auto script = std::make_shared<ScriptComponent>(root_);
-        if (auto set = script->set_lua_root(luaRoot_); !set)
-            return set;
-        auto universe = lua_bindings::make_universe_server_callbacks(root_, *this);
-        if (!universe)
-            return std::unexpected(std::move(universe.error()));
-        auto celestial = lua_bindings::make_celestial_callbacks(root_, *this);
-        if (!celestial)
-            return std::unexpected(std::move(celestial.error()));
-        if (auto added = script->add_callbacks("universe", *universe); !added)
-            return added;
-        if (auto added = script->add_callbacks("celestial", *celestial); !added)
-            return added;
-        if (auto added = script->add_thread_callbacks("universe", *universe); !added)
-            return added;
-        if (auto added = script->add_thread_callbacks("celestial", *celestial); !added)
-            return added;
-        auto scripts = json_decode<StringList>(context.second);
-        if (!scripts)
-            return std::unexpected(std::move(scripts.error()));
-        if (auto set = script->set_scripts(std::move(*scripts)); !set)
-            return set;
-        scriptContexts_.set(context.first, script);
-        if (auto initialized = recover_lua_script_error(script->init()); !initialized)
-            return std::unexpected(std::move(initialized.error()));
-    }
-    return {};
-}
+std::expected<bool, StarException> UniverseServer::filter_chat_(ConnectionId clientId,
+                                                                PendingChat& chat) {
+    auto text = ChatProcessor::chat_text(chat.message.utf8());
+    if (!text)
+        return false;  // Commands, including private /w, never enter the hook chain.
 
-std::expected<void, StarException> UniverseServer::update_lua_() {
-    if (scriptContexts_.empty())
-        return {};
-    std::lock_guard scripts(scriptLock_);
-    for (auto&& context : scriptContexts_) {
-        if (auto updated = recover_lua_script_error(context.second->update()); !updated)
-            return std::unexpected(std::move(updated.error()));
-    }
-    return {};
-}
-
-std::expected<void, StarException> UniverseServer::stop_lua_() {
-    std::lock_guard scripts(scriptLock_);
-    chatHooks_.clear();
-    chatHookGeneration_.reset();
-    std::optional<StarException> error;
-    for (auto&& context : scriptContexts_) {
-        if (auto stopped = recover_lua_script_error(context.second->uninit()); !stopped) {
-            if (error)
-                *error = error->with_related(stopped.error(),
-                                             "Additional universe Lua shutdown failure");
-            else
-                error = std::move(stopped.error());
+    auto generation = std::pair{root_.content().publication(), luaRoot_->generation()};
+    if (chatHookGeneration_ != generation) {
+        chatHooks_.clear();
+        for (auto const& entry : scriptContexts_) {
+            auto present = recover_lua_script_error(entry.second->has_method("chatMessage"));
+            if (!present)
+                return present;
+            if (*present)
+                chatHooks_.push_back({entry.first.utf8(), *entry.second});
         }
+        std::ranges::sort(chatHooks_, {}, &ChatHook::name);
+        chatHookGeneration_ = generation;
     }
-    scriptContexts_.clear();
-    if (error)
-        return std::unexpected(std::move(*error));
-    return {};
-}
+    if (chatHooks_.empty())
+        return false;
 
-std::expected<void, StarException> UniverseServer::pass_message(Universe::Message&& message) {
-    std::unique_lock locker(messageLock_, std::defer_lock);
-    lock_with_diagnostics(locker);
-    universeMessages_.push_back(std::move(message));
-    return {};
-}
-
-std::expected<RpcPromise<Json>, StarException>
-UniverseServer::send_universe_message(ConnectionId const& connectionId, String const& message,
-                                      JsonArray const& args) {
-    if (connectionId == SERVER_CONNECTION_ID) {
-        auto pair = RpcPromise<Json>::make_pair();
-        if (auto passed = pass_message({message, args, pair.second}); !passed)
-            return std::unexpected(std::move(passed.error()));
-        return pair.first;
-    } else {
-        std::shared_lock clientsLocker(clientsLock_);
-        if (auto client = clients_.value(connectionId);
-            client && !disconnectingClients_.contains(connectionId)) {
-            if (client->net_rules().version() < 18) {
-                return RpcPromise<Json>::make_failed("Client is not new enough");
-            }
-            auto pair = RpcPromise<Json>::make_pair();
-            Uuid uuid(root_.random());
-            std::unique_lock messageLocker(messageLock_, std::defer_lock);
-            lock_with_diagnostics(messageLocker);
-            universeMessageResponses_[uuid] = {connectionId, pair.second};
-            messageLocker.unlock();
-            if (auto sent =
-                    connectionServer_->send_packets(connectionId,
-                                                    {std::make_shared<UniverseMessage>(connectionId,
-                                                                                       message,
-                                                                                       args,
-                                                                                       uuid)});
-                !sent) {
-                lock_with_diagnostics(messageLocker);
-                universeMessageResponses_.remove(uuid);
-                return std::unexpected(std::move(sent.error()));
-            }
-            return pair.first;
-        }
-        return RpcPromise<Json>::make_failed("Client does not exist");
+    if (text->size() != chat.message.utf8().size())
+        chat.message = String(*text);
+    // Binary peers can send an unknown mode byte. Match the router's local fallback.
+    if (chat.sendMode != ChatSendMode::Broadcast && chat.sendMode != ChatSendMode::Party)
+        chat.sendMode = ChatSendMode::Local;
+    for (auto const& [name, script] : chatHooks_) {
+        auto mode = enum_name<CHAT_SEND_MODE_NAMES>(chat.sendMode);
+        if (!mode)
+            return std::unexpected(std::move(mode.error()));
+        auto result = recover_lua_script_error(script.get().invoke<Json>("chatMessage", clientId,
+                                                                         chat.message,
+                                                                         String(*mode), chat.data));
+        if (!result)
+            return std::unexpected(std::move(result.error()));
+        if (!*result || (**result).is_null())
+            continue;
+        auto discard = apply_chat_edit(**result, chat.message, chat.sendMode, chat.data);
+        if (!discard) {
+            if (auto logged = root_.logger().warn("UniverseServer: Ignoring invalid chatMessage "
+                                                  "result from '{}': {}",
+                                                  name, discard.error().what());
+                !logged)
+                return std::unexpected(std::move(logged.error()));
+        } else if (*discard)
+            return true;
     }
-}
-
-MessageResponseResult UniverseServer::receive_message(String const& message, bool const& local,
-                                                      JsonArray const& args) {
-    auto binding = root_.content().pin();
-    std::lock_guard scripts(scriptLock_);
-    for (auto&& context : scriptContexts_) {
-        auto response =
-            recover_lua_script_error(context.second->handle_message(message, local, args));
-        if (!response || *response)
-            return response;
-    }
-    return std::nullopt;
+    // The router parses leading slashes. Hook output is always literal chat.
+    if (chat.message.utf8().starts_with('/'))
+        chat.message.prepend("/");
+    return false;
 }
 }  // namespace Star

@@ -12,13 +12,21 @@ from graphlib import TopologicalSorter
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from lint_scope import ROOT, _scan
+from lint_scope import ROOT, _scan, select_units
 
 CHECKS = ('-*,bugprone-unchecked-optional-access,bugprone-dangling-handle,'
           'bugprone-return-const-ref-from-parameter,bugprone-capturing-this-in-member-variable,'
           'cppcoreguidelines-avoid-capturing-lambda-coroutines')
 ANALYZER_CHECKS = ('-*,clang-analyzer-core.*,clang-analyzer-cplusplus.Move,'
                    'clang-analyzer-cplusplus.PureVirtualCall,clang-analyzer-deadcode.DeadStores')
+# Keep model-sensitive return/assignment diagnostics, moved-from contract
+# tests and dead stores in the offline report, not the zero-baseline gate.
+GATE_CHECKS = (
+    'clang-analyzer-core.DivideZero', 'clang-analyzer-core.NullDereference',
+    'clang-analyzer-core.StackAddressEscape', 'clang-analyzer-core.CallAndMessage',
+    'clang-analyzer-core.uninitialized.Branch', 'clang-analyzer-core.uninitialized.ArraySubscript',
+    'clang-analyzer-cplusplus.PureVirtualCall',
+)
 DIAGNOSTIC = re.compile(r'^(.+?):(\d+):(\d+): warning: (.+) \[([\w.-]+)\]$', re.MULTILINE)
 NOTE = re.compile(r'^(.+?):(\d+):(\d+): note: (.+)$', re.MULTILINE)
 
@@ -50,14 +58,25 @@ def tool(package, binary):
     return Path(path) / 'bin' / binary
 
 
-def analyze(work, analyzer):
+def analyze(work, analyzer, gate=False, base=None):
     compiler = tool('clang-unwrapped', 'clang++')
     tidy = tool('clang-tools', 'clang-tidy-unwrapped')
     checks = ANALYZER_CHECKS if analyzer else CHECKS
+    if gate:
+        checks = '-*,' + ','.join(GATE_CHECKS)
     config = json.dumps({'Checks': checks})
     subprocess.run([tidy, '--verify-config', '--config', config], check=True)
     db = json.loads(Path('build/clangd/compile_commands.json').read_text())
-    commands = [entry for entry in db if entry['file'].endswith(('.cpp', '.cppm'))]
+    selected = select_units(db, base) if base else None
+    if selected == set():
+        print('No native inputs changed.')
+        return None
+    commands = [entry for entry in db if entry['file'].endswith(('.cpp', '.cppm'))
+                and (selected is None or Path(entry['file']) in selected)]
+    if gate:
+        for area in ('core', 'game', 'test', 'benchmark'):
+            if not any(Path(e['file']).is_relative_to(ROOT / 'source' / area) for e in db):
+                raise SystemExit(f'Incomplete IDE database: missing {area}')
     entries = {entry['output']: entry for entry in commands}
     rules = _scan(commands)
     # Test binaries build their own interfaces, sometimes with different SDK
@@ -111,6 +130,9 @@ def analyze(work, analyzer):
                 or path.is_relative_to(source / 'application/discord')):
             return None
         cmd = [tidy, '--config', config, path, '--', *flags]
+        if gate:
+            # Enforce severity independently of the diagnostic text parser.
+            cmd.insert(1, '--warnings-as-errors=' + ','.join(GATE_CHECKS))
         result = subprocess.run(cmd, check=False, cwd=entry['directory'], capture_output=True, text=True)
         # LLVM 23's optional dataflow visitor can crash on imported pair fields.
         # Materialize their declarations locally, without removing any checks.
@@ -121,7 +143,7 @@ def analyze(work, analyzer):
             result = subprocess.run([*cmd, '-include', 'utility'], check=False, cwd=entry['directory'],
                                     capture_output=True, text=True)
         if result.returncode:
-            raise RuntimeError(f'{path}: {result.stdout[:1500]} {result.stderr[:1500]}')
+            raise RuntimeError(f'{path}: {result.stdout[:6000]} {result.stderr[:1500]}')
         return str(path.relative_to(ROOT)), bool(pair), list(diagnostics(result.stdout, analyzer))
 
     graph.prepare()
@@ -148,6 +170,8 @@ def analyze(work, analyzer):
                         else:
                             identity = tuple(row.values())
                         findings[identity] = row
+    if not units:
+        raise SystemExit('No active native units analyzed')
     report = {'units': sorted(units), 'utilityPreamble': sorted(preambles),
                   'findings': [findings[k] for k in sorted(findings)]}
     if analyzer:
@@ -158,13 +182,20 @@ def analyze(work, analyzer):
 if __name__ == '__main__':
     os.chdir(ROOT)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--analyzer', action='store_true',
-                        help='run Clang Static Analyzer and retain diagnostic paths in build/analyzer.json')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--analyzer', action='store_true',
+                      help='run Clang Static Analyzer and retain diagnostic paths in build/analyzer.json')
+    mode.add_argument('--gate', action='store_true', help='fail on high-confidence analyzer findings')
+    parser.add_argument('--base', help='PR base revision for --gate')
     args = parser.parse_args()
-    name = 'analyzer' if args.analyzer else 'borrows'
+    if args.base and not args.gate:
+        parser.error('--base requires --gate')
+    name = 'analyzer-gate' if args.gate else 'analyzer' if args.analyzer else 'borrows'
     report = Path('build') / f'{name}.json'
     report.unlink(missing_ok=True)
     with TemporaryDirectory(dir=ROOT / 'build', prefix=f'{name}.') as tmp:
-        data = analyze(Path(tmp), args.analyzer)
+        data = analyze(Path(tmp), args.analyzer or args.gate, args.gate, args.base)
+    if data is None:
+        raise SystemExit(0)
     report.write_text(json.dumps(data, indent=2) + '\n')
     print(f"{len(data['units'])} files; {len(data['findings'])} findings in {report}")
