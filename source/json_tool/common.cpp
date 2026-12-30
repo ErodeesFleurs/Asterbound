@@ -212,13 +212,13 @@ std::expected<StringList, StarException> Star::find_files(Logger& logger,
 }
 
 std::shared_ptr<::Star::json_path::Path> parse_path(String const& path) {
-    if (path.utf8().starts_with("/"))
+    if (path.utf8().starts_with('/'))
         return std::make_shared<json_path::Pointer>(path);
     return std::make_shared<json_path::QueryPath>(path);
 }
 
-std::pair<std::shared_ptr<::Star::json_path::Path>, bool> parse_get_path(String const& path) {
-    auto text = path.utf8();
+std::pair<std::shared_ptr<::Star::json_path::Path>, bool> parse_get_path(String path) {
+    auto text = std::move(path).utf8();
     bool children = false;
     if (text.ends_with("/*") || text.ends_with(".*")) {
         text.resize(text.size() - 2);

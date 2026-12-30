@@ -804,7 +804,8 @@ std::expected<void, StarException> Object::update_orientation() {
 List<Vec2I> Object::anchor_positions() const {
     if (auto orientation = current_orientation()) {
         List<Vec2I> positions;
-        for (auto anchor : orientation->anchors)
+        positions.reserve(orientation->anchors.size());
+        for (auto const& anchor : orientation->anchors)
             positions.push_back(anchor.position + tile_position());
         return positions;
     } else {
@@ -833,7 +834,8 @@ List<Vec2I> Object::roots() const {
     if (config_->rooting) {
         if (auto orientation = current_orientation()) {
             List<Vec2I> res;
-            for (auto anchor : orientation->anchors)
+            res.reserve(orientation->anchors.size());
+            for (auto const& anchor : orientation->anchors)
                 res.push_back(anchor.position);
             return res;
         }

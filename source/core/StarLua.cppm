@@ -1522,6 +1522,21 @@ struct LuaContainerConverter {
                     mismatch = true;
                     return false;
                 }
+                if constexpr (!set_container<T> && requires {
+                                  result.capacity();
+                                  result.reserve(std::size_t{});
+                              }) {
+                    // A sparse table's raw length is only a hint. Bound speculative storage,
+                    // and wait for a valid element before allocating for a candidate type.
+                    if (result.capacity() == 0) {
+                        auto length = v.raw_length();
+                        if (!length)
+                            return std::unexpected(std::move(length.error()));
+                        constexpr std::size_t RESERVE_LIMIT = 1024 / sizeof(typename T::value_type);
+                        if (*length > 1 && std::cmp_less_equal(*length, RESERVE_LIMIT))
+                            result.reserve(static_cast<std::size_t>(*length));
+                    }
+                }
                 if constexpr (requires {
                                   result.insert(result.end(), std::move(**converted)).has_value();
                               }) {

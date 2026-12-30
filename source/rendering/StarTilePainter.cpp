@@ -1523,7 +1523,21 @@ TilePainter::build_terrain_chunk_(WorldRenderData const& renderData, Vec2I chunk
 
 std::expected<std::shared_ptr<TilePainter::LiquidChunk const>, StarException>
 TilePainter::build_liquid_chunk_(WorldRenderData const& renderData, Vec2I chunkIndex) {
+    // A single liquid needs no temporary hash table. On the first mixed tile,
+    // insert both IDs in encounter order to retain the table's submission order.
+    List<RenderPrimitive> single;
+    LiquidId singleId{};
     HashMap<LiquidId, List<RenderPrimitive>> primitives;
+    auto batch = [&](LiquidId id) -> List<RenderPrimitive>& {
+        if (primitives.empty()) {
+            if (single.empty())
+                singleId = id;
+            if (id == singleId)
+                return single;
+            primitives[singleId] = std::move(single);
+        }
+        return primitives[id];
+    };
     auto const range = chunk_tile_range(chunkIndex);
     for (int x = range.x_min(); x < range.x_max(); ++x) {
         auto bottom = std::cref(get_render_tile_(renderData, {x, range.y_min() - 1}));
@@ -1538,17 +1552,27 @@ TilePainter::build_liquid_chunk_(WorldRenderData const& renderData, Vec2I chunkI
             auto liquid = resources_.liquids.at(tile.liquidId);
             if (!liquid)
                 return std::unexpected(std::move(liquid.error()));
-            append_tile_quad(primitives[tile.liquidId], liquid->get().texture, geometry.rect,
+            append_tile_quad(batch(tile.liquidId), liquid->get().texture, geometry.rect,
                              geometry.rect.scaled(TILE_PIXELS), liquid->get().color);
         }
     }
 
     auto chunk = std::make_shared<LiquidChunk>();
-    for (auto&& [id, quads] : primitives) {
+    auto submit = [&](LiquidId id,
+                      List<RenderPrimitive>& quads) -> std::expected<void, StarException> {
         auto buffer = make_tile_buffer(*renderer_, quads);
         if (!buffer)
             return std::unexpected(std::move(buffer.error()));
         chunk->set(id, std::move(*buffer));
+        return {};
+    };
+    if (primitives.empty() && !single.empty()) {
+        if (auto result = submit(singleId, single); !result)
+            return std::unexpected(std::move(result.error()));
+    }
+    for (auto&& [id, quads] : primitives) {
+        if (auto result = submit(id, quads); !result)
+            return std::unexpected(std::move(result.error()));
     }
     return chunk;
 }

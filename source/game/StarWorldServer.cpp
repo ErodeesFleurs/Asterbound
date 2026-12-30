@@ -803,6 +803,7 @@ ClientSubWorldId WorldServer::client_sub_world(ConnectionId clientId) const {
 
 List<EntityId> WorldServer::players() const {
     List<EntityId> playerIds;
+    playerIds.reserve(replication_.clients.size());
     for (auto const& pair : replication_.clients)
         playerIds.push_back(pair.second->clientState->player_id());
     return playerIds;

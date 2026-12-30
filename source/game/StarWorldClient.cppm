@@ -940,7 +940,8 @@ private:
     [[nodiscard]] std::expected<void, StarException>
     collect_entity_events_(std::pmr::vector<EntityHandle> const& toRemove,
                            std::shared_ptr<VisitableWorldParameters const> const& directives);
-    [[nodiscard]] std::expected<void, StarException> finish_sectors_();
+    [[nodiscard]] std::expected<void, StarException>
+    finish_sectors_(std::pmr::polymorphic_allocator<> scratch);
 
     [[nodiscard]] std::expected<void, StarException> init_world_(ContentSnapshot const& content,
                                                                  WorldStartPacket const& packet);

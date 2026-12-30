@@ -135,6 +135,39 @@ encode_packet_group(PacketList::const_iterator& next, PacketList::const_iterator
     return group;
 }
 
+// Keep the common single-type batch (including each world transfer frame)
+// inline. Publish once, only after the whole send has succeeded.
+class BatchSizes {
+    PacketType first_;
+    std::size_t bytes_ = 0;
+    std::optional<HashMap<PacketType, std::size_t>> mixed_;
+
+    static PacketType stat_type_(PacketType type) {
+        return type == PreparedPacketBatch::WORLD_FRAGMENT ? PacketType::WorldStart : type;
+    }
+public:
+    explicit BatchSizes(PacketType first) : first_(stat_type_(first)) {}
+
+    void add(PacketType type, std::size_t bytes) {
+        type = stat_type_(type);
+        if (!mixed_) {
+            if (type == first_) {
+                bytes_ += bytes;
+                return;
+            }
+            mixed_.emplace()[first_] = bytes_;
+        }
+        (*mixed_)[type] += bytes;
+    }
+
+    void publish(PacketStatCollector& stats, bool addToTotal) const {
+        if (mixed_)
+            stats.mix(*mixed_, addToTotal);
+        else
+            stats.mix(first_, bytes_, addToTotal);
+    }
+};
+
 struct WirePayload {
     std::span<char const> bytes;
     bool compressed;
@@ -834,8 +867,9 @@ std::expected<void, StarException> TcpPacketSocket::send_prepared(PreparedPacket
         compressedOutputBuffer_.bytes.resize(firstCompressed);
     });
     bool streaming = batch.streamCompression;
-    HashMap<PacketType, std::size_t> sizes;
-    for (auto const& group : batch.active_groups()) {
+    auto groups = batch.active_groups();
+    BatchSizes sizes(groups.front().type);
+    for (auto const& group : groups) {
         auto payload = select_wire_payload(group.bytes(), group.compressionMode, codecScratch);
         if (!payload)
             return std::unexpected(std::move(payload.error()));
@@ -848,15 +882,13 @@ std::expected<void, StarException> TcpPacketSocket::send_prepared(PreparedPacket
         plain.reserve(plain.size() + headerSize + payload->bytes.size());
         plain.append(std::span(header).first(headerSize));
         plain.append(payload->bytes);
-        auto type = group.type == PreparedPacketBatch::WORLD_FRAGMENT ? PacketType::WorldStart
-                                                                      : group.type;
-        sizes[type] += payload->bytes.size();
+        sizes.add(group.type, payload->bytes.size());
     }
     if (encodeStreamNow) {
         if (auto prepared = prepare_write_(); !prepared)
             return prepared;
     }
-    outgoingStats_.mix(sizes, !streaming);
+    sizes.publish(outgoingStats_, !streaming);
     rollback.release();
     return {};
 }
@@ -1348,8 +1380,9 @@ std::expected<void, StarException> P2PPacketSocket::send_prepared(PreparedPacket
         outputMessageBytes_ = firstBytes;
     });
     bool streaming = batch.streamCompression;
-    HashMap<PacketType, std::size_t> sizes;
-    for (auto const& group : batch.active_groups()) {
+    auto groups = batch.active_groups();
+    BatchSizes sizes(groups.front().type);
+    for (auto const& group : groups) {
         auto payload = select_wire_payload(group.bytes(), group.compressionMode, codecScratch);
         if (!payload)
             return std::unexpected(std::move(payload.error()));
@@ -1361,9 +1394,7 @@ std::expected<void, StarException> P2PPacketSocket::send_prepared(PreparedPacket
         message.append(header);
         message.append(payload->bytes);
         outputMessageBytes_ += message.size();
-        auto type = group.type == PreparedPacketBatch::WORLD_FRAGMENT ? PacketType::WorldStart
-                                                                      : group.type;
-        sizes[type] += payload->bytes.size();
+        sizes.add(group.type, payload->bytes.size());
     }
     if (streaming) {
         for (auto& message : outputMessages_ | std::views::drop(first)) {
@@ -1376,7 +1407,7 @@ std::expected<void, StarException> P2PPacketSocket::send_prepared(PreparedPacket
             outputMessageBytes_ += message.size();
         }
     }
-    outgoingStats_.mix(sizes, !streaming);
+    sizes.publish(outgoingStats_, !streaming);
     rollback.release();
     return {};
 }

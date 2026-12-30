@@ -3830,7 +3830,10 @@ std::expected<Json, StarException> world_entity_callbacks::container_items(World
         auto itemDbResult = world.services().content.get<ItemDatabase>();
         if (!itemDbResult)
             return std::unexpected(std::move(itemDbResult.error()));
-        for (auto const& item : container->item_bag()->items())
+        auto bag = container->item_bag();
+        auto const& items = bag->items();
+        res.reserve(items.size());
+        for (auto const& item : items)
             res.push_back((*itemDbResult)->to_json(item));
         return res;
     }
@@ -3845,9 +3848,11 @@ world_entity_callbacks::container_item_at(World& world, EntityId entityId, std::
         if (!itemDbResult)
             return std::unexpected(std::move(itemDbResult.error()));
         auto itemDb = std::move(*itemDbResult);
-        auto items = container->item_bag()->items();
+        auto bag = container->item_bag();
+        auto const& items = bag->items();
         if (offset < items.size()) {
-            return itemDb->to_json(items[offset]);
+            auto item = items[offset];
+            return itemDb->to_json(item);
         }
     }
 
@@ -3915,6 +3920,7 @@ std::expected<Json, StarException> world_entity_callbacks::container_take_all(Wo
         auto itemList = std::move(*itemListResult);
         if (itemList) {
             JsonArray res;
+            res.reserve(itemList->size());
             for (auto const& item : *itemList)
                 res.push_back(itemDb->to_json(item));
             return res;

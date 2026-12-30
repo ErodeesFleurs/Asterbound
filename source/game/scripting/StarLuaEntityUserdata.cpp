@@ -1266,9 +1266,11 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
                                                 entity->root().content().get<ItemDatabase>();
                                             if (!itemDb)
                                                 return std::unexpected(std::move(itemDb.error()));
+                                            auto bag = container->get().item_bag();
+                                            auto const& items = bag->items();
                                             JsonArray result;
-                                            for (auto const& item :
-                                                 container->get().item_bag()->items())
+                                            result.reserve(items.size());
+                                            for (auto const& item : items)
                                                 result.push_back((*itemDb)->to_json(item));
                                             return result;
                                         }
@@ -1369,6 +1371,7 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
                                                 return std::unexpected(std::move(items.error()));
                                             if (*items) {
                                                 JsonArray result;
+                                                result.reserve((*items)->size());
                                                 for (auto const& item : **items)
                                                     result.push_back((*itemDb)->to_json(item));
                                                 return result;

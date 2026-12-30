@@ -1149,7 +1149,7 @@ std::expected<void, StarException> WorldClient::update(float dt) {
                 {
                     services().logMap.set(Star::format("client_{}_ping", subWorldId_),
                                           replication_.latency.count());
-                    if (auto finished = finish_sectors_(); !finished)
+                    if (auto finished = finish_sectors_(toRemove.get_allocator()); !finished)
                         return finished;
                     if (headless_)
                         return {};
@@ -1310,9 +1310,10 @@ std::expected<void, StarException> WorldClient::update_effects_(
                                       environment_biome_track_position_(), weatherInDomain);
 }
 
-std::expected<void, StarException> WorldClient::finish_sectors_() {
-    // Remove active sectors that are outside of the current monitoring region
-    Set<ClientTileSectorArray::Sector> neededSectors;
+std::expected<void, StarException>
+WorldClient::finish_sectors_(std::pmr::polymorphic_allocator<> scratch) {
+    // Overlapping monitoring regions share nodes in this tick's arena.
+    std::pmr::set<ClientTileSectorArray::Sector> neededSectors(scratch);
     for (auto const& monitoredRegion :
          replication_.clientState->monitoring_regions(*worldState_.entities)) {
         if (auto result =

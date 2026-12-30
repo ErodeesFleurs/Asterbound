@@ -2720,7 +2720,7 @@ Assets::scan_extension_(String const& prefix, String const& extension) const {
     AssetReadScope::record_scan(prefix, extension, true);
     auto bytes = std::string_view(extension.utf8());
     // The extension separator is ASCII; stripping it never splits a UTF8 scalar.
-    auto key = CaseInsensitiveStringView::create(bytes.starts_with(".") ? bytes.substr(1) : bytes);
+    auto key = CaseInsensitiveStringView::create(bytes.starts_with('.') ? bytes.substr(1) : bytes);
     if (!key)
         return std::unexpected(std::move(key.error()));
     auto found = filesByExtension_.find(*key);

@@ -59,28 +59,32 @@ std::size_t byte_size_sum(std::size_t left, std::size_t right) {
     return right > maximum - left ? maximum : left + right;
 }
 
-// Both callers pass a nonempty unit and a positive repetition count.
-std::expected<String, StarException> repeat_bytes(std::string_view unit, std::size_t count,
-                                                  std::string_view base = {},
-                                                  bool padLeft = false) {
-    std::string output;
-    if (count > (output.max_size() - base.size()) / unit.size())
-        return std::unexpected(StringException("Repeated text exceeds string capacity"));
-    auto repeatedSize = count * unit.size();
-    output.reserve(repeatedSize + base.size());
-    if (!padLeft && !base.empty())
-        output.append(base);
+// The caller reserves space for the full, nonempty repetition.
+void append_repeated(std::string& output, std::string_view unit, std::size_t count) {
     if (unit.size() == 1) {
         output.append(count, unit.front());
     } else {
         auto start = output.size();
         output.append(unit);
+        auto repeatedSize = count * unit.size();
         for (auto filled = unit.size(); filled < repeatedSize;) {
             auto chunk = std::min(filled, repeatedSize - filled);
             output.append(output, start, chunk);
             filled += chunk;
         }
     }
+}
+
+std::expected<String, StarException> repeat_bytes(std::string_view unit, std::size_t count,
+                                                  std::string_view base = {},
+                                                  bool padLeft = false) {
+    std::string output;
+    if (count > (output.max_size() - base.size()) / unit.size())
+        return std::unexpected(StringException("Repeated text exceeds string capacity"));
+    output.reserve(count * unit.size() + base.size());
+    if (!padLeft && !base.empty())
+        output.append(base);
+    append_repeated(output, unit, count);
     if (padLeft && !base.empty())
         output.append(base);
     return String(std::move(output));
@@ -1034,10 +1038,14 @@ std::expected<String, StarException> operator+(String::Char point, String const&
     return std::move(*text);
 }
 String operator*(String const& text, unsigned times) {
-    String result;
-    for (unsigned i = 0; i != times; ++i)
-        result.append(text);
-    return result;
+    auto bytes = text.utf8_size();
+    if (!times || !bytes)
+        return {};
+    std::string result;
+    constexpr auto MAX_SIZE = std::numeric_limits<std::size_t>::max();
+    result.reserve(bytes > MAX_SIZE / times ? MAX_SIZE : bytes * times);
+    append_repeated(result, text.utf8(), times);
+    return String(std::move(result));
 }
 String operator*(unsigned times, String const& text) {
     return text * times;

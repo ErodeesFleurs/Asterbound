@@ -671,8 +671,8 @@ template <string_tag_lookup Lookup>
         if (start >= size)
             break;
 
-        std::size_t beginTag = string_.find("<", start);
-        std::size_t endTag = string_.find(">", beginTag);
+        std::size_t beginTag = string_.find('<', start);
+        std::size_t endTag = string_.find('>', beginTag);
         if (beginTag != npos && endTag != npos) {
             key.string_.append(string_, beginTag + 1, endTag - beginTag - 1);
             finalString.append(string_, start, beginTag - start);

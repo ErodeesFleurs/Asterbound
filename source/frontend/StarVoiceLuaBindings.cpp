@@ -88,8 +88,10 @@ std::expected<LuaCallbacks, StarException> lua_bindings::make_voice_callbacks(Vo
                           return (*speaker)->to_json();
                       }),
         bind_callback("speakers", [&voice](std::optional<bool> onlyPlaying) -> List<Json> {
+            auto speakers = voice.sorted_speakers(onlyPlaying.value_or(true));
             List<Json> list;
-            for (auto& speaker : voice.sorted_speakers(onlyPlaying.value_or(true)))
+            list.reserve(speakers.size());
+            for (auto const& speaker : speakers)
                 list.push_back(speaker->to_json());
             return list;
         }));

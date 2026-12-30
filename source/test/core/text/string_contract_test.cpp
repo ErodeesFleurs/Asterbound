@@ -87,6 +87,14 @@ TEST(StringContractTest, RepetitionChecksEncodedByteCapacityAfterValidatingThePo
     EXPECT_EQ(repeated->utf8(), "水水水水水");
 }
 
+TEST(StringContractTest, MultiplicationRepeatsRawBytesIncludingPartialFinalDoubling) {
+    String unit(std::string_view("水\0", 4));
+    EXPECT_EQ((unit * 7u).utf8(), std::string_view("水\0水\0水\0水\0水\0水\0水\0", 28));
+    EXPECT_EQ((41u * String("x")).utf8(), std::string(41, 'x'));
+    EXPECT_EQ(unit * 0u, String());
+    EXPECT_EQ(String() * 3u, String());
+}
+
 TEST(StringContractTest, PaddingRepeatsWholeFillerAndPreservesValidationOrder) {
     String base("é");
     String filler(std::string_view("\0水", 4));
