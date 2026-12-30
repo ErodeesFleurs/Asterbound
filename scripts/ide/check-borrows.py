@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Offline Linux analysis: nix develop .#lint -c python3 -B scripts/ide/check-borrows.py"""
 
+import argparse
 import json
 import os
 import re
@@ -16,7 +17,29 @@ from lint_scope import ROOT, _scan
 CHECKS = ('-*,bugprone-unchecked-optional-access,bugprone-dangling-handle,'
           'bugprone-return-const-ref-from-parameter,bugprone-capturing-this-in-member-variable,'
           'cppcoreguidelines-avoid-capturing-lambda-coroutines')
-DIAGNOSTIC = re.compile(r'^(.+?):(\d+):(\d+): warning: (.+) \[([\w-]+)\]$', re.M)
+ANALYZER_CHECKS = ('-*,clang-analyzer-core.*,clang-analyzer-cplusplus.Move,'
+                   'clang-analyzer-cplusplus.PureVirtualCall,clang-analyzer-deadcode.DeadStores')
+DIAGNOSTIC = re.compile(r'^(.+?):(\d+):(\d+): warning: (.+) \[([\w.-]+)\]$', re.MULTILINE)
+NOTE = re.compile(r'^(.+?):(\d+):(\d+): note: (.+)$', re.MULTILINE)
+
+
+def diagnostics(text, analyzer):
+    def location(file, line, column, message):
+        path = Path(file)
+        return {'file': str(path.relative_to(ROOT) if path.is_relative_to(ROOT) else path),
+                    'line': int(line), 'column': int(column), 'message': message}
+
+    matches = list(DIAGNOSTIC.finditer(text))
+    for i, match in enumerate(matches):
+        file, line, column, message, check = match.groups()
+        if analyzer and not check.startswith('clang-analyzer-'):
+            continue
+        row = location(file, line, column, message)
+        row['check'] = check
+        if analyzer:
+            end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
+            row['notes'] = [location(*note.groups()) for note in NOTE.finditer(text, match.end(), end)]
+        yield row
 
 
 def tool(package, binary):
@@ -27,10 +50,11 @@ def tool(package, binary):
     return Path(path) / 'bin' / binary
 
 
-def analyze(work):
+def analyze(work, analyzer):
     compiler = tool('clang-unwrapped', 'clang++')
     tidy = tool('clang-tools', 'clang-tidy-unwrapped')
-    config = json.dumps({'Checks': CHECKS})
+    checks = ANALYZER_CHECKS if analyzer else CHECKS
+    config = json.dumps({'Checks': checks})
     subprocess.run([tidy, '--verify-config', '--config', config], check=True)
     db = json.loads(Path('build/clangd/compile_commands.json').read_text())
     commands = [entry for entry in db if entry['file'].endswith(('.cpp', '.cppm'))]
@@ -87,21 +111,18 @@ def analyze(work):
                 or path.is_relative_to(source / 'application/discord')):
             return None
         cmd = [tidy, '--config', config, path, '--', *flags]
-        result = subprocess.run(cmd, cwd=entry['directory'], capture_output=True, text=True)
+        result = subprocess.run(cmd, check=False, cwd=entry['directory'], capture_output=True, text=True)
         # LLVM 23's optional dataflow visitor can crash on imported pair fields.
         # Materialize their declarations locally, without removing any checks.
         pair = (result.returncode == -11 and 'UncheckedOptionalAccess' in result.stderr
                 and re.search(r'transferCFGBlock: Element .*\nStmt:\nMemberExpr .*?(?:->|\.)(?:first|second) ',
                               result.stderr))
         if pair:
-            result = subprocess.run([*cmd, '-include', 'utility'], cwd=entry['directory'],
+            result = subprocess.run([*cmd, '-include', 'utility'], check=False, cwd=entry['directory'],
                                     capture_output=True, text=True)
         if result.returncode:
             raise RuntimeError(f'{path}: {result.stdout[:1500]} {result.stderr[:1500]}')
-        findings = [dict(file=str(Path(f).relative_to(ROOT)), line=int(line), column=int(col),
-                         message=msg, check=check)
-                    for f, line, col, msg, check in DIAGNOSTIC.findall(result.stdout)]
-        return str(path.relative_to(ROOT)), bool(pair), findings
+        return str(path.relative_to(ROOT)), bool(pair), list(diagnostics(result.stdout, analyzer))
 
     graph.prepare()
     units, preambles, findings = set(), set(), {}
@@ -112,23 +133,38 @@ def analyze(work):
                 pending[pool.submit(run, key)] = key
             for job in wait(pending, return_when=FIRST_COMPLETED).done:
                 result = job.result()
-                graph.done(pending.pop(job))
+                key = pending.pop(job)
+                graph.done(key)
                 if result:
                     path, pair, rows = result
                     units.add(path)
                     if pair:
                         preambles.add(path)
-                    for row in rows:
-                        findings[tuple(row.values())] = row
-    return dict(units=sorted(units), utilityPreamble=sorted(preambles),
-                findings=[findings[k] for k in sorted(findings)])
+                    for i, row in enumerate(rows):
+                        if analyzer:
+                            # Preserve distinct paths ending at the same source location.
+                            row.update(unit=path, target=target(key))
+                            identity = (path, key, i)
+                        else:
+                            identity = tuple(row.values())
+                        findings[identity] = row
+    report = {'units': sorted(units), 'utilityPreamble': sorted(preambles),
+                  'findings': [findings[k] for k in sorted(findings)]}
+    if analyzer:
+        report['checks'] = checks
+    return report
 
 
 if __name__ == '__main__':
     os.chdir(ROOT)
-    report = Path('build/borrows.json')
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--analyzer', action='store_true',
+                        help='run Clang Static Analyzer and retain diagnostic paths in build/analyzer.json')
+    args = parser.parse_args()
+    name = 'analyzer' if args.analyzer else 'borrows'
+    report = Path('build') / f'{name}.json'
     report.unlink(missing_ok=True)
-    with TemporaryDirectory(dir=ROOT / 'build', prefix='borrows.') as tmp:
-        data = analyze(Path(tmp))
+    with TemporaryDirectory(dir=ROOT / 'build', prefix=f'{name}.') as tmp:
+        data = analyze(Path(tmp), args.analyzer)
     report.write_text(json.dumps(data, indent=2) + '\n')
     print(f"{len(data['units'])} files; {len(data['findings'])} findings in {report}")
