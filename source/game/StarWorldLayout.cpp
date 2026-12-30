@@ -874,9 +874,10 @@ WorldLayout::preview_expand_biome_region(Vec2I const& position, int width) const
 }
 
 std::expected<void, StarException> WorldLayout::set_layer_environment_biome(Vec2I const& position) {
-    if (layers_.empty())
+    auto location = find_layer_and_cell(position[0], position[1]);
+    if (!location)
         return std::unexpected(StarException("Cannot set an environment biome without a layer"));
-    auto [layerIndex, cellIndex] = find_layer_and_cell(position[0], position[1]);
+    auto [layerIndex, cellIndex] = *location;
     auto& cells = layers_[layerIndex].cells;
     auto targetBiomeIndex = cells[cellIndex]->blockBiomeIndex;
     auto biome = get_biome(targetBiomeIndex);
@@ -1007,9 +1008,12 @@ std::optional<std::size_t> WorldLayout::find_layer(int y) const {
     return next == layers_.begin() ? 0 : static_cast<std::size_t>(next - layers_.begin() - 1);
 }
 
-std::pair<std::size_t, std::size_t> WorldLayout::find_layer_and_cell(int x, int y) const {
-    auto layerIndex = *find_layer(y);
-    return {layerIndex, find_containing_cell_(layers_[layerIndex], x).first};
+std::optional<std::pair<std::size_t, std::size_t>>
+WorldLayout::find_layer_and_cell(int x, int y) const {
+    auto layerIndex = find_layer(y);
+    if (!layerIndex)
+        return std::nullopt;
+    return std::pair{*layerIndex, find_containing_cell_(layers_[*layerIndex], x).first};
 }
 
 WorldLayout::WorldLayer::WorldLayer() : yStart(0) {}

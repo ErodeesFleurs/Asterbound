@@ -549,6 +549,28 @@ const GameTestRegistration RESTORED_UNIVERSE_SETTINGS_PRESERVE_RNG(
         EXPECT_EQ((*root)->random().next_u64(), control.next_u64());
     });
 
+const GameTestRegistration COMMAND_LIST(
+    "ServerTest", "ListUsesCurrentSessionIdentity", [](GameTest& fixture) {
+        auto& root = fixture.root();
+        TestDirectory directory(root.random());
+        ASSERT_TRUE(directory);
+        auto universe = UniverseServer::create(root, *directory);
+        ASSERT_TRUE(universe) << universe.error().what();
+        auto& server = **universe;
+        auto close = make_scope_exit([&] { EXPECT_TRUE(server.close()); });
+        auto uuid = Uuid(root.random());
+        auto client = ServerClientContext::create(root, 1, {}, NetCompatibilityRules(15u), uuid,
+                                                  "Owner", "human", true, {}, {"human"}, {});
+        ASSERT_TRUE(client);
+        ASSERT_FALSE(server.client_identity(1));
+        auto wire = UniverseServerWarpTestAccess::connect(server, *client);
+        ASSERT_TRUE(wire);
+        auto listing = server.admin_command("list", "");
+        ASSERT_TRUE(listing) << listing.error().what();
+        ASSERT_TRUE(std::holds_alternative<String>(*listing));
+        EXPECT_EQ(std::get<String>(*listing), Star::format("$1 : Owner : ${}", uuid.hex()));
+    });
+
 const GameTestRegistration WARP_PREPARATION(
     "ServerTest", "ColdWarpKeepsSourceUntilDestinationReady", [](GameTest& fixture) {
         using Access = UniverseServerWarpTestAccess;

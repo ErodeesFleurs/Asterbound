@@ -163,6 +163,40 @@ private:
     UniverseConnection connection_;
 };
 
+TEST(UniverseConnections, TcpAcceptCallbackCanReplaceItself) {
+    Logger logger;
+    std::promise<bool> replaced;
+    std::promise<void> accepted;
+    auto server = TcpServer::create(logger, {HostAddress::localhost(), 0});
+    ASSERT_TRUE(server) << server.error().what();
+    auto address = SocketTestAccess::listen_address(**server);
+    auto owner = std::make_shared<int>(0);
+    std::weak_ptr<int> lifetime = owner;
+    auto installed = (*server)->set_accept_callback(
+        [&server, &replaced, &accepted, lifetime, owner = std::move(owner)](std::unique_ptr<TcpSocket>)
+            -> std::expected<void, StarException> {
+            auto& result = replaced;
+            auto token = lifetime;
+            auto next = (*server)->set_accept_callback(
+                [&accepted](std::unique_ptr<TcpSocket>) -> std::expected<void, StarException> {
+                    accepted.set_value();
+                    return {};
+                });
+            result.set_value(next && !token.expired());
+            return next;
+        });
+    ASSERT_TRUE(installed) << installed.error().what();
+    auto first = TcpSocket::connect_to(address);
+    ASSERT_TRUE(first) << first.error().what();
+    auto result = replaced.get_future();
+    ASSERT_EQ(result.wait_for(std::chrono::seconds(5)), std::future_status::ready);
+    ASSERT_TRUE(result.get());
+    auto second = TcpSocket::connect_to(address);
+    ASSERT_TRUE(second) << second.error().what();
+    ASSERT_EQ(accepted.get_future().wait_for(std::chrono::seconds(5)), std::future_status::ready);
+    EXPECT_TRUE(lifetime.expired());
+}
+
 TEST(UniverseConnections, All) {
     Logger logger;
     auto server =

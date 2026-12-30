@@ -207,6 +207,8 @@ public:
     client_connection_version(ConnectionId clientId) const;
 
     [[nodiscard]] std::expected<String, StarException> client_nick(ConnectionId clientId) const;
+    [[nodiscard]] std::expected<std::pair<String, Uuid>, StarException>
+    client_identity(ConnectionId clientId) const;
     std::optional<ConnectionId> find_nick(String const& nick) const;
 
     [[nodiscard]] std::expected<String, StarException> client_account(ConnectionId clientId) const;

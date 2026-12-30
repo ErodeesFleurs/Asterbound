@@ -192,6 +192,8 @@ const GameTestRegistration LAYOUT_ADD_REGION(
         ASSERT_TRUE(empty);
         (*worldTemplate)->set_world_layout(*empty);
         EXPECT_FALSE((*worldTemplate)->in_surface_layer({0, 64}));
+        EXPECT_FALSE((*empty)->find_layer_and_cell(0, 64));
+        EXPECT_FALSE((*empty)->set_layer_environment_biome({0, 64}));
         auto emptyAdd = (*empty)->preview_add_biome_region({0, 64}, 9);
         auto emptyExpand = (*empty)->preview_expand_biome_region({0, 64}, 9);
         ASSERT_TRUE(emptyAdd && emptyExpand);
@@ -321,8 +323,11 @@ const GameTestRegistration LAYOUT_SHARED_SEAM_RELOAD(
             ASSERT_TRUE(expanded && !expanded->empty());
             EXPECT_EQ(expanded->front().as<std::int64_t>().value(), first + GROWTH / 2);
             EXPECT_EQ(expanded->back().as<std::int64_t>().value(), last - GROWTH / 2);
-            EXPECT_EQ((*loaded)->find_layer_and_cell(first + 1, y).second, 0);
-            EXPECT_EQ((*loaded)->find_layer_and_cell(last - 1, y).second, expanded->size());
+            auto left = (*loaded)->find_layer_and_cell(first + 1, y);
+            auto right = (*loaded)->find_layer_and_cell(last - 1, y);
+            ASSERT_TRUE(left && right);
+            EXPECT_EQ(left->second, 0);
+            EXPECT_EQ(right->second, expanded->size());
         }
     });
 

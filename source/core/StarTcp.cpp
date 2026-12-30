@@ -279,7 +279,7 @@ std::expected<void, StarException> TcpServer::set_accept_callback(AcceptCallback
     std::lock_guard locker(mutex_);
     if (!callback)
         return std::unexpected(NetworkException("Cannot install an empty TCP accept callback"));
-    callback_ = std::move(callback);
+    callback_.swap(callback);
     if (listenSocket_.is_active() && !callbackThread_) {
         auto thread = Thread::
             invoke("TcpServer::accept_callback",
@@ -298,7 +298,19 @@ std::expected<void, StarException> TcpServer::set_accept_callback(AcceptCallback
                                    return std::unexpected(std::move(logged.error()));
                                }
                            } else if (*connection) {
-                               auto status = callback_(std::move(*connection));
+                               // The sole listener owns the active target. A concurrent or
+                               // reentrant install takes effect on the next connection.
+                               AcceptCallback active;
+                               {
+                                   std::lock_guard lock(mutex_);
+                                   active.swap(callback_);
+                               }
+                               auto status = active(std::move(*connection));
+                               {
+                                   std::lock_guard lock(mutex_);
+                                   if (!callback_)
+                                       active.swap(callback_);
+                               }
                                if (!status) {
                                    auto logged =
                                        logger_.error("TcpServer will close, listener callback "

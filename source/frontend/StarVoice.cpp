@@ -243,6 +243,8 @@ Voice::~Voice() {
                 EmergencyLog::error("Voice: Error logging capture thread failure: {}",
                                     logged.error().what());
         }
+        if (!thread_.is_finished())
+            Star::fatal_error("Cannot destroy Voice with an unjoined capture thread", false);
     }
     if (nextSaveTime_ !=
         std::chrono::time_point<std::chrono::steady_clock, std::chrono::milliseconds>{}) {

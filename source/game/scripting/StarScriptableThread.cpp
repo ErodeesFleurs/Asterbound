@@ -91,6 +91,8 @@ ScriptableThread::~ScriptableThread() {
     if (auto result = stop(); !result)
         EmergencyLog::error("Error stopping ScriptableThread: {}",
                             Star::output_exception(result.error(), true));
+    if (!is_joined())
+        Star::fatal_error("Cannot destroy script contexts with an unjoined script thread", false);
     scriptContexts_.clear();
 }
 

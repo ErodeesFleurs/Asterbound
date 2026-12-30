@@ -161,7 +161,8 @@ public:
 
     // Exact starts belong to the new layer; editing below the first uses that first layer.
     [[nodiscard]] std::optional<std::size_t> find_layer(int y) const;
-    std::pair<std::size_t, std::size_t> find_layer_and_cell(int x, int y) const;
+    [[nodiscard]] std::optional<std::pair<std::size_t, std::size_t>>
+    find_layer_and_cell(int x, int y) const;
 private:
     struct WorldLayer {
         WorldLayer();

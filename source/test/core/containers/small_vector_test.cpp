@@ -523,6 +523,39 @@ TEST(SmallVectorTest, AliasedEmplaceStagesValueBeforeGrowth) {
     EXPECT_EQ(text, (SmallVector<std::string, 1>{"first", "first"}));
 }
 
+TEST(SmallVectorTest, GrowthConsumesBorrowedArgumentsBeforeRelocation) {
+    SmallVectorLifetime state;
+    SmallVector<CopyableVectorValue, 1> values;
+    values.emplace_back(state, 17);
+    values.emplace_back(state, values[0].value);
+    ASSERT_EQ(values.size(), 2u);
+    EXPECT_EQ(values[0].value, 17);
+    EXPECT_EQ(values[1].value, 17);
+
+    SmallVector<CopyableVectorValue, 1> filled;
+    filled.emplace_back(state, 23);
+    filled.resize(3, filled[0]);
+    ASSERT_EQ(filled.size(), 3u);
+    EXPECT_EQ(filled[1].value, 23);
+    EXPECT_EQ(filled[2].value, 23);
+    EXPECT_EQ(state.alive, 5);
+}
+
+TEST(SmallVectorTest, InsertsOwnSpanAcrossGrowth) {
+    SmallVectorLifetime state;
+    SmallVector<CopyableVectorValue, 2> values;
+    values.emplace_back(state, 11);
+    values.emplace_back(state, 29);
+    auto source = std::span(values);
+    auto inserted = values.insert(values.begin() + 1, source.begin(), source.end());
+    ASSERT_EQ(values.size(), 4u);
+    EXPECT_EQ(inserted, values.begin() + 1);
+    EXPECT_EQ(values[0].value, 11);
+    EXPECT_EQ(values[1].value, 11);
+    EXPECT_EQ(values[2].value, 29);
+    EXPECT_EQ(values[3].value, 29);
+}
+
 TEST(SmallVectorTest, AssignmentPreservesForwardEffectsAndReverseTailDestruction) {
     struct Value {
         std::reference_wrapper<std::vector<int>> events;

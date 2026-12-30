@@ -597,6 +597,20 @@ std::expected<String, StarException> UniverseServer::client_nick(ConnectionId cl
     return chatProcessor_.connection_nick(clientId);
 }
 
+std::expected<std::pair<String, Uuid>, StarException>
+UniverseServer::client_identity(ConnectionId clientId) const {
+    // Match login's registry -> chat lock order. An ID cannot be recycled
+    // between reading the nickname and UUID.
+    std::shared_lock clientsLocker(clientsLock_);
+    auto client = clients_.get(clientId);
+    if (!client)
+        return std::unexpected(std::move(client.error()));
+    auto nick = chatProcessor_.connection_nick(clientId);
+    if (!nick)
+        return std::unexpected(std::move(nick.error()));
+    return std::pair{std::move(*nick), client->get()->player_uuid()};
+}
+
 std::optional<ConnectionId> UniverseServer::find_nick(String const& nick) const {
     return chatProcessor_.find_nick(nick);
 }
@@ -1958,8 +1972,9 @@ std::expected<void, StarException> UniverseServer::process_planet_type_changes_(
                 if (!type)
                     return std::unexpected(std::move(type.error()));
                 if (*type) {
+                    auto const& [newType, weatherBiome] = **type;
                     if (auto updated = update_planet_type(std::get<CelestialWorldId>(worldId),
-                                                          (*type)->first, (*type)->second);
+                                                          newType, weatherBiome);
                         !updated)
                         return std::unexpected(std::move(updated.error()));
                 }

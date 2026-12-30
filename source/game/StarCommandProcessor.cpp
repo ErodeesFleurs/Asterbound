@@ -1378,11 +1378,11 @@ std::expected<String, StarException> CommandProcessor::unban_uuid_(ConnectionId,
 std::expected<String, StarException> CommandProcessor::list_(ConnectionId, String const&) {
     StringList res;
     for (auto cid : universe_.client_ids()) {
-        auto nick = universe_.client_nick(cid);
-        if (!nick)
-            return nick;
-        res.push_back(
-            Star::format("${} : {} : ${}", cid, *nick, universe_.uuid_for_client(cid)->hex()));
+        auto identity = universe_.client_identity(cid);
+        if (!identity)
+            return std::unexpected(std::move(identity.error()));
+        auto const& [nick, uuid] = *identity;
+        res.push_back(Star::format("${} : {} : ${}", cid, nick, uuid.hex()));
     }
 
     return res.join("\n");

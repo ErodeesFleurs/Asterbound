@@ -171,35 +171,37 @@ public:
     void resize(size_type count, const_reference value = value_type())
     requires small_vector_constructible<value_type, const_reference>
     {
-        reserve(count);
         while (size() > count)
             discard_back_();
+        if (size() == count)
+            return;
+        auto fill = std::cref(value);
+        if (count > capacity()) {
+            // Rebase a fill element onto its new storage before copying it.
+            auto address = std::addressof(value);
+            auto less = std::less<value_type const*>{};
+            if (!less(address, data()) && less(address, data() + size())) {
+                auto index = address - data();
+                reserve(count);
+                fill = std::cref(data()[index]);
+            } else {
+                reserve(count);
+            }
+        }
         if constexpr (std::is_trivially_copy_constructible_v<value_type>) {
-            std::uninitialized_fill_n(data() + size(), count - size(), value);
+            std::uninitialized_fill_n(data() + size(), count - size(), fill.get());
             size_ = count;
         } else {
             while (size() < count)
-                emplace_back(value);
+                emplace_back(fill.get());
         }
     }
 
     void reserve(size_type requested)
     requires small_vector_constructible<value_type, value_type&&>
     {
-        if (requested > max_size())
-            fatal_error("SmallVector capacity exceeds max_size", false);
-        auto previousCapacity = capacity();
-        if (requested <= previousCapacity)
-            return;
-        auto grown = previousCapacity > max_size() / 2 ? max_size() : previousCapacity * 2;
-        auto replacement = allocate_storage_(std::max(grown, requested));
-        auto previous = std::span<value_type>(data(), size());
-        for (size_type i = 0; i < previous.size(); ++i)
-            std::construct_at(replacement.get() + i, std::move(previous[i]));
-        auto previousOwner = std::move(heap_);
-        heap_ = std::move(replacement);
-        size_ = previous.size();
-        std::destroy_n(previous.data(), previous.size());
+        if (requested > capacity())
+            publish_growth_(allocate_growth_(requested), size());
     }
 
     [[nodiscard]] std::expected<std::reference_wrapper<value_type>, StarException>
@@ -287,10 +289,29 @@ public:
     iterator insert(iterator position, Iterator first, Sentinel last) {
         auto index = static_cast<size_type>(position - begin());
         auto previousSize = size();
-        if constexpr (std::forward_iterator<Iterator>)
-            reserve(checked_add_(previousSize, range_size_(first, last)));
-        for (; first != last; ++first)
-            emplace_back(*first);
+        if constexpr (std::forward_iterator<Iterator> || std::sized_sentinel_for<Sentinel, Iterator>) {
+            auto requested = checked_add_(previousSize, range_size_(first, last));
+            if (requested > capacity()) {
+                auto replacement = allocate_growth_(requested);
+                auto tail = replacement.get() + previousSize;
+                for (; first != last; ++first)
+                    std::construct_at(tail++, *first);
+                publish_growth_(std::move(replacement), requested);
+            } else {
+                for (; first != last; ++first)
+                    emplace_back(*first);
+            }
+        } else {
+            for (; first != last && size() < capacity(); ++first)
+                emplace_back(*first);
+            if (first != last) {
+                // A single-pass adaptor may still be reading the original storage.
+                SmallVector<value_type, 0> suffix(std::move(first), last);
+                reserve(checked_add_(size(), suffix.size()));
+                for (auto& item : suffix)
+                    emplace_back(std::move(item));
+            }
+        }
         std::rotate(begin() + index, begin() + previousSize, end());
         return begin() + index;
     }
@@ -320,8 +341,13 @@ public:
     requires small_vector_constructible<value_type, Args&&...> &&
              small_vector_constructible<value_type, value_type&&>
     void emplace_back(Args&&... args) {
-        if (size() == capacity())
-            reserve(checked_add_(size(), 1));
+        if (size() == capacity()) {
+            auto requested = checked_add_(size(), 1);
+            auto replacement = allocate_growth_(requested);
+            std::construct_at(replacement.get() + size(), std::forward<Args>(args)...);
+            publish_growth_(std::move(replacement), requested);
+            return;
+        }
         std::construct_at(data() + size(), std::forward<Args>(args)...);
         ++size_;
     }
@@ -409,17 +435,30 @@ private:
     };
     using StorageOwner = std::unique_ptr<value_type[], StorageDeleter>;
 
-    static StorageOwner allocate_storage_(size_type capacity) {
-        return StorageOwner(std::allocator<value_type>{}.allocate(capacity),
-                            StorageDeleter{capacity});
+    StorageOwner allocate_growth_(size_type requested) const {
+        if (requested > max_size())
+            fatal_error("SmallVector capacity exceeds max_size", false);
+        auto grown = capacity() > max_size() / 2 ? max_size() : capacity() * 2;
+        auto count = std::max(grown, requested);
+        return StorageOwner(std::allocator<value_type>{}.allocate(count), StorageDeleter{count});
+    }
+    // Construct any new tail first: its arguments can borrow elements or their subobjects.
+    void publish_growth_(StorageOwner replacement, size_type newSize) {
+        auto previous = std::span<value_type>(data(), size());
+        for (size_type i = 0; i < previous.size(); ++i)
+            std::construct_at(replacement.get() + i, std::move(previous[i]));
+        auto previousOwner = std::move(heap_);
+        heap_ = std::move(replacement);
+        size_ = newSize;
+        std::destroy_n(previous.data(), previous.size());
     }
     static size_type checked_add_(size_type size, size_type extra) {
         if (extra > max_size() - size)
             fatal_error("SmallVector capacity exceeds max_size", false);
         return size + extra;
     }
-    template <std::forward_iterator Iterator, std::sentinel_for<Iterator> Sentinel>
-    static size_type range_size_(Iterator first, Sentinel last) {
+    template <std::input_iterator Iterator, std::sentinel_for<Iterator> Sentinel>
+    static size_type range_size_(Iterator const& first, Sentinel last) {
         auto count = std::ranges::distance(first, last);
         if (!std::in_range<size_type>(count) || static_cast<size_type>(count) > max_size())
             fatal_error("SmallVector capacity exceeds max_size", false);

@@ -149,6 +149,8 @@ Root::~Root() {
         if (auto finished = maintenanceThread_.finish(); !finished)
             EmergencyLog::error("Root: Maintenance failed during shutdown: {}",
                                 Star::output_exception(finished.error(), true));
+        if (!maintenanceThread_.is_finished())
+            Star::fatal_error("Cannot destroy Root with an unjoined maintenance thread", false);
     }
     // Maintenance can enqueue reloads; reload callbacks can use the kernel.
     // Retire producers before draining their destinations, outside the lock.
