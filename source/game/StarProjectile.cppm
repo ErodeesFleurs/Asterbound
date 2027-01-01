@@ -199,7 +199,8 @@ private:
 
     [[nodiscard]] static std::expected<List<Particle>, StarException>
     spark_block_(Root& rootContext, World& world, Assets const& assets,
-                 MaterialDatabase const& materials, Vec2I const& position, Vec2F const& damageSource);
+                 MaterialDatabase const& materials, Vec2I const& position,
+                 Vec2F const& damageSource);
 
     void refresh_damage_window_();
     void set_lifetime_(float value);
@@ -343,6 +344,55 @@ private:
     [[nodiscard]] std::expected<void, StarException> process_action_(Json const& action);
     [[nodiscard]] std::expected<void, StarException>
     process_action_(Json const& action, ActionProgress& progress, ActionStack& active);
+    template <std::invocable<World&> Operation>
+    [[nodiscard]] std::expected<void, StarException>
+    run_world_action_(ActionProgress& progress, std::uint64_t delaySteps, Operation operation);
+    [[nodiscard]] std::shared_ptr<AssetOrigin const> action_origin_(ActionStack& active);
+    [[nodiscard]] bool media_rejected_(Json const& action, ActionProgress const& progress);
+    [[nodiscard]] std::expected<void, StarException> reject_media_(Json const& action,
+                                                                   ActionProgress const& progress,
+                                                                   String const& command,
+                                                                   StarException error);
+    [[nodiscard]] std::expected<void, StarException>
+    inherit_projectile_parameters_(Json const& parameters, Json& projectileParameters);
+    [[nodiscard]] std::expected<void, StarException> aim_child_projectile_(Json const& parameters,
+                                                                           Projectile& child);
+    [[nodiscard]] std::expected<void, StarException>
+    action_tile_(Json const& parameters, String const& command, ActionProgress& progress);
+    [[nodiscard]] std::expected<void, StarException>
+    action_apply_surface_mod_(Json const& parameters, String const& command,
+                              ActionProgress& progress);
+    [[nodiscard]] std::expected<void, StarException>
+    action_liquid_(Json const& parameters, String const& command, ActionProgress& progress);
+    [[nodiscard]] std::expected<void, StarException>
+    action_spawn_projectile_(Json const& parameters, ActionProgress& progress);
+    [[nodiscard]] std::expected<void, StarException>
+    action_spark_(Json const& action, String const& command, ActionProgress& progress);
+    [[nodiscard]] std::expected<void, StarException>
+    action_particle_(Json const& action, Json const& parameters, String const& command,
+                     ActionProgress& progress, ActionStack& active);
+    [[nodiscard]] std::expected<void, StarException>
+    action_explosion_(Json const& parameters, String const& command, ActionProgress& progress);
+    [[nodiscard]] std::expected<void, StarException>
+    action_spawn_monster_(Json const& action, Json const& parameters, String const& command,
+                          ActionProgress& progress, ActionStack& active);
+    [[nodiscard]] std::expected<void, StarException> action_item_(Json const& parameters,
+                                                                  ActionProgress& progress);
+    [[nodiscard]] std::expected<void, StarException>
+    action_sound_(Json const& action, Json const& parameters, String const& command,
+                  ActionProgress& progress, ActionStack& active);
+    [[nodiscard]] std::expected<void, StarException> action_light_(Json const& action,
+                                                                   Json const& parameters,
+                                                                   String const& command,
+                                                                   ActionProgress& progress);
+    [[nodiscard]] std::expected<void, StarException>
+    action_option_(Json const& parameters, ActionProgress& progress, ActionStack& active);
+    [[nodiscard]] std::expected<void, StarException>
+    action_sequence_(Json const& parameters, ActionProgress& progress, ActionStack& active);
+    [[nodiscard]] std::expected<void, StarException>
+    action_loop_(Json const& parameters, ActionProgress& progress, ActionStack& active);
+    [[nodiscard]] std::expected<void, StarException>
+    action_config_(Json const& parameters, ActionProgress& progress, ActionStack& active);
     [[nodiscard]] std::expected<void, StarException>
     process_child_action_(Json const& action, ActionProgress& progress, ActionStack& active);
     [[nodiscard]] std::expected<void, StarException>
