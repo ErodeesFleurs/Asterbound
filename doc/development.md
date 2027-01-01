@@ -107,6 +107,14 @@ and do not change either blocking gate. Add named `asterbound-` queries in
 The driver batches queries and isolates the experimental checks from editor
 configuration. Use matchers for structural patterns, not path-sensitive proofs.
 
+For `std::expected`, run
+`nix develop .#lint -c python3 -B scripts/ide/check-borrows.py --expected --cache --base :worktree`.
+This builds a pinned clang-tidy plugin once and writes advisory findings to
+`build/expected.json`. It checks `value()`, `*`, `->` and `error()` against
+local control flow. An unknown state is a review candidate, not proof of an
+invalid access. Member storage, aliases and interprocedural contracts are not
+tracked. The check does not block the native gate.
+
 For local review, omit `--gate` to generate `build/borrows.json`, or replace
 it with `--analyzer` for the broader `build/analyzer.json` path report.
 Unchecked optional access, reference returns, analyzer move diagnostics,

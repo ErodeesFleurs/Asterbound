@@ -18,7 +18,8 @@ ROOT = Path(__file__).resolve().parents[2]
 def exercise(root):
     ide = root / 'scripts/ide'
     ide.mkdir(parents=True)
-    for name in ('check-borrows.py', 'analyzer_cache.py', 'lint_scope.py', 'project-checks.json'):
+    for name in ('check-borrows.py', 'analyzer_cache.py', 'lint_scope.py', 'project-checks.json',
+                 'ExpectedAccess.cpp', 'expected-check.nix'):
         shutil.copy(ROOT / 'scripts/ide' / name, ide)
     shutil.copy(ROOT / '.clang-tidy', root)
     build = root / 'build/clangd'
@@ -104,6 +105,34 @@ def exercise(root):
     bad = subprocess.run(args, cwd=root, capture_output=True, text=True)
     if not bad.returncode or report.exists() or 'unknownMatcher' not in bad.stderr:
         raise RuntimeError('Invalid query did not invalidate the cache and fail analysis')
+
+    # Exercise the actual libc++ specialization, including a loop back-edge.
+    headers = (Path(os.environ['NIX_CC']) / 'nix-support/libcxx-cxxflags').read_text().strip()
+    entries[-1]['command'] = entries[-1]['command'].replace(' -o ', f' {headers} -o ')
+    db.write_text(json.dumps(entries))
+    leaf.write_text('''#include <expected>
+struct Item { int x; };
+using R = std::expected<Item, int>;
+R get();
+void change(R&);
+int bad(R r) { return r->x; }
+int deref(R r) { return (*r).x; }
+int wrong(R r) { if (r) return r.error(); return 0; }
+int raw() { return get().value().x; }
+int ok(R r) { if (!r) return r.error(); return r->x; }
+int branch(R r) { return r.has_value() ? (*r).x : r.error(); }
+bool both(R r) { return r && r.value().x; }
+int changed(R r) { if (!r) return 0; change(r); return r->x; }
+int loop(R r, bool b) { if (!r) return 0; while (b) { int i = r->x; r = get(); } return 0; }
+int init() { R r = Item{}; return r->x; }
+int failed() { R r = std::unexpected(1); return r.error(); }
+int moved(R r) { if (r) return 0; return std::move(r.error()); }
+''')
+    for _ in range(2):
+        subprocess.run([*args[:-2], '--expected', '--cache'], cwd=root, check=True)
+        rows = json.loads((root / 'build/expected.json').read_text())['findings']
+        if sorted(r['line'] for r in rows) != [6, 7, 8, 9, 13, 14]:
+            raise RuntimeError(rows)
 
 
 if __name__ == '__main__':

@@ -53,11 +53,13 @@ def diagnostics(text, analyzer):
         yield row
 
 
+# The compiler, tidy and its C++ plugin must share the same LLVM and standard library ABI.
+PIN = 'github:NixOS/nixpkgs/08188e72276848880a783b2a36619fe3766f3173'
+
+
 def tool(package, binary):
-    # Match check-native.sh. Equal version numbers alone don't make xclang PCMs readable.
-    pin = 'github:NixOS/nixpkgs/08188e72276848880a783b2a36619fe3766f3173'
     path = subprocess.check_output(['nix', 'build', '--no-link', '--print-out-paths',
-                                    f'{pin}#llvmPackages_23.{package}'], text=True).strip()
+                                    f'{PIN}#llvmPackages_23.{package}'], text=True).strip()
     return Path(path) / 'bin' / binary
 
 
@@ -79,7 +81,20 @@ def project_options(tidy):
     return options, sorted(expected)
 
 
-def analyze(work, analyzer, gate=False, base=None, cache=False, project=False):
+def expected_options(tidy):
+    expr = (f'let pkgs = (builtins.getFlake "{PIN}").legacyPackages.${{builtins.currentSystem}}; '
+            'in import ./scripts/ide/expected-check.nix { inherit pkgs; }')
+    out = subprocess.check_output(['nix', 'build', '--no-link', '--print-out-paths',
+                                   '--impure', '--expr', expr], text=True).strip()
+    check = 'asterbound-unchecked-expected'
+    options = [tidy, '--load', str(Path(out) / 'lib/expected-check.so'),
+               '--config', json.dumps({'Checks': f'-*,{check}'})]
+    if check not in subprocess.check_output([*options, '--list-checks'], text=True).split():
+        raise SystemExit('Failed to register the expected access check')
+    return options, [check]
+
+
+def analyze(work, analyzer, gate=False, base=None, cache=False, project=False, expected=False):
     db = json.loads(Path('build/clangd/compile_commands.json').read_text())
     scanned = {}
     selected = select_units(db, base, rules_by_output=scanned) if base else None
@@ -88,7 +103,9 @@ def analyze(work, analyzer, gate=False, base=None, cache=False, project=False):
         return None
     compiler = tool('clang-unwrapped', 'clang++')
     tidy = tool('clang-tools', 'clang-tidy-unwrapped')
-    if project:
+    if expected:
+        options, checks = expected_options(tidy)
+    elif project:
         options, checks = project_options(tidy)
     else:
         checks = ANALYZER_CHECKS if analyzer else CHECKS
@@ -197,9 +214,10 @@ def analyze(work, analyzer, gate=False, base=None, cache=False, project=False):
         if pair:
             result = subprocess.run([*cmd, '-include', 'utility'], check=False, cwd=entry['directory'],
                                     capture_output=True, text=True)
-        if result.returncode or (project and '[clang-tidy-config]' in result.stdout + result.stderr):
+        if result.returncode or ((project or expected) and '[clang-tidy-config]' in result.stdout + result.stderr):
             raise RuntimeError(f'{path}: {result.stdout[:6000]} {result.stderr[:1500]}')
-        rows = [row for row in diagnostics(result.stdout, analyzer) if not project or row['check'] in checks]
+        rows = [row for row in diagnostics(result.stdout, analyzer)
+                if not (project or expected) or row['check'] in checks]
         return str(path.relative_to(ROOT)), bool(pair), rows
 
     graph.prepare()
@@ -232,7 +250,7 @@ def analyze(work, analyzer, gate=False, base=None, cache=False, project=False):
         raise SystemExit('No active native units analyzed')
     report = {'units': sorted(units), 'utilityPreamble': sorted(preambles),
                   'findings': [findings[k] for k in sorted(findings)]}
-    if analyzer or project:
+    if analyzer or project or expected:
         report['checks'] = checks
     return report
 
@@ -245,12 +263,13 @@ if __name__ == '__main__':
                       help='run Clang Static Analyzer and retain diagnostic paths in build/analyzer.json')
     mode.add_argument('--gate', action='store_true', help='fail on high-confidence analyzer findings')
     mode.add_argument('--project', action='store_true', help='report project AST checks in build/project-checks.json')
-    parser.add_argument('--base', help='PR base revision or :worktree for --gate or --project')
+    mode.add_argument('--expected', action='store_true', help='review std::expected accesses in build/expected.json')
+    parser.add_argument('--base', help='PR base revision or :worktree for --gate, --project or --expected')
     parser.add_argument('--cache', action='store_true', help='reuse validated local module and analysis outputs')
     args = parser.parse_args()
-    if args.base and not (args.gate or args.project):
-        parser.error('--base requires --gate or --project')
-    name = ('project-checks' if args.project else 'analyzer-gate' if args.gate
+    if args.base and not (args.gate or args.project or args.expected):
+        parser.error('--base requires --gate, --project or --expected')
+    name = ('expected' if args.expected else 'project-checks' if args.project else 'analyzer-gate' if args.gate
             else 'analyzer' if args.analyzer else 'borrows')
     report = Path('build') / f'{name}.json'
     with ExitStack() as stack:
@@ -262,7 +281,7 @@ if __name__ == '__main__':
             work.mkdir(parents=True, exist_ok=True)
         else:
             work = Path(stack.enter_context(TemporaryDirectory(dir=ROOT / 'build', prefix=f'{name}.')))
-        data = analyze(work, args.analyzer or args.gate, args.gate, args.base, args.cache, args.project)
+        data = analyze(work, args.analyzer or args.gate, args.gate, args.base, args.cache, args.project, args.expected)
         if data is None:
             raise SystemExit(0)
         report.write_text(json.dumps(data, indent=2) + '\n')
