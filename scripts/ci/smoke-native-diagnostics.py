@@ -13,6 +13,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ide"))
+import diagnostic_triage as triage
 import flow_gate as flows
 import lint_artifact as artifact
 import lint_report as gate
@@ -151,6 +152,26 @@ class GateTest(unittest.TestCase):
         data["flows"]["config"] = "changed"
         artifact.DOWNLOAD.write_text(json.dumps(data))
         self.assertIsNone(flows.previous())
+
+    def test_triage_groups_sites_without_losing_targets(self):
+        row = dict(self.move, check="asterbound-fast-math", column=4, unit="source/core/owner.cpp",
+                   target="core.dir")
+        reports = {"flow": {"findings": [row, dict(row, target="other.dir"), row]},
+                   "native": {"findings": [dict(self.move, column=4)]}}
+        queue, counts = triage.collect(reports)
+        self.assertEqual([site["priority"] for site in queue], ["P0"])
+        self.assertEqual(sorted(s["count"] for s in queue[0]["signals"]), [1, 1, 2])
+        self.assertEqual(counts.total(), 4)
+        self.assertEqual(triage.compare(Counter(), counts, True)["resolved"], counts)
+        self.assertIsNone(triage.compare(Counter(), counts, False)["resolved"])
+        self.assertIsNone(triage.compare(counts, None, True)["added"])
+
+    def test_triage_ranks_production_before_test_and_rejects_bad_inventory(self):
+        item = dict(self.move, column=2, check="asterbound-wire-narrowing", unit="source/core/owner.cpp")
+        queue, _ = triage.collect({"flow": {"findings": [dict(item, unit="source/test/case.cpp"), item]}})
+        self.assertEqual([s["priority"] for s in queue], ["P1", "P3"])
+        self.assertIsNone(triage.baseline({"config": "old", "counts": {}}, "current"))
+        self.assertIsNone(triage.baseline({"config": "current", "counts": {"a": -1}}, "current"))
 
     def test_flow_review_does_not_block_without_artifact(self):
         row = dict(self.move, unit="source/core/owner.cpp", target="core.dir")

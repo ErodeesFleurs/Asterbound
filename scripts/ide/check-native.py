@@ -2,7 +2,6 @@
 """Run the native diagnostic gate or refresh one reviewed rule from a full scan."""
 
 import argparse
-import hashlib
 import json
 import os
 import shutil
@@ -13,19 +12,11 @@ from tempfile import TemporaryDirectory
 from lint_artifact import compatible_inputs
 from lint_report import compare, refresh, validate
 from lint_scope import select_units
+from native_inputs import DATABASE, database_inputs, inputs_digest
 
 ROOT = Path(__file__).resolve().parents[2]
-DATABASE = Path('build/clangd/compile_commands.json')
 REPORT = Path('build/lint.json')
 SUMMARY = Path('build/lint.md')
-
-
-def inputs_digest(paths):
-    digest = hashlib.sha256()
-    for path in [DATABASE, Path('.clang-tidy'), Path('clice.toml'), *sorted(paths)]:
-        digest.update(str(path).encode() + b'\0')
-        digest.update(hashlib.sha256(path.read_bytes()).digest())
-    return digest.hexdigest()
 
 
 def analyze(database, selected, workspace):
@@ -63,17 +54,7 @@ def main():
     mode.add_argument('--base', help='PR base revision or :worktree; omit for a full scan')
     mode.add_argument('--update', metavar='CHECK', action='append', help='reviewed rule (repeatable)')
     args = parser.parse_args()
-    if not DATABASE.is_file():
-        raise SystemExit('Generate the IDE database with scripts/ide/configure-clangd.sh first')
-    database = json.loads(DATABASE.read_text())
-    units = {Path(entry['file']) for entry in database}
-    required = {path for path in units if path.is_relative_to(ROOT / 'source')
-                and path.suffix in ('.cpp', '.cppm')
-                and not path.is_relative_to(ROOT / 'source/extern')
-                and not path.is_relative_to(ROOT / 'source/application/discord')}
-    for area in ('core', 'game', 'test', 'benchmark'):
-        if not any(path.is_relative_to(ROOT / 'source' / area) for path in required):
-            raise SystemExit(f'Incomplete IDE database: missing {area}')
+    database, required = database_inputs()
 
     if args.update:
         report = json.loads(REPORT.read_text())

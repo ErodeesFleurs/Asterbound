@@ -107,6 +107,22 @@ and do not change either blocking gate. Add named `asterbound-` queries in
 The driver batches queries and isolates the experimental checks from editor
 configuration. Use matchers for structural patterns, not path-sensitive proofs.
 
+### Unified review queue
+
+After the native, analyzer gate and combined flow scans, run
+`python3 -B scripts/ide/diagnostic_triage.py` from the same checkout. Use
+`--partial` for matching incremental reports. This reuses the three reports
+without compiling. `build/triage.md` summarizes `build/triage.json`. Sites
+group by scope, source location and column; signal IDs retain target, rule and
+path context. P0 covers production gate rules including baseline exceptions,
+P1 correctness and lifetime review, P2 other production work, and P3 tests
+and benchmarks. These priorities do not change the individual gates.
+
+Save `build/triage-inventory.json` outside the build directory before the next
+full run and pass that copy with `--baseline PATH` to compare. Only full runs
+write inventories and report removals. CI uses the compatible trusted native
+artifact; unavailable deltas are shown as `—`.
+
 ### Asterbound flow gate
 
 Run `nix develop .#lint -c python3 -B scripts/ide/flow_gate.py --cache --base :worktree`
