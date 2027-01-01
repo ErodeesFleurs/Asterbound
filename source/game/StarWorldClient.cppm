@@ -93,6 +93,12 @@ class WorldClientState;
 class ClientWeather;
 struct Packet;
 struct WorldStartPacket;
+class ItemDatabase;
+struct EntityCreatePacket;
+struct EntityUpdateSetPacket;
+struct EntityDestroyPacket;
+struct TileModificationFailurePacket;
+struct DamageNotificationPacket;
 struct EntityMessagePacket;
 struct EntityMessageResponsePacket;
 struct EntityInteractResultPacket;
@@ -474,6 +480,22 @@ public:
     void request_destroy();
 private:
     friend struct WorldClientTestAccess;
+    [[nodiscard]] std::expected<void, StarException> reject_replica_(StarException error,
+                                                                     EntityHandle active);
+    [[nodiscard]] std::expected<void, StarException>
+    create_replica_(EntityCreatePacket const& incoming, ContentSnapshot const& content,
+                    std::shared_ptr<EntityFactory const>& entityFactory);
+    [[nodiscard]] std::expected<void, StarException>
+    update_replicas_(EntityUpdateSetPacket const& incoming);
+    [[nodiscard]] std::expected<void, StarException>
+    destroy_replica_(EntityDestroyPacket const& incoming);
+    [[nodiscard]] std::expected<void, StarException>
+    refund_tile_edits_(TileModificationFailurePacket const& incoming,
+                       ContentSnapshot const& content,
+                       std::shared_ptr<MaterialDatabase const>& materialDatabase,
+                       std::shared_ptr<ItemDatabase const>& itemDatabase);
+    [[nodiscard]] std::expected<void, StarException>
+    receive_damage_notification_(DamageNotificationPacket const& incoming);
     explicit WorldClient(Root& root, UniverseClient& universe);
     [[nodiscard]] std::expected<void, StarException> initialize_config_();
     [[nodiscard]] std::expected<void, StarException> initialize_(ContentSnapshot const& content,
@@ -547,7 +569,7 @@ private:
         std::shared_ptr<VisualFaults> faults;
 
         [[nodiscard]] std::expected<void, StarException>
-        fail(WorldClient& client, EntityHandle handle, FaultCircuit VisualFaults::*pass,
+        fail(WorldClient& client, EntityHandle handle, FaultCircuit VisualFaults::* pass,
              std::uint64_t revision, StarException const& error);
     };
 

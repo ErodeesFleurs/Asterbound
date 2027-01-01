@@ -913,24 +913,6 @@ WorldClient::handle_incoming_packets(std::span<std::shared_ptr<Packet> const> pa
     std::shared_ptr<ItemDatabase const> itemDatabase;
     std::shared_ptr<EntityFactory const> entityFactory;
 
-    auto rejectReplica = [this](StarException error,
-                                EntityHandle active = {}) -> std::expected<void, StarException> {
-        if (!recoverable_replica_error(error))
-            return std::unexpected(std::move(error));
-
-        // A read can already have applied a prefix. Retire that registration
-        // without death effects before logging or accepting another delta.
-        if (active.generation && worldState_.entities->contains(active)) {
-            if (auto removed = retire_entity_(active.id, false); !removed)
-                return std::unexpected(
-                    removed.error().with_related(error, "Rejected replica state"));
-        }
-        if (auto logged = services().logger.warn_exception("WorldClient: rejected replica", error);
-            !logged)
-            return std::unexpected(logged.error().with_related(error, "Rejected replica state"));
-        return {};
-    };
-
     for (auto const& packet : packets) {
         if (!in_world() && !is<WorldStartPacket>(packet)) {
             auto typeName = packet_type_name(packet->type());
@@ -956,173 +938,14 @@ WorldClient::handle_incoming_packets(std::span<std::shared_ptr<Packet> const> pa
             if (auto cleared = clear_world_(); !cleared)
                 return cleared;
         } else if (auto entityCreate = as<EntityCreatePacket>(packet)) {
-            if (auto acquired = load_packet_database(content, entityFactory); !acquired)
-                return acquired;
-
-            auto const rules = replication_.clientState->net_compatibility_rules();
-            auto const entityId = entityCreate->entityId;
-            EntityDiagnosticBinding origin{std::ref(*this), entityId, EntityMode::Slave};
-            if (!connection_for_entity(entityId))
-                return std::unexpected(
-                    WorldClientException::format("Invalid entity id {} in EntityCreate", entityId));
-            auto loaded = entityFactory->net_load_entity(entityCreate->entityType,
-                                                         entityCreate->storeData, rules, origin);
-            if (loaded) {
-                if (auto state =
-                        read_replica_baseline(**loaded, entityCreate->firstNetState, rules);
-                    !state)
-                    loaded = std::unexpected(with_entity_context(std::move(state.error()),
-                                                                 entityCreate->entityType,
-                                                                 "firstNetState", origin));
-            }
-            auto previous = worldState_.entities->entity(entityId);
-            if (!loaded) {
-                // Continuing after a bad replacement would apply the new
-                // generation's deltas to an unrelated, still-live baseline.
-                // Unknown wire types are protocol errors, not a failed
-                // lookup of an asset named in the store.
-                if (previous ||
-                    !PerfectEnumMap<ENTITY_TYPE_NAMES>::find_name(entityCreate->entityType))
-                    return std::unexpected(std::move(loaded.error()));
-                if (auto rejected = rejectReplica(std::move(loaded.error())); !rejected)
-                    return rejected;
-                continue;
-            }
-            auto entity = std::move(*loaded);
-            if (previous) {
-                if (!previous->is_slave())
-                    return std::unexpected(
-                        with_entity_context(WorldClientException("Cannot replace a local master"),
-                                            *previous, "create"));
-                if (auto logged =
-                        services().logger.error("WorldClient received entity create packet with "
-                                                "duplicate entity id {}, deleting old entity.",
-                                                entityId);
-                    !logged)
-                    return logged;
-                if (auto removed = retire_entity_(entityId, false); !removed)
-                    return removed;
-            }
-
-            auto rollback = [&](StarException error) {
-                if (entity->in_world()) {
-                    if (auto cleared = uninit_entity_with_context(*entity); !cleared)
-                        error =
-                            std::move(error).with_related(cleared.error(),
-                                                          "Error uninitializing rejected entity");
-                }
-                return std::unexpected(std::move(error));
-            };
-            if (auto initialized =
-                    init_entity_with_context(*entity, *this, entityId, EntityMode::Slave);
-                !initialized)
-                return rollback(std::move(initialized.error()));
-            if (auto added = worldState_.entities->add_entity(entity); !added)
-                return rollback(with_entity_context(std::move(added.error()), *entity, "register"));
-
-            if (replication_.interpolation.interpolation_enabled()) {
-                auto enabled =
-                    entity->enable_interpolation(replication_.interpolation.extrapolation_hint());
-                if (!enabled)
-                    return std::unexpected(with_entity_context(std::move(enabled.error()), *entity,
-                                                               "enableInterpolation"));
-
-                // Reveal the same replica whose interpolation delay started here.
-                auto handle = worldState_.entities->handle(entityId);
-                auto state = worldState_.entities->registry().ensure<EntityPresentation>(handle);
-                if (!state)
-                    return std::unexpected(std::move(state.error()));
-                state->get().hidden = true;
-                if (auto projectile = as<Projectile>(entity))
-                    projectile->set_startup_hidden(true);
-                timer(replication_.interpolation.interpolation_lead_time(),
-                      [&self = *this, handle](World&) -> std::expected<void, StarException> {
-                          auto& entities = *self.worldState_.entities;
-                          auto current = entities.registry().get<EntityPresentation>(handle);
-                          if (!current)
-                              return {};
-                          current->get().hidden = false;
-                          if (auto projectile = as<Projectile>(entities.resolve(handle)))
-                              projectile->set_startup_hidden(false);
-                          return {};
-                      });
-            }
+            if (auto handled = create_replica_(*entityCreate, content, entityFactory); !handled)
+                return handled;
         } else if (auto entityUpdateSet = as<EntityUpdateSetPacket>(packet)) {
-            auto const interpolationLeadTime = replication_.interpolation.interpolation_lead_time();
-            auto const rules = replication_.clientState->net_compatibility_rules();
-            auto const& deltas = entityUpdateSet->deltas;
-            ByteArray const emptyDelta;
-            // Traverse live baselines, not packet IDs. A rejected replica is
-            // absent until a fresh create; surviving peers still get heartbeats.
-            if (auto applied = worldState_.entities->for_each_live(
-                    [&](EntityHandle handle, std::shared_ptr<Entity> const& entity)
-                        -> std::expected<void, StarException> {
-                        if (connection_for_entity(handle.id) != entityUpdateSet->forConnection)
-                            return {};
-                        if (!entity->is_slave())
-                            return std::unexpected(
-                                with_entity_context(WorldClientException(
-                                                        "Cannot update a local master"),
-                                                    *entity, "readNetState"));
-                        auto const delta = deltas.find_ref(handle.id);
-                        auto state = entity->read_net_state(delta ? delta->get() : emptyDelta,
-                                                            interpolationLeadTime, rules);
-                        if (!state)
-                            return rejectReplica(with_entity_context(std::move(state.error()),
-                                                                     *entity, "readNetState"),
-                                                 handle);
-                        return {};
-                    });
-                !applied)
-                return applied;
+            if (auto handled = update_replicas_(*entityUpdateSet); !handled)
+                return handled;
         } else if (auto entityDestroy = as<EntityDestroyPacket>(packet)) {
-            auto handle = worldState_.entities->handle(entityDestroy->entityId);
-            if (auto entity = worldState_.entities->resolve(handle)) {
-                if (!entity->is_slave())
-                    return std::unexpected(
-                        with_entity_context(WorldClientException("Cannot destroy a local master"),
-                                            *entity, "finalNetState"));
-                auto state =
-                    entity->read_net_state(entityDestroy->finalNetState,
-                                           replication_.interpolation.interpolation_lead_time(),
-                                           replication_.clientState->net_compatibility_rules());
-                if (!state) {
-                    if (auto rejected = rejectReplica(with_entity_context(std::move(state.error()),
-                                                                          *entity, "finalNetState"),
-                                                      handle);
-                        !rejected)
-                        return rejected;
-                    continue;
-                }
-
-                // Before destroying the entity, we should make sure that the entity is
-                // using the absolute latest data, so we disable interpolation.
-
-                if (replication_.interpolation.interpolation_enabled() && entityDestroy->death) {
-                    // Delay death packets by the interpolation step to give time for
-                    // interpolation to catch up.
-                    timer(replication_.interpolation.interpolation_lead_time(),
-                          [&self = *this, handle](World&) -> std::expected<void, StarException> {
-                              auto dying = self.worldState_.entities->resolve(handle);
-                              if (!dying)
-                                  return {};
-                              if (auto disabled = dying->disable_interpolation(); !disabled)
-                                  return std::unexpected(
-                                      with_entity_context(std::move(disabled.error()), *dying,
-                                                          "disableInterpolation"));
-                              return self.retire_entity_(handle.id, true);
-                          });
-                } else {
-                    auto disabled = entity->disable_interpolation();
-                    if (!disabled)
-                        return std::unexpected(with_entity_context(std::move(disabled.error()),
-                                                                   *entity,
-                                                                   "disableInterpolation"));
-                    if (auto result = retire_entity_(entityDestroy->entityId, entityDestroy->death);
-                        !result)
-                        return result;
-                }
-            }
+            if (auto handled = destroy_replica_(*entityDestroy); !handled)
+                return handled;
         } else if (auto structurePacket = as<CentralStructureUpdatePacket>(packet)) {
             auto structure = WorldStructure::create(structurePacket->structureData);
             if (!structure)
@@ -1155,83 +978,10 @@ WorldClient::handle_incoming_packets(std::span<std::shared_ptr<Packet> const> pa
                 presentation_.damagedBlocks.add(tileDamageUpdate->position);
             }
         } else if (auto tileModificationFailure = as<TileModificationFailurePacket>(packet)) {
-            // The corresponding request owns the refund even if the local player
-            // is dead or another character is due to take control.
-            for (auto& modification : tileModificationFailure->modifications) {
-                auto request = replication_.pendingTileEdits.try_extract_value(
-                    tile_edit_key_(modification.first, modification.second));
-                auto prediction =
-                    predictedTiles_.find(worldState_.geometry().xwrap(modification.first));
-                if (prediction != predictedTiles_.end()) {
-                    auto& p = prediction->second;
-                    if (std::holds_alternative<PlaceMaterial>(modification.second)) {
-                        auto const& placeMaterial = std::get<PlaceMaterial>(modification.second);
-                        if (placeMaterial.layer == TileLayer::Foreground) {
-                            p.foreground.reset();
-                            p.foregroundHueShift.reset();
-                            if (p.collision) {
-                                invalidate_prediction_change_(prediction->first, p.collision, {});
-                                p.collision.reset();
-                            }
-                        } else {
-                            p.background.reset();
-                            p.backgroundHueShift.reset();
-                        }
-                    } else if (std::holds_alternative<PlaceMod>(modification.second)) {
-                        auto const& placeMod = std::get<PlaceMod>(modification.second);
-                        if (placeMod.layer == TileLayer::Foreground) {
-                            p.foregroundMod.reset();
-                            p.foregroundModHueShift.reset();
-                        } else {
-                            p.backgroundMod.reset();
-                            p.backgroundModHueShift.reset();
-                        }
-                    } else if (std::holds_alternative<PlaceMaterialColor>(modification.second)) {
-                        auto const& placeColor = std::get<PlaceMaterialColor>(modification.second);
-                        auto& paint = placeColor.layer == TileLayer::Foreground ? p.foregroundPaint
-                                                                                : p.backgroundPaint;
-                        if (paint && paint->color == placeColor.color)
-                            paint.reset();
-                    } else if (std::holds_alternative<PlaceLiquid>(modification.second)) {
-                        p.liquidDelta.reset();
-                    }
-
-                    if (!p) {
-                        predictedTiles_.erase(prediction);
-                    }
-                }
-
-                if (request && (*request)->owner) {
-                    auto const& batch = **request;
-                    ItemDescriptor inferredRefund;
-                    if (!batch.refund) {
-                        auto const material = std::get_if<PlaceMaterial>(&modification.second);
-                        auto const mod = std::get_if<PlaceMod>(&modification.second);
-                        if (material || mod) {
-                            if (auto loaded = load_packet_database(content, materialDatabase);
-                                !loaded)
-                                return loaded;
-                            auto drop =
-                                material ? materialDatabase->material_item_drop(material->material)
-                                         : materialDatabase->mod_item_drop(mod->mod);
-                            if (!drop)
-                                return std::unexpected(std::move(drop.error()));
-                            inferredRefund = std::move(*drop);
-                        }
-                    }
-                    auto const& refund = batch.refund ? batch.refund : inferredRefund;
-                    if (refund) {
-                        if (auto loaded = load_packet_database(content, itemDatabase); !loaded)
-                            return loaded;
-                        auto item = itemDatabase->item(refund);
-                        if (!item)
-                            return std::unexpected(std::move(item.error()));
-                        if (auto given = give_player_item_(*batch.owner, std::move(*item), true);
-                            !given)
-                            return given;
-                    }
-                }
-            }
+            if (auto handled = refund_tile_edits_(*tileModificationFailure, content,
+                                                  materialDatabase, itemDatabase);
+                !handled)
+                return handled;
         } else if (auto liquidUpdate = as<TileLiquidUpdatePacket>(packet)) {
             auto prediction =
                 predictedTiles_.find(worldState_.geometry().xwrap(liquidUpdate->position));
@@ -1286,58 +1036,8 @@ WorldClient::handle_incoming_packets(std::span<std::shared_ptr<Packet> const> pa
                 !submitted)
                 return submitted;
         } else if (auto damage = as<DamageNotificationPacket>(packet)) {
-            std::string_view view =
-                damage->remoteDamageNotification.damageNotification.targetMaterialKind.utf8();
-            constexpr auto FULL_SIZE = SECRET_BROADCAST_PREFIX.size() + curve25519::SIGNATURE_SIZE;
-            constexpr auto LEGACY_FULL_SIZE =
-                LEGACY_VOICE_PREFIX.size() + curve25519::SIGNATURE_SIZE;
-
-            if (view.size() >= FULL_SIZE && view.starts_with(SECRET_BROADCAST_PREFIX)) {
-                if (auto player = worldState_.entities->get<Player>(
-                        damage->remoteDamageNotification.sourceEntityId)) {
-                    auto publicKey = player->get_secret_property_view(SECRET_BROADCAST_PUBLIC_KEY);
-                    auto signature =
-                        view.substr(SECRET_BROADCAST_PREFIX.size(), curve25519::SIGNATURE_SIZE);
-                    auto rawBroadcast = view.substr(FULL_SIZE);
-                    if (replication_.verify_signature(player, false,
-                                                      publicKey
-                                                          ? std::span<char const>(publicKey->utf8())
-                                                          : std::span<char const>{},
-                                                      std::span<char const>(signature),
-                                                      std::span<char const>(rawBroadcast))) {
-                        if (auto handled = handle_secret_broadcast(player, rawBroadcast); !handled)
-                            return std::unexpected(std::move(handled.error()));
-                    }
-                }
-            } else if (view.size() > LEGACY_FULL_SIZE && view.starts_with(LEGACY_VOICE_PREFIX)) {
-                // Preserve StarExtensions' signed voice framing on vanilla servers.
-                if (auto player = worldState_.entities->get<Player>(
-                        damage->remoteDamageNotification.sourceEntityId)) {
-                    auto publicKey =
-                        player->effects_animator()->global_tag(LEGACY_VOICE_PUBLIC_KEY);
-                    auto signature =
-                        view.substr(LEGACY_VOICE_PREFIX.size(), curve25519::SIGNATURE_SIZE);
-                    auto raw = view.substr(LEGACY_FULL_SIZE);
-                    if (replication_.verify_signature(player, true,
-                                                      publicKey ? std::span<char const>(
-                                                                      publicKey->get().utf8())
-                                                                : std::span<char const>{},
-                                                      std::span<char const>(signature),
-                                                      std::span<char const>(raw)) &&
-                        replication_.broadcastCallback) {
-                        auto broadcastData = std::string("Voice\0", sizeof("Voice\0") - 1);
-                        broadcastData.append(raw);
-                        if (auto handled = replication_.broadcastCallback(player, broadcastData);
-                            !handled)
-                            return std::unexpected(std::move(handled.error()));
-                    }
-                }
-            } else {
-                if (auto submitted = damageManager_->push_remote_damage_notification(
-                        damage->remoteDamageNotification);
-                    !submitted)
-                    return submitted;
-            }
+            if (auto handled = receive_damage_notification_(*damage); !handled)
+                return handled;
         } else if (auto incoming = packet ? as_ref<EntityMessagePacket>(std::as_const(*packet))
                                           : std::nullopt) {
             if (auto delivered =
@@ -1435,6 +1135,322 @@ WorldClient::handle_incoming_packets(std::span<std::shared_ptr<Packet> const> pa
                 !logged)
                 return logged;
         }
+    }
+    return {};
+}
+
+std::expected<void, StarException> WorldClient::reject_replica_(StarException error,
+                                                                EntityHandle active) {
+    if (!recoverable_replica_error(error))
+        return std::unexpected(std::move(error));
+
+    // A read can already have applied a prefix. Retire that registration
+    // without death effects before logging or accepting another delta.
+    if (active.generation && worldState_.entities->contains(active)) {
+        if (auto removed = retire_entity_(active.id, false); !removed)
+            return std::unexpected(removed.error().with_related(error, "Rejected replica state"));
+    }
+    if (auto logged = services().logger.warn_exception("WorldClient: rejected replica", error);
+        !logged)
+        return std::unexpected(logged.error().with_related(error, "Rejected replica state"));
+    return {};
+}
+
+std::expected<void, StarException>
+WorldClient::create_replica_(EntityCreatePacket const& incoming, ContentSnapshot const& content,
+                             std::shared_ptr<EntityFactory const>& entityFactory) {
+    if (auto acquired = load_packet_database(content, entityFactory); !acquired)
+        return acquired;
+
+    auto const rules = replication_.clientState->net_compatibility_rules();
+    auto const entityId = incoming.entityId;
+    EntityDiagnosticBinding origin{std::ref(*this), entityId, EntityMode::Slave};
+    if (!connection_for_entity(entityId))
+        return std::unexpected(
+            WorldClientException::format("Invalid entity id {} in EntityCreate", entityId));
+    auto loaded =
+        entityFactory->net_load_entity(incoming.entityType, incoming.storeData, rules, origin);
+    if (loaded) {
+        if (auto state = read_replica_baseline(**loaded, incoming.firstNetState, rules); !state)
+            loaded =
+                std::unexpected(with_entity_context(std::move(state.error()), incoming.entityType,
+                                                    "firstNetState", origin));
+    }
+    auto previous = worldState_.entities->entity(entityId);
+    if (!loaded) {
+        // Continuing after a bad replacement would apply the new
+        // generation's deltas to an unrelated, still-live baseline.
+        // Unknown wire types are protocol errors, not a failed
+        // lookup of an asset named in the store.
+        if (previous || !PerfectEnumMap<ENTITY_TYPE_NAMES>::find_name(incoming.entityType))
+            return std::unexpected(std::move(loaded.error()));
+        return reject_replica_(std::move(loaded.error()), {});
+    }
+    auto entity = std::move(*loaded);
+    if (previous) {
+        if (!previous->is_slave())
+            return std::unexpected(
+                with_entity_context(WorldClientException("Cannot replace a local master"),
+                                    *previous, "create"));
+        if (auto logged = services().logger.error("WorldClient received entity create packet with "
+                                                  "duplicate entity id {}, deleting old entity.",
+                                                  entityId);
+            !logged)
+            return logged;
+        if (auto removed = retire_entity_(entityId, false); !removed)
+            return removed;
+    }
+
+    auto rollback = [&](StarException error) {
+        if (entity->in_world()) {
+            if (auto cleared = uninit_entity_with_context(*entity); !cleared)
+                error = std::move(error).with_related(cleared.error(),
+                                                      "Error uninitializing rejected entity");
+        }
+        return std::unexpected(std::move(error));
+    };
+    if (auto initialized = init_entity_with_context(*entity, *this, entityId, EntityMode::Slave);
+        !initialized)
+        return rollback(std::move(initialized.error()));
+    if (auto added = worldState_.entities->add_entity(entity); !added)
+        return rollback(with_entity_context(std::move(added.error()), *entity, "register"));
+
+    if (replication_.interpolation.interpolation_enabled()) {
+        auto enabled =
+            entity->enable_interpolation(replication_.interpolation.extrapolation_hint());
+        if (!enabled)
+            return std::unexpected(
+                with_entity_context(std::move(enabled.error()), *entity, "enableInterpolation"));
+
+        // Reveal the same replica whose interpolation delay started here.
+        auto handle = worldState_.entities->handle(entityId);
+        auto state = worldState_.entities->registry().ensure<EntityPresentation>(handle);
+        if (!state)
+            return std::unexpected(std::move(state.error()));
+        state->get().hidden = true;
+        if (auto projectile = as<Projectile>(entity))
+            projectile->set_startup_hidden(true);
+        timer(replication_.interpolation.interpolation_lead_time(),
+              [&self = *this, handle](World&) -> std::expected<void, StarException> {
+                  auto& entities = *self.worldState_.entities;
+                  auto current = entities.registry().get<EntityPresentation>(handle);
+                  if (!current)
+                      return {};
+                  current->get().hidden = false;
+                  if (auto projectile = as<Projectile>(entities.resolve(handle)))
+                      projectile->set_startup_hidden(false);
+                  return {};
+              });
+    }
+    return {};
+}
+
+std::expected<void, StarException>
+WorldClient::update_replicas_(EntityUpdateSetPacket const& incoming) {
+    auto const interpolationLeadTime = replication_.interpolation.interpolation_lead_time();
+    auto const rules = replication_.clientState->net_compatibility_rules();
+    auto const& deltas = incoming.deltas;
+    ByteArray const emptyDelta;
+    // Traverse live baselines, not packet IDs. A rejected replica is
+    // absent until a fresh create; surviving peers still get heartbeats.
+    if (auto applied = worldState_.entities->for_each_live(
+            [&](EntityHandle handle,
+                std::shared_ptr<Entity> const& entity) -> std::expected<void, StarException> {
+                if (connection_for_entity(handle.id) != incoming.forConnection)
+                    return {};
+                if (!entity->is_slave())
+                    return std::unexpected(
+                        with_entity_context(WorldClientException("Cannot update a local master"),
+                                            *entity, "readNetState"));
+                auto const delta = deltas.find_ref(handle.id);
+                auto state = entity->read_net_state(delta ? delta->get() : emptyDelta,
+                                                    interpolationLeadTime, rules);
+                if (!state)
+                    return reject_replica_(with_entity_context(std::move(state.error()), *entity,
+                                                               "readNetState"),
+                                           handle);
+                return {};
+            });
+        !applied)
+        return applied;
+    return {};
+}
+
+std::expected<void, StarException>
+WorldClient::destroy_replica_(EntityDestroyPacket const& incoming) {
+    auto handle = worldState_.entities->handle(incoming.entityId);
+    if (auto entity = worldState_.entities->resolve(handle)) {
+        if (!entity->is_slave())
+            return std::unexpected(
+                with_entity_context(WorldClientException("Cannot destroy a local master"), *entity,
+                                    "finalNetState"));
+        auto state = entity->read_net_state(incoming.finalNetState,
+                                            replication_.interpolation.interpolation_lead_time(),
+                                            replication_.clientState->net_compatibility_rules());
+        if (!state) {
+            return reject_replica_(with_entity_context(std::move(state.error()), *entity,
+                                                       "finalNetState"),
+                                   handle);
+        }
+
+        // Before destroying the entity, we should make sure that the entity is
+        // using the absolute latest data, so we disable interpolation.
+
+        if (replication_.interpolation.interpolation_enabled() && incoming.death) {
+            // Delay death packets by the interpolation step to give time for
+            // interpolation to catch up.
+            timer(replication_.interpolation.interpolation_lead_time(),
+                  [&self = *this, handle](World&) -> std::expected<void, StarException> {
+                      auto dying = self.worldState_.entities->resolve(handle);
+                      if (!dying)
+                          return {};
+                      if (auto disabled = dying->disable_interpolation(); !disabled)
+                          return std::unexpected(with_entity_context(std::move(disabled.error()),
+                                                                     *dying,
+                                                                     "disableInterpolation"));
+                      return self.retire_entity_(handle.id, true);
+                  });
+        } else {
+            auto disabled = entity->disable_interpolation();
+            if (!disabled)
+                return std::unexpected(with_entity_context(std::move(disabled.error()), *entity,
+                                                           "disableInterpolation"));
+            if (auto result = retire_entity_(incoming.entityId, incoming.death); !result)
+                return result;
+        }
+    }
+    return {};
+}
+
+std::expected<void, StarException>
+WorldClient::refund_tile_edits_(TileModificationFailurePacket const& incoming,
+                                ContentSnapshot const& content,
+                                std::shared_ptr<MaterialDatabase const>& materialDatabase,
+                                std::shared_ptr<ItemDatabase const>& itemDatabase) {
+    // The corresponding request owns the refund even if the local player
+    // is dead or another character is due to take control.
+    for (auto& modification : incoming.modifications) {
+        auto request = replication_.pendingTileEdits.try_extract_value(
+            tile_edit_key_(modification.first, modification.second));
+        auto prediction = predictedTiles_.find(worldState_.geometry().xwrap(modification.first));
+        if (prediction != predictedTiles_.end()) {
+            auto& p = prediction->second;
+            if (std::holds_alternative<PlaceMaterial>(modification.second)) {
+                auto const& placeMaterial = std::get<PlaceMaterial>(modification.second);
+                if (placeMaterial.layer == TileLayer::Foreground) {
+                    p.foreground.reset();
+                    p.foregroundHueShift.reset();
+                    if (p.collision) {
+                        invalidate_prediction_change_(prediction->first, p.collision, {});
+                        p.collision.reset();
+                    }
+                } else {
+                    p.background.reset();
+                    p.backgroundHueShift.reset();
+                }
+            } else if (std::holds_alternative<PlaceMod>(modification.second)) {
+                auto const& placeMod = std::get<PlaceMod>(modification.second);
+                if (placeMod.layer == TileLayer::Foreground) {
+                    p.foregroundMod.reset();
+                    p.foregroundModHueShift.reset();
+                } else {
+                    p.backgroundMod.reset();
+                    p.backgroundModHueShift.reset();
+                }
+            } else if (std::holds_alternative<PlaceMaterialColor>(modification.second)) {
+                auto const& placeColor = std::get<PlaceMaterialColor>(modification.second);
+                auto& paint = placeColor.layer == TileLayer::Foreground ? p.foregroundPaint
+                                                                        : p.backgroundPaint;
+                if (paint && paint->color == placeColor.color)
+                    paint.reset();
+            } else if (std::holds_alternative<PlaceLiquid>(modification.second)) {
+                p.liquidDelta.reset();
+            }
+
+            if (!p) {
+                predictedTiles_.erase(prediction);
+            }
+        }
+
+        if (request && (*request)->owner) {
+            auto const& batch = **request;
+            ItemDescriptor inferredRefund;
+            if (!batch.refund) {
+                auto const material = std::get_if<PlaceMaterial>(&modification.second);
+                auto const mod = std::get_if<PlaceMod>(&modification.second);
+                if (material || mod) {
+                    if (auto loaded = load_packet_database(content, materialDatabase); !loaded)
+                        return loaded;
+                    auto drop = material ? materialDatabase->material_item_drop(material->material)
+                                         : materialDatabase->mod_item_drop(mod->mod);
+                    if (!drop)
+                        return std::unexpected(std::move(drop.error()));
+                    inferredRefund = std::move(*drop);
+                }
+            }
+            auto const& refund = batch.refund ? batch.refund : inferredRefund;
+            if (refund) {
+                if (auto loaded = load_packet_database(content, itemDatabase); !loaded)
+                    return loaded;
+                auto item = itemDatabase->item(refund);
+                if (!item)
+                    return std::unexpected(std::move(item.error()));
+                if (auto given = give_player_item_(*batch.owner, std::move(*item), true); !given)
+                    return given;
+            }
+        }
+    }
+    return {};
+}
+
+std::expected<void, StarException>
+WorldClient::receive_damage_notification_(DamageNotificationPacket const& incoming) {
+    std::string_view view =
+        incoming.remoteDamageNotification.damageNotification.targetMaterialKind.utf8();
+    constexpr auto FULL_SIZE = SECRET_BROADCAST_PREFIX.size() + curve25519::SIGNATURE_SIZE;
+    constexpr auto LEGACY_FULL_SIZE = LEGACY_VOICE_PREFIX.size() + curve25519::SIGNATURE_SIZE;
+
+    if (view.size() >= FULL_SIZE && view.starts_with(SECRET_BROADCAST_PREFIX)) {
+        if (auto player = worldState_.entities->get<Player>(
+                incoming.remoteDamageNotification.sourceEntityId)) {
+            auto publicKey = player->get_secret_property_view(SECRET_BROADCAST_PUBLIC_KEY);
+            auto signature =
+                view.substr(SECRET_BROADCAST_PREFIX.size(), curve25519::SIGNATURE_SIZE);
+            auto rawBroadcast = view.substr(FULL_SIZE);
+            if (replication_.verify_signature(player, false,
+                                              publicKey ? std::span<char const>(publicKey->utf8())
+                                                        : std::span<char const>{},
+                                              std::span<char const>(signature),
+                                              std::span<char const>(rawBroadcast))) {
+                if (auto handled = handle_secret_broadcast(player, rawBroadcast); !handled)
+                    return std::unexpected(std::move(handled.error()));
+            }
+        }
+    } else if (view.size() > LEGACY_FULL_SIZE && view.starts_with(LEGACY_VOICE_PREFIX)) {
+        // Preserve StarExtensions' signed voice framing on vanilla servers.
+        if (auto player = worldState_.entities->get<Player>(
+                incoming.remoteDamageNotification.sourceEntityId)) {
+            auto publicKey = player->effects_animator()->global_tag(LEGACY_VOICE_PUBLIC_KEY);
+            auto signature = view.substr(LEGACY_VOICE_PREFIX.size(), curve25519::SIGNATURE_SIZE);
+            auto raw = view.substr(LEGACY_FULL_SIZE);
+            if (replication_.verify_signature(player, true,
+                                              publicKey
+                                                  ? std::span<char const>(publicKey->get().utf8())
+                                                  : std::span<char const>{},
+                                              std::span<char const>(signature),
+                                              std::span<char const>(raw)) &&
+                replication_.broadcastCallback) {
+                auto broadcastData = std::string("Voice\0", sizeof("Voice\0") - 1);
+                broadcastData.append(raw);
+                if (auto handled = replication_.broadcastCallback(player, broadcastData); !handled)
+                    return std::unexpected(std::move(handled.error()));
+            }
+        }
+    } else {
+        if (auto submitted =
+                damageManager_->push_remote_damage_notification(incoming.remoteDamageNotification);
+            !submitted)
+            return submitted;
     }
     return {};
 }

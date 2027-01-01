@@ -113,6 +113,8 @@ inline constexpr auto WORLD_SERVER_FIDELITY_NAMES =
     }));
 
 struct EntityCreatePacket;
+struct EntityMessagePacket;
+struct EntityMessageResponsePacket;
 class WorldServer : public World {
 public:
     void query_type(TypeQuery& query) const noexcept override {
@@ -838,6 +840,16 @@ private:
         queue_entities_(ClientInfo& client, ContentSnapshot const& content, EntityMap& entities,
                         bool sendRemoteUpdates, List<RectI> const& monitoringRegions, Batch& batch);
     };
+
+    struct IncomingBatch;
+    [[nodiscard]] std::expected<void, StarException>
+    receive_entity_create_(IncomingBatch& batch, EntityCreatePacket const& incoming);
+    [[nodiscard]] std::expected<void, StarException>
+    receive_entity_message_(IncomingBatch& batch,
+                            std::shared_ptr<EntityMessagePacket> entityMessagePacket);
+    [[nodiscard]] std::expected<void, StarException>
+    receive_entity_response_(IncomingBatch& batch,
+                             std::shared_ptr<EntityMessageResponsePacket> responsePacket);
 
     OperationOrigin client_operation_(WorldReplication::ClientInfo const& client,
                                       EntityId playerId) const;
