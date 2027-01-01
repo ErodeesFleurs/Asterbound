@@ -19,7 +19,7 @@ def exercise(root):
     ide.mkdir(parents=True)
     for name in ('check-borrows.py', 'analyzer_cache.py', 'lint_scope.py', 'project-checks.json',
                  'ExpectedAccess.cpp', 'ReentrantBorrow.cpp', 'AsyncCapture.cpp', 'FastMath.cpp',
-                 'JsonCopy.cpp', 'flow-check.nix'):
+                 'JsonCopy.cpp', 'LuaStack.cpp', 'flow-check.nix'):
         shutil.copy(ROOT / 'scripts/ide' / name, ide)
     shutil.copy(ROOT / '.clang-tidy', root)
     build = root / 'build/clangd'
@@ -253,6 +253,28 @@ bool protected_test(float x) {
         wanted = sorted((target + '.dir', line) for target, (_, lines) in variants.items() for line in lines)
         if actual != wanted:
             raise RuntimeError((actual, wanted))
+
+
+    lua = Path(os.environ['FETCHCONTENT_SOURCE_DIR_STAR_LUA'])
+    leaf.write_text('''extern "C" {
+#include "lua.h"
+}
+void early(lua_State* L, bool exit) { lua_pushnil(L); if (exit) return; lua_pop(L, 1); }
+void balanced(lua_State* L, bool b) { int top=lua_gettop(L); if(b) lua_pushnil(L); lua_settop(L,top); }
+int callback(lua_State* L) { if(lua_gettop(L)) return 0; lua_pushnil(L); return 1; }
+char lost(lua_State* L) { auto s=lua_tostring(L,-1); lua_pop(L,1); return *s; }
+char rooted(lua_State* L) { auto s=lua_tostring(L,-1); lua_pushnil(L); lua_pop(L,1); return *s; }
+char closed(lua_State* L) { auto s=lua_tostring(L,-1); lua_close(L); return *s; }
+char other(lua_State* L, lua_State* R) { auto s=lua_tostring(L,-1); lua_pop(R,1); return *s; }
+void thrown(lua_State* L, bool b) { lua_pushnil(L); if(b) throw 1; lua_pop(L,1); }
+''')
+    command = original['command'].replace(' -o ', f' -I{lua} -o ')
+    db.write_text(json.dumps([*entries[:-len(variants)], dict(original, command=command)]))
+    for _ in range(2):
+        subprocess.run([*args[:-2], '--lua-stack', '--cache'], cwd=root, check=True)
+        rows = json.loads((root / 'build/lua-stack.json').read_text())['findings']
+        if sorted(r['line'] for r in rows) != [4, 7, 9, 11] or not all(r['notes'] for r in rows):
+            raise RuntimeError(rows)
 
 
 if __name__ == '__main__':

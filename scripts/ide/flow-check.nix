@@ -7,6 +7,7 @@ let
     async = ./AsyncCapture.cpp;
     fast-math = ./FastMath.cpp;
     json-copy = ./JsonCopy.cpp;
+    lua-stack = ./LuaStack.cpp;
   }.${check};
 in
 pkgs.runCommand "asterbound-${check}-check" { nativeBuildInputs = [ pkgs.stdenv.cc ]; } ''

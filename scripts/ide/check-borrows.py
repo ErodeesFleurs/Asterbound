@@ -90,7 +90,8 @@ def flow_options(tidy, flow):
              'reentrant': 'asterbound-reentrant-borrow',
              'async': 'asterbound-async-capture',
              'fast-math': 'asterbound-fast-math',
-             'json-copy': 'asterbound-json-copy'}[flow]
+             'json-copy': 'asterbound-json-copy',
+             'lua-stack': 'asterbound-lua-stack'}[flow]
     options = [tidy, '--load', str(Path(out) / 'lib/flow-check.so'),
                '--config', json.dumps({'Checks': f'-*,{check}'})]
     if check not in subprocess.check_output([*options, '--list-checks'], text=True).split():
@@ -220,7 +221,7 @@ def analyze(work, analyzer, gate=False, base=None, cache=False, project=False, f
                                     capture_output=True, text=True)
         if result.returncode or ((project or flow) and '[clang-tidy-config]' in result.stdout + result.stderr):
             raise RuntimeError(f'{path}: {result.stdout[:6000]} {result.stderr[:1500]}')
-        rows = [row for row in diagnostics(result.stdout, analyzer, notes=flow in ('reentrant', 'async'))
+        rows = [row for row in diagnostics(result.stdout, analyzer, notes=flow in ('reentrant', 'async', 'lua-stack'))
                 if not (project or flow) or row['check'] in checks]
         return str(path.relative_to(ROOT)), bool(pair), rows
 
@@ -241,7 +242,7 @@ def analyze(work, analyzer, gate=False, base=None, cache=False, project=False, f
                     if pair:
                         preambles.add(path)
                     for i, row in enumerate(rows):
-                        if analyzer or flow in ('reentrant', 'async', 'fast-math', 'json-copy'):
+                        if analyzer or (flow and flow != 'expected'):
                             # Preserve distinct paths ending at the same source location.
                             row.update(unit=path, target=target(key))
                             identity = (path, key, i)
@@ -277,6 +278,8 @@ if __name__ == '__main__':
                       help='review floating-point classification assumptions in build/fast-math.json')
     mode.add_argument('--json-copy', dest='flow', action='store_const', const='json-copy',
                       help='review read-only JSON copies in build/json-copy.json')
+    mode.add_argument('--lua-stack', dest='flow', action='store_const', const='lua-stack',
+                      help='review Lua stack paths and string borrows in build/lua-stack.json')
     parser.add_argument('--base', help='PR base revision or :worktree for gate, project or flow checks')
     parser.add_argument('--cache', action='store_true', help='reuse validated local module and analysis outputs')
     args = parser.parse_args()

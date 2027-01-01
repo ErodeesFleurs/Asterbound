@@ -148,6 +148,14 @@ For read-only JSON copies, run
 Only simple queries are covered. Keep snapshots when aliases or callbacks can
 change the owner, and preserve conversion errors when switching to a borrow.
 
+For Lua C API review, run
+`nix develop .#lint -c python3 -B scripts/ide/check-borrows.py --lua-stack --cache --base :worktree`.
+`build/lua-stack.json` compares known exit stack deltas for direct state parameters
+outside callback-shaped functions. It also flags reads of local `lua_tolstring`
+pointers after removal of a tracked negative-index slot. Review other roots before
+changing code. Paths are bounded; aliases, arbitrary helpers, repeated loop
+iterations and Lua long jumps are not modeled.
+
 For local review, omit `--gate` to generate `build/borrows.json`, or replace
 it with `--analyzer` for the broader `build/analyzer.json` path report.
 Unchecked optional access, reference returns, analyzer move diagnostics,
