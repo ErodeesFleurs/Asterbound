@@ -498,7 +498,7 @@ float Sky::space_level_(float altitude) const {
 
 namespace {
 
-bool in_orbit_or_warp(SkyType type) {
+constexpr bool in_orbit_or_warp(SkyType type) noexcept {
     return type == SkyType::Orbital || type == SkyType::Warp;
 }
 

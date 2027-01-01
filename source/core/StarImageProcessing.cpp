@@ -600,11 +600,11 @@ static void process_saturation_shift(Image& image, SaturationShiftImageOperation
 // Half-open pixel bounds. Widen before offset arithmetic: long is 32-bit on Windows.
 struct PixelRect {
     std::int64_t x0 = 0, y0 = 0, x1 = 0, y1 = 0;
-    bool empty() const {
+    constexpr bool empty() const noexcept {
         return x0 >= x1 || y0 >= y1;
     }
 
-    void include(PixelRect const& other) {
+    constexpr void include(PixelRect const& other) noexcept {
         if (other.empty())
             return;
         if (empty()) {

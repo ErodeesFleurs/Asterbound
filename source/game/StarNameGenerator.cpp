@@ -14,7 +14,7 @@ namespace Star {
 namespace {
 
 // The initial strings are validated during training; transitions append one whole code point.
-std::size_t next_utf8_boundary(std::string_view bytes, std::size_t offset) {
+constexpr std::size_t next_utf8_boundary(std::string_view bytes, std::size_t offset) noexcept {
     do {
         ++offset;
     } while (offset < bytes.size() && (static_cast<unsigned char>(bytes[offset]) & 0xc0u) == 0x80u);

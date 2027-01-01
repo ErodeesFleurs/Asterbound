@@ -54,9 +54,9 @@ string_byte_bounds(std::string_view bytes, std::size_t position, std::size_t cou
 
 // Overflow remains the ordinary terminal standard-storage capacity failure.
 // Reserving SIZE_MAX asks the storage to report it without wrapping the sum.
-std::size_t byte_size_sum(std::size_t left, std::size_t right) {
-    auto maximum = std::numeric_limits<std::size_t>::max();
-    return right > maximum - left ? maximum : left + right;
+constexpr std::size_t byte_size_sum(std::size_t left, std::size_t right) noexcept {
+    constexpr auto MAXIMUM = std::numeric_limits<std::size_t>::max();
+    return right > MAXIMUM - left ? MAXIMUM : left + right;
 }
 
 // The caller reserves space for the full, nonempty repetition.

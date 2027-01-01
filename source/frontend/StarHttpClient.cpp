@@ -32,11 +32,11 @@ std::expected<void, StarException> initialize_curl() {
     return {};
 }
 
-char ascii_lower(char byte) {
+constexpr char ascii_lower(char byte) noexcept {
     return byte >= 'A' && byte <= 'Z' ? static_cast<char>(byte + ('a' - 'A')) : byte;
 }
 
-bool ascii_alphanumeric(char byte) {
+constexpr bool ascii_alphanumeric(char byte) noexcept {
     return (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') ||
            (byte >= '0' && byte <= '9');
 }

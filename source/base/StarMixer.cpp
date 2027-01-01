@@ -16,16 +16,17 @@ import star.algorithm;
 namespace Star {
 
 namespace {
-float rate_of_change_from_ramp_time(float rampTime) {
-    static constexpr float MAX_RATE = 10000.0f;
+constexpr float rate_of_change_from_ramp_time(float rampTime) noexcept {
+    constexpr float MAX_RATE = 10000.0f;
     return rampTime < 1.0f / MAX_RATE ? MAX_RATE : 1.0f / rampTime;
 }
 
-bool valid_mixer_group(MixerGroup group) {
+constexpr bool valid_mixer_group(MixerGroup group) noexcept {
     return std::to_underlying(group) < 4;
 }
 
-bool valid_buffer_shape(std::span<std::int16_t> buffer, std::size_t frames, unsigned channels) {
+constexpr bool valid_buffer_shape(std::span<std::int16_t const> buffer, std::size_t frames,
+                                  unsigned channels) noexcept {
     return channels != 0 && frames <= buffer.size() / channels;
 }
 }  // namespace
@@ -389,8 +390,8 @@ std::expected<void, StarException> Mixer::read_(std::span<std::int16_t> outBuffe
             if (seconds <= frameCount / sampleRate_) {
                 auto const wholeFrames = static_cast<std::size_t>(seconds) * sampleRate_;
                 auto const partialFrames = (delayMs % 1000) * sampleRate_ / 1000;
-                silentFrames = wholeFrames +
-                               std::min<std::uint64_t>(partialFrames, frameCount - wholeFrames);
+                silentFrames =
+                    wholeFrames + std::min<std::uint64_t>(partialFrames, frameCount - wholeFrames);
             }
             readAmount = silentFrames * channels_;
             if (!silent)

@@ -30,18 +30,20 @@ constexpr auto HEX_VALUES = [] {
     return values;
 }();
 
-constexpr unsigned hex_nibble(char value) {
+constexpr unsigned hex_nibble(char value) noexcept {
     return HEX_VALUES[static_cast<unsigned char>(value)];
 }
 
-constexpr std::optional<std::size_t> hex_encoded_size(std::size_t size, std::size_t limit) {
+constexpr std::optional<std::size_t> hex_encoded_size(std::size_t size,
+                                                      std::size_t limit) noexcept {
     if (size > limit / 2)
         return std::nullopt;
     return size * 2;
 }
 
-constexpr std::optional<std::size_t> base64_encoded_size(std::size_t size, std::size_t limit) {
-    auto groups = size / 3 + (size % 3 != 0);
+constexpr std::optional<std::size_t> base64_encoded_size(std::size_t size,
+                                                         std::size_t limit) noexcept {
+    auto const groups = size / 3 + (size % 3 != 0);
     if (groups > limit / 4)
         return std::nullopt;
     return groups * 4;
@@ -65,9 +67,9 @@ static_assert(!base64_encoded_size(MAX_SIZE_VALUE, MAX_SIZE_VALUE));
 }  // namespace
 
 std::size_t hex_encode(std::span<char const> data, std::span<char> output) {
-    auto count = std::min(data.size(), output.size() / 2);
+    auto const count = std::min(data.size(), output.size() / 2);
     for (std::size_t i = 0; i < count; ++i) {
-        auto byte = static_cast<unsigned char>(data[i]);
+        auto const byte = static_cast<unsigned char>(data[i]);
         output[i * 2] = HEX_CHARS[byte >> 4];
         output[i * 2 + 1] = HEX_CHARS[byte & 0x0f];
     }
@@ -75,7 +77,7 @@ std::size_t hex_encode(std::span<char const> data, std::span<char> output) {
 }
 
 std::size_t hex_decode(std::span<char const> data, std::span<char> output) {
-    auto count = std::min(data.size() / 2, output.size());
+    auto const count = std::min(data.size() / 2, output.size());
     for (std::size_t i = 0; i < count; ++i)
         output[i] = static_cast<char>((hex_nibble(data[i * 2]) << 4) | hex_nibble(data[i * 2 + 1]));
     return count;
@@ -84,9 +86,9 @@ std::size_t hex_decode(std::span<char const> data, std::span<char> output) {
 std::size_t base64_encode(std::span<char const> data, std::span<char> output) {
     std::size_t written = 0;
     while (data.size() >= 3 && output.size() >= 4) {
-        auto a = static_cast<unsigned char>(data[0]);
-        auto b = static_cast<unsigned char>(data[1]);
-        auto c = static_cast<unsigned char>(data[2]);
+        auto const a = static_cast<unsigned char>(data[0]);
+        auto const b = static_cast<unsigned char>(data[1]);
+        auto const c = static_cast<unsigned char>(data[2]);
         output[0] = BASE64_CHARS[a >> 2];
         output[1] = BASE64_CHARS[((a & 0x03) << 4) | (b >> 4)];
         output[2] = BASE64_CHARS[((b & 0x0f) << 2) | (c >> 6)];
@@ -100,14 +102,14 @@ std::size_t base64_encode(std::span<char const> data, std::span<char> output) {
 
     // This is also the final complete input block when output holds fewer than
     // four characters: publish exactly the available encoded prefix, including padding.
-    auto count = std::min(output.size(), std::size_t(4));
-    auto a = static_cast<unsigned char>(data[0]);
+    auto const count = std::min(output.size(), std::size_t(4));
+    auto const a = static_cast<unsigned char>(data[0]);
     output[0] = BASE64_CHARS[a >> 2];
     if (count > 1) {
-        auto b = data.size() > 1 ? static_cast<unsigned char>(data[1]) : 0u;
+        auto const b = data.size() > 1 ? static_cast<unsigned char>(data[1]) : 0u;
         output[1] = BASE64_CHARS[((a & 0x03) << 4) | (b >> 4)];
         if (count > 2) {
-            auto c = data.size() > 2 ? static_cast<unsigned char>(data[2]) : 0u;
+            auto const c = data.size() > 2 ? static_cast<unsigned char>(data[2]) : 0u;
             output[2] = data.size() > 1 ? BASE64_CHARS[((b & 0x0f) << 2) | (c >> 6)] : '=';
             if (count > 3)
                 output[3] = data.size() > 2 ? BASE64_CHARS[c & 0x3f] : '=';
@@ -119,10 +121,10 @@ std::size_t base64_encode(std::span<char const> data, std::span<char> output) {
 std::size_t base64_decode(std::span<char const> data, std::span<char> output) {
     std::size_t written = 0;
     while (data.size() >= 4 && output.size() >= 3) {
-        auto a = BASE64_VALUES[static_cast<unsigned char>(data[0])];
-        auto b = BASE64_VALUES[static_cast<unsigned char>(data[1])];
-        auto c = BASE64_VALUES[static_cast<unsigned char>(data[2])];
-        auto d = BASE64_VALUES[static_cast<unsigned char>(data[3])];
+        auto const a = BASE64_VALUES[static_cast<unsigned char>(data[0])];
+        auto const b = BASE64_VALUES[static_cast<unsigned char>(data[1])];
+        auto const c = BASE64_VALUES[static_cast<unsigned char>(data[2])];
+        auto const d = BASE64_VALUES[static_cast<unsigned char>(data[3])];
         if ((a | b | c | d) == INVALID_BASE64)
             break;
         // Load the complete group before writing: same-start decoding is safe.
@@ -139,12 +141,12 @@ std::size_t base64_decode(std::span<char const> data, std::span<char> output) {
     std::array<std::uint8_t, 4> tail{};
     std::size_t accepted = 0;
     while (accepted < std::min(data.size(), tail.size())) {
-        auto value = BASE64_VALUES[static_cast<unsigned char>(data[accepted])];
+        auto const value = BASE64_VALUES[static_cast<unsigned char>(data[accepted])];
         if (value == INVALID_BASE64)
             break;
         tail[accepted++] = value;
     }
-    auto count = std::min(output.size(), accepted > 1 ? accepted - 1 : 0);
+    auto const count = std::min(output.size(), accepted > 1 ? accepted - 1 : 0);
     if (count > 0)
         output[0] = static_cast<char>((tail[0] << 2) | (tail[1] >> 4));
     if (count > 1)

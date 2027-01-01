@@ -128,7 +128,7 @@ std::expected<std::size_t, StarException> IODevice::write_absolute(StreamOffset 
 }
 
 namespace {
-bool absolute_range_fits(StreamOffset position, std::size_t size) {
+constexpr bool absolute_range_fits(StreamOffset position, std::size_t size) noexcept {
     // The last byte may be at the maximum offset; no end cursor is needed.
     return !size || (std::in_range<StreamOffset>(size - 1) &&
                      position <= std::numeric_limits<StreamOffset>::max() -

@@ -74,7 +74,7 @@ namespace Star {
 namespace {
 
 // The larger value comes first. Unsigned subtraction covers the entire epoch range.
-std::uint64_t elapsed_milliseconds(std::int64_t later, std::int64_t earlier) noexcept {
+constexpr std::uint64_t elapsed_milliseconds(std::int64_t later, std::int64_t earlier) noexcept {
     return static_cast<std::uint64_t>(later) - static_cast<std::uint64_t>(earlier);
 }
 
@@ -637,7 +637,7 @@ std::string_view trim_abc_field(std::string_view text) {
     return text;
 }
 
-std::size_t abc_codepoint_width(std::string_view text) {
+constexpr std::size_t abc_codepoint_width(std::string_view text) noexcept {
     std::size_t width = 1;
     while (width < text.size() && (static_cast<unsigned char>(text[width]) & 0xc0) == 0x80)
         ++width;

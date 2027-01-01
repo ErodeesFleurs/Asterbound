@@ -176,18 +176,21 @@ void repeat_prefix(std::span<std::uint8_t> row, std::size_t filled) {
     }
 }
 
-unsigned source_over_destination_weight(unsigned sourceAlpha, unsigned destinationAlpha) {
+constexpr unsigned source_over_destination_weight(unsigned sourceAlpha,
+                                                  unsigned destinationAlpha) noexcept {
     return (255 - sourceAlpha) * destinationAlpha;
 }
 
-std::uint8_t source_over_channel(unsigned source, unsigned destination, unsigned sourceWeight,
-                                 unsigned destinationWeight) {
+constexpr std::uint8_t source_over_channel(unsigned source, unsigned destination,
+                                           unsigned sourceWeight,
+                                           unsigned destinationWeight) noexcept {
     // The API stores premultiplied RGB. Truncate only after adding both terms.
     return static_cast<std::uint8_t>((source * sourceWeight + destination * destinationWeight) /
                                      (255 * 255));
 }
 
-std::uint8_t source_over_alpha(unsigned sourceAlpha, unsigned destinationWeight) {
+constexpr std::uint8_t source_over_alpha(unsigned sourceAlpha,
+                                         unsigned destinationWeight) noexcept {
     return static_cast<std::uint8_t>(sourceAlpha + destinationWeight / 255);
 }
 

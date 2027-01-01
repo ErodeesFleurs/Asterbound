@@ -97,12 +97,13 @@ std::optional<Image> decode_jpeg_thumbnail(std::string_view bytes) {
     return image;
 }
 
-std::uint16_t le16(std::string_view bytes, size_t offset) {
-    auto p = reinterpret_cast<unsigned char const*>(bytes.data() + offset);
-    return static_cast<std::uint16_t>(p[0] | p[1] << 8);
+constexpr std::uint16_t le16(std::string_view bytes, size_t offset) noexcept {
+    auto const low = static_cast<unsigned char>(bytes[offset]);
+    auto const high = static_cast<unsigned char>(bytes[offset + 1]);
+    return static_cast<std::uint16_t>(low | high << 8);
 }
 
-std::uint32_t le32(std::string_view bytes, size_t offset) {
+constexpr std::uint32_t le32(std::string_view bytes, size_t offset) noexcept {
     return le16(bytes, offset) | (std::uint32_t(le16(bytes, offset + 2)) << 16);
 }
 

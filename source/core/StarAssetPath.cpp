@@ -34,14 +34,14 @@ struct PathParts {
     std::string_view directives;
 };
 
-PathParts split_path(std::string_view path) {
+constexpr PathParts split_path(std::string_view path) noexcept {
     auto boundary = path.find_first_of(":?");
     PathParts parts{path.substr(0, boundary), {}, {}};
     if (boundary == std::string_view::npos)
         return parts;
     if (path[boundary] == ':') {
-        auto begin = boundary + 1;
-        auto end = path.find('?', begin);
+        auto const begin = boundary + 1;
+        auto const end = path.find('?', begin);
         parts.subPath =
             path.substr(begin, end == std::string_view::npos ? path.size() - begin : end - begin);
         boundary = end;
@@ -51,19 +51,19 @@ PathParts split_path(std::string_view path) {
     return parts;
 }
 
-std::string_view base_path(std::string_view path) {
+constexpr std::string_view base_path(std::string_view path) noexcept {
     return path.substr(0, path.find_first_of(":?"));
 }
 
-std::string_view filename_view(std::string_view path) {
-    auto base = base_path(path);
-    auto slash = base.rfind('/');
+constexpr std::string_view filename_view(std::string_view path) noexcept {
+    auto const base = base_path(path);
+    auto const slash = base.rfind('/');
     return slash == std::string_view::npos ? base : base.substr(slash + 1);
 }
 
-std::string_view directory_view(std::string_view path) {
-    auto base = base_path(path);
-    auto slash = base.rfind('/');
+constexpr std::string_view directory_view(std::string_view path) noexcept {
+    auto const base = base_path(path);
+    auto const slash = base.rfind('/');
     return slash == std::string_view::npos ? std::string_view{} : base.substr(0, slash + 1);
 }
 
@@ -90,9 +90,10 @@ concept asset_directive_visitor =
     std::same_as<std::invoke_result_t<Visitor&, std::string_view>, void>;
 
 template <asset_directive_visitor Visitor>
-void for_each_directive(std::string_view directives, Visitor&& visitor) {
+constexpr void for_each_directive(std::string_view directives, Visitor&& visitor) noexcept(
+    std::is_nothrow_invocable_v<Visitor&, std::string_view&>) {
     while (!directives.empty()) {
-        auto end = directives.find('?');
+        auto const end = directives.find('?');
         auto entry = directives.substr(0, end);
         if (!entry.empty())
             std::invoke(visitor, entry);

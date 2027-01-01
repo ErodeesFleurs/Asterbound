@@ -96,7 +96,7 @@ bool intersects_region(StaticList<RectF, 2> const& pieces, auto const& indexed) 
     return false;
 }
 
-bool matches_capability(std::uint16_t mask, EntityMap::Capability required) {
+constexpr bool matches_capability(std::uint16_t mask, EntityMap::Capability required) noexcept {
     return required == EntityMap::Capability::Any || (mask & std::to_underlying(required));
 }
 
@@ -1543,11 +1543,14 @@ std::expected<void, StarException> EntityMap::for_each_checked(LiveCallback cons
                 if (!name)
                     return std::unexpected(
                         result.error().with_related(name.error(), "Naming the failing entity"));
-                auto logged = entity->root().logger().error_exception(
-                    Star::format("[EntityMap] Exception caught running for_all_entities "
-                                 "callback for {} entity {} (named \"{}\")",
-                                 *type, entity->entity_id(), *name),
-                    result.error());
+                auto logged =
+                    entity->root()
+                        .logger()
+                        .error_exception(Star::format("[EntityMap] Exception caught running "
+                                                      "for_all_entities "
+                                                      "callback for {} entity {} (named \"{}\")",
+                                                      *type, entity->entity_id(), *name),
+                                         result.error());
                 if (!logged)
                     return std::unexpected(
                         result.error().with_related(logged.error(),

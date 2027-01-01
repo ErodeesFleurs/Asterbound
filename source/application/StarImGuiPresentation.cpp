@@ -205,7 +205,7 @@ void undo(Op op) {
 
 // Separate stacks can be popped independently. Window-local stacks cannot
 // cross a Begin boundary; several API pairs also share a native stack.
-bool barrier(Op pop, Op pending) {
+constexpr bool barrier(Op pop, Op pending) noexcept {
     if (pop == PopStyleColor)
         return false;
     if (pop == PopStyleVar)
@@ -231,7 +231,7 @@ bool barrier(Op pop, Op pending) {
     }
 }
 
-bool ends_window(Op op) {
+constexpr bool ends_window(Op op) noexcept {
     return op == End || op == EndChild || op == EndListBox || op == EndPopup || op == EndCombo ||
            op == EndTooltip || op == EndMenu;
 }

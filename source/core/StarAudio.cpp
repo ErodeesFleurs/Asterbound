@@ -234,16 +234,16 @@ public:
             ov_clear(&file_);
     }
 
-    unsigned channels() const {
+    unsigned channels() const noexcept {
         return channels_;
     }
-    unsigned sample_rate() const {
+    unsigned sample_rate() const noexcept {
         return sampleRate_;
     }
-    double total_time() const {
+    double total_time() const noexcept {
         return totalTime_;
     }
-    std::uint64_t total_samples() const {
+    std::uint64_t total_samples() const noexcept {
         return totalSamples_;
     }
     std::size_t storage_bytes() const noexcept {
@@ -442,16 +442,16 @@ public:
                      data_.dataSize});
     }
 
-    unsigned channels() const {
+    unsigned channels() const noexcept {
         return data_.channels;
     }
-    unsigned sample_rate() const {
+    unsigned sample_rate() const noexcept {
         return data_.sampleRate;
     }
-    std::uint64_t total_samples() const {
+    std::uint64_t total_samples() const noexcept {
         return data_.dataSize / 2 / channels();
     }
-    double total_time() const {
+    double total_time() const noexcept {
         return static_cast<double>(total_samples()) / sample_rate();
     }
 
@@ -717,7 +717,7 @@ struct ResamplePlan {
     unsigned destinationSamples;
     bool sameRate;
 
-    unsigned output_frames(unsigned readSamples) const {
+    constexpr unsigned output_frames(unsigned readSamples) const noexcept {
         if (sourceSamples == destinationSamples)
             return readSamples;
         if (readSamples == sourceSamples)

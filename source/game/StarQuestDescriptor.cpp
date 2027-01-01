@@ -37,7 +37,7 @@ public:
     explicit QuestCodec(Root& root) : diskRoot_(std::ref(root)) {}
     QuestCodec(Root& root, DiskArcTrace trace) : diskRoot_(std::ref(root)), arcTrace_(trace) {}
 
-    bool is_disk() const {
+    bool is_disk() const noexcept {
         return diskRoot_.has_value();
     }
 

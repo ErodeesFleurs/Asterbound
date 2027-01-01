@@ -44,7 +44,7 @@ CelestialCoordinate::CelestialCoordinate(Vec3I location, int planetaryOrbitNumbe
 
 namespace {
 
-bool valid_orbits(int planet, int satellite) {
+constexpr bool valid_orbits(int planet, int satellite) noexcept {
     return planet >= 0 && satellite >= 0 && (planet != 0 || satellite == 0);
 }
 

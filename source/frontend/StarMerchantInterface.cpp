@@ -198,7 +198,7 @@ namespace {
 constexpr auto MAX_PURCHASE_VALUE =
     static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
 
-std::uint64_t purchase_total(std::uint64_t perBundle, int bundles) {
+constexpr std::uint64_t purchase_total(std::uint64_t perBundle, int bundles) noexcept {
     if (bundles <= 0 || perBundle > MAX_PURCHASE_VALUE / static_cast<std::uint64_t>(bundles))
         return 0;
     return perBundle * static_cast<std::uint64_t>(bundles);

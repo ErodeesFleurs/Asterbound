@@ -27,7 +27,7 @@ int open_descriptor(String const& path, int flags) {
     return fd;
 }
 
-std::size_t transfer_size(std::size_t size) {
+constexpr std::size_t transfer_size(std::size_t size) noexcept {
     return std::min(size, static_cast<std::size_t>(std::numeric_limits<ssize_t>::max()));
 }
 
