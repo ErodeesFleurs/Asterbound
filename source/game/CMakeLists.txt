@@ -150,6 +150,7 @@ target_sources(
         StarRoot.cppm
         StarRootLoader.cppm
         scripting/StarEntityLuaBindings.cppm
+        scripting/StarLuaContainerTransfer.cppm
         scripting/StarMovementControllerLuaBindings.cppm
         scripting/StarWorldLuaBindings.cppm
         scripting/StarPlayerLuaBindings.cppm

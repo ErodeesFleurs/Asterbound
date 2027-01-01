@@ -84,6 +84,7 @@ import star.entity_rendering;
 import star.object;
 import star.container_entity;
 import star.container_object;
+import star.lua_container_transfer;
 import star.loungeable_object;
 import star.farmable_object;
 import star.item_database;
@@ -461,8 +462,7 @@ container_items_can_fit(World& world, EntityId entityId, Json const& items);
 container_items_fit_where(World& world, EntityId entityId, Json const& items);
 [[nodiscard]] std::expected<Json, StarException>
 container_add_items(World& world, EntityId entityId, Json const& items);
-[[nodiscard]] std::expected<Json, StarException>
-container_stack_items(World& world, EntityId entityId, Json const& items);
+
 [[nodiscard]] std::expected<Json, StarException>
 container_put_items_at(World& world, EntityId entityId, Json const& items, std::size_t offset);
 [[nodiscard]] std::expected<Json, StarException>
@@ -470,8 +470,7 @@ container_swap_items(World& world, EntityId entityId, Json const& items, std::si
 [[nodiscard]] std::expected<Json, StarException>
 container_swap_items_no_combine(World& world, EntityId entityId, Json const& items,
                                 std::size_t offset);
-[[nodiscard]] std::expected<Json, StarException>
-container_item_apply(World& world, EntityId entityId, Json const& items, std::size_t offset);
+
 [[nodiscard]] std::expected<std::optional<LuaValue>, StarException>
 call_scripted_entity(World& world, EntityId entityId, String const& function,
                      LuaVariadic<LuaValue> const& args);
@@ -2139,13 +2138,15 @@ std::expected<void, StarException> add_world_entity_callbacks(LuaCallbacks& call
         bind_world<&world_entity_callbacks::container_items_fit_where>("containerItemsFitWhere",
                                                                        world),
         bind_world<&world_entity_callbacks::container_add_items>("containerAddItems", world),
-        bind_world<&world_entity_callbacks::container_stack_items>("containerStackItems", world),
+        bind_world<&world_entity_callbacks::container_add_items>("containerStackItems", world),
         bind_world<&world_entity_callbacks::container_put_items_at>("containerPutItemsAt", world),
         bind_world<&world_entity_callbacks::container_swap_items>("containerSwapItems", world),
         bind_world<
             &world_entity_callbacks::container_swap_items_no_combine>("containerSwapItemsNoCombine",
                                                                       world),
-        bind_world<&world_entity_callbacks::container_item_apply>("containerItemApply", world));
+        // The world API historically swaps without combining; entity userdata applies an augment.
+        bind_world<&world_entity_callbacks::container_swap_items_no_combine>("containerItemApply",
+                                                                             world));
     if (!transfersBindings)
         return transfersBindings;
 
@@ -4017,160 +4018,37 @@ world_entity_callbacks::container_items_fit_where(World& world, EntityId entityI
     return Json();
 }
 
-std::expected<Json, StarException>
-world_entity_callbacks::container_add_items(World& world, EntityId entityId, Json const& items) {
-    if (auto container = accessible_container(world, entityId)) {
-        auto itemDbResult = world.services().content.get<ItemDatabase>();
-        if (!itemDbResult)
-            return std::unexpected(std::move(itemDbResult.error()));
-        auto itemDb = std::move(*itemDbResult);
-        auto toInsertResult = itemDb->from_json(items);
-        if (!toInsertResult)
-            return std::unexpected(std::move(toInsertResult.error()));
-        auto toInsert = std::move(*toInsertResult);
-        auto promiseResult = container->add_items(toInsert);
-        if (!promiseResult)
-            return std::unexpected(std::move(promiseResult.error()));
-        auto resResult = promiseResult->result();
-        if (!resResult)
-            return std::unexpected(std::move(resResult.error()));
-        auto res = std::move(*resResult);
-        if (res)
-            return itemDb->to_json(*res);
-    }
-    return items;
+namespace {
+std::expected<Json, StarException> transfer(World& world, EntityId id, Json const& items,
+                                            ContainerTransfer operation, std::size_t offset = 0) {
+    auto container = accessible_container(world, id);
+    if (!container)
+        return items;
+    return transfer_items(world.services().content, *container, items, operation, offset);
 }
+}  // namespace
 
 std::expected<Json, StarException>
-world_entity_callbacks::container_stack_items(World& world, EntityId entityId, Json const& items) {
-    if (auto container = accessible_container(world, entityId)) {
-        auto itemDbResult = world.services().content.get<ItemDatabase>();
-        if (!itemDbResult)
-            return std::unexpected(std::move(itemDbResult.error()));
-        auto itemDb = std::move(*itemDbResult);
-        auto toInsertResult = itemDb->from_json(items);
-        if (!toInsertResult)
-            return std::unexpected(std::move(toInsertResult.error()));
-        auto toInsert = std::move(*toInsertResult);
-        auto promiseResult = container->add_items(toInsert);
-        if (!promiseResult)
-            return std::unexpected(std::move(promiseResult.error()));
-        auto resResult = promiseResult->result();
-        if (!resResult)
-            return std::unexpected(std::move(resResult.error()));
-        auto res = std::move(*resResult);
-        if (res)
-            return itemDb->to_json(*res);
-    }
-    return items;
+world_entity_callbacks::container_add_items(World& world, EntityId entityId, Json const& items) {
+    return transfer(world, entityId, items, ContainerTransfer::Add);
 }
 
 std::expected<Json, StarException>
 world_entity_callbacks::container_put_items_at(World& world, EntityId entityId, Json const& items,
                                                std::size_t offset) {
-    if (auto container = accessible_container(world, entityId)) {
-        auto itemDbResult = world.services().content.get<ItemDatabase>();
-        if (!itemDbResult)
-            return std::unexpected(std::move(itemDbResult.error()));
-        auto itemDb = std::move(*itemDbResult);
-        auto toInsertResult = itemDb->from_json(items);
-        if (!toInsertResult)
-            return std::unexpected(std::move(toInsertResult.error()));
-        auto toInsert = std::move(*toInsertResult);
-        if (offset < container->container_size()) {
-            auto promiseResult = container->put_items(offset, toInsert);
-            if (!promiseResult)
-                return std::unexpected(std::move(promiseResult.error()));
-            auto resResult = promiseResult->result();
-            if (!resResult)
-                return std::unexpected(std::move(resResult.error()));
-            auto res = std::move(*resResult);
-            if (res)
-                return itemDb->to_json(*res);
-        }
-    }
-    return items;
+    return transfer(world, entityId, items, ContainerTransfer::Put, offset);
 }
 
 std::expected<Json, StarException>
 world_entity_callbacks::container_swap_items(World& world, EntityId entityId, Json const& items,
                                              std::size_t offset) {
-    if (auto container = accessible_container(world, entityId)) {
-        auto itemDbResult = world.services().content.get<ItemDatabase>();
-        if (!itemDbResult)
-            return std::unexpected(std::move(itemDbResult.error()));
-        auto itemDb = std::move(*itemDbResult);
-        auto toInsertResult = itemDb->from_json(items);
-        if (!toInsertResult)
-            return std::unexpected(std::move(toInsertResult.error()));
-        auto toInsert = std::move(*toInsertResult);
-        if (offset < container->container_size()) {
-            auto promiseResult = container->swap_items(offset, toInsert, true);
-            if (!promiseResult)
-                return std::unexpected(std::move(promiseResult.error()));
-            auto resResult = promiseResult->result();
-            if (!resResult)
-                return std::unexpected(std::move(resResult.error()));
-            auto res = std::move(*resResult);
-            if (res)
-                return itemDb->to_json(*res);
-        }
-    }
-    return items;
+    return transfer(world, entityId, items, ContainerTransfer::Swap, offset);
 }
 
 std::expected<Json, StarException>
 world_entity_callbacks::container_swap_items_no_combine(World& world, EntityId entityId,
                                                         Json const& items, std::size_t offset) {
-    if (auto container = accessible_container(world, entityId)) {
-        auto itemDbResult = world.services().content.get<ItemDatabase>();
-        if (!itemDbResult)
-            return std::unexpected(std::move(itemDbResult.error()));
-        auto itemDb = std::move(*itemDbResult);
-        auto toInsertResult = itemDb->from_json(items);
-        if (!toInsertResult)
-            return std::unexpected(std::move(toInsertResult.error()));
-        auto toInsert = std::move(*toInsertResult);
-        if (offset < container->container_size()) {
-            auto promiseResult = container->swap_items(offset, toInsert, false);
-            if (!promiseResult)
-                return std::unexpected(std::move(promiseResult.error()));
-            auto resResult = promiseResult->result();
-            if (!resResult)
-                return std::unexpected(std::move(resResult.error()));
-            auto res = std::move(*resResult);
-            if (res)
-                return itemDb->to_json(*res);
-        }
-    }
-    return items;
-}
-
-std::expected<Json, StarException>
-world_entity_callbacks::container_item_apply(World& world, EntityId entityId, Json const& items,
-                                             std::size_t offset) {
-    if (auto container = accessible_container(world, entityId)) {
-        auto itemDbResult = world.services().content.get<ItemDatabase>();
-        if (!itemDbResult)
-            return std::unexpected(std::move(itemDbResult.error()));
-        auto itemDb = std::move(*itemDbResult);
-        auto toInsertResult = itemDb->from_json(items);
-        if (!toInsertResult)
-            return std::unexpected(std::move(toInsertResult.error()));
-        auto toInsert = std::move(*toInsertResult);
-        if (offset < container->container_size()) {
-            auto promiseResult = container->swap_items(offset, toInsert, false);
-            if (!promiseResult)
-                return std::unexpected(std::move(promiseResult.error()));
-            auto resResult = promiseResult->result();
-            if (!resResult)
-                return std::unexpected(std::move(resResult.error()));
-            auto res = std::move(*resResult);
-            if (res)
-                return itemDb->to_json(*res);
-        }
-    }
-    return items;
+    return transfer(world, entityId, items, ContainerTransfer::SwapNoCombine, offset);
 }
 
 std::expected<std::optional<LuaValue>, StarException> world_entity_callbacks::call_scripted_entity(

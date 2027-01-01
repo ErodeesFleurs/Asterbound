@@ -96,6 +96,7 @@ import star.entity_rendering;
 import star.object;
 import star.container_entity;
 import star.container_object;
+import star.lua_container_transfer;
 import star.farmable_object;
 import star.uuid;
 import star.humanoid;
@@ -139,12 +140,20 @@ std::optional<std::reference_wrapper<ContainerObject>> accessible_container(Enti
         return {};
     return as_ref<ContainerObject>(entity);
 }
-}  // namespace
 
-std::expected<LuaMethods<std::shared_ptr<Entity>>, StarException>
-LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
-    LuaMethods<std::shared_ptr<Entity>> methods;
+std::expected<Json, StarException> transfer(Entity& entity, Json const& items,
+                                            lua_bindings::ContainerTransfer operation,
+                                            std::size_t offset = 0) {
+    auto container = accessible_container(entity);
+    if (!container)
+        return items;
+    return lua_bindings::transfer_items(entity.root().content(), container->get(), items, operation,
+                                        offset);
+}
 
+using EntityMethods = LuaMethods<std::shared_ptr<Entity>>;
+
+std::expected<void, StarException> register_general_methods(EntityMethods& methods) {
     // general entity methods
     if (auto registration = methods.register_method("exists",
                                                     [&](std::shared_ptr<Entity> const& entity)
@@ -340,7 +349,10 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
                                     });
         !registration)
         return std::unexpected(std::move(registration.error()));
+    return {};
+}
 
+std::expected<void, StarException> register_interaction_methods(EntityMethods& methods) {
     // scripted entity methods
     if (auto registration =
             methods.register_method("callScript",
@@ -477,10 +489,10 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
                                     });
         !registration)
         return std::unexpected(std::move(registration.error()));
+    return {};
+}
 
-    // actor entity methods
-
-    // status controller methods, they're networked anyway so might as well make them available to read
+std::expected<void, StarException> register_status_methods(EntityMethods& methods) {
     if (auto registration =
             methods.register_method("statusProperty",
                                     [&](std::shared_ptr<Entity> const& entity, String const& name,
@@ -648,9 +660,10 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
                                     });
         !registration)
         return std::unexpected(std::move(registration.error()));
+    return {};
+}
 
-    // movement controller methods, they're networked anyway so might as well make them available to read
-
+std::expected<void, StarException> register_movement_methods(EntityMethods& methods) {
     if (auto registration =
             methods.register_method("mass",
                                     [&](std::shared_ptr<Entity> const& entity)
@@ -997,7 +1010,10 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
                                     });
         !registration)
         return std::unexpected(std::move(registration.error()));
+    return {};
+}
 
+std::expected<void, StarException> register_specialized_methods(EntityMethods& methods) {
     // tool user entity methods
     if (auto registration =
             methods.register_method("handItem",
@@ -1115,8 +1131,8 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
     if (auto registration =
             methods
                 .register_method("hasCountOfItem",
-                                 [&](std::shared_ptr<Entity> const& entity,
-                                     Json const& descriptor, std::optional<bool> exactMatch)
+                                 [&](std::shared_ptr<Entity> const& entity, Json const& descriptor,
+                                     std::optional<bool> exactMatch)
                                      -> std::expected<std::optional<std::uint64_t>, StarException> {
                                      if (auto player = as_ref<Player>(*entity)) {
                                          auto item = ItemDescriptor::create(descriptor);
@@ -1213,8 +1229,10 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
                                     });
         !registration)
         return std::unexpected(std::move(registration.error()));
+    return {};
+}
 
-    // containers
+std::expected<void, StarException> register_container_methods(EntityMethods& methods) {
     if (auto registration =
             methods.register_method("containerSize",
                                     [&](std::shared_ptr<Entity> const& entity)
@@ -1480,154 +1498,51 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
                                     });
         !registration)
         return std::unexpected(std::move(registration.error()));
-
-    if (auto registration =
-            methods.register_method("containerAddItems",
-                                    [&](std::shared_ptr<Entity> const& entity,
-                                        Json const& items) -> std::expected<Json, StarException> {
-                                        if (auto container = accessible_container(*entity)) {
-                                            auto itemDb =
-                                                entity->root().content().get<ItemDatabase>();
-                                            if (!itemDb)
-                                                return std::unexpected(std::move(itemDb.error()));
-                                            auto item = (*itemDb)->from_json(items);
-                                            if (!item)
-                                                return std::unexpected(std::move(item.error()));
-                                            auto promise = container->get().add_items(*item);
-                                            if (!promise)
-                                                return std::unexpected(std::move(promise.error()));
-                                            auto result = promise->result();
-                                            if (!result)
-                                                return std::unexpected(std::move(result.error()));
-                                            if (*result)
-                                                return (*itemDb)->to_json(**result);
-                                        }
-                                        return items;
-                                    });
-        !registration)
+    auto addItems = [](std::shared_ptr<Entity> const& entity, Json const& items) {
+        return transfer(*entity, items, lua_bindings::ContainerTransfer::Add);
+    };
+    if (auto registration = methods.register_method("containerAddItems", addItems); !registration)
         return std::unexpected(std::move(registration.error()));
-
-    if (auto registration =
-            methods.register_method("containerStackItems",
-                                    [&](std::shared_ptr<Entity> const& entity,
-                                        Json const& items) -> std::expected<Json, StarException> {
-                                        if (auto container = accessible_container(*entity)) {
-                                            auto itemDb =
-                                                entity->root().content().get<ItemDatabase>();
-                                            if (!itemDb)
-                                                return std::unexpected(std::move(itemDb.error()));
-                                            auto item = (*itemDb)->from_json(items);
-                                            if (!item)
-                                                return std::unexpected(std::move(item.error()));
-                                            auto promise = container->get().add_items(*item);
-                                            if (!promise)
-                                                return std::unexpected(std::move(promise.error()));
-                                            auto result = promise->result();
-                                            if (!result)
-                                                return std::unexpected(std::move(result.error()));
-                                            if (*result)
-                                                return (*itemDb)->to_json(**result);
-                                        }
-                                        return items;
-                                    });
-        !registration)
+    if (auto registration = methods.register_method("containerStackItems", addItems); !registration)
         return std::unexpected(std::move(registration.error()));
-
     if (auto registration =
             methods.register_method("containerPutItemsAt",
-                                    [&](std::shared_ptr<Entity> const& entity, Json const& items,
-                                        std::size_t offset) -> std::expected<Json, StarException> {
-                                        if (auto container = accessible_container(*entity)) {
-                                            auto itemDb =
-                                                entity->root().content().get<ItemDatabase>();
-                                            if (!itemDb)
-                                                return std::unexpected(std::move(itemDb.error()));
-                                            auto item = (*itemDb)->from_json(items);
-                                            if (!item)
-                                                return std::unexpected(std::move(item.error()));
-                                            if (offset < container->get().container_size()) {
-                                                auto promise =
-                                                    container->get().put_items(offset, *item);
-                                                if (!promise)
-                                                    return std::unexpected(
-                                                        std::move(promise.error()));
-                                                auto result = promise->result();
-                                                if (!result)
-                                                    return std::unexpected(
-                                                        std::move(result.error()));
-                                                if (*result)
-                                                    return (*itemDb)->to_json(**result);
-                                            }
-                                        }
-                                        return items;
+                                    [](std::shared_ptr<Entity> const& entity, Json const& items,
+                                       std::size_t offset) {
+                                        return transfer(*entity, items,
+                                                        lua_bindings::ContainerTransfer::Put,
+                                                        offset);
                                     });
         !registration)
         return std::unexpected(std::move(registration.error()));
-
     if (auto registration =
             methods.register_method("containerSwapItems",
-                                    [&](std::shared_ptr<Entity> const& entity, Json const& items,
-                                        std::size_t offset,
-                                        bool noCombine) -> std::expected<Json, StarException> {
-                                        if (auto container = accessible_container(*entity)) {
-                                            auto itemDb =
-                                                entity->root().content().get<ItemDatabase>();
-                                            if (!itemDb)
-                                                return std::unexpected(std::move(itemDb.error()));
-                                            auto item = (*itemDb)->from_json(items);
-                                            if (!item)
-                                                return std::unexpected(std::move(item.error()));
-                                            if (offset < container->get().container_size()) {
-                                                auto promise =
-                                                    container->get().swap_items(offset, *item,
-                                                                                !noCombine);
-                                                if (!promise)
-                                                    return std::unexpected(
-                                                        std::move(promise.error()));
-                                                auto result = promise->result();
-                                                if (!result)
-                                                    return std::unexpected(
-                                                        std::move(result.error()));
-                                                if (*result)
-                                                    return (*itemDb)->to_json(**result);
-                                            }
-                                        }
-                                        return items;
+                                    [](std::shared_ptr<Entity> const& entity, Json const& items,
+                                       std::size_t offset, bool noCombine) {
+                                        return transfer(*entity, items,
+                                                        noCombine
+                                                            ? lua_bindings::ContainerTransfer::
+                                                                  SwapNoCombine
+                                                            : lua_bindings::ContainerTransfer::Swap,
+                                                        offset);
                                     });
         !registration)
         return std::unexpected(std::move(registration.error()));
-
     if (auto registration =
-            methods.register_method("containerItemApply",
-                                    [&](std::shared_ptr<Entity> const& entity, Json const& items,
-                                        std::size_t offset) -> std::expected<Json, StarException> {
-                                        if (auto container = accessible_container(*entity)) {
-                                            auto itemDb =
-                                                entity->root().content().get<ItemDatabase>();
-                                            if (!itemDb)
-                                                return std::unexpected(std::move(itemDb.error()));
-                                            auto item = (*itemDb)->from_json(items);
-                                            if (!item)
-                                                return std::unexpected(std::move(item.error()));
-                                            if (offset < container->get().container_size()) {
-                                                auto promise =
-                                                    container->get().apply_augment(offset, *item);
-                                                if (!promise)
-                                                    return std::unexpected(
-                                                        std::move(promise.error()));
-                                                auto result = promise->result();
-                                                if (!result)
-                                                    return std::unexpected(
-                                                        std::move(result.error()));
-                                                if (*result)
-                                                    return (*itemDb)->to_json(**result);
-                                            }
-                                        }
-                                        return items;
-                                    });
+            methods
+                .register_method("containerItemApply",
+                                 [](std::shared_ptr<Entity> const& entity, Json const& items,
+                                    std::size_t offset) {
+                                     return transfer(*entity, items,
+                                                     lua_bindings::ContainerTransfer::ApplyAugment,
+                                                     offset);
+                                 });
         !registration)
         return std::unexpected(std::move(registration.error()));
+    return {};
+}
 
+std::expected<void, StarException> register_collision_methods(EntityMethods& methods) {
     if (auto registration =
             methods.register_method("movingCollisionCount",
                                     [&](std::shared_ptr<Entity> const& entity)
@@ -1654,7 +1569,20 @@ LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
                                     });
         !registration)
         return std::unexpected(std::move(registration.error()));
+    return {};
+}
+}  // namespace
 
+std::expected<LuaMethods<std::shared_ptr<Entity>>, StarException>
+LuaUserDataMethods<std::shared_ptr<Entity>>::make() {
+    LuaMethods<std::shared_ptr<Entity>> methods;
+    for (auto group :
+         {register_general_methods, register_interaction_methods, register_status_methods,
+          register_movement_methods, register_specialized_methods, register_container_methods,
+          register_collision_methods}) {
+        if (auto registered = group(methods); !registered)
+            return std::unexpected(std::move(registered.error()));
+    }
     return methods;
 }
 

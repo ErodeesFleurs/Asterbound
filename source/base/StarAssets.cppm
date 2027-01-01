@@ -25,6 +25,7 @@ import star.ref_ptr;
 import star.asset_dependencies;
 import star.resource_budget;
 import star.asset_source;
+import star.memory_asset_source;
 import star.font;
 
 namespace Star {
@@ -37,6 +38,7 @@ class Audio;
 class Image;
 struct AssetChanges;
 
+class LuaCallbacks;
 class LuaContext;
 class LuaEngine;
 
@@ -538,6 +540,33 @@ private:
                          SourceSelection sources);
     [[nodiscard]] std::expected<void, StarException>
     initialize_(RandomService& random, LogMap& logMap, Settings settings, SourceSelection sources);
+    struct LoadScriptState;
+    [[nodiscard]] std::expected<LuaCallbacks, StarException> make_asset_callbacks_();
+    [[nodiscard]] std::expected<void, StarException>
+    decorate_load_context_(LuaContext& context, std::shared_ptr<MemoryAssetSource> newFiles,
+                           std::shared_ptr<LoadScriptState> const& loadScriptState);
+    [[nodiscard]] std::expected<void, StarException>
+    index_patch_list_(String const& filename, std::shared_ptr<AssetSource> const& source);
+    [[nodiscard]] std::expected<void, StarException>
+    index_patch_file_(String const& filename, std::shared_ptr<AssetSource> const& source);
+    [[nodiscard]] std::expected<void, StarException>
+    add_source_(SourceSelection const& sources, String const& sourcePath,
+                std::shared_ptr<AssetSource> source);
+    [[nodiscard]] std::expected<void, StarException>
+    execute_load_scripts_(PreparedSource const& prepared, bool freeze, JsonArray const& paths,
+                          std::shared_ptr<MemoryAssetSource> const& memoryAssets,
+                          std::shared_ptr<LoadScriptState> const& loadScriptState);
+    [[nodiscard]] std::expected<void, StarException>
+    run_load_scripts_(SourceSelection& sources,
+                      std::shared_ptr<LoadScriptState> const& loadScriptState,
+                      bool& pendingDiscovery, std::size_t sourceIndex, bool onLoad);
+    [[nodiscard]] std::expected<void, StarException>
+    load_sources_(SourceSelection& sources,
+                  std::shared_ptr<LoadScriptState> const& loadScriptState);
+    void account_blobs_(SourceSelection const& sources);
+    [[nodiscard]] std::expected<void, StarException> compute_digest_();
+    [[nodiscard]] std::expected<void, StarException> start_workers_();
+    [[nodiscard]] std::expected<void, StarException> preload_assets_();
 
     [[nodiscard]] static std::expected<FramesSpecification, StarException>
     parse_frames_specification_(Json const& frameConfig, String path);
