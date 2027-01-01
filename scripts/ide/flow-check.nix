@@ -6,6 +6,7 @@ let
     reentrant = ./ReentrantBorrow.cpp;
     async = ./AsyncCapture.cpp;
     fast-math = ./FastMath.cpp;
+    json-copy = ./JsonCopy.cpp;
   }.${check};
 in
 pkgs.runCommand "asterbound-${check}-check" { nativeBuildInputs = [ pkgs.stdenv.cc ]; } ''

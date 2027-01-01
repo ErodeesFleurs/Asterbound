@@ -18,7 +18,8 @@ def exercise(root):
     ide = root / 'scripts/ide'
     ide.mkdir(parents=True)
     for name in ('check-borrows.py', 'analyzer_cache.py', 'lint_scope.py', 'project-checks.json',
-                 'ExpectedAccess.cpp', 'ReentrantBorrow.cpp', 'AsyncCapture.cpp', 'FastMath.cpp', 'flow-check.nix'):
+                 'ExpectedAccess.cpp', 'ReentrantBorrow.cpp', 'AsyncCapture.cpp', 'FastMath.cpp',
+                 'JsonCopy.cpp', 'flow-check.nix'):
         shutil.copy(ROOT / 'scripts/ide' / name, ide)
     shutil.copy(ROOT / '.clang-tidy', root)
     build = root / 'build/clangd'

@@ -89,7 +89,8 @@ def flow_options(tidy, flow):
     check = {'expected': 'asterbound-unchecked-expected',
              'reentrant': 'asterbound-reentrant-borrow',
              'async': 'asterbound-async-capture',
-             'fast-math': 'asterbound-fast-math'}[flow]
+             'fast-math': 'asterbound-fast-math',
+             'json-copy': 'asterbound-json-copy'}[flow]
     options = [tidy, '--load', str(Path(out) / 'lib/flow-check.so'),
                '--config', json.dumps({'Checks': f'-*,{check}'})]
     if check not in subprocess.check_output([*options, '--list-checks'], text=True).split():
@@ -240,7 +241,7 @@ def analyze(work, analyzer, gate=False, base=None, cache=False, project=False, f
                     if pair:
                         preambles.add(path)
                     for i, row in enumerate(rows):
-                        if analyzer or flow in ('reentrant', 'async', 'fast-math'):
+                        if analyzer or flow in ('reentrant', 'async', 'fast-math', 'json-copy'):
                             # Preserve distinct paths ending at the same source location.
                             row.update(unit=path, target=target(key))
                             identity = (path, key, i)
@@ -274,11 +275,13 @@ if __name__ == '__main__':
                       help='review escaping lambda captures in build/async.json')
     mode.add_argument('--fast-math', dest='flow', action='store_const', const='fast-math',
                       help='review floating-point classification assumptions in build/fast-math.json')
+    mode.add_argument('--json-copy', dest='flow', action='store_const', const='json-copy',
+                      help='review read-only JSON copies in build/json-copy.json')
     parser.add_argument('--base', help='PR base revision or :worktree for gate, project or flow checks')
     parser.add_argument('--cache', action='store_true', help='reuse validated local module and analysis outputs')
     args = parser.parse_args()
     if args.base and not (args.gate or args.project or args.flow):
-        parser.error('--base requires --gate, --project, --expected, --reentrant, --async-capture or --fast-math')
+        parser.error('--base requires --gate, --project or a flow check')
     name = args.flow or ('project-checks' if args.project else 'analyzer-gate' if args.gate
                          else 'analyzer' if args.analyzer else 'borrows')
     report = Path('build') / f'{name}.json'

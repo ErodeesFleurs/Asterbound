@@ -141,6 +141,13 @@ Review generic operands and imported definitions before changing code. For
 supported types prefer `Star::is_finite` over an inline exponent test. A finding
 is not evidence that the optimizer actually removed a check.
 
+For read-only JSON copies, run
+`nix develop .#lint -c python3 -B scripts/ide/check-borrows.py --json-copy --cache --base :worktree`.
+`build/json-copy.json` distinguishes local container copies and `as<JsonArray>` /
+`as<JsonObject>` materialization from shared `Json` values copied in array loops.
+Only simple queries are covered. Keep snapshots when aliases or callbacks can
+change the owner, and preserve conversion errors when switching to a borrow.
+
 For local review, omit `--gate` to generate `build/borrows.json`, or replace
 it with `--analyzer` for the broader `build/analyzer.json` path report.
 Unchecked optional access, reference returns, analyzer move diagnostics,
