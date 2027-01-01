@@ -18,6 +18,71 @@ import flow_gate as flows
 import lint_artifact as artifact
 import lint_report as gate
 import lint_scope as scope
+import sanitizer_triage as sanitizer
+
+
+class SanitizerTest(unittest.TestCase):
+    def test_missing_and_skipped_are_not_evidence(self):
+        cases = {"Suite.A", "Suite.B", "Suite.C", "Suite.D"}
+        data = {
+            "testsuites": [
+                {
+                    "name": "Suite",
+                    "testsuite": [
+                        {"name": "A", "status": "RUN", "result": "COMPLETED"},
+                        {"name": "B", "status": "RUN", "result": "SKIPPED"},
+                        {
+                            "name": "C",
+                            "status": "RUN",
+                            "result": "COMPLETED",
+                            "failures": [{"failure": "mismatch"}],
+                        },
+                    ],
+                }
+            ]
+        }
+        self.assertEqual(
+            sanitizer.results(data, cases),
+            {
+                "Suite.A": "passed",
+                "Suite.B": "skipped",
+                "Suite.C": "failed",
+                "Suite.D": "missing",
+            },
+        )
+        with self.assertRaises(ValueError):
+            sanitizer.results(data, {"Suite.A"})
+
+    def test_selection_retains_unknown_and_excluded_sites(self):
+        def row(file, line):
+            return {
+                "file": file,
+                "line": line,
+                "column": 1,
+                "priority": "P0",
+                "signals": [
+                    {
+                        "priority": "P0",
+                        "check": "bugprone-use-after-move",
+                        "id": str(line),
+                    }
+                ],
+            }
+
+        sites, targets = sanitizer.plan(
+            [
+                row("source/core/StarBiMap.cppm", 1),
+                row("source/core/StarBiMap.cppm", 2),
+                row("source/game/StarObject.cpp", 3),
+                row("source/game/Unknown.cpp", 4),
+            ],
+            True,
+        )
+        self.assertEqual(
+            [s["status"] for s in sites],
+            ["pending", "pending", "not-selected", "unmapped"],
+        )
+        self.assertEqual(targets, {"core_tests": set(sites[0]["cases"])})
 
 
 class ScopeTest(unittest.TestCase):
@@ -154,10 +219,17 @@ class GateTest(unittest.TestCase):
         self.assertIsNone(flows.previous())
 
     def test_triage_groups_sites_without_losing_targets(self):
-        row = dict(self.move, check="asterbound-fast-math", column=4, unit="source/core/owner.cpp",
-                   target="core.dir")
-        reports = {"flow": {"findings": [row, dict(row, target="other.dir"), row]},
-                   "native": {"findings": [dict(self.move, column=4)]}}
+        row = dict(
+            self.move,
+            check="asterbound-fast-math",
+            column=4,
+            unit="source/core/owner.cpp",
+            target="core.dir",
+        )
+        reports = {
+            "flow": {"findings": [row, dict(row, target="other.dir"), row]},
+            "native": {"findings": [dict(self.move, column=4)]},
+        }
         queue, counts = triage.collect(reports)
         self.assertEqual([site["priority"] for site in queue], ["P0"])
         self.assertEqual(sorted(s["count"] for s in queue[0]["signals"]), [1, 1, 2])
@@ -167,11 +239,20 @@ class GateTest(unittest.TestCase):
         self.assertIsNone(triage.compare(counts, None, True)["added"])
 
     def test_triage_ranks_production_before_test_and_rejects_bad_inventory(self):
-        item = dict(self.move, column=2, check="asterbound-wire-narrowing", unit="source/core/owner.cpp")
-        queue, _ = triage.collect({"flow": {"findings": [dict(item, unit="source/test/case.cpp"), item]}})
+        item = dict(
+            self.move,
+            column=2,
+            check="asterbound-wire-narrowing",
+            unit="source/core/owner.cpp",
+        )
+        queue, _ = triage.collect(
+            {"flow": {"findings": [dict(item, unit="source/test/case.cpp"), item]}}
+        )
         self.assertEqual([s["priority"] for s in queue], ["P1", "P3"])
         self.assertIsNone(triage.baseline({"config": "old", "counts": {}}, "current"))
-        self.assertIsNone(triage.baseline({"config": "current", "counts": {"a": -1}}, "current"))
+        self.assertIsNone(
+            triage.baseline({"config": "current", "counts": {"a": -1}}, "current")
+        )
 
     def test_flow_review_does_not_block_without_artifact(self):
         row = dict(self.move, unit="source/core/owner.cpp", target="core.dir")
