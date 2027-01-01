@@ -8,6 +8,7 @@ let
     fast-math = ./FastMath.cpp;
     json-copy = ./JsonCopy.cpp;
     lua-stack = ./LuaStack.cpp;
+    wire = ./WireNarrowing.cpp;
   }.${plugin};
   plugin = if check == "allocator" then "async" else check;
 in

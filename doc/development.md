@@ -164,6 +164,14 @@ origins. A join does not exclude concurrent access before completion. Review
 external serialization and reassignment manually: origins follow initializers,
 not arbitrary aliases. These are review candidates, not demonstrated races.
 
+For DataStream integer conversions, run
+`nix develop .#lint -c python3 -B scripts/ide/check-borrows.py --wire --cache --base :worktree`.
+`build/wire.json` reviews narrowing at direct writes, stream insertion, converted
+reads and VLQ boundaries. It recognizes fitting integer constants, simple
+`std::in_range` guards and unsigned upper bounds. Review protocol-specific
+limits and intentional representations manually; do not widen the wire format
+to silence a finding.
+
 For local review, omit `--gate` to generate `build/borrows.json`, or replace
 it with `--analyzer` for the broader `build/analyzer.json` path report.
 Unchecked optional access, reference returns, analyzer move diagnostics,

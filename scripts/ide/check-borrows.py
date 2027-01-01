@@ -92,7 +92,8 @@ def flow_options(tidy, flow):
              'fast-math': 'asterbound-fast-math',
              'json-copy': 'asterbound-json-copy',
              'lua-stack': 'asterbound-lua-stack',
-             'allocator': 'asterbound-allocator-family-escape'}[flow]
+             'allocator': 'asterbound-allocator-family-escape',
+             'wire': 'asterbound-wire-narrowing'}[flow]
     options = [tidy, '--load', str(Path(out) / 'lib/flow-check.so'),
                '--config', json.dumps({'Checks': f'-*,{check}'})]
     if check not in subprocess.check_output([*options, '--list-checks'], text=True).split():
@@ -283,6 +284,8 @@ if __name__ == '__main__':
                       help='review Lua stack paths and string borrows in build/lua-stack.json')
     mode.add_argument('--allocator', dest='flow', action='store_const', const='allocator',
                       help='review allocator family handoffs in build/allocator.json')
+    mode.add_argument('--wire', dest='flow', action='store_const', const='wire',
+                      help='review DataStream narrowing in build/wire.json')
     parser.add_argument('--base', help='PR base revision or :worktree for gate, project or flow checks')
     parser.add_argument('--cache', action='store_true', help='reuse validated local module and analysis outputs')
     args = parser.parse_args()
