@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
-"""Exercise native snapshot deletion boundaries through an isolated REST fixture."""
+"""Exercise build, sweep and closed-PR deletion boundaries on loopback."""
 
 import json
 import os
 import subprocess
 import sys
 import threading
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from runpy import run_path
+from tempfile import TemporaryDirectory
 from urllib.parse import parse_qs, urlsplit
 
 REF = "refs/heads/main"
@@ -90,12 +93,62 @@ def fixtures():
     return {entry["id"]: entry for entry in entries}
 
 
+def sweep_fixtures(script):
+    now = datetime.now(timezone.utc)
+    release = ".".join(map(str, run_path(str(script))["pinned_release"]()))
+    compiler = COMPILER.replace("23.1.7.1", release)
+    older = compiler.replace("xclang" + release, "xclang1.0.0.0")
+    other_sdk = compiler.removesuffix(SDK) + "c" * 64
+    vcpkg = compiler.replace("sccache0.22-v1", "vcpkg-v2") + "-" + "d" * 64
+    asan = f"nix-sanitized-v1-Linux-X64-{SDK}"
+    tsan = f"nix-tsan-v1-Linux-X64-{SDK}"
+
+    def idle(number, key, days, *, created=6, **kwargs):
+        entry = cache(number, key, (now - timedelta(days=created)).isoformat(), **kwargs)
+        entry["last_accessed_at"] = (now - timedelta(days=days)).isoformat()
+        return entry
+
+    entries = [
+        idle(101, vcpkg, 5),
+        idle(102, vcpkg, 4.99),
+        idle(103, asan, 5, size=2500),
+        idle(104, tsan, 6),
+        idle(105, tsan, 4.99),
+        idle(106, asan, 6, created=1),
+        idle(107, asan, 6, ref="refs/heads/another"),
+        idle(108, asan + "-extra", 6),
+        idle(109, "nix-unrelated", 6),
+        idle(110, older, 3),
+        idle(111, older, 2.99),
+        idle(112, vcpkg.replace("xclang" + release, "xclang1.0.0.0"), 3),
+        idle(113, LINK.replace("23.1.7.1", "1.0.0.0"), 3),
+        idle(114, compiler.replace(release, "999.0.0.0"), 4),
+        idle(115, other_sdk, 3),
+        idle(116, other_sdk, 6, version="isolated"),
+        idle(117, compiler, 1, created=1),
+        idle(118, compiler, 2, created=2),
+        idle(119, compiler, 3, created=3),
+        idle(120, compiler, 0, created=0, size=0),
+        idle(121, compiler.replace(SDK, "e" * 64), 0.5),
+        idle(122, asan, 6) | {"last_accessed_at": "invalid"},
+        idle(123, vcpkg, 6) | {"last_accessed_at": None},
+        idle(124, asan, 6, ref="refs/pull/2/head"),
+        idle(125, vcpkg, 6, ref="refs/pull/1/merge"),
+        idle(126, "other", 0, ref="refs/pull/2/merge"),
+        idle(127, "other", 0, ref="refs/pull/2/merge"),
+        idle(128, "other", 0, ref="refs/pull/20/merge"),
+    ]
+    return {entry["id"]: entry for entry in entries}
+
+
 def main():
     caches = fixtures()
     original_ids = set(caches)
     deleted = []
     pages = []
     errors = []
+    states = {1: "open", 2: "closed", 20: "closed"}
+    missing = set()
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format, *args):
@@ -121,6 +174,10 @@ def main():
                 return
             url = urlsplit(self.path)
             query = parse_qs(url.query)
+            if url.path.startswith("/repos/fixture/cache-retention/pulls/"):
+                number = int(url.path.rsplit("/", 1)[1])
+                self.respond(200, {"number": number, "state": states[number]})
+                return
             try:
                 page = int(query.get("page", ["0"])[0])
                 count = int(query.get("per_page", ["0"])[0])
@@ -131,7 +188,10 @@ def main():
                 self.respond(400)
                 return
             pages.append(page)
-            ordered = [caches[number] for number in sorted(caches)]
+            ordered = [
+                caches[number] for number in sorted(caches)
+                if "ref" not in query or query["ref"] == [caches[number]["ref"]]
+            ]
             start = (page - 1) * count
             self.respond(
                 200,
@@ -151,6 +211,10 @@ def main():
             except (ValueError, AssertionError):
                 errors.append("invalid cache deletion request")
                 self.respond(400)
+                return
+            if number in missing:
+                del caches[number]
+                self.respond(404)
                 return
             if number not in caches:
                 errors.append(f"deleting absent cache {number}")
@@ -174,6 +238,11 @@ def main():
 
     def run(*extra, since=SINCE, until=UNTIL):
         pages.clear()
+        window = [] if "--sweep" in extra or "--closed-pr" in extra else [
+            "--since", since, "--until", until
+        ]
+        summary = Path(directory) / "summary.md"
+        summary.write_text("", encoding="utf-8")
         result = subprocess.run(
             [
                 sys.executable,
@@ -182,13 +251,10 @@ def main():
                 "fixture/cache-retention",
                 "--ref",
                 REF,
-                "--since",
-                since,
-                "--until",
-                until,
+                *window,
                 *extra,
             ],
-            env=environment,
+            env=dict(environment, GITHUB_STEP_SUMMARY=str(summary)),
             check=False,
             capture_output=True,
             text=True,
@@ -196,25 +262,49 @@ def main():
         )
         assert result.returncode == 0, result.stdout + result.stderr
         assert not errors, errors
-        assert pages == [1, 2], pages
+        assert pages == ([1] if "--closed-pr" in extra else [1, 2]), pages
+        return summary.read_text(encoding="utf-8")
 
-    try:
-        # Even --apply cannot prune if the completed run saved nothing visible.
-        run("--apply", since="2026-11-17T10:00:00Z", until="2026-11-17T11:00:00Z")
-        assert not deleted and set(caches) == original_ids
-        run()  # CLI defaults must be dry-run and keep=2.
-        assert not deleted and set(caches) == original_ids
-        run("--apply")
-        expected = {1, 2, 3, 10, 20}
-        assert set(deleted) == expected and len(deleted) == len(expected), deleted
-        assert set(caches) == original_ids - expected
-        # A second application is idempotent, without relying on output wording.
-        run("--apply")
-        assert set(deleted) == expected and len(deleted) == len(expected), deleted
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join(timeout=5)
+    with TemporaryDirectory() as directory:
+        try:
+            # Even --apply cannot prune if the completed run saved nothing visible.
+            run("--apply", since="2026-11-17T10:00:00Z", until="2026-11-17T11:00:00Z")
+            assert not deleted and set(caches) == original_ids
+            run()  # CLI defaults must be dry-run and keep=2.
+            assert not deleted and set(caches) == original_ids
+            run("--apply")
+            expected = {1, 2, 3, 10, 20}
+            assert set(deleted) == expected and len(deleted) == len(expected), deleted
+            assert set(caches) == original_ids - expected
+            run("--apply")
+            assert set(deleted) == expected and len(deleted) == len(expected), deleted
+
+            caches.update(sweep_fixtures(script))
+            deleted.clear()
+            run("--closed-pr", "1", "--apply")  # Reopened before cleanup.
+            assert not deleted
+            run("--closed-pr", "2", "--apply")
+            assert sorted(deleted) == [126, 127]
+            deleted.clear()
+
+            before = set(caches)
+            preview = run("--sweep")
+            assert not deleted and set(caches) == before
+            assert "| Planned | 9 | 3,300 |" in preview, preview
+            assert "| Deleted | 0 | 0 |" in preview, preview
+            missing.add(104)  # GitHub evicted it after listing.
+            summary = run("--sweep", "--apply")
+            expected = {101, 103, 110, 112, 113, 115, 119, 128}
+            assert set(deleted) == expected, deleted
+            assert set(caches) == before - expected - missing
+            assert "| Deleted | 8 | 3,200 |" in summary, summary
+            deleted.clear()
+            run("--sweep", "--apply")
+            assert not deleted
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
     print("Native cache retention smoke passed (loopback fixture only).")
 
 

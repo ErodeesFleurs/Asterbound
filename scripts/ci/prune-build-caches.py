@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
-"""Keep recent native cache snapshots only after observing a new successful save.
+"""Retain build snapshots, sweep stale caches, or clean one closed PR.
 
-Only content-addressed compiler/ThinLTO snapshots are eligible. Cache versions,
-SDKs, presets, compiler revisions and refs never share a retention budget.
 Dry-run is the default; --apply deletes the printed cache IDs, not key prefixes.
 """
 
@@ -16,15 +14,19 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 HEX = r"[0-9a-f]{64}"
-SNAPSHOT = re.compile(
-    rf"(?P<namespace>(?:sccache0\.22-(?:v1|win-clang-rsp-{HEX})|thinlto-v1)-"
+RELEASE = r"[0-9]+(?:\.[0-9]+){3}"
+NATIVE = re.compile(
+    rf"(?P<namespace>(?:(?P<vcpkg>vcpkg-v2)|sccache0\.22-(?:v1|win-clang-rsp-{HEX})|thinlto-v1)-"
     r"(?P<os>Windows|Linux|macOS)-(?P<arch>X64|ARM64)-"
     r"(?P<preset>windows-release|linux-release|linux-arm-release|macos-arm-release)-"
-    rf"xclang[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+-{HEX})-{HEX}"
+    rf"xclang(?P<release>{RELEASE})-{HEX})(?(vcpkg)-{HEX})-{HEX}"
 )
+NIX = re.compile(rf"nix-(?:sanitized|tsan)-v1-Linux-X64-{HEX}-{HEX}")
+PR_REF = re.compile(r"refs/pull/([1-9][0-9]*)/merge")
 NATIVE_TARGETS = {
     ("Windows", "X64", "windows-release"),
     ("Linux", "X64", "linux-release"),
@@ -76,7 +78,7 @@ class CacheAPI:
             raise ValueError(
                 "GITHUB_API_URL must be HTTPS (or a loopback HTTP fixture) without credentials"
             )
-        self.url = f"{base}/repos/{repository}/actions/caches"
+        self.url = f"{base}/repos/{repository}"
         self.token = token
         self.opener = urllib.request.build_opener(NoRedirect())
 
@@ -106,11 +108,21 @@ class CacheAPI:
             raise RuntimeError(f"cache API {method} failed (network error)") from None
         return True
 
-    def caches(self):
+    def closed(self, number):
+        pull = self.request("GET", f"/pulls/{number}")
+        return pull.get("number") == number and pull.get("state") == "closed"
+
+    def delete(self, number):
+        return self.request("DELETE", f"/actions/caches/{number}")
+
+    def caches(self, closed_pr):
+        query = "/actions/caches?per_page=100"
+        if closed_pr:
+            query += f"&ref=refs/pull/{closed_pr}/merge"
         caches = {}
         page = 1
         while True:
-            payload = self.request("GET", f"?per_page=100&page={page}")
+            payload = self.request("GET", f"{query}&page={page}")
             if not isinstance(payload, dict) or not isinstance(
                 payload.get("actions_caches"), list
             ):
@@ -134,87 +146,162 @@ class CacheAPI:
             page += 1
 
 
-def plan(caches, ref, since, until, keep):
+def release_number(text):
+    return tuple(map(int, text.split(".")))
+
+
+def pinned_release():
+    installer = Path(__file__).with_name("install-xclang.cmake")
+    pins = re.findall(
+        rf'^set\(XCLANG_VERSION "({RELEASE})"\)$',
+        installer.read_text(encoding="utf-8"),
+        re.MULTILINE,
+    )
+    if len(pins) != 1:
+        raise ValueError("cannot identify the pinned xclang release")
+    return release_number(pins[0])
+
+
+def snapshot_plan(groups, since, until, keep):
+    for (_, namespace), snapshots in sorted(groups.items()):
+        snapshots.sort(key=lambda item: (item[0], item[1]["id"]), reverse=True)
+        # Builds must have saved in their own window. The daily sweep can catch
+        # up on missed events, but an empty upload never displaces a good save.
+        if since is not None and not any(
+            since <= created <= until and cache["size_in_bytes"] > 0
+            for created, cache in snapshots
+        ):
+            continue
+        saved = 0
+        for _, cache in snapshots:
+            if saved >= keep:
+                yield cache, f"excess snapshot: {namespace}"
+            elif cache["size_in_bytes"] > 0:
+                saved += 1
+
+
+def plan(caches, args, api, now):
     groups = defaultdict(list)
-    ignored = {"other_ref": 0, "other_key": 0, "invalid_metadata": 0}
+    pulls = defaultdict(list)
+    native = []
+    latest = {}
+    last_use = {}
+    current = pinned_release() if args.sweep else None
     for cache in caches:
-        if cache.get("ref") != ref:
-            ignored["other_ref"] += 1
+        size = cache.get("size_in_bytes")
+        if type(size) is not int or size < 0:
+            continue
+        ref = cache.get("ref")
+        if not isinstance(ref, str):
+            continue
+        if args.sweep or args.closed_pr:
+            pull = PR_REF.fullmatch(ref)
+            if pull:
+                number = int(pull[1])
+                if args.sweep or number == args.closed_pr:
+                    pulls[number].append(cache)
+                continue
+        if args.closed_pr or ref != args.ref:
             continue
         key = cache.get("key")
-        match = SNAPSHOT.fullmatch(key) if isinstance(key, str) else None
-        if (
-            not match
-            or (match["os"], match["arch"], match["preset"]) not in NATIVE_TARGETS
-            or (
-                key.startswith("sccache0.22-win-clang-rsp-")
-                and match["os"] != "Windows"
-            )
-        ):
-            ignored["other_key"] += 1
+        version = cache.get("version")
+        if not isinstance(key, str) or not isinstance(version, str) or not version:
             continue
         try:
             created = timestamp(cache.get("created_at"))
-            version = cache.get("version")
-            size = cache.get("size_in_bytes")
-            if (
-                not isinstance(version, str)
-                or not version
-                or type(size) is not int
-                or size < 0
-            ):
-                raise ValueError("invalid cache metadata")
+            if args.sweep:
+                accessed = max(created, timestamp(cache.get("last_accessed_at")))
         except ValueError:
-            ignored["invalid_metadata"] += 1
             continue
-        groups[(ref, version, match["namespace"])].append((created, cache))
+        if args.sweep and NIX.fullmatch(key):
+            if now - accessed >= timedelta(days=5):
+                yield cache, "inactive Nix store"
+            continue
+        match = NATIVE.fullmatch(key)
+        if not match:
+            continue
+        target = match["os"], match["arch"], match["preset"]
+        if target not in NATIVE_TARGETS or (
+            key.startswith("sccache0.22-win-clang-rsp-") and match["os"] != "Windows"
+        ):
+            continue
+        if not args.sweep:
+            if not match["vcpkg"]:
+                groups[version, match["namespace"]].append((created, cache))
+            continue
 
-    deletions = []
-    for (group_ref, version, namespace), snapshots in sorted(groups.items()):
-        snapshots.sort(key=lambda item: (item[0], item[1]["id"]), reverse=True)
-        saved = [
-            cache["id"]
-            for created, cache in snapshots
-            if since <= created <= until and cache["size_in_bytes"] > 0
-        ]
-        eligible = bool(saved)
+        # Compare SDK / compiler revisions only within one target, cache
+        # family and storage version. Never infer retirement from a PR cache.
+        scope = target, version, key.split("-", 1)[0]
+        release = release_number(match["release"])
+        group = version, match["namespace"]
+        if release == current:
+            last_use[group] = max(last_use.get(group, accessed), accessed)
+            if size and created <= now and (scope not in latest or created > latest[scope]):
+                latest[scope] = created
+        native.append((scope, group, release, match["vcpkg"], created, accessed, cache))
+
+    for scope, group, release, vcpkg, created, accessed, cache in native:
+        retired = release < current or (
+            release == current and scope in latest and latest[scope] > last_use[group]
+        )
+        idle = now - accessed
+        if retired and idle >= timedelta(days=3):
+            yield cache, "inactive retired toolchain"
+        elif vcpkg:
+            if idle >= timedelta(days=5):
+                yield cache, "inactive vcpkg"
+        else:
+            groups[group].append((created, cache))
+
+    yield from snapshot_plan(groups, args.since, args.until, args.keep)
+    for number, entries in pulls.items():
+        # A PR may have reopened while the close event was queued.
+        if api.closed(number):
+            for cache in entries:
+                yield cache, f"closed PR #{number}"
+
+
+def execute(api, deletions, apply):
+    planned_bytes = sum(cache["size_in_bytes"] for cache, _ in deletions)
+    for cache, reason in deletions:
         print(
-            json.dumps(
-                {
-                    "ref": group_ref,
-                    "version": version,
-                    "namespace": namespace,
-                    "new_save_ids": saved,
-                    "policy": f"keep newest {keep}"
-                    if eligible
-                    else "keep all: no new nonempty save",
-                }
-            )
+            json.dumps({
+                "action": "delete",
+                "id": cache["id"],
+                "size_in_bytes": cache["size_in_bytes"],
+                "reason": reason,
+            })
         )
-        for index, (_, cache) in enumerate(snapshots):
-            delete = eligible and index >= keep
+    print(json.dumps({"delete_count": len(deletions), "delete_bytes": planned_bytes}))
+    count = removed = 0
+    try:
+        if not apply:
+            print("Dry run: no caches deleted. Pass --apply to execute this plan.")
+            return
+        for cache, _ in deletions:
+            deleted = api.delete(cache["id"])
+            if deleted:
+                count += 1
+                removed += cache["size_in_bytes"]
             print(
-                json.dumps(
-                    {
-                        "action": "delete" if delete else "keep",
-                        "id": cache["id"],
-                        "size_in_bytes": cache["size_in_bytes"],
-                    }
-                )
+                json.dumps({
+                    "action": "deleted" if deleted else "already_absent",
+                    "id": cache["id"],
+                    "size_in_bytes": cache["size_in_bytes"],
+                })
             )
-            if delete:
-                deletions.append(cache)
-    print(
-        json.dumps(
-            {
-                "protected_outside_retention": ignored,
-                "recognized_namespaces": len(groups),
-                "delete_count": len(deletions),
-                "delete_bytes": sum(cache["size_in_bytes"] for cache in deletions),
-            }
-        )
-    )
-    return deletions
+    finally:
+        print(json.dumps({"deleted_count": count, "deleted_bytes": removed}))
+        if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+            with open(summary, "a", encoding="utf-8") as stream:
+                mode = "apply" if apply else "dry run"
+                stream.write(
+                    f"### Cache maintenance ({mode})\n\n"
+                    "| Action | Caches | Bytes |\n|---|---:|---:|\n"
+                    f"| Planned | {len(deletions)} | {planned_bytes:,} |\n"
+                    f"| Deleted | {count} | {removed:,} |\n"
+                )
 
 
 def main():
@@ -223,12 +310,11 @@ def main():
     parser.add_argument(
         "--ref", required=True, help="exact cache ref, for example refs/heads/main"
     )
-    parser.add_argument(
-        "--since", required=True, type=timestamp, help="triggering run's run_started_at"
-    )
-    parser.add_argument(
-        "--until", required=True, type=timestamp, help="triggering run's updated_at"
-    )
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--since", type=timestamp, help="triggering run's run_started_at")
+    mode.add_argument("--sweep", action="store_true", help="run daily maintenance")
+    mode.add_argument("--closed-pr", type=int, help="only inspect this PR's merge ref")
+    parser.add_argument("--until", type=timestamp, help="triggering run's updated_at")
     parser.add_argument("--keep", type=int, default=2)
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args()
@@ -240,7 +326,11 @@ def main():
         parser.error("--ref must be a full branch ref")
     if args.keep < 1:
         parser.error("--keep must be at least 1")
-    if args.since > args.until:
+    if args.closed_pr is not None and args.closed_pr < 1:
+        parser.error("--closed-pr must be positive")
+    if (args.since is None) != (args.until is None):
+        parser.error("--since and --until must be used together")
+    if args.since and args.since > args.until:
         parser.error("--since must not be after --until")
     token = os.environ.get("GH_TOKEN")
     if not token:
@@ -248,21 +338,9 @@ def main():
     if any(ord(char) < 33 or ord(char) > 126 for char in token):
         parser.error("GH_TOKEN contains invalid header characters")
     api = CacheAPI(args.repository, token)
-    deletions = plan(api.caches(), args.ref, args.since, args.until, args.keep)
-    if not args.apply:
-        print("Dry run: no caches deleted. Pass --apply to execute this plan.")
-        return
-    for cache in deletions:
-        deleted = api.request("DELETE", f"/{cache['id']}")
-        print(
-            json.dumps(
-                {
-                    "action": "deleted" if deleted else "already_absent",
-                    "id": cache["id"],
-                    "size_in_bytes": cache["size_in_bytes"],
-                }
-            )
-        )
+    caches = api.caches(args.closed_pr)
+    deletions = list(plan(caches, args, api, datetime.now(timezone.utc)))
+    execute(api, deletions, args.apply)
 
 
 if __name__ == "__main__":

@@ -437,6 +437,26 @@ can still use multiple backend threads. Enable persistent caching with
 accepts an LLVM `k`, `m` or `g` suffix (default `512m`). This is a pruning
 target, not a memory limit. Targets without IPO do not receive cache flags.
 
+## GitHub Actions cache maintenance
+
+After a default-branch Build, **Native cache maintenance** keeps the two newest
+nonempty sccache and ThinLTO snapshots per platform, preset, toolchain, SDK and
+cache version when the run saved a new snapshot. The daily sweep (02:41 UTC)
+also catches missed cleanups and removes default-branch caches after:
+
+- 5 days without access for vcpkg and the ASan/UBSan and TSan Nix stores.
+- 3 days without access for older xclang releases or superseded native SDKs
+  and compiler revisions. SDK and revision changes require a newer nonempty
+  save in the same cache family, target and cache version after the old
+  namespace was last used.
+
+Closing a PR clears only its merge-ref caches. The daily sweep also checks
+for closed PRs; open PRs and other branches are left alone.
+
+To preview the sweep, open **Actions → Native cache maintenance → Run workflow**
+on the default branch. Leave `dry_run` checked to see candidates in the log
+and totals in the job summary. Uncheck it to apply a fresh plan.
+
 ## Steam and Discord SDKs
 
 | Integration | Dependency | Default |

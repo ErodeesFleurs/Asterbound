@@ -1,0 +1,13 @@
+[
+  {
+    "Name": "asterbound-string-empty",
+    "Query": "match binaryOperator(isExpansionInMainFile(), hasOperatorName(\"==\"), hasOperands(ignoringParenImpCasts(cxxMemberCallExpr(callee(cxxMethodDecl(hasName(\"::Star::String::utf8_size\"))))), ignoringParenImpCasts(integerLiteral(equals(0))))).bind(\"comparison\")",
+    "Diagnostic": [
+      {
+        "BindName": "comparison",
+        "Message": "Use Star::String::empty() instead of comparing the UTF-8 byte count to zero",
+        "Level": "Warning"
+      }
+    ]
+  }
+]

@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def exercise(root):
     ide = root / 'scripts/ide'
     ide.mkdir(parents=True)
-    for name in ('check-borrows.py', 'analyzer_cache.py', 'lint_scope.py'):
+    for name in ('check-borrows.py', 'analyzer_cache.py', 'lint_scope.py', 'project-checks.json'):
         shutil.copy(ROOT / 'scripts/ide' / name, ide)
     shutil.copy(ROOT / '.clang-tidy', root)
     build = root / 'build/clangd'
@@ -80,6 +80,30 @@ def exercise(root):
     run('failed results not reused', 0, failure=True)
     base.write_text(base.read_text().replace('N = 0', 'N = 3'))
     run('repair', 1)
+
+    # Imported declarations, both operand orders, and a lookalike method.
+    base.write_text('export module base;\nexport constexpr int N = 3;\n'
+                    'export namespace Star { struct String { unsigned utf8_size() const; }; }\n')
+    leaf.write_text('import base;\nstruct Other { unsigned utf8_size() const; };\n'
+                    'bool a(Star::String s) { return s.utf8_size() == 0; }\n'
+                    'bool b(Star::String s) { return 0 == s.utf8_size(); }\n'
+                    'bool c(Other s) { return s.utf8_size() == 0; }\n'
+                    'bool d(Star::String s) { return s.utf8_size() == 1; }\n')
+    args = [sys.executable, '-B', str(ide / 'check-borrows.py'), '--project', '--cache']
+    report = root / 'build/project-checks.json'
+    for _ in range(2):
+        subprocess.run(args, cwd=root, check=True)
+        rows = json.loads(report.read_text())['findings']
+        if [(r['check'], r['line']) for r in rows] != [('custom-asterbound-string-empty', 3),
+                                                       ('custom-asterbound-string-empty', 4)]:
+            raise RuntimeError(rows)
+    registry = ide / 'project-checks.json'
+    rules = json.loads(registry.read_text())
+    rules[0]['Query'] = 'match unknownMatcher()'
+    registry.write_text(json.dumps(rules))
+    bad = subprocess.run(args, cwd=root, capture_output=True, text=True)
+    if not bad.returncode or report.exists() or 'unknownMatcher' not in bad.stderr:
+        raise RuntimeError('Invalid query did not invalidate the cache and fail analysis')
 
 
 if __name__ == '__main__':

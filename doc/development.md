@@ -99,6 +99,14 @@ The clice gate also blocks unsafe member and coroutine captures, misplaced
 allocation arithmetic, suspicious memset calls, optional value conversions,
 chained comparisons and suspicious semicolons.
 
+For advisory project AST checks, use
+`nix develop .#lint -c python3 -B scripts/ide/check-borrows.py --project --cache --base :worktree`.
+Omit `--base :worktree` for all active units. Results go to `build/project-checks.json`
+and do not change either blocking gate. Add named `asterbound-` queries in
+`scripts/ide/project-checks.json` using [clang-tidy custom checks](https://clang.llvm.org/extra/clang-tidy/QueryBasedCustomChecks.html).
+The driver batches queries and isolates the experimental checks from editor
+configuration. Use matchers for structural patterns, not path-sensitive proofs.
+
 For local review, omit `--gate` to generate `build/borrows.json`, or replace
 it with `--analyzer` for the broader `build/analyzer.json` path report.
 Unchecked optional access, reference returns, analyzer move diagnostics,

@@ -61,7 +61,25 @@ def tool(package, binary):
     return Path(path) / 'bin' / binary
 
 
-def analyze(work, analyzer, gate=False, base=None, cache=False):
+def project_options(tidy):
+    rules = json.loads((ROOT / 'scripts/ide/project-checks.json').read_text())
+    names = [rule['Name'] for rule in rules]
+    if (not names or len(set(names)) != len(names)
+            or any(not re.fullmatch(r'asterbound-[a-z0-9-]+', name) for name in names)):
+        raise SystemExit('Expected unique asterbound-* project checks')
+    expected = {f'custom-{name}' for name in names}
+    config = json.dumps({'Checks': '-*,' + ','.join(sorted(expected)), 'CustomChecks': rules})
+    options = [tidy, '--experimental-custom-checks', '--config', config]
+    # LLVM 23 --verify-config only knows built-in checks. Verify registration
+    # separately; malformed matchers are diagnosed when the AST consumer runs.
+    listing = subprocess.check_output([*options, '--list-checks'], text=True)
+    enabled = {line.strip() for line in listing.splitlines() if line.startswith('    ')}
+    if enabled != expected:
+        raise SystemExit(f'Unexpected project checks: {sorted(enabled)}; expected {sorted(expected)}')
+    return options, sorted(expected)
+
+
+def analyze(work, analyzer, gate=False, base=None, cache=False, project=False):
     db = json.loads(Path('build/clangd/compile_commands.json').read_text())
     scanned = {}
     selected = select_units(db, base, rules_by_output=scanned) if base else None
@@ -70,11 +88,14 @@ def analyze(work, analyzer, gate=False, base=None, cache=False):
         return None
     compiler = tool('clang-unwrapped', 'clang++')
     tidy = tool('clang-tools', 'clang-tidy-unwrapped')
-    checks = ANALYZER_CHECKS if analyzer else CHECKS
-    if gate:
-        checks = '-*,' + ','.join(GATE_CHECKS)
-    config = json.dumps({'Checks': checks})
-    subprocess.run([tidy, '--verify-config', '--config', config], check=True)
+    if project:
+        options, checks = project_options(tidy)
+    else:
+        checks = ANALYZER_CHECKS if analyzer else CHECKS
+        if gate:
+            checks = '-*,' + ','.join(GATE_CHECKS)
+        options = [tidy, '--config', json.dumps({'Checks': checks})]
+        subprocess.run([*options, '--verify-config'], check=True)
     commands = [entry for entry in db if entry['file'].endswith(('.cpp', '.cppm'))
                 and (selected is None or Path(entry['file']) in selected)]
     if gate:
@@ -82,7 +103,7 @@ def analyze(work, analyzer, gate=False, base=None, cache=False):
             if not any(Path(e['file']).is_relative_to(ROOT / 'source' / area) for e in db):
                 raise SystemExit(f'Incomplete IDE database: missing {area}')
     libc = shlex.split((Path(os.environ['NIX_CC']) / 'nix-support/libc-cflags').read_text())
-    store = AnalyzerCache(work, commands, [str(compiler), str(tidy), libc, config, gate]) if cache else None
+    store = AnalyzerCache(work, commands, [str(compiler), list(map(str, options)), libc, gate]) if cache else None
     entries = {entry['output']: entry for entry in commands}
     rules = ([rule for key, rule in scanned.items() if key in entries]
              if scanned else _scan(commands))
@@ -163,7 +184,7 @@ def analyze(work, analyzer, gate=False, base=None, cache=False):
         if (not path.is_relative_to(source) or path.is_relative_to(source / 'extern')
                 or path.is_relative_to(source / 'application/discord')):
             return None
-        cmd = [tidy, '--config', config, path, '--', *flags]
+        cmd = [*options, path, '--', *flags]
         if gate:
             # Enforce severity independently of the diagnostic text parser.
             cmd.insert(1, '--warnings-as-errors=' + ','.join(GATE_CHECKS))
@@ -176,9 +197,10 @@ def analyze(work, analyzer, gate=False, base=None, cache=False):
         if pair:
             result = subprocess.run([*cmd, '-include', 'utility'], check=False, cwd=entry['directory'],
                                     capture_output=True, text=True)
-        if result.returncode:
+        if result.returncode or (project and '[clang-tidy-config]' in result.stdout + result.stderr):
             raise RuntimeError(f'{path}: {result.stdout[:6000]} {result.stderr[:1500]}')
-        return str(path.relative_to(ROOT)), bool(pair), list(diagnostics(result.stdout, analyzer))
+        rows = [row for row in diagnostics(result.stdout, analyzer) if not project or row['check'] in checks]
+        return str(path.relative_to(ROOT)), bool(pair), rows
 
     graph.prepare()
     units, preambles, findings = set(), set(), {}
@@ -210,7 +232,7 @@ def analyze(work, analyzer, gate=False, base=None, cache=False):
         raise SystemExit('No active native units analyzed')
     report = {'units': sorted(units), 'utilityPreamble': sorted(preambles),
                   'findings': [findings[k] for k in sorted(findings)]}
-    if analyzer:
+    if analyzer or project:
         report['checks'] = checks
     return report
 
@@ -222,12 +244,14 @@ if __name__ == '__main__':
     mode.add_argument('--analyzer', action='store_true',
                       help='run Clang Static Analyzer and retain diagnostic paths in build/analyzer.json')
     mode.add_argument('--gate', action='store_true', help='fail on high-confidence analyzer findings')
-    parser.add_argument('--base', help='PR base revision or :worktree for --gate')
+    mode.add_argument('--project', action='store_true', help='report project AST checks in build/project-checks.json')
+    parser.add_argument('--base', help='PR base revision or :worktree for --gate or --project')
     parser.add_argument('--cache', action='store_true', help='reuse validated local module and analysis outputs')
     args = parser.parse_args()
-    if args.base and not args.gate:
-        parser.error('--base requires --gate')
-    name = 'analyzer-gate' if args.gate else 'analyzer' if args.analyzer else 'borrows'
+    if args.base and not (args.gate or args.project):
+        parser.error('--base requires --gate or --project')
+    name = ('project-checks' if args.project else 'analyzer-gate' if args.gate
+            else 'analyzer' if args.analyzer else 'borrows')
     report = Path('build') / f'{name}.json'
     with ExitStack() as stack:
         lock = stack.enter_context(report.with_suffix('.lock').open('a'))
@@ -238,7 +262,7 @@ if __name__ == '__main__':
             work.mkdir(parents=True, exist_ok=True)
         else:
             work = Path(stack.enter_context(TemporaryDirectory(dir=ROOT / 'build', prefix=f'{name}.')))
-        data = analyze(work, args.analyzer or args.gate, args.gate, args.base, args.cache)
+        data = analyze(work, args.analyzer or args.gate, args.gate, args.base, args.cache, args.project)
         if data is None:
             raise SystemExit(0)
         report.write_text(json.dumps(data, indent=2) + '\n')
