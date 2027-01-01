@@ -156,6 +156,14 @@ pointers after removal of a tracked negative-index slot. Review other roots befo
 changing code. Paths are bounded; aliases, arbitrary helpers, repeated loop
 iterations and Lua long jumps are not modeled.
 
+For allocator handoffs, run
+`nix develop .#lint -c python3 -B scripts/ide/check-borrows.py --allocator --cache --base :worktree`.
+`build/allocator.json` flags asynchronous sharing of `BlockAllocator` families
+and local unsynchronized PMR resources, and differing allocation/deallocation
+origins. A join does not exclude concurrent access before completion. Review
+external serialization and reassignment manually: origins follow initializers,
+not arbitrary aliases. These are review candidates, not demonstrated races.
+
 For local review, omit `--gate` to generate `build/borrows.json`, or replace
 it with `--analyzer` for the broader `build/analyzer.json` path report.
 Unchecked optional access, reference returns, analyzer move diagnostics,

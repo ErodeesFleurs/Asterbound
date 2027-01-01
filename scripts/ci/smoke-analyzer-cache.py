@@ -277,6 +277,29 @@ void thrown(lua_State* L, bool b) { lua_pushnil(L); if(b) throw 1; lua_pop(L,1);
             raise RuntimeError(rows)
 
 
+    leaf.write_text('''#include <memory_resource>
+#include <thread>
+#include <future>
+#include <vector>
+using namespace std::pmr;
+void shared() { unsynchronized_pool_resource r; std::thread t([&r]{ r.release(); }); t.join(); }
+void safe() { synchronized_pool_resource r; std::thread t([&r]{ r.release(); }); t.join(); }
+void moved() { monotonic_buffer_resource r; vector<int> v(&r); std::jthread t([x=std::move(v)]{ return x.size(); }); }
+void copied() { monotonic_buffer_resource r; vector<int> v(&r); std::jthread t([v]{ return v.size(); }); }
+void wrong() { unsynchronized_pool_resource a,b; auto p=a.allocate(8); b.deallocate(p,8); }
+void right() { unsynchronized_pool_resource a; auto p=a.allocate(8); a.deallocate(p,8); }
+auto delayed() { monotonic_buffer_resource r; polymorphic_allocator<int> a(&r); return std::async([a]{ return a.resource(); }); }
+void local() { std::thread t([]{ unsynchronized_pool_resource r; r.release(); }); t.join(); }
+void tls() { thread_local unsynchronized_pool_resource r; std::jthread t([p=&r]{ p->release(); }); }
+void own() { thread_local unsynchronized_pool_resource r; std::jthread t([]{ r.release(); }); }
+''')
+    for _ in range(2):
+        subprocess.run([*args[:-2], '--allocator', '--cache'], cwd=root, check=True)
+        rows = json.loads((root / 'build/allocator.json').read_text())['findings']
+        if sorted(r['line'] for r in rows) != [6, 8, 10, 12, 14] or not all(r['notes'] for r in rows):
+            raise RuntimeError(rows)
+
+
 if __name__ == '__main__':
     with TemporaryDirectory() as temporary:
         exercise(Path(temporary))

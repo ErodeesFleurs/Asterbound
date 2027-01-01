@@ -91,7 +91,8 @@ def flow_options(tidy, flow):
              'async': 'asterbound-async-capture',
              'fast-math': 'asterbound-fast-math',
              'json-copy': 'asterbound-json-copy',
-             'lua-stack': 'asterbound-lua-stack'}[flow]
+             'lua-stack': 'asterbound-lua-stack',
+             'allocator': 'asterbound-allocator-family-escape'}[flow]
     options = [tidy, '--load', str(Path(out) / 'lib/flow-check.so'),
                '--config', json.dumps({'Checks': f'-*,{check}'})]
     if check not in subprocess.check_output([*options, '--list-checks'], text=True).split():
@@ -221,7 +222,7 @@ def analyze(work, analyzer, gate=False, base=None, cache=False, project=False, f
                                     capture_output=True, text=True)
         if result.returncode or ((project or flow) and '[clang-tidy-config]' in result.stdout + result.stderr):
             raise RuntimeError(f'{path}: {result.stdout[:6000]} {result.stderr[:1500]}')
-        rows = [row for row in diagnostics(result.stdout, analyzer, notes=flow in ('reentrant', 'async', 'lua-stack'))
+        rows = [row for row in diagnostics(result.stdout, analyzer, notes=flow in ('reentrant', 'async', 'lua-stack', 'allocator'))
                 if not (project or flow) or row['check'] in checks]
         return str(path.relative_to(ROOT)), bool(pair), rows
 
@@ -280,6 +281,8 @@ if __name__ == '__main__':
                       help='review read-only JSON copies in build/json-copy.json')
     mode.add_argument('--lua-stack', dest='flow', action='store_const', const='lua-stack',
                       help='review Lua stack paths and string borrows in build/lua-stack.json')
+    mode.add_argument('--allocator', dest='flow', action='store_const', const='allocator',
+                      help='review allocator family handoffs in build/allocator.json')
     parser.add_argument('--base', help='PR base revision or :worktree for gate, project or flow checks')
     parser.add_argument('--cache', action='store_true', help='reuse validated local module and analysis outputs')
     args = parser.parse_args()

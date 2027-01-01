@@ -113,7 +113,8 @@ void collect(Jobs& jobs, Stmt const* site, Expr const* arg, Handle kind, VarDecl
     }
 }
 
-void launches(Jobs& jobs, Stmt const* site, Owners const& owners) {
+template <typename Collector>
+void launches(Collector& jobs, Stmt const* site, Owners const& owners) {
     if (auto ret = dyn_cast<ReturnStmt>(site)) {
         collect(jobs, site, ret->getRetValue(), Handle::Escape, nullptr, nullptr);
         return;
@@ -128,8 +129,9 @@ void launches(Jobs& jobs, Stmt const* site, Owners const& owners) {
         if (!ctor->getNumArgs() || !type->isInStdNamespace())
             return;
         if (type->getName() == "thread" || type->getName() == "jthread")
-            collect(jobs, site, ctor->getArg(0), type->getName() == "thread" ? Handle::Thread : Handle::JoiningThread,
-                    handle, expr);
+            for (auto arg : ctor->arguments())
+                collect(jobs, site, arg, type->getName() == "thread" ? Handle::Thread : Handle::JoiningThread,
+                        handle, expr);
         return;
     }
     auto call = dyn_cast<CallExpr>(expr);
@@ -297,9 +299,144 @@ public:
     }
 };
 
+// BlockAllocator copies, rebinds and move construction retain the same family.
+// PMR containers instead select the default resource on ordinary copy construction.
+enum class Family { None, Block, Resource, Allocator, Container };
+
+Family family(QualType type, unsigned depth = 0) {
+    if (depth > 5)
+        return Family::None;
+    auto record = type.getNonReferenceType()->getAsCXXRecordDecl();
+    if (!record)
+        return Family::None;
+    if (record->getName() == "BlockAllocator" && record->getQualifiedNameAsString() == "Star::BlockAllocator")
+        return Family::Block;
+    auto ns = dyn_cast<NamespaceDecl>(record->getDeclContext());
+    if (ns && ns->getName() == "pmr" && ns->isInStdNamespace()) {
+        auto name = record->getName();
+        if (name == "unsynchronized_pool_resource" || name == "monotonic_buffer_resource")
+            return Family::Resource;
+        if (name == "polymorphic_allocator")
+            return Family::Allocator;
+    }
+    auto spec = dyn_cast<ClassTemplateSpecializationDecl>(record);
+    if (!spec)
+        return Family::None;
+    for (auto const& arg : spec->getTemplateArgs().asArray()) {
+        if (arg.getKind() != TemplateArgument::Type)
+            continue;
+        auto nested = family(arg.getAsType(), depth + 1);
+        if (nested == Family::Block)
+            return Family::Block;
+        if (nested == Family::Allocator)
+            return Family::Container;
+    }
+    return Family::None;
+}
+
+VarDecl const* origin(Expr const* expr, unsigned depth = 0) {
+    if (depth > 10 || !(expr = strip(expr)))
+        return nullptr;
+    if (auto op = dyn_cast<UnaryOperator>(expr); op && op->getOpcode() == UO_AddrOf)
+        return origin(op->getSubExpr(), depth + 1);
+    if (auto var = variable(expr)) {
+        auto kind = family(var->getType());
+        if (kind == Family::Resource && !var->getType()->isReferenceType())
+            return var;
+        if (var->hasInit() && (kind != Family::None || var->getType()->isPointerType()))
+            if (auto source = origin(var->getInit(), depth + 1))
+                return source;
+        return kind == Family::Block ? var : nullptr;
+    }
+    if (auto ctor = dyn_cast<CXXConstructExpr>(expr)) {
+        if (ctor->getConstructor()->isCopyConstructor() && family(ctor->getType()) == Family::Container)
+            return nullptr;
+        for (auto arg : ctor->arguments())
+            if (auto source = origin(arg, depth + 1))
+                return source;
+    }
+    if (auto call = dyn_cast<CallExpr>(expr)) {
+        auto fn = call->getDirectCallee();
+        if (!fn || !fn->getIdentifier())
+            return nullptr;
+        if (fn->isInStdNamespace() && (fn->getName() == "ref" || fn->getName() == "cref") && call->getNumArgs())
+            return origin(call->getArg(0), depth + 1);
+        if (auto member = dyn_cast<CXXMemberCallExpr>(call); member &&
+            (fn->getName() == "allocate" || fn->getName() == "get_allocator")) {
+            auto source = origin(member->getImplicitObjectArgument(), depth + 1);
+            // BlockAllocator delegates all non-singleton requests to std::allocator.
+            if (source && family(source->getType()) == Family::Block && fn->getName() == "allocate" &&
+                call->getNumArgs() && !call->getArg(0)->isValueDependent()) {
+                auto count = call->getArg(0)->getIntegerConstantExpr(fn->getASTContext());
+                if (count && *count != 1)
+                    return nullptr;
+            }
+            return source;
+        }
+    }
+    return nullptr;
+}
+
+struct Transfers {
+    std::map<VarDecl const*, SourceLocation> sources;
+};
+
+void collect(Transfers& transfers, Stmt const*, Expr const* arg, Handle kind, VarDecl const*, Expr const*) {
+    if (kind == Handle::Escape)
+        return;
+    if (auto lambda = closure(arg)) {
+        auto init = lambda->capture_init_begin();
+        for (auto const& capture : lambda->captures()) {
+            auto value = *init++;
+            if (capture.capturesVariable())
+                if (auto source = origin(value))
+                    transfers.sources.try_emplace(source, capture.getLocation());
+        }
+    } else if (arg->isLValue() && family(arg->getType()) == Family::Container) {
+        // std::thread decays an lvalue argument to a separate copy.
+        return;
+    } else if (auto source = origin(arg))
+        transfers.sources.try_emplace(source, arg->getExprLoc());
+}
+
+class AllocatorEscape final : public tidy::ClangTidyCheck {
+public:
+    using ClangTidyCheck::ClangTidyCheck;
+    void registerMatchers(MatchFinder* finder) override {
+        finder->addMatcher(cxxConstructExpr(isExpansionInMainFile(), hasDeclaration(cxxConstructorDecl(
+            ofClass(cxxRecordDecl(hasAnyName("::std::thread", "::std::jthread")))))).bind("ctor"), this);
+        finder->addMatcher(callExpr(isExpansionInMainFile(), callee(functionDecl(hasAnyName(
+            "::std::async", "add_work", "add_producer", "invoke", "submit", "deallocate")))).bind("call"), this);
+    }
+
+    void check(MatchFinder::MatchResult const& match) override {
+        auto call = match.Nodes.getNodeAs<CallExpr>("call");
+        if (auto member = dyn_cast_or_null<CXXMemberCallExpr>(call); member && member->getMethodDecl() &&
+            member->getMethodDecl()->getName() == "deallocate" && member->getNumArgs()) {
+            auto dst = origin(member->getImplicitObjectArgument());
+            auto src = origin(member->getArg(0));
+            if (!src || !dst || src == dst || !src->hasLocalStorage() || !dst->hasLocalStorage() ||
+                src->getType()->isReferenceType() || dst->getType()->isReferenceType())
+                return;
+            diag(member->getExprLoc(), "deallocation through '%0' differs from allocation origin '%1'; verify family identity")
+                << dst->getName() << src->getName();
+            diag(src->getLocation(), "allocation family declared here", DiagnosticIDs::Note);
+            return;
+        }
+        Transfers transfers;
+        launches(transfers, call ? cast<Expr>(call) : match.Nodes.getNodeAs<Expr>("ctor"), {});
+        for (auto [source, loc] : transfers.sources) {
+            diag(loc, "asynchronous use of non-thread-safe allocator family '%0'; serialize all aliases and keep the resource alive")
+                << source->getName();
+            diag(source->getLocation(), "allocator family declared here", DiagnosticIDs::Note);
+        }
+    }
+};
+
 class AsyncModule final : public tidy::ClangTidyModule {
     void addCheckFactories(tidy::ClangTidyCheckFactories& factories) override {
         factories.registerCheck<AsyncCapture>("asterbound-async-capture");
+        factories.registerCheck<AllocatorEscape>("asterbound-allocator-family-escape");
     }
 };
 
