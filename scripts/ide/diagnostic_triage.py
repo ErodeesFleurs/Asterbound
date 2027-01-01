@@ -99,6 +99,7 @@ def load_reports(partial):
         raise SystemExit('Stale native inputs; regenerate the reports')
     if not partial and (not lint['full'] or required != sources):
         raise SystemExit('Full triage requires complete native coverage')
+    newest = max(p.stat().st_mtime_ns for p in (DATABASE, ROOT / '.clang-tidy', ROOT / 'clice.toml', *sources))
     if any(p.stat().st_mtime_ns < newest for p in paths.values()):
         raise SystemExit('Stale reports: native inputs changed after analysis')
     return reports
@@ -160,8 +161,8 @@ def main():
     delta = compare(counts, prior, not args.partial)
     stats = Counter(row['priority'] for row in queue)
     data = {'full': not args.partial, 'units': len(reports['native']['units']), 'raw': counts.total(),
-           {'full': not args.partial, 'units': len(reports['native']['units']), 'raw': counts.total(),
-                'priorities': stats, 'changes': delta, 'sites': queue}': queue}'\n')
+            'priorities': stats, 'changes': delta, 'sites': queue}
+    output.write_text(json.dumps(data, indent=2) + '\n')
     lines = ['## Native review queue', '', f"{counts.total()} findings; {len(queue)} distinct source sites.", '']
     for priority in ('P0', 'P1', 'P2', 'P3'):
         lines.append(f'- {priority}: {stats[priority]} sites')

@@ -258,6 +258,22 @@ production allocator performance or test its out-of-memory policy. External
 libraries are not instrumented. A report is a lead, not a failed test: review
 ownership, thread handoffs and snapshot lifetimes before removing a copy.
 
+After a full native diagnostic run, collect symbolized logs from successful
+tests built from the same sources, with the same CopyProf options. Keep the
+readonly/modified controls separate from workload totals.
+
+```sh
+python3 -B scripts/ide/copyprof_triage.py build/my-run/*/output.log > build/copyprof.json
+```
+
+Hotspots group reports by top symbol and ordered project file/line stack,
+ranked by cumulative transitive bytes then report count. `samples` gives
+per-log totals and the first report line. `same_line` matches a production
+diagnostic somewhere on the destruction stack; `same_file_only` is navigation
+context, not evidence of a hit. Neither identifies the copy constructor call.
+Check `no_project_frame` before interpreting empty matches. Counts describe
+reported copies only, not allocation traffic, saved memory or execution time.
+
 ## Regression coverage and test design
 
 Group [test sources](../source/test/) by subject; put cross-system scenarios

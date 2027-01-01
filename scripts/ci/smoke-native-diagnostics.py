@@ -13,12 +13,43 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ide"))
+import copyprof_triage as copies
 import diagnostic_triage as triage
 import flow_gate as flows
 import lint_artifact as artifact
 import lint_report as gate
 import lint_scope as scope
 import sanitizer_triage as sanitizer
+
+
+class CopyProfTest(unittest.TestCase):
+    def test_paths_bytes_and_static_evidence_are_distinct(self):
+        def log(size, address, caller):
+            return [f"[copyprof] Destroyed unnecessary copy amounting to {size} bytes:\n",
+                    f"    #0 0x{address} in ~Json /build/root/source/core/StarJson.cppm:27:2\n",
+                    f"    #1 0x{address} in use /build/root/source/game/Consumer.cpp:{caller}:9\n"]
+
+        def site(line):
+            return dict(scope="production", file="source/game/Consumer.cpp", line=line, column=9,
+                        signals=[dict(id=str(line), category="ownership", check="performance-unnecessary-value-param")])
+
+        result = copies.summarize([("a", log(60, 10, 7) + log(100, 20, 8)),
+                                   ("b", log(70, 30, 7)), ("modified", [])], [site(7), site(9)])
+        self.assertEqual((result["reports"], result["bytes"]), (3, 230))
+        first, second = result["hotspots"]
+        self.assertEqual((first["reports"], first["bytes"], first["peak"]), (2, 130, 70))
+        self.assertEqual(first["same_line"], ["source/game/Consumer.cpp:7"])
+        self.assertEqual(first["same_file_only"], ["source/game/Consumer.cpp:9"])
+        self.assertFalse(second["same_line"])
+        self.assertEqual(result["logs"]["modified"], 0)
+
+    def test_unsymbolized_and_invalid_stacks(self):
+        header = "[copyprof] Destroyed unnecessary copy amounting to 120 bytes:"
+        result = copies.summarize([("a", [header, " #0 0xffff (/bin/test+0x42)"])], [])
+        self.assertEqual(result["no_project_frame"], 1)
+        for lines in ([header], [header, " #1 0xab in foo"], ["[copyprof] invalid"]):
+            with self.assertRaises(ValueError):
+                list(copies.events(lines))
 
 
 class SanitizerTest(unittest.TestCase):
