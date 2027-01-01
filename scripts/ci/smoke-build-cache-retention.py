@@ -6,7 +6,7 @@ import os
 import subprocess
 import sys
 import threading
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from runpy import run_path
@@ -94,7 +94,7 @@ def fixtures():
 
 
 def sweep_fixtures(script):
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     release = ".".join(map(str, run_path(str(script))["pinned_release"]()))
     compiler = COMPILER.replace("23.1.7.1", release)
     older = compiler.replace("xclang" + release, "xclang1.0.0.0")
