@@ -115,6 +115,15 @@ local control flow. An unknown state is a review candidate, not proof of an
 invalid access. Member storage, aliases and interprocedural contracts are not
 tracked. The check does not block the native gate.
 
+For borrow lifetimes across callbacks, use
+`nix develop .#lint -c python3 -B scripts/ide/check-borrows.py --reentrant --cache --base :worktree`.
+`build/reentrant.json` records a use, its borrow site and a possible callback
+on the path. Review iterator lookups, element references, data pointers and
+wrapped references across indirect calls, callable objects and dispatch methods
+such as `invoke`. Reacquire the element or retain an owning snapshot where
+needed. This local CFG check does not prove that a callback mutates the owner,
+model arbitrary aliases or follow calls into other functions. It is advisory.
+
 For local review, omit `--gate` to generate `build/borrows.json`, or replace
 it with `--analyzer` for the broader `build/analyzer.json` path report.
 Unchecked optional access, reference returns, analyzer move diagnostics,

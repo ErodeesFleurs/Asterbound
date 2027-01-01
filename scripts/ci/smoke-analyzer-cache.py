@@ -19,7 +19,7 @@ def exercise(root):
     ide = root / 'scripts/ide'
     ide.mkdir(parents=True)
     for name in ('check-borrows.py', 'analyzer_cache.py', 'lint_scope.py', 'project-checks.json',
-                 'ExpectedAccess.cpp', 'expected-check.nix'):
+                 'ExpectedAccess.cpp', 'ReentrantBorrow.cpp', 'flow-check.nix'):
         shutil.copy(ROOT / 'scripts/ide' / name, ide)
     shutil.copy(ROOT / '.clang-tidy', root)
     build = root / 'build/clangd'
@@ -133,6 +133,46 @@ int moved(R r) { if (r) return 0; return std::move(r.error()); }
         rows = json.loads((root / 'build/expected.json').read_text())['findings']
         if sorted(r['line'] for r in rows) != [6, 7, 8, 9, 13, 14]:
             raise RuntimeError(rows)
+
+
+    leaf.write_text('''#include <expected>
+#include <functional>
+#include <memory>
+#include <map>
+#include <vector>
+using M = std::map<int, int>;
+using F = std::function<void()>;
+using V = std::vector<int>;
+using H = std::expected<std::reference_wrapper<int>, int>;
+H lookup();
+int indirect(V& v, void (*cb)()) { int& x = v[0]; cb(); return x; }
+int iter(M& m, F cb) { auto it = m.find(0); cb(); return it->second; }
+int fresh(M& m, F cb) { auto it = m.find(0); cb(); it = m.find(0); return it->second; }
+int view(F cb) { auto h = lookup(); std::invoke(cb); return h->get(); }
+int copy(V& v, F cb) { int x = v.front(); cb(); return x; }
+int branch(V& v, F cb, bool b) { int& x = v.at(0); if (b) cb(); return x; }
+int split(V& v, F cb, bool b) { int& x = v.at(0); if (b) { cb(); return 0; } return x; }
+int pin(std::vector<std::shared_ptr<int>>& v, F cb) { auto p = v[0]; cb(); return *p; }
+int before(V& v, F cb) { int& x = v.at(0); int y = x; cb(); return y; }
+int loop(V& v, F cb, int n) { int* p = v.data(); while (n--) { *p += 1; cb(); } return 0; }
+int renew(V& v, F cb) { auto p = v.data(); cb(); p = v.data(); return *p; }
+struct Lua { void invoke(); };
+int script(V& v, Lua& lua) {
+    auto& x = v.front();
+    lua.invoke();
+    return x;
+}
+int local(V& v) { auto f = [] { return 1; }; auto& x = v.front(); f(); return x; }
+int forwarded(V& v, F cb) { auto f = [&] { cb(); }; auto& x = v.front(); f(); return x; }
+''')
+    for _ in range(2):
+        subprocess.run([*args[:-2], '--reentrant', '--cache'], cwd=root, check=True)
+        rows = json.loads((root / 'build/reentrant.json').read_text())['findings']
+        if sorted(r['line'] for r in rows) != [11, 12, 14, 16, 20, 26, 29]:
+            raise RuntimeError(rows)
+        script = next(r for r in rows if r['line'] == 26)
+        if [note['line'] for note in script['notes']] != [24, 25]:
+            raise RuntimeError(script)
 
 
 if __name__ == '__main__':
