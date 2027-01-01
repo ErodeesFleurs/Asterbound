@@ -62,6 +62,15 @@ jobs:
             args+=(--base "$PR_BASE")
           fi
           nix develop .#lint -c python3 -B scripts/ide/check-borrows.py "${args[@]}"
+      - name: Check Asterbound flow diagnostics
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          args=(--ci)
+          if [[ -n "$PR_BASE" ]]; then
+            args+=(--base "$PR_BASE")
+          fi
+          nix develop .#lint -c python3 -B scripts/ide/flow_gate.py "${args[@]}"
       - name: Publish full default-branch baseline
         if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -78,6 +87,9 @@ jobs:
           else
             echo 'Native analysis incomplete; see the job log.' >> "$GITHUB_STEP_SUMMARY"
           fi
+          if [[ -s build/flows.md ]]; then
+            cat build/flows.md >> "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
@@ -86,4 +98,7 @@ jobs:
             build/lint.json
             build/lint.md
             build/analyzer-gate.json
+            build/flows.json
+            build/flows.md
+            build/flow-inventory.json
           retention-days: 7

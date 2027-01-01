@@ -82,23 +82,29 @@ def project_options(tidy):
 
 
 def flow_options(tidy, flow):
-    expr = (f'let pkgs = (builtins.getFlake "{PIN}").legacyPackages.${{builtins.currentSystem}}; '
-            f'in import ./scripts/ide/flow-check.nix {{ inherit pkgs; check = "{flow}"; }}')
-    out = subprocess.check_output(['nix', 'build', '--no-link', '--print-out-paths',
-                                   '--impure', '--expr', expr], text=True).strip()
-    check = {'expected': 'asterbound-unchecked-expected',
+    rules = {'expected': 'asterbound-unchecked-expected',
              'reentrant': 'asterbound-reentrant-borrow',
              'async': 'asterbound-async-capture',
              'fast-math': 'asterbound-fast-math',
              'json-copy': 'asterbound-json-copy',
              'lua-stack': 'asterbound-lua-stack',
              'allocator': 'asterbound-allocator-family-escape',
-             'wire': 'asterbound-wire-narrowing'}[flow]
-    options = [tidy, '--load', str(Path(out) / 'lib/flow-check.so'),
-               '--config', json.dumps({'Checks': f'-*,{check}'})]
-    if check not in subprocess.check_output([*options, '--list-checks'], text=True).split():
-        raise SystemExit(f'Failed to register {check}')
-    return options, [check]
+             'wire': 'asterbound-wire-narrowing'}
+    selected = list(rules) if flow == 'flows' else [flow]
+    checks = [rules[key] for key in selected]
+    plugins = ' '.join(f'"{key}"' for key in selected)
+    expr = (f'let pkgs = (builtins.getFlake "{PIN}").legacyPackages.${{builtins.currentSystem}}; '
+            f'in map (check: import ./scripts/ide/flow-check.nix {{ inherit pkgs check; }}) [ {plugins} ]')
+    outputs = subprocess.check_output(['nix', 'build', '--no-link', '--print-out-paths',
+                                       '--impure', '--expr', expr], text=True).splitlines()
+    options = [tidy]
+    for out in sorted(set(outputs)):
+        options.extend(['--load', str(Path(out) / 'lib/flow-check.so')])
+    options.extend(['--config', json.dumps({'Checks': '-*,' + ','.join(checks)})])
+    registered = subprocess.check_output([*options, '--list-checks'], text=True).split()
+    if missing := set(checks).difference(registered):
+        raise SystemExit(f'Failed to register {sorted(missing)}')
+    return options, checks
 
 
 def analyze(work, analyzer, gate=False, base=None, cache=False, project=False, flow=None):
@@ -122,7 +128,7 @@ def analyze(work, analyzer, gate=False, base=None, cache=False, project=False, f
         subprocess.run([*options, '--verify-config'], check=True)
     commands = [entry for entry in db if entry['file'].endswith(('.cpp', '.cppm'))
                 and (selected is None or Path(entry['file']) in selected)]
-    if gate:
+    if gate or flow == 'flows':
         for area in ('core', 'game', 'test', 'benchmark'):
             if not any(Path(e['file']).is_relative_to(ROOT / 'source' / area) for e in db):
                 raise SystemExit(f'Incomplete IDE database: missing {area}')
@@ -223,7 +229,7 @@ def analyze(work, analyzer, gate=False, base=None, cache=False, project=False, f
                                     capture_output=True, text=True)
         if result.returncode or ((project or flow) and '[clang-tidy-config]' in result.stdout + result.stderr):
             raise RuntimeError(f'{path}: {result.stdout[:6000]} {result.stderr[:1500]}')
-        rows = [row for row in diagnostics(result.stdout, analyzer, notes=flow in ('reentrant', 'async', 'lua-stack', 'allocator'))
+        rows = [row for row in diagnostics(result.stdout, analyzer, notes=flow in ('flows', 'reentrant', 'async', 'lua-stack', 'allocator'))
                 if not (project or flow) or row['check'] in checks]
         return str(path.relative_to(ROOT)), bool(pair), rows
 
@@ -286,6 +292,8 @@ if __name__ == '__main__':
                       help='review allocator family handoffs in build/allocator.json')
     mode.add_argument('--wire', dest='flow', action='store_const', const='wire',
                       help='review DataStream narrowing in build/wire.json')
+    mode.add_argument('--flows', dest='flow', action='store_const', const='flows',
+                      help='run all Asterbound flow checks together in build/flows.json')
     parser.add_argument('--base', help='PR base revision or :worktree for gate, project or flow checks')
     parser.add_argument('--cache', action='store_true', help='reuse validated local module and analysis outputs')
     args = parser.parse_args()

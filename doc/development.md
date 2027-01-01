@@ -107,6 +107,29 @@ and do not change either blocking gate. Add named `asterbound-` queries in
 The driver batches queries and isolates the experimental checks from editor
 configuration. Use matchers for structural patterns, not path-sensitive proofs.
 
+### Asterbound flow gate
+
+Run `nix develop .#lint -c python3 -B scripts/ide/flow_gate.py --cache --base :worktree`
+for local changes. Omit `--base :worktree` for a full scan. All eight rules share
+one clang-tidy pass per active compile command. For the raw report alone, use
+`check-borrows.py --flows` in the same shell.
+
+`build/flows.md` separates tests and benchmarks from production. The gate blocks
+new production fast-math conflicts and Lua string reads after loss of a tracked
+stack root. It checks target, source context, notes and multiplicity, not line
+numbers. A full scan also rejects stale entries. Compare `build/flows.baseline`
+with `scripts/ide/flows.baseline` after a full run; review each difference in
+`build/flows.json` before updating the tracked exceptions. Never refresh from
+a partial scan. An existing exception is not proof that the code is safe.
+
+Other findings remain visible for review, including test assertions whose
+control flow is not modeled, callbacks that cannot mutate a particular owner,
+and joins through thread collections. Scheduled and manual default-branch runs
+publish the full inventory with the native baseline. If the trusted inventory
+is unavailable or incompatible, advisory deltas are unknown, not zero. This
+does not disable the repository gate. Individual rule commands below do not
+enforce the combined gate.
+
 For `std::expected`, run
 `nix develop .#lint -c python3 -B scripts/ide/check-borrows.py --expected --cache --base :worktree`.
 This builds a pinned clang-tidy plugin once and writes advisory findings to

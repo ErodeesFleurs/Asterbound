@@ -1,0 +1,9 @@
+asterbound-fast-math	source/core/StarDataStream.cppm	star_modules.dir	source/core/StarDataStream.cppm	isfinite may be unreliable: the active floating-point mode assumes no NaNs or infinities	7ca25b56408f6ab9
+asterbound-fast-math	source/core/StarFormattedJson.cpp	star_modules.dir	source/core/StarFormattedJson.cpp	isfinite may be unreliable: the active floating-point mode assumes no NaNs or infinities	04d1e81bd0dd3209
+asterbound-fast-math	source/core/StarLua.cpp	star_modules.dir	source/core/StarLua.cpp	isfinite may be unreliable: the active floating-point mode assumes no NaNs or infinities	e6e8252f5f938d4d
+asterbound-fast-math	source/core/StarLua.cppm	star_modules.dir	source/core/StarLua.cppm	isfinite may be unreliable: the active floating-point mode assumes no NaNs or infinities	911143d3ba428946
+asterbound-fast-math	source/core/StarNetElementFloatFields.cppm	star_modules.dir	source/core/StarNetElementFloatFields.cppm	isfinite may be unreliable: the active floating-point mode assumes no NaNs or infinities	932c9cca2a90b210
+asterbound-fast-math	source/game/StarParticleManager.cpp	star_game_modules.dir	source/game/StarParticleManager.cpp	isfinite may be unreliable: the active floating-point mode assumes no NaNs or infinities	20c32d81a264d683
+asterbound-fast-math	source/game/StarParticleManager.cpp	star_game_modules.dir	source/game/StarParticleManager.cpp	isfinite may be unreliable: the active floating-point mode assumes no NaNs or infinities	ba4e97d0aa38cefb
+asterbound-fast-math	source/game/StarSpawner.cpp	star_game_modules.dir	source/game/StarSpawner.cpp	isfinite may be unreliable: the active floating-point mode assumes no NaNs or infinities	350053596b0d2edb
+asterbound-fast-math	source/game/StarWorldStorage.cpp	star_game_modules.dir	source/game/StarWorldStorage.cpp	isfinite may be unreliable: the active floating-point mode assumes no NaNs or infinities	df17140e6403ae15
