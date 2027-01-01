@@ -1824,6 +1824,99 @@ std::expected<void, StarException> Assets::initialize_(RandomService& random, Lo
         return context.set_callbacks("assets", *callbacks);
     };
 
+    auto indexPatchList =
+        [&](String const& filename,
+            std::shared_ptr<AssetSource> const& source) -> std::expected<void, StarException> {
+        auto stream = source->read(filename);
+        if (!stream)
+            return std::unexpected(std::move(stream.error()));
+        auto patchList = input_utf8_json(stream->begin(), stream->end(), JsonParseType::Top);
+        if (!patchList)
+            return std::unexpected(std::move(patchList.error()));
+        auto patchPairs = patchList->iterate_array();
+        if (!patchPairs)
+            return std::unexpected(std::move(patchPairs.error()));
+        std::size_t patchIndex = 0;
+        for (auto const& patchPair : *patchPairs) {
+            using namespace json_fields;
+            Json::IteratorWrapper<JsonArray> patches, paths;
+            auto fields = read_fields(patchPair, required("patches", patches, &Json::iterate_array),
+                                      required("paths", paths, &Json::iterate_array));
+            if (!fields)
+                return std::unexpected(json_diagnostic::at(std::move(fields.error()), patchIndex));
+            for (auto const& path : paths) {
+                auto targetPath = path.string_ref();
+                if (!targetPath)
+                    return std::unexpected(std::move(targetPath.error()));
+                auto targetKey = CaseInsensitiveStringView::create(targetPath->get());
+                if (!targetKey)
+                    return std::unexpected(std::move(targetKey.error()));
+                auto p = files_.find(*targetKey);
+                if (p == files_.end() || patches.container->empty())
+                    continue;
+                patchLists_[p->first].push_back(filename);
+                for (std::size_t i = 0; i != patches.container->size(); ++i) {
+                    auto const& patch = (*patches.container)[i];
+                    if (patch.is_type(Json::Type::String)) {
+                        auto patchPath = patch.as<String>();
+                        if (!patchPath)
+                            return std::unexpected(std::move(patchPath.error()));
+                        p->second.patchSources.push_back({std::move(*patchPath), source});
+                    } else {
+                        p->second.patchSources.push_back(
+                            {Star::format("{}:[{}].patches[{}]", filename, patchIndex, i), source});
+                    }
+                }
+            }
+            ++patchIndex;
+        }
+        return {};
+    };
+
+    auto indexPatchFile =
+        [&](String const& filename,
+            std::shared_ptr<AssetSource> const& source) -> std::expected<void, StarException> {
+        auto indexPatch = [&](std::size_t suffixSize) -> std::expected<void, StarException> {
+            auto size = filename.size();
+            if (!size)
+                return std::unexpected(std::move(size.error()));
+            auto targetPatchFile = filename.substr(0, *size - suffixSize);
+            if (!targetPatchFile)
+                return std::unexpected(std::move(targetPatchFile.error()));
+            auto targetKey = CaseInsensitiveStringView::create(*targetPatchFile);
+            if (!targetKey)
+                return std::unexpected(std::move(targetKey.error()));
+            if (auto p = files_.find_ref(*targetKey))
+                p->get().patchSources.push_back({filename, source});
+            return {};
+        };
+        auto endsPatch = filename.ends_with(ASSETS_PATCH_SUFFIX, String::CaseInsensitive);
+        if (!endsPatch)
+            return std::unexpected(std::move(endsPatch.error()));
+        if (*endsPatch)
+            return indexPatch(ASSETS_PATCH_SUFFIX.size());
+        auto endsLuaPatch = filename.ends_with(ASSETS_LUA_PATCH_SUFFIX, String::CaseInsensitive);
+        if (!endsLuaPatch)
+            return std::unexpected(std::move(endsLuaPatch.error()));
+        if (*endsLuaPatch)
+            return indexPatch(ASSETS_LUA_PATCH_SUFFIX.size());
+        auto endsPatchList = filename.ends_with(ASSETS_PATCH_LIST_SUFFIX, String::CaseInsensitive);
+        if (!endsPatchList)
+            return std::unexpected(std::move(endsPatchList.error()));
+        if (*endsPatchList)
+            return indexPatchList(filename, source);
+        for (int i = 0; i < 10; ++i) {
+            auto endsNumberedPatch =
+                filename.ends_with(String(ASSETS_PATCH_SUFFIX) + Star::to_string(i),
+                                   String::CaseInsensitive);
+            if (!endsNumberedPatch)
+                return std::unexpected(std::move(endsNumberedPatch.error()));
+            if (*endsNumberedPatch)
+                return indexPatch(ASSETS_PATCH_SUFFIX.size() + 1);
+        }
+        return {};
+    };
+
     auto addSource =
         [&](String const& sourcePath,
             std::shared_ptr<AssetSource> source) -> std::expected<void, StarException> {
@@ -1847,134 +1940,32 @@ std::expected<void, StarException> Assets::initialize_(RandomService& random, Lo
             }
         }
 
-        return source->for_each_path([&](String const& filename)
-                                         -> std::expected<void, StarException> {
-            auto filenameKey = CaseInsensitiveString::create(filename);
-            if (!filenameKey)
-                return std::unexpected(std::move(filenameKey.error()));
-            auto indexPatch = [&](std::size_t suffixSize) -> std::expected<void, StarException> {
-                auto size = filename.size();
-                if (!size)
-                    return std::unexpected(std::move(size.error()));
-                auto targetPatchFile = filename.substr(0, *size - suffixSize);
-                if (!targetPatchFile)
-                    return std::unexpected(std::move(targetPatchFile.error()));
-                auto targetKey = CaseInsensitiveStringView::create(*targetPatchFile);
-                if (!targetKey)
-                    return std::unexpected(std::move(targetKey.error()));
-                if (auto p = files_.find_ref(*targetKey))
-                    p->get().patchSources.push_back({filename, source});
-                return {};
-            };
-            auto containsPatch = filename.contains(ASSETS_PATCH_SUFFIX, String::CaseInsensitive);
-            if (!containsPatch)
-                return std::unexpected(std::move(containsPatch.error()));
-            if (*containsPatch) {
-                auto endsPatch = filename.ends_with(ASSETS_PATCH_SUFFIX, String::CaseInsensitive);
-                if (!endsPatch)
-                    return std::unexpected(std::move(endsPatch.error()));
-                if (*endsPatch) {
-                    if (auto indexed = indexPatch(ASSETS_PATCH_SUFFIX.size()); !indexed)
+        return source->for_each_path(
+            [&](String const& filename) -> std::expected<void, StarException> {
+                auto filenameKey = CaseInsensitiveString::create(filename);
+                if (!filenameKey)
+                    return std::unexpected(std::move(filenameKey.error()));
+                auto containsPatch =
+                    filename.contains(ASSETS_PATCH_SUFFIX, String::CaseInsensitive);
+                if (!containsPatch)
+                    return std::unexpected(std::move(containsPatch.error()));
+                if (*containsPatch) {
+                    if (auto indexed = indexPatchFile(filename, source); !indexed)
                         return indexed;
-                } else {
-                    auto endsLuaPatch =
-                        filename.ends_with(ASSETS_LUA_PATCH_SUFFIX, String::CaseInsensitive);
-                    if (!endsLuaPatch)
-                        return std::unexpected(std::move(endsLuaPatch.error()));
-                    if (*endsLuaPatch) {
-                        if (auto indexed = indexPatch(ASSETS_LUA_PATCH_SUFFIX.size()); !indexed)
-                            return indexed;
-                    } else {
-                        auto endsPatchList =
-                            filename.ends_with(ASSETS_PATCH_LIST_SUFFIX, String::CaseInsensitive);
-                        if (!endsPatchList)
-                            return std::unexpected(std::move(endsPatchList.error()));
-                        if (*endsPatchList) {
-                            auto stream = source->read(filename);
-                            if (!stream)
-                                return std::unexpected(std::move(stream.error()));
-                            auto patchList =
-                                input_utf8_json(stream->begin(), stream->end(), JsonParseType::Top);
-                            if (!patchList)
-                                return std::unexpected(std::move(patchList.error()));
-                            auto patchPairs = patchList->iterate_array();
-                            if (!patchPairs)
-                                return std::unexpected(std::move(patchPairs.error()));
-                            std::size_t patchIndex = 0;
-                            for (auto const& patchPair : *patchPairs) {
-                                using namespace json_fields;
-                                Json::IteratorWrapper<JsonArray> patches, paths;
-                                auto fields =
-                                    read_fields(patchPair,
-                                                required("patches", patches, &Json::iterate_array),
-                                                required("paths", paths, &Json::iterate_array));
-                                if (!fields)
-                                    return std::unexpected(
-                                        json_diagnostic::at(std::move(fields.error()), patchIndex));
-                                for (auto const& path : paths) {
-                                    auto targetPath = path.string_ref();
-                                    if (!targetPath)
-                                        return std::unexpected(std::move(targetPath.error()));
-                                    auto targetKey =
-                                        CaseInsensitiveStringView::create(targetPath->get());
-                                    if (!targetKey)
-                                        return std::unexpected(std::move(targetKey.error()));
-                                    if (auto p = files_.find(*targetKey); p != files_.end()) {
-                                        if (!patches.container->empty())
-                                            patchLists_[p->first].push_back(filename);
-                                        for (std::size_t i = 0; i != patches.container->size();
-                                             ++i) {
-                                            auto const& patch = (*patches.container)[i];
-                                            if (patch.is_type(Json::Type::String)) {
-                                                auto patchPath = patch.as<String>();
-                                                if (!patchPath)
-                                                    return std::unexpected(
-                                                        std::move(patchPath.error()));
-                                                p->second.patchSources.push_back(
-                                                    {std::move(*patchPath), source});
-                                            } else {
-                                                p->second.patchSources.push_back(
-                                                    {Star::format("{}:[{}].patches[{}]", filename,
-                                                                  patchIndex, i),
-                                                     source});
-                                            }
-                                        }
-                                    }
-                                }
-                                ++patchIndex;
-                            }
-                        } else {
-                            for (int i = 0; i < 10; ++i) {
-                                auto endsNumberedPatch =
-                                    filename.ends_with(String(ASSETS_PATCH_SUFFIX) +
-                                                           Star::to_string(i),
-                                                       String::CaseInsensitive);
-                                if (!endsNumberedPatch)
-                                    return std::unexpected(std::move(endsNumberedPatch.error()));
-                                if (*endsNumberedPatch) {
-                                    if (auto indexed = indexPatch(ASSETS_PATCH_SUFFIX.size() + 1);
-                                        !indexed)
-                                        return indexed;
-                                    break;
-                                }
-                            }
-                        }
-                    }
                 }
-            }
 
-            auto& descriptor = files_[*filenameKey];
-            descriptor.sourceName = filename;
-            descriptor.source = source;
-            auto extension = AssetPath::extension(filename).to_lower();
-            if (!extension)
-                return std::unexpected(std::move(extension.error()));
-            auto extensionKey = CaseInsensitiveString::create(std::move(*extension));
-            if (!extensionKey)
-                return std::unexpected(std::move(extensionKey.error()));
-            filesByExtension_[*extensionKey].insert(std::move(*filenameKey));
-            return {};
-        });
+                auto& descriptor = files_[*filenameKey];
+                descriptor.sourceName = filename;
+                descriptor.source = source;
+                auto extension = AssetPath::extension(filename).to_lower();
+                if (!extension)
+                    return std::unexpected(std::move(extension.error()));
+                auto extensionKey = CaseInsensitiveString::create(std::move(*extension));
+                if (!extensionKey)
+                    return std::unexpected(std::move(extensionKey.error()));
+                filesByExtension_[*extensionKey].insert(std::move(*filenameKey));
+                return {};
+            });
     };
 
     // Keep providers through their postLoad groups, even if their assets have

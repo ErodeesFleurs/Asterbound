@@ -261,11 +261,44 @@ constexpr auto DRAWABLE_STYLE =
                                },
                                json_from_color)),
                 defaulted("fullbright", &Drawable::fullbright, false));
-}  // namespace
 
-std::expected<Drawable, StarException> Drawable::create(ImageMetadataDatabase const& imageMetadata,
-                                                        Json const& json) {
-    Drawable drawable;
+std::expected<Mat3F, StarException> image_transform(Json const& json, AssetPath const& imagePath,
+                                                    ImageMetadataDatabase const& imageMetadata) {
+    auto transformationConfig = json.opt("transformation");
+    if (!transformationConfig)
+        return std::unexpected(std::move(transformationConfig.error()));
+    if (*transformationConfig)
+        return json_decode<Mat3F>(**transformationConfig);
+    Mat3F transformation = Mat3F::identity();
+    auto centered = json.get<bool>("centered", true);
+    if (!centered)
+        return std::unexpected(std::move(centered.error()));
+    if (*centered) {
+        auto size = imageMetadata.image_size(imagePath);
+        if (!size)
+            return std::unexpected(std::move(size.error()));
+        transformation.translate(-Vec2F(*size) / 2);
+    }
+    auto rotation = json.opt<float>("rotation");
+    if (!rotation)
+        return std::unexpected(std::move(rotation.error()));
+    if (*rotation)
+        transformation.rotate(**rotation);
+    auto mirrored = json.get<bool>("mirrored", false);
+    if (!mirrored)
+        return std::unexpected(std::move(mirrored.error()));
+    if (*mirrored)
+        transformation.scale(Vec2F(-1, 1));
+    auto scale = json.opt<float>("scale");
+    if (!scale)
+        return std::unexpected(std::move(scale.error()));
+    if (*scale)
+        transformation.scale(**scale);
+    return transformation;
+}
+
+std::expected<void, StarException> read_part(Drawable& drawable, Json const& json,
+                                             ImageMetadataDatabase const& imageMetadata) {
     auto line = json.opt("line");
     if (!line)
         return std::unexpected(std::move(line.error()));
@@ -273,69 +306,46 @@ std::expected<Drawable, StarException> Drawable::create(ImageMetadataDatabase co
         auto geometry = json_decode<Line2F>(**line);
         if (!geometry)
             return std::unexpected(std::move(geometry.error()));
-        LinePart part{*geometry, {}, {}};
+        Drawable::LinePart part{*geometry, {}, {}};
         if (auto read = LINE_STYLE.read_into(json, part); !read)
             return std::unexpected(std::move(read.error()));
         drawable.part = part;
-    } else {
-        auto poly = json.opt("poly");
-        if (!poly)
-            return std::unexpected(std::move(poly.error()));
-        if (*poly) {
-            auto geometry = json_decode<PolyF>(**poly);
-            if (!geometry)
-                return std::unexpected(std::move(geometry.error()));
-            drawable.part = PolyPart{std::move(*geometry)};
-        } else {
-            auto image = json.opt("image");
-            if (!image)
-                return std::unexpected(std::move(image.error()));
-            if (*image) {
-                auto imageString = (**image).as<String>();
-                if (!imageString)
-                    return std::unexpected(std::move(imageString.error()));
-                AssetPath imagePath(*imageString);
-                imagePath.referrer = AssetReferenceScope::current();
-                imagePath.render = AssetRenderScope::current();
-                Mat3F transformation = Mat3F::identity();
-                auto transformationConfig = json.opt("transformation");
-                if (!transformationConfig)
-                    return std::unexpected(std::move(transformationConfig.error()));
-                if (*transformationConfig) {
-                    auto matrix = json_decode<Mat3F>(**transformationConfig);
-                    if (!matrix)
-                        return std::unexpected(std::move(matrix.error()));
-                    transformation = *matrix;
-                } else {
-                    auto centered = json.get<bool>("centered", true);
-                    if (!centered)
-                        return std::unexpected(std::move(centered.error()));
-                    if (*centered) {
-                        auto size = imageMetadata.image_size(imagePath);
-                        if (!size)
-                            return std::unexpected(std::move(size.error()));
-                        transformation.translate(-Vec2F(*size) / 2);
-                    }
-                    auto rotation = json.opt<float>("rotation");
-                    if (!rotation)
-                        return std::unexpected(std::move(rotation.error()));
-                    if (*rotation)
-                        transformation.rotate(**rotation);
-                    auto mirrored = json.get<bool>("mirrored", false);
-                    if (!mirrored)
-                        return std::unexpected(std::move(mirrored.error()));
-                    if (*mirrored)
-                        transformation.scale(Vec2F(-1, 1));
-                    auto scale = json.opt<float>("scale");
-                    if (!scale)
-                        return std::unexpected(std::move(scale.error()));
-                    if (*scale)
-                        transformation.scale(**scale);
-                }
-                drawable.part = ImagePart{std::move(imagePath), transformation};
-            }
-        }
+        return {};
     }
+    auto poly = json.opt("poly");
+    if (!poly)
+        return std::unexpected(std::move(poly.error()));
+    if (*poly) {
+        auto geometry = json_decode<PolyF>(**poly);
+        if (!geometry)
+            return std::unexpected(std::move(geometry.error()));
+        drawable.part = Drawable::PolyPart{std::move(*geometry)};
+        return {};
+    }
+    auto image = json.opt("image");
+    if (!image)
+        return std::unexpected(std::move(image.error()));
+    if (!*image)
+        return {};
+    auto imageString = (**image).as<String>();
+    if (!imageString)
+        return std::unexpected(std::move(imageString.error()));
+    AssetPath imagePath(*imageString);
+    imagePath.referrer = AssetReferenceScope::current();
+    imagePath.render = AssetRenderScope::current();
+    auto transformation = image_transform(json, imagePath, imageMetadata);
+    if (!transformation)
+        return std::unexpected(std::move(transformation.error()));
+    drawable.part = Drawable::ImagePart{std::move(imagePath), *transformation};
+    return {};
+}
+}  // namespace
+
+std::expected<Drawable, StarException> Drawable::create(ImageMetadataDatabase const& imageMetadata,
+                                                        Json const& json) {
+    Drawable drawable;
+    if (auto read = read_part(drawable, json, imageMetadata); !read)
+        return std::unexpected(std::move(read.error()));
     if (auto read = DRAWABLE_STYLE.read_into(json, drawable); !read)
         return std::unexpected(std::move(read.error()));
     return drawable;

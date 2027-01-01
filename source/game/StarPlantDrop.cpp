@@ -302,30 +302,88 @@ PlantDrop::piece_config_(Plant::PlantPieceKind kind) const {
     }
 }
 
+namespace {
+std::expected<ItemDescriptor, StarException> plant_item_descriptor(Json const& item,
+                                                                   Json const& saplingConfig) {
+    auto name = item.get<String>("item");
+    if (!name)
+        return std::unexpected(std::move(name.error()));
+    auto count = item.get<std::int64_t>("count", 1);
+    if (!count)
+        return std::unexpected(std::move(count.error()));
+    if (*count < 0)
+        return std::unexpected(PlantException("Plant drop count must not be negative"));
+    bool sapling = *name == "sapling";
+    return ItemDescriptor::create(std::move(*name), static_cast<std::uint64_t>(*count),
+                                  sapling ? saplingConfig : Json());
+}
+
+std::expected<Vec2F, StarException> plant_item_position(Root& root, Vec2F origin, Vec2F center) {
+    auto x = root.random().uniform_float(-0.2f, 0.2f);
+    if (!x)
+        return std::unexpected(std::move(x.error()));
+    auto y = root.random().uniform_float(-0.2f, 0.2f);
+    if (!y)
+        return std::unexpected(std::move(y.error()));
+    return origin + (center + Vec2F(*x, *y));
+}
+}  // namespace
+
 std::expected<void, StarException> PlantDrop::deliver_items_(World& world, ItemDelivery& delivery) {
     std::shared_ptr<ImageMetadataDatabase const> metadata;
+    auto prepareItem = [&](PlantDropPiece const& piece) -> std::expected<void, StarException> {
+        auto const& item = (*delivery.items)[delivery.itemIndex];
+        auto descriptor = plant_item_descriptor(item, saplingConfig_);
+        if (!descriptor)
+            return std::unexpected(std::move(descriptor.error()));
+        if (!delivery.center) {
+            if (!metadata) {
+                auto loaded = root().content().get<ImageMetadataDatabase>();
+                if (!loaded)
+                    return std::unexpected(std::move(loaded.error()));
+                metadata = std::move(*loaded);
+            }
+            auto size = metadata->image_size(piece.image);
+            if (!size)
+                return std::unexpected(std::move(size.error()));
+            delivery.center =
+                (piece.offset + Vec2F(*size) * .5f / TILE_PIXELS).rotate(delivery.rotation);
+        }
+        if (!delivery.position) {
+            auto position = plant_item_position(root(), delivery.origin, *delivery.center);
+            if (!position)
+                return std::unexpected(std::move(position.error()));
+            delivery.position = *position;
+        }
+        auto drop = ItemDrop::create_randomized_drop(root(), *descriptor, *delivery.position);
+        if (!drop)
+            return std::unexpected(std::move(drop.error()));
+        delivery.pendingItem = std::move(*drop);
+        return {};
+    };
+
     for (; delivery.pieceIndex < pieces_.size(); ++delivery.pieceIndex) {
         auto const& piece = pieces_[delivery.pieceIndex];
+        if (!delivery.items && !delivery.selection) {
+            auto config = piece_config_(piece.kind);
+            if (!config)
+                continue;
+            auto drops = config->get().find("drops");
+            if (!drops)
+                return std::unexpected(std::move(drops.error()));
+            if (!*drops || (*drops)->get().is_null())
+                continue;
+            auto options = (*drops)->get().array_ptr();
+            if (!options)
+                return std::unexpected(std::move(options.error()));
+            if ((*options)->empty())
+                continue;
+            auto selected = root().random().sample_ref(**options);
+            if (!selected)
+                return std::unexpected(std::move(selected.error()));
+            delivery.selection = selected->get();
+        }
         if (!delivery.items) {
-            if (!delivery.selection) {
-                auto config = piece_config_(piece.kind);
-                if (!config)
-                    continue;
-                auto drops = config->get().find("drops");
-                if (!drops)
-                    return std::unexpected(std::move(drops.error()));
-                if (!*drops || (*drops)->get().is_null())
-                    continue;
-                auto options = (*drops)->get().array_ptr();
-                if (!options)
-                    return std::unexpected(std::move(options.error()));
-                if ((*options)->empty())
-                    continue;
-                auto selected = root().random().sample_ref(**options);
-                if (!selected)
-                    return std::unexpected(std::move(selected.error()));
-                delivery.selection = selected->get();
-            }
             auto items = delivery.selection->array_ptr();
             if (!items)
                 return std::unexpected(std::move(items.error()));
@@ -335,49 +393,8 @@ std::expected<void, StarException> PlantDrop::deliver_items_(World& world, ItemD
 
         for (; delivery.itemIndex < delivery.items->size(); ++delivery.itemIndex) {
             if (!delivery.pendingItem) {
-                auto const& item = (*delivery.items)[delivery.itemIndex];
-                auto name = item.get<String>("item");
-                if (!name)
-                    return std::unexpected(std::move(name.error()));
-                auto count = item.get<std::int64_t>("count", 1);
-                if (!count)
-                    return std::unexpected(std::move(count.error()));
-                if (*count < 0)
-                    return std::unexpected(PlantException("Plant drop count must not be negative"));
-                bool sapling = *name == "sapling";
-                auto descriptor =
-                    ItemDescriptor::create(std::move(*name), static_cast<std::uint64_t>(*count),
-                                           sapling ? saplingConfig_ : Json());
-                if (!descriptor)
-                    return std::unexpected(std::move(descriptor.error()));
-
-                if (!delivery.center) {
-                    if (!metadata) {
-                        auto loaded = root().content().get<ImageMetadataDatabase>();
-                        if (!loaded)
-                            return std::unexpected(std::move(loaded.error()));
-                        metadata = std::move(*loaded);
-                    }
-                    auto size = metadata->image_size(piece.image);
-                    if (!size)
-                        return std::unexpected(std::move(size.error()));
-                    delivery.center =
-                        (piece.offset + Vec2F(*size) * .5f / TILE_PIXELS).rotate(delivery.rotation);
-                }
-                if (!delivery.position) {
-                    auto x = root().random().uniform_float(-0.2f, 0.2f);
-                    if (!x)
-                        return std::unexpected(std::move(x.error()));
-                    auto y = root().random().uniform_float(-0.2f, 0.2f);
-                    if (!y)
-                        return std::unexpected(std::move(y.error()));
-                    delivery.position = delivery.origin + (*delivery.center + Vec2F(*x, *y));
-                }
-                auto drop =
-                    ItemDrop::create_randomized_drop(root(), *descriptor, *delivery.position);
-                if (!drop)
-                    return std::unexpected(std::move(drop.error()));
-                delivery.pendingItem = std::move(*drop);
+                if (auto prepared = prepareItem(piece); !prepared)
+                    return prepared;
             }
             if (delivery.pendingItem) {
                 if (auto published = world.add_entity(delivery.pendingItem); !published)
@@ -511,7 +528,8 @@ PlantDrop::prepare_particles_(PlantDropPiece const& piece, Json const& config, S
     if (!density)
         return skip(std::move(density.error()));
     if (!is_finite(*density) || *density <= 0)
-        return skip(PlantException("Plant drop particle density divisor must be positive and finite"));
+        return skip(
+            PlantException("Plant drop particle density divisor must be positive and finite"));
     auto metadata = root().content().get<ImageMetadataDatabase>();
     if (!metadata)
         return std::unexpected(std::move(metadata.error()));
