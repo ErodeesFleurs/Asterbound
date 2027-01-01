@@ -52,13 +52,15 @@ std::expected<void, StarException> BeamItem::initialize_beam(Json config) {
     auto defaults = (*assets)->json("/player.config:beamGunConfig");
     if (!defaults)
         return std::unexpected(std::move(defaults.error()));
-    auto overrides = config.as<JsonObject>();
+    auto overrides = config.object_ref();
     if (!overrides)
         return std::unexpected(std::move(overrides.error()));
-    auto merged = defaults->set_all(*overrides);
+    auto merged = defaults->as<JsonObject>();
     if (!merged)
         return std::unexpected(std::move(merged.error()));
-    config = std::move(*merged);
+    for (auto const& [key, value] : overrides->get())
+        (*merged)[key] = value;
+    config = Json(std::move(*merged));
     using namespace json_fields;
     constexpr auto IMAGES = json_read_schema(read_required("image", &BeamItem::image),
                                              read_required("endImages", &BeamItem::endImages));
