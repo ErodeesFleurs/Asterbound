@@ -103,8 +103,8 @@ def compare(report, full, known, prior, *, candidate=None):
     lines = [
         "## Asterbound flow checks",
         "",
-        f"{'Full' if full else 'Incremental'}: {len(report['units'])} files. "
-        "Counts include distinct targets. — means no comparable inventory.",
+        (f"{'Full' if full else 'Incremental'}: {len(report['units'])} files. "
+        "Counts include distinct targets. — means no comparable inventory."),
         "",
         "| Check | Total | Tests/benchmarks | New | Resolved | New blocking |",
         "|---|---:|---:|---:|---:|---:|",

@@ -209,9 +209,25 @@ TSAN_OPTIONS=halt_on_error=1 ./result-tsan/bin/tcp_loopback_tests
 This independent Linux headless build checks core concurrency and cross-thread
 allocation transfers, the fixed scheduler and main-thread dispatcher, and the
 full TCP loopback suite. It instruments the engine, Lua and static mimalloc
-together. TSan owns global C++ allocation operators, so this is not a check of
+together, including libc++ synchronization for `call_once` and smart pointer
+control blocks. TSan owns global C++ allocation operators, so this is not a check of
 the production out-of-memory policy. Do not mix it with ASan objects or reuse
 a normal mimalloc archive: address reuse can look like a race across threads.
+
+With a full native review queue, select related concurrency cases separately:
+
+```sh
+python3 -B scripts/ide/sanitizer_triage.py --tsan --bin-dir result-tsan/libexec --no-assets
+python3 -B scripts/ide/sanitizer_triage.py --tsan --bin-dir result-tsan/libexec --assets /path/to/Starbound/assets
+```
+
+The headless asset run adds content reload, resource cancellation and world
+generation. Add `--with-http` only for a TSan build with `guiSupport = true`;
+its Lua HTTP cancellation test uses loopback. `build/tsan-triage.*/summary.json`
+separates scheduling and allocator controls from related production captures.
+`not-selected` means the build or asset mode excludes a case; `manual-review`
+means no concurrent consumer was mapped. Neither is a pass. A clean run only
+describes the observed interleavings, not the lifetime safety of every closure.
 
 ### CopyProf
 

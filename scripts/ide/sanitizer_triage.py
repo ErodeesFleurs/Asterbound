@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run related ASan/UBSan GoogleTests for production P0 review sites on Linux."""
+"""Run separate ASan/UBSan or TSan regressions for native review sites on Linux."""
 
 import argparse
 import hashlib
@@ -120,18 +120,87 @@ SANITIZER = re.compile(
 )
 
 
-def plan(queue, no_assets):
+# A returned closure is not necessarily scheduled. Select consumers of actual
+# dispatch sites and the worker partition; leave other captures in the report.
+THREAD_ROUTES = {
+    "game/StarUniverseConnection.cpp": (
+        "tcp_loopback_tests",
+        "UniverseConnections.StoppedEncoderPreservesAcceptedBatches",
+        "UniverseConnections.ShardCallbacksReenterAndRemovalReturnsUnprocessedQueues",
+        "UniverseConnections.FragmentedEntryFencesLaterPacketsAndRestoresLegacyProperties",
+    ),
+    "game/StarSimulationGraph.cppm": (
+        "game_logic_tests",
+        "SimulationDifferential.JoinedWavesPublishOnOwnerAndRecoverAfterFailureAndStop",
+        "SimulationDifferential.ConcurrentWorldsDrainNestedWorkWithoutSharingResults",
+        "SimulationDifferential.WorkerWaveStopSkipsUnstartedJobsAndPreservesErrors",
+    ),
+    "game/StarContentRuntime.cpp": (
+        "game_tests",
+        "ContentRuntime.SupersededRequestsMergeCancelAndDrainWithoutLatePublication",
+        "ContentRuntime.RetainedGenerationSharesBlobsUntilLastGraphLease",
+    ),
+    "game/StarResourceLoader.cpp": (
+        "game_tests",
+        "ResourceLoader.StopDrainsActiveLoadAndSkipsNewWork",
+        "ResourceLoader.ClosedScopeCompletesInlineAsStopped",
+    ),
+    "game/StarWorldGeneration.cpp": (
+        "game_tests",
+        "WorldGeneration.ParallelBaseTilesFailureKeepsTilesAndRetrySucceeds",
+        "WorldGeneration.SharedPopulationBudgetResumesAcrossWarpAndPartialSave",
+    ),
+    "frontend/StarHttpClient.cpp": ("game_tests", "RootTest.LuaHttpCancellation"),
+}
+# Run the scheduling and allocation contracts even when their own files have
+# no findings. A passing control must never be attributed to an unrelated site.
+THREAD_CONTROLS = {
+    "core_tests": (
+        "WorldBudget.MixedWorldsBoundOccupancyAndDrainAllTurns",
+        "WorkerPoolTest.StopCancelsQueuedWorkAndRestartUsesFreshWorkers",
+        "WorkerPoolTest.ReconfigurationRetiresOnlyThePreviousWorkerGeneration",
+        "Thread.FinishReleasesCapturesOutsideJoinBeforeReturning",
+        "ExecutionScope.ConcurrentStopAndAdmissionCompleteExactlyOnce",
+        "ExecutionScope.DestructionWaitsForCooperativeStopReceiverAndCaptures",
+        "SimulationBatches.DrainsBorrowedWorkAndReturnsFirstLogicalFailure",
+        "MemoryTest.FirstAllocationOnFreshThreadCanShrinkTransferredBytes",
+        "MemoryTest.LargeAlignedObjectsTransferAcrossThreads",
+        "MemoryTest.LargeDynamicAlignmentTransfersAcrossThreads",
+    ),
+    "fixed_scheduler_tests": (
+        "MainThreadDispatcher.SimultaneousProducersRetainTheirStackTasks",
+        "MainThreadDispatcher.WakeBeforeWaitRemainsObservable",
+        "FixedSchedulerTest.LowRateIdleWaitStillServicesTheOuterLoop",
+    ),
+}
+THREAD_REPORT = re.compile(
+    r"\b(?:WARNING|SUMMARY|FATAL|ERROR): ThreadSanitizer\b|ThreadSanitizer:DEADLYSIGNAL"
+)
+
+
+def plan(queue, no_assets, *, tsan=False, with_http=False):
     sites = []
     targets = defaultdict(set)
+    if tsan:
+        for target, cases in THREAD_CONTROLS.items():
+            targets[target].update(cases)
     for site in queue:
-        if site["priority"] != "P0":
+        if tsan and site["scope"] != "production":
             continue
+        path = site["file"].removeprefix("source/")
         for signal in site["signals"]:
-            if signal["priority"] != "P0":
-                continue
-            route = ROUTES.get(signal["check"], {}).get(
-                site["file"].removeprefix("source/")
-            )
+            if tsan:
+                if signal["category"] != "concurrency":
+                    continue
+                route = (
+                    THREAD_ROUTES.get(path)
+                    if signal["check"] == "asterbound-async-capture"
+                    else None
+                )
+            else:
+                if signal["priority"] != "P0":
+                    continue
+                route = ROUTES.get(signal["check"], {}).get(path)
             row = {
                 "file": site["file"],
                 "line": site["line"],
@@ -141,10 +210,14 @@ def plan(queue, no_assets):
                 "status": "unmapped",
             }
             sites.append(row)
+            if tsan and not route and signal["check"] == "asterbound-async-capture":
+                row["status"] = "manual-review"
             if route:
                 target, *cases = route
                 row.update(target=target, cases=cases)
-                if no_assets and target in ASSET_TARGETS:
+                if (no_assets and target in ASSET_TARGETS) or (
+                    tsan and path == "frontend/StarHttpClient.cpp" and not with_http
+                ):
                     row["status"] = "not-selected"
                 else:
                     row["status"] = "pending"
@@ -170,30 +243,55 @@ def results(data, cases):
     return actual
 
 
-def verify_binary(binary):
+def verify_binary(binary, tsan):
     symbols = subprocess.check_output(["nm", "-D", str(binary)], text=True)
-    if "__asan_init" not in symbols or "__ubsan_handle_" not in symbols:
+    if tsan:
+        if (
+            "__tsan_init" not in symbols
+            or "__tsan_func_entry" not in symbols
+            or "__asan_init" in symbols
+        ):
+            raise ValueError(
+                f"{binary}: expected an independent ThreadSanitizer binary"
+            )
+    elif (
+        "__asan_init" not in symbols
+        or "__ubsan_handle_" not in symbols
+        or "__tsan_init" in symbols
+    ):
         raise ValueError(f"{binary}: expected both ASan and UBSan runtime symbols")
     with binary.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def run(binary, cases, assets, out, timeout):
+def run(binary, cases, assets, out, timeout, *, tsan):
     target = binary.name
     directory = out / target
     directory.mkdir()
-    evidence = {"binary": str(binary), "sha256": verify_binary(binary)}
+    evidence = {"binary": str(binary), "sha256": verify_binary(binary, tsan)}
     log = directory / "output.log"
     report = directory / "results.json"
     env = {
         k: v
         for k, v in os.environ.items()
-        if not k.startswith("GTEST_") and k not in ("LD_PRELOAD", "LD_LIBRARY_PATH")
+        if not k.startswith("GTEST_")
+        and k
+        not in (
+            "LD_PRELOAD",
+            "LD_LIBRARY_PATH",
+            "ASAN_OPTIONS",
+            "UBSAN_OPTIONS",
+            "TSAN_OPTIONS",
+            "LSAN_OPTIONS",
+        )
     }
-    env.update(
-        ASAN_OPTIONS="detect_leaks=1:halt_on_error=1",
-        UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1",
-    )
+    if tsan:
+        env["TSAN_OPTIONS"] = "halt_on_error=1:exitcode=66"
+    else:
+        env.update(
+            ASAN_OPTIONS="detect_leaks=1:halt_on_error=1",
+            UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1",
+        )
     cmd = [
         str(binary),
         "--gtest_filter=" + ":".join(sorted(cases)),
@@ -238,9 +336,10 @@ def run(binary, cases, assets, out, timeout):
             os.killpg(process.pid, 9)
             process.wait()
             evidence["exit"] = "timeout"
+    diagnostic = THREAD_REPORT if tsan else SANITIZER
     with log.open(errors="replace") as stream:
         evidence["sanitizer"] = [
-            line.strip()[:500] for line in stream if SANITIZER.search(line)
+            line.strip()[:500] for line in stream if diagnostic.search(line)
         ]
     data = json.loads(report.read_text()) if report.exists() else {"testsuites": []}
     evidence["cases"] = results(data, cases)
@@ -257,6 +356,16 @@ def run(binary, cases, assets, out, timeout):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin-dir", required=True, type=Path)
+    parser.add_argument(
+        "--tsan",
+        action="store_true",
+        help="select concurrency regressions instead of ASan/UBSan P0 tests",
+    )
+    parser.add_argument(
+        "--with-http",
+        action="store_true",
+        help="include GUI-build Lua HTTP cancellation in the TSan asset run",
+    )
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument(
         "--assets", type=Path, help="Starbound assets directory containing packed.pak"
@@ -266,6 +375,8 @@ def main():
     )
     parser.add_argument("--timeout", type=int, default=900, help="seconds per binary")
     args = parser.parse_args()
+    if args.with_http and not (args.tsan and args.assets):
+        parser.error("--with-http requires --tsan and --assets")
     binaries = args.bin_dir.resolve()
     assets = args.assets.resolve() / "packed.pak" if args.assets else None
     if assets and not assets.is_file():
@@ -283,14 +394,19 @@ def main():
         for name in REPORTS.values()
     ):
         parser.error("Reports changed; rerun diagnostic_triage.py")
-    sites, targets = plan(data["sites"], args.no_assets)
+    sites, targets = plan(
+        data["sites"], args.no_assets, tsan=args.tsan, with_http=args.with_http
+    )
     if not targets:
-        parser.error("No mapped P0 tests selected")
-    out = Path(tempfile.mkdtemp(prefix="sanitizer-triage.", dir=BUILD))
+        parser.error("No mapped tests selected")
+    prefix = "tsan-triage." if args.tsan else "sanitizer-triage."
+    out = Path(tempfile.mkdtemp(prefix=prefix, dir=BUILD))
     print(f"Evidence: {out}", flush=True)
     runs = {}
     for target, cases in sorted(targets.items()):
-        evidence = run(binaries / target, cases, assets, out, args.timeout)
+        evidence = run(
+            binaries / target, cases, assets, out, args.timeout, tsan=args.tsan
+        )
         runs[target] = evidence
         print(
             target,
@@ -299,7 +415,7 @@ def main():
             flush=True,
         )
         for row in sites:
-            if row.get("target") == target:
+            if row["status"] == "pending" and row["target"] == target:
                 outcomes = {evidence["cases"][case] for case in row["cases"]}
                 if evidence["status"] == "sanitizer":
                     row["status"] = "sanitizer-in-process"
@@ -310,6 +426,8 @@ def main():
                         "passed" if not evidence["exit"] else "process-failed"
                     )
     summary = {
+        "sanitizer": "thread" if args.tsan else "address,undefined",
+        "controls": THREAD_CONTROLS if args.tsan else {},
         "sites": sites,
         "runs": runs,
         "assets": str(assets) if assets else None,
@@ -317,7 +435,10 @@ def main():
     }
     (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     print("Related signals:", dict(Counter(item["status"] for item in sites)))
-    if any(item["status"] not in ("passed", "not-selected") for item in sites):
+    if any(run["status"] != "passed" for run in runs.values()) or any(
+        item["status"] not in ("passed", "not-selected", "manual-review")
+        for item in sites
+    ):
         raise SystemExit(1)
 
 

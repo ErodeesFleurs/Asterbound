@@ -22,6 +22,51 @@ import sanitizer_triage as sanitizer
 
 
 class SanitizerTest(unittest.TestCase):
+    def test_thread_selection_separates_controls_and_unreviewed_captures(self):
+        def capture(path, scope="production"):
+            return {
+                "file": "source/" + path,
+                "scope": scope,
+                "line": 1,
+                "column": 1,
+                "signals": [
+                    {
+                        "category": "concurrency",
+                        "check": "asterbound-async-capture",
+                        "id": path,
+                    }
+                ],
+            }
+
+        queue = [
+            capture("game/StarUniverseConnection.cpp"),
+            capture("game/StarContentRuntime.cpp"),
+            capture("frontend/StarHttpClient.cpp"),
+            capture("game/Unknown.cpp"),
+            capture("test/fixture.cpp", "test"),
+        ]
+        rows, targets = sanitizer.plan(queue, True, tsan=True)
+        self.assertEqual(
+            [r["status"] for r in rows],
+            ["pending", "not-selected", "not-selected", "manual-review"],
+        )
+        self.assertNotIn("game_tests", targets)
+        self.assertIn("core_tests", targets)
+        self.assertIn("tcp_loopback_tests", targets)
+        _, headless = sanitizer.plan(queue, False, tsan=True)
+        _, gui = sanitizer.plan(queue, False, tsan=True, with_http=True)
+        self.assertEqual(
+            gui["game_tests"] - headless["game_tests"], {"RootTest.LuaHttpCancellation"}
+        )
+
+    def test_tsan_reports_include_fatal_runtime_errors(self):
+        for message in (
+            "WARNING: ThreadSanitizer: data race",
+            "FATAL: ThreadSanitizer: unexpected memory mapping",
+        ):
+            self.assertRegex(message, sanitizer.THREAD_REPORT)
+        self.assertNotRegex("Running under ThreadSanitizer", sanitizer.THREAD_REPORT)
+
     def test_missing_and_skipped_are_not_evidence(self):
         cases = {"Suite.A", "Suite.B", "Suite.C", "Suite.D"}
         data = {
