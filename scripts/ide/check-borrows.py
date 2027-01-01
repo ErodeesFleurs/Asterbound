@@ -86,7 +86,9 @@ def flow_options(tidy, flow):
             f'in import ./scripts/ide/flow-check.nix {{ inherit pkgs; check = "{flow}"; }}')
     out = subprocess.check_output(['nix', 'build', '--no-link', '--print-out-paths',
                                    '--impure', '--expr', expr], text=True).strip()
-    check = {'expected': 'asterbound-unchecked-expected', 'reentrant': 'asterbound-reentrant-borrow'}[flow]
+    check = {'expected': 'asterbound-unchecked-expected',
+             'reentrant': 'asterbound-reentrant-borrow',
+             'async': 'asterbound-async-capture'}[flow]
     options = [tidy, '--load', str(Path(out) / 'lib/flow-check.so'),
                '--config', json.dumps({'Checks': f'-*,{check}'})]
     if check not in subprocess.check_output([*options, '--list-checks'], text=True).split():
@@ -216,7 +218,7 @@ def analyze(work, analyzer, gate=False, base=None, cache=False, project=False, f
                                     capture_output=True, text=True)
         if result.returncode or ((project or flow) and '[clang-tidy-config]' in result.stdout + result.stderr):
             raise RuntimeError(f'{path}: {result.stdout[:6000]} {result.stderr[:1500]}')
-        rows = [row for row in diagnostics(result.stdout, analyzer, notes=flow == 'reentrant')
+        rows = [row for row in diagnostics(result.stdout, analyzer, notes=flow in ('reentrant', 'async'))
                 if not (project or flow) or row['check'] in checks]
         return str(path.relative_to(ROOT)), bool(pair), rows
 
@@ -237,7 +239,7 @@ def analyze(work, analyzer, gate=False, base=None, cache=False, project=False, f
                     if pair:
                         preambles.add(path)
                     for i, row in enumerate(rows):
-                        if analyzer or flow == 'reentrant':
+                        if analyzer or flow in ('reentrant', 'async'):
                             # Preserve distinct paths ending at the same source location.
                             row.update(unit=path, target=target(key))
                             identity = (path, key, i)
@@ -267,11 +269,13 @@ if __name__ == '__main__':
                       help='review std::expected accesses in build/expected.json')
     mode.add_argument('--reentrant', dest='flow', action='store_const', const='reentrant',
                       help='review borrows across callbacks in build/reentrant.json')
+    mode.add_argument('--async-capture', dest='flow', action='store_const', const='async',
+                      help='review escaping lambda captures in build/async.json')
     parser.add_argument('--base', help='PR base revision or :worktree for gate, project or flow checks')
     parser.add_argument('--cache', action='store_true', help='reuse validated local module and analysis outputs')
     args = parser.parse_args()
     if args.base and not (args.gate or args.project or args.flow):
-        parser.error('--base requires --gate, --project, --expected or --reentrant')
+        parser.error('--base requires --gate, --project, --expected, --reentrant or --async-capture')
     name = args.flow or ('project-checks' if args.project else 'analyzer-gate' if args.gate
                          else 'analyzer' if args.analyzer else 'borrows')
     report = Path('build') / f'{name}.json'

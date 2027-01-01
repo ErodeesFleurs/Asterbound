@@ -124,6 +124,14 @@ such as `invoke`. Reacquire the element or retain an owning snapshot where
 needed. This local CFG check does not prove that a callback mutates the owner,
 model arbitrary aliases or follow calls into other functions. It is advisory.
 
+For asynchronous captures, use
+`nix develop .#lint -c python3 -B scripts/ide/check-borrows.py --async-capture --cache --base :worktree`.
+`build/async.json` reports non-owning captures in returned closures, worker jobs,
+execution scope submissions, deferred tasks, threads and futures. Inspect the
+launch site and verify completion on every path before the borrowed storage
+expires. A timed wait is not a completion barrier. This is local, advisory
+analysis, not a proof about aliases, owner shutdown or external synchronization.
+
 For local review, omit `--gate` to generate `build/borrows.json`, or replace
 it with `--analyzer` for the broader `build/analyzer.json` path report.
 Unchecked optional access, reference returns, analyzer move diagnostics,

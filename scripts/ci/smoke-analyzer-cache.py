@@ -11,7 +11,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
 
-
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -19,7 +18,7 @@ def exercise(root):
     ide = root / 'scripts/ide'
     ide.mkdir(parents=True)
     for name in ('check-borrows.py', 'analyzer_cache.py', 'lint_scope.py', 'project-checks.json',
-                 'ExpectedAccess.cpp', 'ReentrantBorrow.cpp', 'flow-check.nix'):
+                 'ExpectedAccess.cpp', 'ReentrantBorrow.cpp', 'AsyncCapture.cpp', 'flow-check.nix'):
         shutil.copy(ROOT / 'scripts/ide' / name, ide)
     shutil.copy(ROOT / '.clang-tidy', root)
     build = root / 'build/clangd'
@@ -33,7 +32,7 @@ def exercise(root):
         path.write_text(text)
         output = f'{path.parent.name}/CMakeFiles/example.dir/{path.name}.o'
         command = shlex.join([shutil.which('clang++'), '-std=c++23', '-o', output, '-c', str(path)])
-        entries.append(dict(command=command, file=str(path), directory=str(build), output=output))
+        entries.append({'command': command, 'file': str(path), 'directory': str(build), 'output': output})
         return path
 
     base = unit('core/base.cppm', 'export module base;\nexport constexpr int N = 2;\n')
@@ -47,7 +46,7 @@ def exercise(root):
         if hits is not None:
             args.append('--cache')
         start = monotonic()
-        result = subprocess.run(args, cwd=root, text=True, capture_output=True)
+        result = subprocess.run(args, check=False, cwd=root, text=True, capture_output=True)
         print(f'{label}: {monotonic() - start:.2f}s', flush=True)
         report = root / 'build/analyzer-gate.json'
         if failure:
@@ -102,7 +101,7 @@ def exercise(root):
     rules = json.loads(registry.read_text())
     rules[0]['Query'] = 'match unknownMatcher()'
     registry.write_text(json.dumps(rules))
-    bad = subprocess.run(args, cwd=root, capture_output=True, text=True)
+    bad = subprocess.run(args, check=False, cwd=root, capture_output=True, text=True)
     if not bad.returncode or report.exists() or 'unknownMatcher' not in bad.stderr:
         raise RuntimeError('Invalid query did not invalidate the cache and fail analysis')
 
@@ -173,6 +172,42 @@ int forwarded(V& v, F cb) { auto f = [&] { cb(); }; auto& x = v.front(); f(); re
         script = next(r for r in rows if r['line'] == 26)
         if [note['line'] for note in script['notes']] != [24, 25]:
             raise RuntimeError(script)
+
+    leaf.write_text('''#include <functional>
+#include <thread>
+#include <memory>
+#include <future>
+#include <string_view>
+auto escape(int x) { return [&] { return x; }; }
+auto owned(int x) { return [x] { return x; }; }
+void joined(int x) { std::thread t([&x] { ++x; }); t.join(); }
+void detached(int x) { std::thread t([&] { ++x; }); t.detach(); }
+void scoped(int x) { std::jthread t([&] { ++x; }); }
+void branch(int x, bool b) { std::thread t([&] { ++x; }); if (b) t.join(); else t.detach(); }
+auto delayed(int x) { return std::async(std::launch::async, [&] { return x; }); }
+int done(int x) { auto f = std::async([&] { return x; }); return f.get(); }
+auto pointer(int x) { return [p = &x] { return *p; }; }
+auto ref(int x) { return [r = std::ref(x)] { return r.get(); }; }
+auto view(std::string_view s) { return [s] { return s.size(); }; }
+auto shared(std::shared_ptr<int> p) { return [p] { return *p; }; }
+struct A {
+    int n;
+    auto self() { return [this] { return n; }; }
+    auto snapshot() { return [*this] { return n; }; }
+};
+int inline_call(int x) { return [&] { return x; }(); }
+auto named(int x) { auto task = [&x] { return x; }; return task; }
+auto returned(int x) { auto f = std::async([&] { return x; }); return f; }
+void local() { int n = 1; std::jthread t([&] { ++n; }); }
+auto local_ref() { int n = 1; return [&n] { return n; }; }
+''')
+    for _ in range(2):
+        subprocess.run([*args[:-2], '--async-capture', '--cache'], cwd=root, check=True)
+        rows = json.loads((root / 'build/async.json').read_text())['findings']
+        if sorted(r['line'] for r in rows) != [6, 9, 11, 12, 14, 15, 16, 20, 24, 25, 27]:
+            raise RuntimeError(rows)
+        if not all(r['notes'] and r['check'] == 'asterbound-async-capture' for r in rows):
+            raise RuntimeError(rows)
 
 
 if __name__ == '__main__':

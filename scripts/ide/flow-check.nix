@@ -4,6 +4,7 @@ let
   source = {
     expected = ./ExpectedAccess.cpp;
     reentrant = ./ReentrantBorrow.cpp;
+    async = ./AsyncCapture.cpp;
   }.${check};
 in
 pkgs.runCommand "asterbound-${check}-check" { nativeBuildInputs = [ pkgs.stdenv.cc ]; } ''
