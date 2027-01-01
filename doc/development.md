@@ -28,9 +28,46 @@ CLANG_FORMAT=build/source-quality/bin/clang-format scripts/format-source.sh --al
 
 ### Native diagnostics
 
-Generate the IDE database as above, then run the same gate as CI:
-`nix develop .#lint -c bash scripts/ide/check-native.sh`. Set `LINT_JOBS` to
-control parallelism (default 4). The full scan runs weekly and on dispatch.
+On a Linux host with Nix and `flock`, run the local checks from the repository
+root, outside a development shell:
+
+```sh
+scripts/ide/verify-native.sh
+LINT_JOBS=6 scripts/ide/verify-native.sh --test game_logic_tests --filter 'SimulationDifferential.*'
+scripts/ide/verify-native.sh --full
+```
+
+The runner refreshes the IDE database, runs both gates in sequence and only
+builds tests when requested. By default `--base :worktree` checks local changes
+against HEAD, not changes already committed on the branch. `--full` drops the
+scope restriction but still uses the local Analyzer cache (`--cache`).
+The cache under `build/analysis-cache/` is local to this checkout. Module edits
+invalidate dependent units, including indirect importers. Changes to local
+headers or analyzer settings conservatively invalidate the whole cache. A cache
+hit still contributes to the report. To check cache behavior in isolation, run
+`nix develop .#lint -c python3 -B scripts/ci/smoke-analyzer-cache.py`.
+Runners in this checkout wait on one lock. The job budget for both diagnostics
+and test builds is `LINT_JOBS`, otherwise `CMAKE_BUILD_PARALLEL_LEVEL`, otherwise
+4. Don't run separate checks against the same database or reports concurrently.
+
+Repeat `--test` for additional GoogleTest executable targets. `--filter` (or
+`GTEST_FILTER`) applies to each target; each must select tests. To rerun only
+tests, use e.g. `scripts/ide/verify-native.sh --tests-only --test core_tests`.
+The persistent Ninja tree `build/verify-native` uses Release `-O2` without
+ThinLTO and has its own `dist/`. Start a fresh tree after a toolchain change.
+Set `ASTERBOUND_ASSETS` for `game_tests` and `frontend_tests`; the runner uses
+[isolated CTest storage and display launchers](testing.md#owned-assets).
+Frontend and renderer runs require the [display tools](testing.md#graphics-and-startup).
+
+Before release, run both full gates **without** the local cache, as in full CI:
+
+```sh
+nix develop -c bash scripts/ide/configure-clangd.sh
+nix develop .#lint -c bash scripts/ide/check-native.sh
+nix develop .#lint -c python3 -B scripts/ide/check-borrows.py --gate
+```
+
+The full CI scan runs weekly and on dispatch.
 PRs use `--base <revision>` against HEAD for changed units, consumers of
 changed module interfaces and the modules they require. Changes outside the
 supported dependency graph fall back to a full scan. Omit `--base` to include

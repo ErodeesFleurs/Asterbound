@@ -2,16 +2,19 @@
 """Offline Linux analysis: nix develop .#lint -c python3 -B scripts/ide/check-borrows.py"""
 
 import argparse
+import fcntl
 import json
 import os
 import re
 import shlex
 import subprocess
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from contextlib import ExitStack
 from graphlib import TopologicalSorter
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from analyzer_cache import AnalyzerCache, digest
 from lint_scope import ROOT, _scan, select_units
 
 CHECKS = ('-*,bugprone-unchecked-optional-access,bugprone-dangling-handle,'
@@ -58,7 +61,13 @@ def tool(package, binary):
     return Path(path) / 'bin' / binary
 
 
-def analyze(work, analyzer, gate=False, base=None):
+def analyze(work, analyzer, gate=False, base=None, cache=False):
+    db = json.loads(Path('build/clangd/compile_commands.json').read_text())
+    scanned = {}
+    selected = select_units(db, base, rules_by_output=scanned) if base else None
+    if selected == set():
+        print('No native inputs changed.')
+        return None
     compiler = tool('clang-unwrapped', 'clang++')
     tidy = tool('clang-tools', 'clang-tidy-unwrapped')
     checks = ANALYZER_CHECKS if analyzer else CHECKS
@@ -66,19 +75,17 @@ def analyze(work, analyzer, gate=False, base=None):
         checks = '-*,' + ','.join(GATE_CHECKS)
     config = json.dumps({'Checks': checks})
     subprocess.run([tidy, '--verify-config', '--config', config], check=True)
-    db = json.loads(Path('build/clangd/compile_commands.json').read_text())
-    selected = select_units(db, base) if base else None
-    if selected == set():
-        print('No native inputs changed.')
-        return None
     commands = [entry for entry in db if entry['file'].endswith(('.cpp', '.cppm'))
                 and (selected is None or Path(entry['file']) in selected)]
     if gate:
         for area in ('core', 'game', 'test', 'benchmark'):
             if not any(Path(e['file']).is_relative_to(ROOT / 'source' / area) for e in db):
                 raise SystemExit(f'Incomplete IDE database: missing {area}')
+    libc = shlex.split((Path(os.environ['NIX_CC']) / 'nix-support/libc-cflags').read_text())
+    store = AnalyzerCache(work, commands, [str(compiler), str(tidy), libc, config, gate]) if cache else None
     entries = {entry['output']: entry for entry in commands}
-    rules = _scan(commands)
+    rules = ([rule for key, rule in scanned.items() if key in entries]
+             if scanned else _scan(commands))
     # Test binaries build their own interfaces, sometimes with different SDK
     # defines. Prefer the target-local variant; never publish it to other targets.
     def target(key):
@@ -97,28 +104,55 @@ def analyze(work, analyzer, gate=False, base=None):
             local[target(key), name] = key
             outputs[key] = name
     graph = TopologicalSorter()
+    imports = {}
     for rule in rules:
         key = rule['primary-output']
-        graph.add(key, *(local.get((target(key), name), modules[name])
-                         for name in (item['logical-name'] for item in rule.get('requires', ()))))
+        imports[key] = {name: local.get((target(key), name), modules[name])
+                        for name in (item['logical-name'] for item in rule.get('requires', ()))}
+        graph.add(key, *imports[key].values())
     if len(entries) != len(commands) or {r['primary-output'] for r in rules} != entries.keys():
         raise ValueError('Incomplete dependency scan')
     for key, name in outputs.items():
-        directory = work if key == modules[name] else work / target(key)
-        directory.mkdir(exist_ok=True)
-        outputs[key] = directory / f'{name}.pcm'
-    libc = shlex.split((Path(os.environ['NIX_CC']) / 'nix-support/libc-cflags').read_text())
+        if cache:
+            # Bind only the selected providers, never stale PCMs from a different target.
+            outputs[key] = work / f'{digest(key)}.pcm'
+        else:
+            directory = work if key == modules[name] else work / target(key)
+            directory.mkdir(exist_ok=True)
+            outputs[key] = directory / f'{name}.pcm'
     source = ROOT / 'source'
 
     def run(key):
+        if store:
+            hit, result = store.lookup(key, entries[key], imports[key].values(), outputs.get(key))
+            if hit:
+                return result
+        result = inspect_unit(key)
+        if store:
+            store.save(key, outputs.get(key), result)
+        return result
+
+    def inspect_unit(key):
         entry = entries[key]
         path = Path(entry['file'])
         args = shlex.split(entry['command'])
         end = next(i for i, arg in enumerate(args) if arg.endswith('.modmap') or arg == '-o')
         flags = [*args[1:end], *libc]
-        if (work / target(key)).is_dir():
-            flags.append(f'-fprebuilt-module-path={work / target(key)}')
-        flags.append(f'-fprebuilt-module-path={work}')
+        if store:
+            # clang-tidy needs the complete module map, including imports hidden
+            # behind a non-exported import. Keep the consumer's local providers.
+            providers = imports[key].copy()
+            pending = list(providers.values())
+            while pending:
+                for name, dep in imports[pending.pop()].items():
+                    if name not in providers:
+                        providers[name] = dep
+                        pending.append(dep)
+            flags.extend(f'-fmodule-file={name}={outputs[dep]}' for name, dep in providers.items())
+        else:
+            if (work / target(key)).is_dir():
+                flags.append(f'-fprebuilt-module-path={work / target(key)}')
+            flags.append(f'-fprebuilt-module-path={work}')
         if pcm := outputs.get(key):
             # Emitting the object also instantiates default constructors needed by
             # importers of nested expected<T, E> members (unlike --precompile).
@@ -170,6 +204,8 @@ def analyze(work, analyzer, gate=False, base=None):
                         else:
                             identity = tuple(row.values())
                         findings[identity] = row
+    if store:
+        store.finish()
     if not units:
         raise SystemExit('No active native units analyzed')
     report = {'units': sorted(units), 'utilityPreamble': sorted(preambles),
@@ -186,16 +222,24 @@ if __name__ == '__main__':
     mode.add_argument('--analyzer', action='store_true',
                       help='run Clang Static Analyzer and retain diagnostic paths in build/analyzer.json')
     mode.add_argument('--gate', action='store_true', help='fail on high-confidence analyzer findings')
-    parser.add_argument('--base', help='PR base revision for --gate')
+    parser.add_argument('--base', help='PR base revision or :worktree for --gate')
+    parser.add_argument('--cache', action='store_true', help='reuse validated local module and analysis outputs')
     args = parser.parse_args()
     if args.base and not args.gate:
         parser.error('--base requires --gate')
     name = 'analyzer-gate' if args.gate else 'analyzer' if args.analyzer else 'borrows'
     report = Path('build') / f'{name}.json'
-    report.unlink(missing_ok=True)
-    with TemporaryDirectory(dir=ROOT / 'build', prefix=f'{name}.') as tmp:
-        data = analyze(Path(tmp), args.analyzer or args.gate, args.gate, args.base)
-    if data is None:
-        raise SystemExit(0)
-    report.write_text(json.dumps(data, indent=2) + '\n')
-    print(f"{len(data['units'])} files; {len(data['findings'])} findings in {report}")
+    with ExitStack() as stack:
+        lock = stack.enter_context(report.with_suffix('.lock').open('a'))
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        report.unlink(missing_ok=True)
+        if args.cache:
+            work = ROOT / 'build' / 'analysis-cache' / name
+            work.mkdir(parents=True, exist_ok=True)
+        else:
+            work = Path(stack.enter_context(TemporaryDirectory(dir=ROOT / 'build', prefix=f'{name}.')))
+        data = analyze(work, args.analyzer or args.gate, args.gate, args.base, args.cache)
+        if data is None:
+            raise SystemExit(0)
+        report.write_text(json.dumps(data, indent=2) + '\n')
+        print(f"{len(data['units'])} files; {len(data['findings'])} findings in {report}")

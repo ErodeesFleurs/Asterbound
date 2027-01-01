@@ -1,4 +1,4 @@
-"""Select the pull request's C++ translation units from the configured CMake build."""
+"""Select C++ translation units for a commit range or the local worktree."""
 
 import json
 import os
@@ -14,10 +14,13 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def _changed_units(base):
     # Expose renames as delete/add. Even a deleted file recreated locally is a deletion.
-    revisions = ['--no-renames', '--end-of-options', base, 'HEAD', '--']
+    worktree = base == ':worktree'
+    revisions = ['--no-renames', '--end-of-options', *([] if worktree else [base]), 'HEAD', '--']
     if subprocess.run(['git', 'diff', '--quiet', '--diff-filter=am', *revisions], cwd=ROOT).returncode:
         return None
     names = subprocess.check_output(['git', 'diff', '--name-only', '-z', *revisions], cwd=ROOT)
+    if worktree:
+        names += subprocess.check_output(['git', 'ls-files', '--others', '--exclude-standard', '-z'], cwd=ROOT)
     changed = set()
     for name in names.split(b'\0'):
         if not name:
@@ -68,8 +71,13 @@ def _expand(selected, edges):
                 pending.append(path)
 
 
-def select_units(database: list[dict], base: str | None) -> set[Path] | None:
-    """Return absolute CDB paths, an empty set for unrelated changes, or None for a full run."""
+def select_units(database: list[dict], base: str | None, *, rules_by_output=None) -> set[Path] | None:
+    """Return absolute CDB paths, an empty set for unrelated changes, or None for a full run.
+
+    Optionally return the complete validated P1689 scan for reuse with the same CDB.
+    """
+    if rules_by_output is not None:
+        rules_by_output.clear()
     if not base:
         return None
     try:
@@ -85,7 +93,8 @@ def select_units(database: list[dict], base: str | None) -> set[Path] | None:
         # the implicit primary interface reported for module implementation units.
         providers = {}
         importers = defaultdict(set)
-        for rule in _scan(commands):
+        rules = _scan(commands)
+        for rule in rules:
             path = outputs.pop(rule['primary-output'])
             if path.suffix == '.cppm' and not rule.get('provides'):
                 return None
@@ -107,6 +116,8 @@ def select_units(database: list[dict], base: str | None) -> set[Path] | None:
         # Do not fan back out from prerequisites such as std to their other users.
         _expand(selected, consumers)
         _expand(selected, dependencies)
+        if rules_by_output is not None:
+            rules_by_output.update((rule['primary-output'], rule) for rule in rules)
         return selected
     except (OSError, subprocess.CalledProcessError, KeyError, ValueError) as error:
         print(f'Cannot determine incremental lint scope; running full analysis: {error}', file=sys.stderr)

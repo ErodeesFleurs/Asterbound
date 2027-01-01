@@ -12,6 +12,7 @@ on:
       - 'nix/**'
       - 'flake.*'
       - 'scripts/ci/smoke-native-diagnostics.py'
+      - 'scripts/ci/smoke-analyzer-cache.py'
       - '.github/workflows/native-diagnostics.yml'
   workflow_dispatch:
 permissions:
@@ -36,6 +37,7 @@ jobs:
           install_url: https://releases.nixos.org/nix/nix-2.35.0/install
           install_sha256: 78142338c3a78fe1b58f56ebcadbe7bbd22f9a304b954daff53c5d14608771f0
       - run: nix develop -c bash scripts/ide/configure-clangd.sh
+      - run: nix develop .#lint -c python3 -B scripts/ci/smoke-analyzer-cache.py
       - name: Fetch default-branch diagnostic baseline
         env:
           GH_TOKEN: ${{ github.token }}

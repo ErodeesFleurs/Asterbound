@@ -3,6 +3,8 @@
 
 import io
 import json
+import os
+import subprocess
 import sys
 import unittest
 from contextlib import redirect_stdout
@@ -12,6 +14,63 @@ from tempfile import TemporaryDirectory
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'ide'))
 import lint_report as gate
 import lint_artifact as artifact
+import lint_scope as scope
+
+
+class ScopeTest(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.addCleanup(setattr, scope, 'ROOT', scope.ROOT)
+        scope.ROOT = Path(temp.name)
+        # A hook may have exported a real repository's index or object directory.
+        for key in list(os.environ):
+            if key.startswith('GIT_'):
+                self.addCleanup(os.environ.__setitem__, key, os.environ.pop(key))
+        self.addCleanup(os.environ.pop, 'GIT_CONFIG_GLOBAL')
+        os.environ['GIT_CONFIG_GLOBAL'] = os.devnull
+        self.git('init', '-q', '--template=')
+        self.git('config', 'user.name', 'Scope Test')
+        self.git('config', 'user.email', 'scope@example.invalid')
+        self.source = scope.ROOT / 'source'
+        self.source.mkdir()
+        (scope.ROOT / '.gitignore').write_text('ignored.cpp\n')
+        (self.source / 'a.cpp').write_text('int a;\n')
+        (self.source / 'b.cpp').write_text('int b;\n')
+        self.git('add', '.')
+        self.git('commit', '-qm', 'fixture')
+
+    def git(self, *args):
+        subprocess.run(['git', *args], cwd=scope.ROOT, check=True)
+
+    def test_worktree_and_commit_range_are_disjoint(self):
+        (self.source / 'committed.cpp').write_text('int c;\n')
+        self.git('add', '.')
+        self.git('commit', '-qm', 'second fixture')
+        (self.source / 'ignored.cpp').touch()
+        (scope.ROOT / 'README.md').touch()
+        self.assertEqual(scope.select_units([], ':worktree'), set())
+        (self.source / 'a.cpp').write_text('int x;\n')
+        self.git('add', '.')
+        (self.source / 'b.cpp').write_text('int y;\n')
+        (self.source / 'new file.cppm').touch()
+        self.assertEqual(scope._changed_units(':worktree'),
+                         {self.source / name for name in ('a.cpp', 'b.cpp', 'new file.cppm')})
+        self.assertEqual(scope._changed_units('HEAD^'), {self.source / 'committed.cpp'})
+        self.assertEqual(scope.select_units([], 'HEAD'), set())
+        self.assertIsNone(scope.select_units([], None))
+        self.assertIsNone(scope.select_units([], ':worktree'))  # missing from CDB
+
+    def test_worktree_falls_back_for_unknown_inputs_and_deletions(self):
+        config = scope.ROOT / 'CMakeLists.txt'
+        config.touch()
+        self.assertIsNone(scope._changed_units(':worktree'))
+        config.unlink()
+        (self.source / 'a.cpp').rename(self.source / 'renamed.cpp')
+        self.assertIsNone(scope._changed_units(':worktree'))
+        self.git('add', '-A')
+        self.assertIsNone(scope._changed_units(':worktree'))
+        self.assertEqual(scope._changed_units('HEAD'), set())
 
 
 class GateTest(unittest.TestCase):

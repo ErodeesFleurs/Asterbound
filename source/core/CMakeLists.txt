@@ -61,6 +61,7 @@ target_sources(
         StarFlatHashSet.cppm
         StarOptional.cppm
         StarList.cppm
+        StarAssociativeStorage.cppm
         StarMap.cppm
         StarSet.cppm
         StarOrderedMap.cppm

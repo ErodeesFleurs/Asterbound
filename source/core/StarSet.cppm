@@ -4,6 +4,7 @@ import star.text_formatter;
 import std;
 import star.flat_hash_set;
 import star.list;
+import star.associative_storage;
 import star.optional;
 import star.hash;
 import star.format;
@@ -22,7 +23,7 @@ concept set_container = requires { typename std::remove_cvref_t<T>::StarSetConta
                         std::same_as<typename std::remove_cvref_t<T>::StarSetContainerTag, void>;
 
 template <typename Storage, typename Key>
-concept set_lookup = requires(Storage& storage, Key const& key) { storage.find(key); };
+concept set_lookup = associative_storage::lookup<Storage, Key>;
 
 template <typename Range, typename Value>
 concept set_source = std::ranges::input_range<Range> &&
@@ -34,26 +35,6 @@ concept set_erase_source = std::ranges::input_range<Range> &&
 
 template <typename Value>
 concept set_copyable_value = std::is_constructible_v<Value, Value const&>;
-
-template <typename Storage>
-struct SetStorageTypes {
-    using key_compare = void;
-    using value_compare = void;
-    using Hasher = typename Storage::hasher;
-    using key_equal = typename Storage::key_equal;
-};
-
-template <typename Storage>
-requires requires {
-    typename Storage::key_compare;
-    typename Storage::value_compare;
-}
-struct SetStorageTypes<Storage> {
-    using key_compare = typename Storage::key_compare;
-    using value_compare = typename Storage::value_compare;
-    using Hasher = void;
-    using key_equal = void;
-};
 
 template <typename StorageType>
 class BasicSet {
@@ -67,11 +48,11 @@ public:
     using size_type = typename Storage::size_type;
     using difference_type = typename Storage::difference_type;
     using allocator_type = typename Storage::allocator_type;
-    using key_compare = typename SetStorageTypes<Storage>::key_compare;
-    using value_compare = typename SetStorageTypes<Storage>::value_compare;
+    using key_compare = typename associative_storage::Types<Storage>::key_compare;
+    using value_compare = typename associative_storage::Types<Storage>::value_compare;
     // NOLINTNEXTLINE(readability-identifier-naming): Unordered container alias.
-    using hasher = typename SetStorageTypes<Storage>::Hasher;
-    using key_equal = typename SetStorageTypes<Storage>::key_equal;
+    using hasher = typename associative_storage::Types<Storage>::Hasher;
+    using key_equal = typename associative_storage::Types<Storage>::key_equal;
 
     BasicSet() = default;
     BasicSet(BasicSet const&)

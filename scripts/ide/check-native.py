@@ -60,7 +60,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--ci', action='store_true', help='compare against the downloaded Actions inventory')
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument('--base', help='PR base revision; omit for a full scan')
+    mode.add_argument('--base', help='PR base revision or :worktree; omit for a full scan')
     mode.add_argument('--update', metavar='CHECK', action='append', help='reviewed rule (repeatable)')
     args = parser.parse_args()
     if not DATABASE.is_file():

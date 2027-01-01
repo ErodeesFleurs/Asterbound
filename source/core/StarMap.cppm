@@ -4,6 +4,7 @@ import star.text_formatter;
 import std;
 import star.flat_hash_map;
 import star.list;
+import star.associative_storage;
 import star.optional;
 import star.hash;
 import star.format;
@@ -22,9 +23,6 @@ using MapException = StarError<MapExceptionTag, StarException>;
 template <typename T>
 concept map_container = requires { typename std::remove_cvref_t<T>::StarMapContainerTag; } &&
                         std::same_as<typename std::remove_cvref_t<T>::StarMapContainerTag, void>;
-
-template <typename Storage, typename Key>
-concept map_lookup = requires(Storage& storage, Key const& key) { storage.find(key); };
 
 template <typename T>
 [[nodiscard]] std::expected<std::string, StarException> map_diagnostic_value(T const& value) {
@@ -53,28 +51,6 @@ template <typename Error = MapException, typename T>
     return Error(Star::format(message, std::move(*rendered)));
 }
 
-// Optional storage vocabulary is void when it does not apply to that storage kind.
-// Operations themselves are constrained below rather than supplied by adapter bases.
-template <typename Storage>
-struct MapStorageTypes {
-    using key_compare = void;
-    using value_compare = void;
-    using Hasher = typename Storage::hasher;
-    using key_equal = typename Storage::key_equal;
-};
-
-template <typename Storage>
-requires requires {
-    typename Storage::key_compare;
-    typename Storage::value_compare;
-}
-struct MapStorageTypes<Storage> {
-    using key_compare = typename Storage::key_compare;
-    using value_compare = typename Storage::value_compare;
-    using Hasher = void;
-    using key_equal = void;
-};
-
 template <typename StorageType>
 class BasicMap {
 public:
@@ -88,11 +64,11 @@ public:
     using size_type = typename Storage::size_type;
     using difference_type = typename Storage::difference_type;
     using allocator_type = typename Storage::allocator_type;
-    using key_compare = typename MapStorageTypes<Storage>::key_compare;
-    using value_compare = typename MapStorageTypes<Storage>::value_compare;
+    using key_compare = typename associative_storage::Types<Storage>::key_compare;
+    using value_compare = typename associative_storage::Types<Storage>::value_compare;
     // NOLINTNEXTLINE(readability-identifier-naming): Unordered container alias.
-    using hasher = typename MapStorageTypes<Storage>::Hasher;
-    using key_equal = typename MapStorageTypes<Storage>::key_equal;
+    using hasher = typename associative_storage::Types<Storage>::Hasher;
+    using key_equal = typename associative_storage::Types<Storage>::key_equal;
 
     BasicMap() = default;
     template <typename... Args>
@@ -161,22 +137,13 @@ public:
 
     // Snapshots own their elements; views borrow this owner and follow storage invalidation.
     List<key_type> keys() const {
-        List<key_type> result;
-        result.reserve(size());
-        std::ranges::copy(key_view(), std::back_inserter(result));
-        return result;
+        return snapshot_<key_type>(key_view());
     }
     List<mapped_type> values() const {
-        List<mapped_type> result;
-        result.reserve(size());
-        std::ranges::copy(value_view(), std::back_inserter(result));
-        return result;
+        return snapshot_<mapped_type>(value_view());
     }
     List<std::pair<key_type, mapped_type>> pairs() const {
-        List<std::pair<key_type, mapped_type>> result;
-        result.reserve(size());
-        std::ranges::copy(*this, std::back_inserter(result));
-        return result;
+        return snapshot_<std::pair<key_type, mapped_type>>(*this);
     }
     auto key_view() const& {
         return std::views::keys(storage_);
@@ -192,12 +159,12 @@ public:
     auto value_view() const&& = delete;
 
     template <typename LookupKey = key_type>
-    requires map_lookup<Storage, LookupKey>
+    requires associative_storage::lookup<Storage, LookupKey>
     iterator find(LookupKey const& key) & {
         return storage_.find(key);
     }
     template <typename LookupKey = key_type>
-    requires map_lookup<Storage const, LookupKey>
+    requires associative_storage::lookup<Storage const, LookupKey>
     const_iterator find(LookupKey const& key) const& {
         return storage_.find(key);
     }
@@ -206,23 +173,23 @@ public:
     template <typename LookupKey = key_type>
     const_iterator find(LookupKey const&) const&& = delete;
     template <typename LookupKey = key_type>
-    requires map_lookup<Storage const, LookupKey>
+    requires associative_storage::lookup<Storage const, LookupKey>
     bool contains(LookupKey const& key) const {
         return find(key) != end();
     }
     template <typename LookupKey = key_type>
-    requires map_lookup<Storage const, LookupKey>
+    requires associative_storage::lookup<Storage const, LookupKey>
     size_type count(LookupKey const& key) const {
         return contains(key) ? 1 : 0;
     }
 
     template <typename LookupKey = key_type>
-    requires map_lookup<Storage, LookupKey>
+    requires associative_storage::lookup<Storage, LookupKey>
     [[nodiscard]] auto get(LookupKey const& key) & {
         return get_impl_(*this, key);
     }
     template <typename LookupKey = key_type>
-    requires map_lookup<Storage const, LookupKey>
+    requires associative_storage::lookup<Storage const, LookupKey>
     [[nodiscard]] auto get(LookupKey const& key) const& {
         return get_impl_(*this, key);
     }
@@ -239,7 +206,7 @@ public:
     void at(key_type const&) && = delete;
     void at(key_type const&) const&& = delete;
     template <typename LookupKey = key_type>
-    requires map_lookup<Storage const, LookupKey>
+    requires associative_storage::lookup<Storage const, LookupKey>
     mapped_type value(LookupKey const& key) const {
         auto position = find(key);
         if (position == end())
@@ -247,7 +214,7 @@ public:
         return position->second;
     }
     template <typename LookupKey = key_type>
-    requires map_lookup<Storage const, LookupKey>
+    requires associative_storage::lookup<Storage const, LookupKey>
     mapped_type value(LookupKey const& key, mapped_type const& fallback) const {
         auto position = find(key);
         if (position == end())
@@ -255,7 +222,7 @@ public:
         return position->second;
     }
     template <typename LookupKey = key_type>
-    requires map_lookup<Storage const, LookupKey>
+    requires associative_storage::lookup<Storage const, LookupKey>
     mapped_type value(LookupKey const& key, mapped_type&& fallback) const {
         auto position = find(key);
         if (position == end())
@@ -263,7 +230,7 @@ public:
         return position->second;
     }
     template <typename LookupKey = key_type>
-    requires map_lookup<Storage const, LookupKey>
+    requires associative_storage::lookup<Storage const, LookupKey>
     std::optional<mapped_type> maybe(LookupKey const& key) const {
         auto position = find(key);
         if (position == end())
@@ -272,12 +239,12 @@ public:
     }
     // Borrow the mapped slot itself, including when mapped_type is a reference_wrapper.
     template <typename LookupKey = key_type>
-    requires map_lookup<Storage, LookupKey>
+    requires associative_storage::lookup<Storage, LookupKey>
     auto find_ref(LookupKey const& key) & {
         return find_ref_impl_(*this, key);
     }
     template <typename LookupKey = key_type>
-    requires map_lookup<Storage const, LookupKey>
+    requires associative_storage::lookup<Storage const, LookupKey>
     auto find_ref(LookupKey const& key) const& {
         return find_ref_impl_(*this, key);
     }
@@ -535,6 +502,14 @@ public:
         storage_.max_load_factor(factor);
     }
 private:
+    template <typename Value, typename Range>
+    List<Value> snapshot_(Range&& range) const {
+        List<Value> result;
+        result.reserve(size());
+        std::ranges::copy(range, std::back_inserter(result));
+        return result;
+    }
+
     static std::expected<std::reference_wrapper<mapped_type>, StarException>
     added_(std::pair<iterator, bool> result) {
         if (!result.second)

@@ -283,12 +283,48 @@ std::size_t last_index_of(Sequence const& sequence, Value const& value, std::siz
     return index;
 }
 
-template <typename Storage, typename Value, typename Comparator>
-auto sorted_insert_position(Storage& storage, Value const& value, Comparator& comparator) {
-    return std::upper_bound(storage.begin(), storage.end(), value,
-                            [&](auto const& left, auto const& right) {
-                                return static_cast<bool>(std::invoke(comparator, left, right));
-                            });
+struct Less {
+    bool operator()(auto const& left, auto const& right) const {
+        return static_cast<bool>(left < right);
+    }
+};
+
+template <typename Storage>
+decltype(auto) subscript(Storage& storage, std::size_t index) {
+    if constexpr (Star::DEBUG_ENABLED)
+        Star::star_assert_failed(index < storage.size());
+    return storage[index];
+}
+
+template <typename Sequence, typename Value>
+bool contains(Sequence const& sequence, Value const& target) {
+    return std::any_of(sequence.begin(), sequence.end(),
+                       [&](auto&& value) { return static_cast<bool>(value == target); });
+}
+
+template <typename Storage, typename Comparator>
+void sort(Storage& storage, Comparator& comparator) {
+    std::sort(storage.begin(), storage.end(), [&](auto&& left, auto&& right) {
+        return static_cast<bool>(std::invoke(comparator, left, right));
+    });
+}
+
+template <typename Result, typename Storage, typename Comparator>
+Result insert_sorted(Storage& storage, typename Storage::value_type&& value,
+                     Comparator& comparator) {
+    auto position =
+        std::upper_bound(storage.begin(), storage.end(), value,
+                         [&](auto const& left, auto const& right) {
+                             return static_cast<bool>(std::invoke(comparator, left, right));
+                         });
+    if constexpr (std::is_void_v<Result>) {
+        storage.insert(position, std::move(value));
+    } else {
+        auto added = storage.insert(position, std::move(value));
+        if (!added)
+            return std::unexpected(std::move(added.error()));
+        return {};
+    }
 }
 
 template <sequence_set_target Sequence>
@@ -370,6 +406,33 @@ bool aliases(Sequence& sequence, Source& source) {
         }
     }
     return false;
+}
+
+template <typename Sequence, typename Container>
+void prepend_range(Sequence& sequence, Container&& list) {
+    if constexpr (std::ranges::bidirectional_range<Container> &&
+                  std::ranges::common_range<Container>) {
+        if (!aliases(sequence, list)) {
+            for (auto i = std::ranges::rbegin(list); i != std::ranges::rend(list); ++i) {
+                if constexpr (std::is_rvalue_reference_v<Container&&>)
+                    sequence.emplace_front(std::move(*i));
+                else
+                    sequence.emplace_front(*i);
+            }
+            return;
+        }
+    }
+    std::vector<typename Sequence::value_type> snapshot;
+    if constexpr (std::ranges::sized_range<Container>)
+        snapshot.reserve(std::ranges::size(list));
+    for (auto&& element : list) {
+        if constexpr (std::is_rvalue_reference_v<Container&&>)
+            snapshot.emplace_back(std::move(element));
+        else
+            snapshot.emplace_back(std::forward<decltype(element)>(element));
+    }
+    for (auto i = snapshot.rbegin(); i != snapshot.rend(); ++i)
+        sequence.emplace_front(std::move(*i));
 }
 
 template <sequence_append_target Sequence, std::ranges::input_range Source>
@@ -1042,8 +1105,7 @@ public:
     bool contains(value_type const& e) const
     requires sequence_equal<const_reference, value_type const&>
     {
-        return std::find_if(begin(), end(),
-                            [&](auto&& value) { return static_cast<bool>(value == e); }) != end();
+        return sequence_algorithms::contains(*this, e);
     }
 
     std::size_t remove(value_type const& e)
@@ -1073,16 +1135,13 @@ public:
     template <typename Comparator>
     requires sequence_comparator<Comparator&, const_reference, const_reference>
     auto insert_sorted(value_type e, Comparator&& comparator) -> AppendResult {
-        auto i = sequence_algorithms::sorted_insert_position(storage_, e, comparator);
-        storage_.insert(i, std::move(e));
+        return sequence_algorithms::insert_sorted<AppendResult>(storage_, std::move(e), comparator);
     }
 
     auto insert_sorted(value_type e) -> AppendResult
     requires sequence_less<const_reference, const_reference>
     {
-        return insert_sorted(std::move(e), [](auto const& left, auto const& right) {
-            return static_cast<bool>(left < right);
-        });
+        return insert_sorted(std::move(e), sequence_algorithms::Less{});
     }
 
     template <typename Function>
@@ -1130,15 +1189,13 @@ public:
     template <typename Comparator>
     requires sequence_comparator<Comparator&, reference, reference>
     void sort(Comparator&& comparator) {
-        std::sort(storage_.begin(), storage_.end(), [&](auto&& left, auto&& right) {
-            return static_cast<bool>(std::invoke(comparator, left, right));
-        });
+        sequence_algorithms::sort(storage_, comparator);
     }
 
     void sort()
     requires sequence_less<reference, reference>
     {
-        sort([](auto const& left, auto const& right) { return static_cast<bool>(left < right); });
+        sort(sequence_algorithms::Less{});
     }
 
     void reverse() {
@@ -1171,17 +1228,11 @@ public:
     }
 
     auto operator[](std::size_t n) const -> const_reference {
-        if constexpr (Star::DEBUG_ENABLED) {
-            Star::star_assert_failed((n < storage_.size()));
-        }
-        return storage_.operator[](n);
+        return sequence_algorithms::subscript(storage_, n);
     }
 
     auto operator[](std::size_t n) -> reference {
-        if constexpr (Star::DEBUG_ENABLED) {
-            Star::star_assert_failed((n < storage_.size()));
-        }
-        return storage_.operator[](n);
+        return sequence_algorithms::subscript(storage_, n);
     }
 
     auto get(std::size_t n, value_type def = value_type()) const -> value_type {
@@ -1605,8 +1656,7 @@ public:
     bool contains(const_reference e) const
     requires sequence_equal<const_reference, const_reference>
     {
-        return std::find_if(begin(), end(),
-                            [&](auto&& value) { return static_cast<bool>(value == e); }) != end();
+        return sequence_algorithms::contains(*this, e);
     }
 
     std::size_t remove(const_reference e)
@@ -1636,19 +1686,13 @@ public:
     template <typename Comparator>
     requires sequence_comparator<Comparator&, const_reference, const_reference>
     auto insert_sorted(value_type e, Comparator&& comparator) -> AppendResult {
-        auto i = sequence_algorithms::sorted_insert_position(storage_, e, comparator);
-        auto added = storage_.insert(i, std::move(e));
-        if (!added)
-            return std::unexpected(std::move(added.error()));
-        return {};
+        return sequence_algorithms::insert_sorted<AppendResult>(storage_, std::move(e), comparator);
     }
 
     auto insert_sorted(value_type e) -> AppendResult
     requires sequence_less<const_reference, const_reference>
     {
-        return insert_sorted(std::move(e), [](auto const& left, auto const& right) {
-            return static_cast<bool>(left < right);
-        });
+        return insert_sorted(std::move(e), sequence_algorithms::Less{});
     }
 
     template <typename Function>
@@ -1696,15 +1740,13 @@ public:
     template <typename Comparator>
     requires sequence_comparator<Comparator&, reference, reference>
     void sort(Comparator&& comparator) {
-        std::sort(storage_.begin(), storage_.end(), [&](auto&& left, auto&& right) {
-            return static_cast<bool>(std::invoke(comparator, left, right));
-        });
+        sequence_algorithms::sort(storage_, comparator);
     }
 
     void sort()
     requires sequence_less<reference, reference>
     {
-        sort([](auto const& left, auto const& right) { return static_cast<bool>(left < right); });
+        sort(sequence_algorithms::Less{});
     }
 
     void reverse() {
@@ -1737,17 +1779,11 @@ public:
     }
 
     auto operator[](std::size_t n) const -> const_reference {
-        if constexpr (Star::DEBUG_ENABLED) {
-            Star::star_assert_failed((n < storage_.size()));
-        }
-        return storage_.operator[](n);
+        return sequence_algorithms::subscript(storage_, n);
     }
 
     auto operator[](std::size_t n) -> reference {
-        if constexpr (Star::DEBUG_ENABLED) {
-            Star::star_assert_failed((n < storage_.size()));
-        }
-        return storage_.operator[](n);
+        return sequence_algorithms::subscript(storage_, n);
     }
 
     auto get(std::size_t n, value_type def = value_type()) const -> value_type {
@@ -2130,8 +2166,7 @@ public:
     bool contains(const_reference e) const
     requires sequence_equal<const_reference, const_reference>
     {
-        return std::find_if(begin(), end(),
-                            [&](auto&& value) { return static_cast<bool>(value == e); }) != end();
+        return sequence_algorithms::contains(*this, e);
     }
 
     std::size_t remove(const_reference e)
@@ -2161,16 +2196,13 @@ public:
     template <typename Comparator>
     requires sequence_comparator<Comparator&, const_reference, const_reference>
     auto insert_sorted(value_type e, Comparator&& comparator) -> AppendResult {
-        auto i = sequence_algorithms::sorted_insert_position(storage_, e, comparator);
-        storage_.insert(i, std::move(e));
+        return sequence_algorithms::insert_sorted<AppendResult>(storage_, std::move(e), comparator);
     }
 
     auto insert_sorted(value_type e) -> AppendResult
     requires sequence_less<const_reference, const_reference>
     {
-        return insert_sorted(std::move(e), [](auto const& left, auto const& right) {
-            return static_cast<bool>(left < right);
-        });
+        return insert_sorted(std::move(e), sequence_algorithms::Less{});
     }
 
     template <typename Function>
@@ -2218,15 +2250,13 @@ public:
     template <typename Comparator>
     requires sequence_comparator<Comparator&, reference, reference>
     void sort(Comparator&& comparator) {
-        std::sort(storage_.begin(), storage_.end(), [&](auto&& left, auto&& right) {
-            return static_cast<bool>(std::invoke(comparator, left, right));
-        });
+        sequence_algorithms::sort(storage_, comparator);
     }
 
     void sort()
     requires sequence_less<reference, reference>
     {
-        sort([](auto const& left, auto const& right) { return static_cast<bool>(left < right); });
+        sort(sequence_algorithms::Less{});
     }
 
     void reverse() {
@@ -2259,17 +2289,11 @@ public:
     }
 
     auto operator[](std::size_t n) const -> const_reference {
-        if constexpr (Star::DEBUG_ENABLED) {
-            Star::star_assert_failed((n < storage_.size()));
-        }
-        return storage_.operator[](n);
+        return sequence_algorithms::subscript(storage_, n);
     }
 
     auto operator[](std::size_t n) -> reference {
-        if constexpr (Star::DEBUG_ENABLED) {
-            Star::star_assert_failed((n < storage_.size()));
-        }
-        return storage_.operator[](n);
+        return sequence_algorithms::subscript(storage_, n);
     }
 
     auto get(std::size_t n, value_type def = value_type()) const -> value_type {
@@ -2662,8 +2686,7 @@ public:
     bool contains(const_reference e) const
     requires sequence_equal<const_reference, const_reference>
     {
-        return std::find_if(begin(), end(),
-                            [&](auto&& value) { return static_cast<bool>(value == e); }) != end();
+        return sequence_algorithms::contains(*this, e);
     }
 
     std::size_t remove(const_reference e)
@@ -2693,16 +2716,13 @@ public:
     template <typename Comparator>
     requires sequence_comparator<Comparator&, const_reference, const_reference>
     auto insert_sorted(value_type e, Comparator&& comparator) -> AppendResult {
-        auto i = sequence_algorithms::sorted_insert_position(storage_, e, comparator);
-        storage_.insert(i, std::move(e));
+        return sequence_algorithms::insert_sorted<AppendResult>(storage_, std::move(e), comparator);
     }
 
     auto insert_sorted(value_type e) -> AppendResult
     requires sequence_less<const_reference, const_reference>
     {
-        return insert_sorted(std::move(e), [](auto const& left, auto const& right) {
-            return static_cast<bool>(left < right);
-        });
+        return insert_sorted(std::move(e), sequence_algorithms::Less{});
     }
 
     template <typename Function>
@@ -2750,15 +2770,13 @@ public:
     template <typename Comparator>
     requires sequence_comparator<Comparator&, reference, reference>
     void sort(Comparator&& comparator) {
-        std::sort(storage_.begin(), storage_.end(), [&](auto&& left, auto&& right) {
-            return static_cast<bool>(std::invoke(comparator, left, right));
-        });
+        sequence_algorithms::sort(storage_, comparator);
     }
 
     void sort()
     requires sequence_less<reference, reference>
     {
-        sort([](auto const& left, auto const& right) { return static_cast<bool>(left < right); });
+        sort(sequence_algorithms::Less{});
     }
 
     void reverse() {
@@ -2791,17 +2809,11 @@ public:
     }
 
     auto operator[](std::size_t n) const -> const_reference {
-        if constexpr (Star::DEBUG_ENABLED) {
-            Star::star_assert_failed((n < storage_.size()));
-        }
-        return storage_.operator[](n);
+        return sequence_algorithms::subscript(storage_, n);
     }
 
     auto operator[](std::size_t n) -> reference {
-        if constexpr (Star::DEBUG_ENABLED) {
-            Star::star_assert_failed((n < storage_.size()));
-        }
-        return storage_.operator[](n);
+        return sequence_algorithms::subscript(storage_, n);
     }
 
     auto get(std::size_t n, value_type def = value_type()) const -> value_type {
@@ -2876,29 +2888,7 @@ public:
     template <typename Container>
     requires sequence_source<Container, value_type>
     void prepend_range(Container&& list) {
-        if constexpr (std::ranges::bidirectional_range<Container> &&
-                      std::ranges::common_range<Container>) {
-            if (!sequence_algorithms::aliases(*this, list)) {
-                for (auto i = std::ranges::rbegin(list); i != std::ranges::rend(list); ++i) {
-                    if constexpr (std::is_rvalue_reference_v<Container&&>)
-                        storage_.emplace_front(std::move(*i));
-                    else
-                        storage_.emplace_front(*i);
-                }
-                return;
-            }
-        }
-        std::vector<value_type> snapshot;
-        if constexpr (std::ranges::sized_range<Container>)
-            snapshot.reserve(std::ranges::size(list));
-        for (auto&& element : list) {
-            if constexpr (std::is_rvalue_reference_v<Container&&>)
-                snapshot.emplace_back(std::move(element));
-            else
-                snapshot.emplace_back(std::forward<decltype(element)>(element));
-        }
-        for (auto i = snapshot.rbegin(); i != snapshot.rend(); ++i)
-            storage_.emplace_front(std::move(*i));
+        sequence_algorithms::prepend_range(*this, std::forward<Container>(list));
     }
 
     std::expected<void, StarException> pop_front_checked() {
@@ -3134,7 +3124,7 @@ public:
     void sort()
     requires sequence_less<reference, reference>
     {
-        sort([](auto const& left, auto const& right) { return static_cast<bool>(left < right); });
+        sort(sequence_algorithms::Less{});
     }
     void reverse() {
         storage_.reverse();
@@ -3179,29 +3169,7 @@ public:
     template <typename Container>
     requires sequence_source<Container, value_type>
     void prepend_range(Container&& list) {
-        if constexpr (std::ranges::bidirectional_range<Container> &&
-                      std::ranges::common_range<Container>) {
-            if (!sequence_algorithms::aliases(*this, list)) {
-                for (auto i = std::ranges::rbegin(list); i != std::ranges::rend(list); ++i) {
-                    if constexpr (std::is_rvalue_reference_v<Container&&>)
-                        storage_.emplace_front(std::move(*i));
-                    else
-                        storage_.emplace_front(*i);
-                }
-                return;
-            }
-        }
-        std::vector<value_type> snapshot;
-        if constexpr (std::ranges::sized_range<Container>)
-            snapshot.reserve(std::ranges::size(list));
-        for (auto&& element : list) {
-            if constexpr (std::is_rvalue_reference_v<Container&&>)
-                snapshot.emplace_back(std::move(element));
-            else
-                snapshot.emplace_back(std::forward<decltype(element)>(element));
-        }
-        for (auto i = snapshot.rbegin(); i != snapshot.rend(); ++i)
-            storage_.emplace_front(std::move(*i));
+        sequence_algorithms::prepend_range(*this, std::forward<Container>(list));
     }
 
     template <typename Comparator>
@@ -3287,8 +3255,7 @@ public:
     bool contains(const_reference e) const
     requires sequence_equal<const_reference, const_reference>
     {
-        return std::find_if(begin(), end(),
-                            [&](auto&& value) { return static_cast<bool>(value == e); }) != end();
+        return sequence_algorithms::contains(*this, e);
     }
 
     std::size_t remove(const_reference e)
@@ -3318,16 +3285,13 @@ public:
     template <typename Comparator>
     requires sequence_comparator<Comparator&, const_reference, const_reference>
     auto insert_sorted(value_type e, Comparator&& comparator) -> AppendResult {
-        auto i = sequence_algorithms::sorted_insert_position(storage_, e, comparator);
-        storage_.insert(i, std::move(e));
+        return sequence_algorithms::insert_sorted<AppendResult>(storage_, std::move(e), comparator);
     }
 
     auto insert_sorted(value_type e) -> AppendResult
     requires sequence_less<const_reference, const_reference>
     {
-        return insert_sorted(std::move(e), [](auto const& left, auto const& right) {
-            return static_cast<bool>(left < right);
-        });
+        return insert_sorted(std::move(e), sequence_algorithms::Less{});
     }
 
     template <typename Function>
