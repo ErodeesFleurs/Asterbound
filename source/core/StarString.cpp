@@ -387,8 +387,7 @@ std::expected<bool, StarException> String::starts_with(String const& prefix,
         return false;
     if (cs == CaseSensitive)
         return string_.starts_with(prefix.string_);
-    return std::ranges::equal(std::string_view(string_).substr(0, prefix.string_.size()),
-                              prefix.string_, folded_equal);
+    return std::ranges::starts_with(string_, prefix.string_, folded_equal);
 }
 std::expected<bool, StarException> String::starts_with(Char point, CaseSensitivity cs) const {
     auto first = begin();
@@ -1097,7 +1096,7 @@ StringList& StringList::operator=(std::initializer_list<String> list) {
 std::expected<bool, StarException> StringList::contains(String const& text,
                                                         String::CaseSensitivity cs) const {
     if (cs == String::CaseSensitive)
-        return std::ranges::find(*this, text) != end();
+        return std::ranges::contains(*this, text);
     for (auto const& item : *this) {
         auto result = text.compare(item, cs);
         if (!result)

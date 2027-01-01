@@ -425,7 +425,7 @@ struct Assets::MediaReport {
         bool truncated = false;
 
         void observe(MediaCaller const& caller, MediaLog& messages) {
-            if (truncated || !caller.known() || std::ranges::find(callers, caller) != callers.end())
+            if (truncated || !caller.known() || std::ranges::contains(callers, caller))
                 return;
             auto summary = std::make_shared<ExceptionSummary>();
             if (callers.size() == MAX_MEDIA_CALLERS) {
@@ -2668,9 +2668,7 @@ std::expected<StringList, StarException> Assets::scan(String const& prefix,
                 return std::unexpected(std::move(valid.error()));
             prefixChecked = true;
         }
-        if (prefixBytes.empty() ||
-            std::ranges::equal(std::string_view(path.utf8()).substr(0, prefixBytes.size()),
-                               prefixBytes, equalByte))
+        if (prefixBytes.empty() || std::ranges::starts_with(path.utf8(), prefixBytes, equalByte))
             result.push_back(path);
         return {};
     };
@@ -2695,11 +2693,8 @@ std::expected<StringList, StarException> Assets::scan(String const& prefix,
             result.reserve(files_.size());
         for (auto const& file : files_) {
             auto const& path = file.first.string();
-            auto bytes = std::string_view(path.utf8());
             if (!suffixBytes.empty() &&
-                (bytes.size() < suffixBytes.size() ||
-                 !std::ranges::equal(bytes.substr(bytes.size() - suffixBytes.size()), suffixBytes,
-                                     equalByte)))
+                !std::ranges::ends_with(path.utf8(), suffixBytes, equalByte))
                 continue;
             if (auto appended = appendCandidate(path); !appended)
                 return std::unexpected(std::move(appended.error()));

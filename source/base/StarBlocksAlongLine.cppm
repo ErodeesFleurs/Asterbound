@@ -301,8 +301,7 @@ for_each_block_along_line(Vector<Scalar, 2> const& origin, Vector<Scalar, 2> con
     // Check the inputs before any fast-math arithmetic: using a NaN or
     // infinity in origin + delta can invalidate even a later bitwise check.
     auto finite = classify_finite(origin[0], origin[1], delta[0], delta[1]);
-    if (std::ranges::find(finite, false) != finite.end() ||
-        !block_line_detail::in_cell_range(origin[0]) ||
+    if (std::ranges::contains(finite, false) || !block_line_detail::in_cell_range(origin[0]) ||
         !block_line_detail::in_cell_range(origin[1]))
         return std::unexpected(
             OutOfRangeException("Block traversal exceeds the finite cell range"));

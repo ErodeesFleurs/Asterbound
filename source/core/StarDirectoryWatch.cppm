@@ -102,8 +102,7 @@ DirectoryWatch::create(StringList const& directories) {
         auto native = File::filesystem_path(directory);
         if (!native)
             return std::unexpected(std::move(native.error()));
-        if (!native->is_absolute() ||
-            std::find(native->begin(), native->end(), directory_watch::Path("..")) != native->end())
+        if (!native->is_absolute() || std::ranges::contains(*native, directory_watch::Path("..")))
             return std::unexpected(
                 IOException::format("Expected normalized absolute watch path: '{}'", directory));
         auto path = native->lexically_normal();

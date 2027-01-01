@@ -453,7 +453,7 @@ BehaviorDatabase::behavior_node_(Json const& json,
                 StarException(Star::format("No such behavior tree '{}'", *name)));
         auto const& definition = module->get();
         std::string_view moduleName = name->utf8();
-        if (std::ranges::find(expansion.modules, moduleName) != expansion.modules.end()) {
+        if (std::ranges::contains(expansion.modules, moduleName)) {
             std::string chain;
             for (auto step : expansion.modules)
                 chain.append(step).append(" -> ");

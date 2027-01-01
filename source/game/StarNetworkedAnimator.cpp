@@ -3433,7 +3433,7 @@ NetworkedAnimator::merge_includes_(Root& root, Json const& config, Json const& i
         if (!assets)
             return std::unexpected(std::move(assets.error()));
         auto resolved = AssetPath::relative_to(relativePath, *name);
-        if (std::ranges::find(includeChain, resolved) != includeChain.end())
+        if (std::ranges::contains(includeChain, resolved))
             return std::unexpected(
                 NetworkedAnimatorException::format("Animation include cycle: {} -> {}",
                                                    includeChain.join(" -> "), resolved));

@@ -150,7 +150,7 @@ auto Perlin<Float>::make_parameters(PerlinType type, double const& octaves, doub
                                     double const& gain)
     -> std::expected<Parameters, StarException> {
     auto finite = classify_finite(octaves, frequency, amplitude, bias, alpha, beta, offset, gain);
-    if (std::ranges::find(finite, false) != finite.end())
+    if (std::ranges::contains(finite, false))
         return std::unexpected(PerlinException("Perlin parameters must be finite"));
     // Existing JSON and selector inputs truncate nonnegative fractional octaves.
     if (octaves < 0 || octaves >= static_cast<double>(std::numeric_limits<int>::max()) + 1)

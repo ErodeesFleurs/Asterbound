@@ -1559,7 +1559,7 @@ UniverseClient::control_character_(std::shared_ptr<Player> const& player, bool r
             StarException("Character must be alive and in the current world to take control"));
     auto previous = mainPlayer_;
     auto const previousEntity = previous->entity_id();
-    if (std::ranges::find(secondaryPlayers_, player) == secondaryPlayers_.end())
+    if (!std::ranges::contains(secondaryPlayers_, player))
         return std::unexpected(StarException("Character is not loaded"));
     if (auto saved = playerStorage_->save_player(*previous); !saved)
         return std::unexpected(std::move(saved.error()));
@@ -1577,7 +1577,7 @@ UniverseClient::control_character_(std::shared_ptr<Player> const& player, bool r
         if (auto slot = std::ranges::find(secondaryPlayers_, previous);
             slot != secondaryPlayers_.end())
             *slot = player;
-        else if (std::ranges::find(secondaryPlayers_, player) == secondaryPlayers_.end())
+        else if (!std::ranges::contains(secondaryPlayers_, player))
             secondaryPlayers_.push_back(player);
         mainPlayer_ = previous;
         worldClient_->set_main_player(previous);
@@ -2709,7 +2709,7 @@ std::expected<void, StarException> UniverseClient::reset_(ContentSnapshot const&
         if (player->is_temporary())
             return;
         if (auto saved = playerStorage_->save_player(*player); !saved) {
-            if (std::ranges::find(unsavedCharacters_, player) == unsavedCharacters_.end())
+            if (!std::ranges::contains(unsavedCharacters_, player))
                 unsavedCharacters_.push_back(player);
             remember(std::move(saved));
         }

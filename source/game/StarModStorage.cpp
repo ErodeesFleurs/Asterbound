@@ -220,7 +220,7 @@ ModStorage::ModStorage(Logger& logger, String directory)
 
 std::expected<std::unique_ptr<ModStorage>, StarException> ModStorage::create(Logger& logger,
                                                                              String directory) {
-    if (directory.empty() || directory.utf8().find('\0') != std::string::npos)
+    if (directory.empty() || directory.utf8().contains('\0'))
         return std::unexpected(
             StarException("Mod storage directory must be a nonempty path without NUL bytes"));
     if (auto created = File::create_directories(directory); !created)

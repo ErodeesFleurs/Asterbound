@@ -242,12 +242,9 @@ std::expected<bool, StarException> StringView::ends_with(StringView suffix,
         return true;
     if (auto length = size(); !length)
         return std::unexpected(std::move(length.error()));
-    if (suffix.view_.size() > view_.size())
-        return false;
     if (cs == CaseSensitivity::CaseSensitive)
         return view_.ends_with(suffix.view_);
-    auto tail = view_.substr(view_.size() - suffix.view_.size());
-    return std::ranges::equal(tail, suffix.view_, [](unsigned char left, unsigned char right) {
+    return std::ranges::ends_with(view_, suffix.view_, [](unsigned char left, unsigned char right) {
         return String::char_equal(left, right, CaseSensitivity::CaseInsensitive);
     });
 }

@@ -199,7 +199,7 @@ PersistenceRuntime::assign_source_id_(Assets const& assets, String const& source
     };
 
     auto paths = assets.asset_sources();
-    if (std::ranges::find(paths, sourcePath) == paths.end())
+    if (!std::ranges::contains(paths, sourcePath))
         return std::unexpected(StarException("Mod storage source is not loaded"));
 
     // Reserve natural names before assigning generated names, so a duplicate's

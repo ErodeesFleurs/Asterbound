@@ -183,8 +183,7 @@ struct WorldStorage::PrefetchState {
         for (auto& slot : slots) {
             if (!slot)
                 continue;
-            if (slot->publication != publication ||
-                std::ranges::find(wanted, slot->sector) == wanted.end())
+            if (slot->publication != publication || !std::ranges::contains(wanted, slot->sector))
                 slot->retire();
             if (slot->stop.stop_requested() && slot->done.load(std::memory_order_acquire))
                 slot.reset();
@@ -1314,7 +1313,7 @@ void WorldStorage::plan_generation_(SectorResources& resources, GenerationSlice 
         if (fronts.size() == capacity ||
             (slice.idle && !slice.views.empty() && std::get<0>(entry.priority) == 3))
             break;
-        if (std::ranges::find(fronts, entry.viewer, &Front::viewer) != fronts.end())
+        if (std::ranges::contains(fronts, entry.viewer, &Front::viewer))
             continue;
         auto level = sector_generation_level(key).value_or(Level::None);
         if (level >= Level::CaveLiquid) {

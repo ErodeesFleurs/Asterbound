@@ -279,11 +279,9 @@ std::expected<bool, StarException> PatternedNameGenerator::is_profane_(String co
         for (; word != profanityFilter_.end() && firstByte(*word) == leading; ++word) {
             if (word->size() > token.size() || (exact && word->size() != token.size()))
                 continue;
-            if (std::ranges::equal(*word, token.substr(0, word->size()),
-                                   [](char expected, char actual) {
-                                       return expected == static_cast<char>(String::to_lower(
-                                                              static_cast<unsigned char>(actual)));
-                                   }))
+            if (std::ranges::starts_with(token, *word, [](unsigned char actual, char expected) {
+                    return static_cast<char>(String::to_lower(actual)) == expected;
+                }))
                 return true;
         }
         return false;

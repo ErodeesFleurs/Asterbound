@@ -59,13 +59,12 @@ std::expected<ItemBag, StarException> decode_bag(Root& root, Json const& store, 
         return std::unexpected(std::move(entries.error()));
     ItemBag bag(root, (*entries)->size());
     auto& slots = bag.items();
-    std::size_t index = 0;
-    for (auto const& entry : **entries) {
+    for (auto&& [slot, entry] : std::views::zip(slots, **entries)) {
         auto item = format == BagFormat::Disk ? (*database)->disk_load(entry)
                                               : (*database)->from_json(entry);
         if (!item)
             return std::unexpected(std::move(item.error()));
-        slots[index++] = std::move(*item);
+        slot = std::move(*item);
     }
     return bag;
 }
@@ -284,7 +283,7 @@ bool consume_from_slots(std::span<std::shared_ptr<Item>> slots, Descriptors&& de
         for (std::size_t slot = 0; remaining && slot < slotCount; ++slot) {
             auto const& item = slots[slot];
             if (!item || item->empty() || !item->matches(descriptor, exactMatch) ||
-                std::ranges::find(excluded, item) != excluded.end())
+                std::ranges::contains(excluded, item))
                 continue;
 
             auto planned = std::ranges::find_if(deductions, [&](Deduction const& deduction) {

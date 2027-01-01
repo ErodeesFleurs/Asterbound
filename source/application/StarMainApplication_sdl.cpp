@@ -1560,7 +1560,7 @@ private:
                     std::string_view text(static_cast<char const*>(data.get()), size);
                     if (text.ends_with('\0'))
                         text.remove_suffix(1);
-                    if (text.find('\0') != std::string_view::npos)
+                    if (text.contains('\0'))
                         continue;
                     if (mime == "x-special/gnome-copied-files") {
                         auto newline = text.find('\n');

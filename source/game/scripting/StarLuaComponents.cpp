@@ -123,8 +123,7 @@ std::expected<bool, StarException> LuaBaseComponent::remove_callbacks(String con
     if (pendingUninit_) {
         // A host may unregister its services immediately after requesting uninit
         // from inside Lua. Keep them alive for the deferred shutdown hook.
-        if (std::ranges::find(pendingCallbackRemovals_, groupName) ==
-            pendingCallbackRemovals_.end())
+        if (!std::ranges::contains(pendingCallbackRemovals_, groupName))
             pendingCallbackRemovals_.push_back(groupName);
         return true;
     }

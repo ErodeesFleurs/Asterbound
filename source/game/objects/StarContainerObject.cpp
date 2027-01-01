@@ -1229,7 +1229,7 @@ bool ContainerObject::output_slot_accepts_(ItemDescriptor const& output) const {
         return false;
     auto inputs = slots.first(slots.size() - 1);
     // Stacking a product into an input alias would also change that input.
-    return std::ranges::find(inputs, target) == inputs.end();
+    return !std::ranges::contains(inputs, target);
 }
 
 std::expected<void, StarException> ContainerObject::tick_crafting_(float dt) {

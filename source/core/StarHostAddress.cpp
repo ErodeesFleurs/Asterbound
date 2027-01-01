@@ -46,7 +46,7 @@ std::expected<HostAddress, StarException> HostAddress::lookup(String const& addr
         return HostAddress{};
     if (text == "::")
         return HostAddress(std::array<std::uint8_t, 16>{});
-    if (text.find('\0') != std::string::npos)
+    if (text.contains('\0'))
         return std::unexpected(NetworkException("Host address contains an embedded NUL"));
 
     addrinfo hints{};

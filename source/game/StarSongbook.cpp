@@ -278,13 +278,13 @@ Songbook::note_mapping_(String const& instrument, String const& species, int not
 
             List<String> files;
             auto addFile = [&](String file) -> std::expected<void, StarException> {
-                if (file.utf8().find("$instrument$") != std::string::npos) {
+                if (file.utf8().contains("$instrument$")) {
                     auto replaced = file.replace("$instrument$", instrument);
                     if (!replaced)
                         return std::unexpected(std::move(replaced.error()));
                     file = std::move(*replaced);
                 }
-                if (file.utf8().find("$species$") != std::string::npos) {
+                if (file.utf8().contains("$species$")) {
                     auto replaced = file.replace("$species$", species);
                     if (!replaced)
                         return std::unexpected(std::move(replaced.error()));

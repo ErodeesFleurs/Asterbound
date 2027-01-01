@@ -463,7 +463,7 @@ ClientCommandProcessor::execute_command_(String const& commandLine, StringList& 
         output.push_back(std::move(*reply));
     } else if (auto macro = macroCommands_.find_ref(*command)) {
         std::string_view name(command->utf8());
-        if (std::ranges::find(path, name) != path.end()) {
+        if (std::ranges::contains(path, name)) {
             output.push_back(Star::format("Recursive client command macro: {}", *command));
             return {};
         }

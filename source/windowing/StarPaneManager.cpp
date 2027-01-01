@@ -49,10 +49,10 @@ std::expected<void, StarException> PaneManager::initialize_pane_manager() {
         float time;
     } tooltip;
     using json_fields::read_required;
-    static constexpr auto TOOLTIP = json_read_schema(
-        read_required("tooltipMouseoverRadius", &Tooltip::radius),
-        read_required("tooltipMouseoverOffset", &Tooltip::offset),
-        read_required("tooltipMouseoverTime", &Tooltip::time));
+    static constexpr auto TOOLTIP =
+        json_read_schema(read_required("tooltipMouseoverRadius", &Tooltip::radius),
+                         read_required("tooltipMouseoverOffset", &Tooltip::offset),
+                         read_required("tooltipMouseoverTime", &Tooltip::time));
     if (auto read = TOOLTIP.read_into(*config, tooltip); !read)
         return read;
 
@@ -143,7 +143,7 @@ PaneManager::display_(PaneLayer layer, std::shared_ptr<Pane> pane, DismissCallba
 }
 
 bool PaneManager::is_displayed(std::shared_ptr<Pane> const& pane) const {
-    return std::ranges::find(*displays_, pane, &Display::pane) != displays_->end();
+    return std::ranges::contains(*displays_, pane, &Display::pane);
 }
 
 std::expected<void, StarException> PaneManager::dismiss_pane(std::shared_ptr<Pane> const& pane) {
@@ -499,11 +499,13 @@ std::expected<bool, StarException> PaneManager::send_input_event(InputEvent cons
             pane->remove_focus();
             auto reset = pane->cancel_pointer_input();
             if (!reset)
-                return std::unexpected(handled.error().with_related(
-                    reset.error(), "Cancelling failed pane input also failed"));
+                return std::unexpected(
+                    handled.error().with_related(reset.error(),
+                                                 "Cancelling failed pane input also failed"));
             if (auto removed = dismiss_(display); !removed)
-                return std::unexpected(handled.error().with_related(
-                    removed.error(), "Dismissing failed input pane also failed"));
+                return std::unexpected(
+                    handled.error().with_related(removed.error(),
+                                                 "Dismissing failed input pane also failed"));
         }
         if (auto logged =
                 context_.root().logger().warn_exception(Star::format("Rejected input in {}",

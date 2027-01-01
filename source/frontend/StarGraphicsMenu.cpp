@@ -184,9 +184,9 @@ struct DisplayMode {
     bool borderless;
 };
 
-constexpr auto DISPLAY_MODE = json_read_schema(
-    json_fields::read_required("fullscreen", &DisplayMode::fullscreen),
-    json_fields::read_required("borderless", &DisplayMode::borderless));
+constexpr auto DISPLAY_MODE =
+    json_read_schema(json_fields::read_required("fullscreen", &DisplayMode::fullscreen),
+                     json_fields::read_required("borderless", &DisplayMode::borderless));
 
 struct SurfaceToggle {
     std::string_view checkbox;
@@ -278,7 +278,8 @@ std::expected<void, StarException> GraphicsMenu::init_(std::shared_ptr<UniverseC
         }
         if (auto result = apply_window_settings_(); !result) {
             if (result.error().is<WindowModeRejected>())
-                return (*status)->set_text("^red;Display mode unavailable. Try borderless or another resolution.^reset;");
+                return (*status)->set_text(
+                    "^red;Display mode unavailable. Try borderless or another resolution.^reset;");
             return result;
         }
         return (*status)->set_text("Output settings applied.");
@@ -669,8 +670,10 @@ std::expected<void, StarException> GraphicsMenu::sync_gui_() {
     if (auto result = (*resSlider)->set_val(static_cast<int>(resIt - resList_.begin()), false);
         !result)
         return result;
-    if (auto result = setRequiredLabel("resValueLabel", resList_.empty() ? String("Unavailable")
-                                       : Star::format("{}x{}", (*resolution)[0], (*resolution)[1]));
+    if (auto result = setRequiredLabel("resValueLabel",
+                                       resList_.empty() ? String("Unavailable")
+                                                        : Star::format("{}x{}", (*resolution)[0],
+                                                                       (*resolution)[1]));
         !result)
         return result;
 
@@ -913,9 +916,9 @@ std::expected<void, StarException> GraphicsMenu::refresh_window_settings_(Json c
     auto const& controller = context().application_controller();
     auto modes = controller ? controller->fullscreen_modes() : FullscreenModes{};
     resList_ = std::move(modes.resolutions);
-    if (!resList_.empty() && std::ranges::find(resList_, *resolution) == resList_.end()) {
-        *resolution = std::ranges::find(resList_, modes.desktop) != resList_.end()
-                          ? modes.desktop : resList_.back();
+    if (!resList_.empty() && !std::ranges::contains(resList_, *resolution)) {
+        *resolution =
+            std::ranges::contains(resList_, modes.desktop) ? modes.desktop : resList_.back();
     }
     resolutionEdited_ = false;
     localChanges_.set("fullscreenResolution", json_from_vec2u(*resolution));
@@ -938,10 +941,10 @@ std::expected<void, StarException> GraphicsMenu::apply_window_settings_() {
     auto maximized = settings.get<bool>("maximized", false);
     if (!maximized)
         return std::unexpected(std::move(maximized.error()));
-    auto mode = selected.fullscreen ? WindowMode::Fullscreen
+    auto mode = selected.fullscreen   ? WindowMode::Fullscreen
                 : selected.borderless ? WindowMode::Borderless
-                : *maximized  ? WindowMode::Maximized
-                              : WindowMode::Normal;
+                : *maximized          ? WindowMode::Maximized
+                                      : WindowMode::Normal;
     Vec2U size{};
     if (mode == WindowMode::Fullscreen || mode == WindowMode::Normal) {
         auto resolution = (selected.fullscreen ? staged.get("fullscreenResolution", {})
@@ -963,7 +966,8 @@ std::expected<void, StarException> GraphicsMenu::apply_window_settings_() {
         if (auto saved = (*configuration)->set("fullscreenResolution", *value); !saved)
             return saved;
     }
-    if (auto refreshed = refresh_window_settings_((*configuration)->current_configuration()); !refreshed)
+    if (auto refreshed = refresh_window_settings_((*configuration)->current_configuration());
+        !refreshed)
         return refreshed;
     if (auto synced = sync_gui_(); !synced)
         return synced;

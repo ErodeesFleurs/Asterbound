@@ -2241,9 +2241,9 @@ Result<void> VulkanRenderer::State::recreate_swapchain() {
                                                          modes.data()));
     VkPresentModeKHR mode = VK_PRESENT_MODE_FIFO_KHR;
     if (!vsync) {
-        if (std::ranges::find(modes, VK_PRESENT_MODE_IMMEDIATE_KHR) != modes.end())
+        if (std::ranges::contains(modes, VK_PRESENT_MODE_IMMEDIATE_KHR))
             mode = VK_PRESENT_MODE_IMMEDIATE_KHR;
-        else if (std::ranges::find(modes, VK_PRESENT_MODE_MAILBOX_KHR) != modes.end())
+        else if (std::ranges::contains(modes, VK_PRESENT_MODE_MAILBOX_KHR))
             mode = VK_PRESENT_MODE_MAILBOX_KHR;
         else
             return std::unexpected(RendererException(
@@ -4088,8 +4088,8 @@ Result<void> VulkanRenderer::set_v_sync_enabled(bool enabled) {
         VK_REQUIRE(vkGetPhysicalDeviceSurfacePresentModesKHR(state_->device->physical,
                                                              state_->device->surface, &count,
                                                              modes.data()));
-        if (std::ranges::find(modes, VK_PRESENT_MODE_IMMEDIATE_KHR) == modes.end() &&
-            std::ranges::find(modes, VK_PRESENT_MODE_MAILBOX_KHR) == modes.end())
+        if (!std::ranges::contains(modes, VK_PRESENT_MODE_IMMEDIATE_KHR) &&
+            !std::ranges::contains(modes, VK_PRESENT_MODE_MAILBOX_KHR))
             return std::unexpected(RendererException(
                 "Vulkan surface cannot disable VSync: no immediate or mailbox presentation mode"));
     }

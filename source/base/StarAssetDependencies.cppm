@@ -71,7 +71,7 @@ struct AssetReads {
         auto bytes = std::string_view(path.utf8());
         for (auto const& scan : scans_) {
             auto prefix = std::string_view(scan.prefix.utf8());
-            if (!std::ranges::equal(bytes.substr(0, prefix.size()), prefix, equalByte))
+            if (!std::ranges::starts_with(bytes, prefix, equalByte))
                 continue;
             auto suffix = std::string_view(scan.suffix.utf8());
             if (scan.extension) {
@@ -79,9 +79,7 @@ struct AssetReads {
                     suffix.remove_prefix(1);
                 if (std::ranges::equal(AssetPath::extension(path).utf8(), suffix, equalByte))
                     return true;
-            } else if (bytes.size() >= suffix.size() &&
-                       std::ranges::equal(bytes.substr(bytes.size() - suffix.size()), suffix,
-                                          equalByte)) {
+            } else if (std::ranges::ends_with(bytes, suffix, equalByte)) {
                 return true;
             }
         }

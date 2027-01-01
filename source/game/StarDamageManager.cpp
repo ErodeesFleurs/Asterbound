@@ -327,7 +327,7 @@ bool DamageManager::DamageCooldowns::begin(EntityHandle target, EntityHandle cau
         history.events.clear();
     }
     auto const& group = *source.damageRepeatGroup;
-    if (std::ranges::find(history.events, group, &GroupCooldown::name) != history.events.end())
+    if (std::ranges::contains(history.events, group, &GroupCooldown::name))
         return false;
     history.events.emplace_back(group, schedule(timeout));
     return true;
