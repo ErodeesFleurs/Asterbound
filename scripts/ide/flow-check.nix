@@ -5,6 +5,7 @@ let
     expected = ./ExpectedAccess.cpp;
     reentrant = ./ReentrantBorrow.cpp;
     async = ./AsyncCapture.cpp;
+    fast-math = ./FastMath.cpp;
   }.${check};
 in
 pkgs.runCommand "asterbound-${check}-check" { nativeBuildInputs = [ pkgs.stdenv.cc ]; } ''

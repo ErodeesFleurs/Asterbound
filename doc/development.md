@@ -132,6 +132,15 @@ launch site and verify completion on every path before the borrowed storage
 expires. A timed wait is not a completion barrier. This is local, advisory
 analysis, not a proof about aliases, owner shutdown or external synchronization.
 
+To review floating-point validity checks, run
+`nix develop .#lint -c python3 -B scripts/ide/check-borrows.py --fast-math --cache --base :worktree`.
+`build/fast-math.json` reports classification calls, floating self-comparisons
+and comparisons with infinity under conflicting NaN or infinity assumptions.
+The check uses Clang's effective expression options, including source overrides.
+Review generic operands and imported definitions before changing code. For
+supported types prefer `Star::is_finite` over an inline exponent test. A finding
+is not evidence that the optimizer actually removed a check.
+
 For local review, omit `--gate` to generate `build/borrows.json`, or replace
 it with `--analyzer` for the broader `build/analyzer.json` path report.
 Unchecked optional access, reference returns, analyzer move diagnostics,

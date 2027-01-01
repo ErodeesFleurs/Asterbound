@@ -18,7 +18,7 @@ def exercise(root):
     ide = root / 'scripts/ide'
     ide.mkdir(parents=True)
     for name in ('check-borrows.py', 'analyzer_cache.py', 'lint_scope.py', 'project-checks.json',
-                 'ExpectedAccess.cpp', 'ReentrantBorrow.cpp', 'AsyncCapture.cpp', 'flow-check.nix'):
+                 'ExpectedAccess.cpp', 'ReentrantBorrow.cpp', 'AsyncCapture.cpp', 'FastMath.cpp', 'flow-check.nix'):
         shutil.copy(ROOT / 'scripts/ide' / name, ide)
     shutil.copy(ROOT / '.clang-tidy', root)
     build = root / 'build/clangd'
@@ -208,6 +208,50 @@ auto local_ref() { int n = 1; return [&n] { return n; }; }
             raise RuntimeError(rows)
         if not all(r['notes'] and r['check'] == 'asterbound-async-capture' for r in rows):
             raise RuntimeError(rows)
+
+
+    leaf.write_text('''#include <cmath>
+#include <limits>
+bool finite_test(float x) { return std::isfinite(x); }
+bool nan_test(float x) { return std::isnan(x); }
+bool inf_test(float x) { return std::isinf(x); }
+bool self(float x) { return x != x; }
+bool bound(float x) { return x == std::numeric_limits<float>::infinity(); }
+bool builtin(double x) { return __builtin_isfinite(x); }
+int category(double x) { return std::fpclassify(x); }
+bool integral(int x) { return std::isfinite(x); }
+namespace local { bool isnan(float); }
+bool unrelated(float x) { return local::isnan(x); }
+bool side(volatile float& x) { return x == x; }
+template<class T> bool generic(T x) { return std::isfinite(x); }
+bool protected_test(float x) {
+#pragma float_control(precise, on)
+    return std::isfinite(x);
+}
+''')
+    original = entries.pop()
+    both = [3, 8, 9, 14]
+    nan = [4, 6]
+    inf = [5, 7]
+    variants = {
+        'strict': ('-ffp-contract=fast', []),
+        'nan': ('-fno-honor-nans', both + nan),
+        'inf': ('-fno-honor-infinities', both + inf),
+        'fast': ('-ffast-math', both + nan + inf),
+        'image': ('-fno-honor-nans -fno-honor-infinities -fhonor-infinities -fhonor-nans', []),
+    }
+    for target, (flags, _) in variants.items():
+        output = original['output'].replace('example.dir', target + '.dir')
+        command = original['command'].replace(original['output'], output).replace(' -o ', f' {flags} -o ')
+        entries.append(dict(original, command=command, output=output))
+    db.write_text(json.dumps(entries))
+    for _ in range(2):
+        subprocess.run([*args[:-2], '--fast-math', '--cache'], cwd=root, check=True)
+        rows = json.loads((root / 'build/fast-math.json').read_text())['findings']
+        actual = sorted((r['target'], r['line']) for r in rows)
+        wanted = sorted((target + '.dir', line) for target, (_, lines) in variants.items() for line in lines)
+        if actual != wanted:
+            raise RuntimeError((actual, wanted))
 
 
 if __name__ == '__main__':
