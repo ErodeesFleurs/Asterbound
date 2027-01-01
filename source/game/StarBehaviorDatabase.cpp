@@ -494,7 +494,24 @@ BehaviorDatabase::behavior_node_(Json const& json,
     auto defaults = nodes_.get(*name);
     if (!defaults)
         return std::unexpected(std::move(defaults.error()));
-    auto parameters = defaults->get().parameters;
+    auto const& inputs = defaults->get().parameters;
+    auto buildComposite = [&](StringMap<NodeParameter> const& parameters)
+        -> std::expected<std::shared_ptr<BehaviorNode const>, StarException> {
+        auto composite = composite_node_(*name, json, parameters, treeParameters, expansion);
+        if (!composite)
+            return std::unexpected(std::move(composite.error()));
+        return std::make_shared<BehaviorNode>(std::move(*composite));
+    };
+    // Composites consume parameters during expansion, unlike actions and decorators.
+    // String defaults still need tag resolution even without explicit overrides.
+    if (*type == BehaviorNodeType::Composite && config->get().empty() &&
+        std::ranges::all_of(inputs, [](auto const& entry) {
+            auto value = std::get_if<Json>(&entry.second.second);
+            return value && !value->is_type(Json::Type::String);
+        }))
+        return buildComposite(inputs);
+
+    auto parameters = inputs;
     for (auto&& p : parameters) {
         if (auto configured = config->get().find_ref(p.first)) {
             auto value = node_parameter_value_from_json(configured->get());
@@ -538,12 +555,8 @@ BehaviorDatabase::behavior_node_(Json const& json,
         return std::make_shared<BehaviorNode>(std::in_place_type<DecoratorNode>, std::move(*name),
                                               std::move(parameters), std::move(*child));
     }
-    if (*type == BehaviorNodeType::Composite) {
-        auto composite = composite_node_(*name, json, parameters, treeParameters, expansion);
-        if (!composite)
-            return std::unexpected(std::move(composite.error()));
-        return std::make_shared<BehaviorNode>(std::move(*composite));
-    }
+    if (*type == BehaviorNodeType::Composite)
+        return buildComposite(parameters);
     return std::unexpected(StarException(
         Star::format("Behavior node type '{}' could not be created from JSON", *typeName)));
 }
