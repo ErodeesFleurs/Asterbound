@@ -364,6 +364,25 @@ private:
     [[nodiscard]] std::expected<void, StarException> handle_world_messages_();
     [[nodiscard]] std::expected<void, StarException> handle_universe_messages_();
     [[nodiscard]] std::expected<void, StarException> shutdown_inactive_worlds_();
+    [[nodiscard]] std::expected<bool, StarException>
+    has_pending_arrival_(WorldServerThread const& world) const;
+    [[nodiscard]] std::expected<void, StarException>
+    stop_inactive_world_(WorldId const& worldId, WorldServerThread& world, bool disconnected,
+                         bool errored, std::unique_lock<std::recursive_mutex>& locker,
+                         std::shared_lock<ReadersWriterMutex>& clientsLocker);
+    [[nodiscard]] std::expected<void, StarException>
+    remove_stopped_sub_world_(WorldServerThread& world, ConnectionId clientId,
+                              ClientSubWorldId swid);
+    [[nodiscard]] std::expected<void, StarException>
+    evacuate_stopped_world_(WorldId const& worldId, std::shared_ptr<WorldServerThread> const& world,
+                            WorldServerThread::Roster const& roster);
+    [[nodiscard]] std::expected<void, StarException>
+    store_stopped_world_(WorldId const& worldId, WorldServerThread& world,
+                         std::unique_lock<std::recursive_mutex>& locker,
+                         std::shared_lock<ReadersWriterMutex>& clientsLocker);
+    [[nodiscard]] std::expected<void, StarException>
+    close_retiring_worlds_(std::unique_lock<std::recursive_mutex>& locker);
+    [[nodiscard]] std::expected<void, StarException> close_idle_systems_();
     // The main lock must be held to fence world registration during expiry.
     [[nodiscard]] std::expected<void, StarException> expire_temp_worlds_();
     [[nodiscard]] std::expected<void, StarException> do_triggered_storage_();
